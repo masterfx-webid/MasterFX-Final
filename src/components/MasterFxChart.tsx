@@ -39,6 +39,7 @@ import { ChartEconomicMarkersOverlay, clusterChartEconomicEvents, PositionedChar
 import { FloatingTimeAxisOverlay } from './FloatingTimeAxisOverlay';
 import { calculatePositionPnl, formatCurrencyCompact } from '../services/backtestService';
 import { matchesImpactFilter, matchesPair } from '../services/economicCalendarService';
+import { resolveCanonicalSymbolCode } from '../constants/symbols';
 import {
   renderSmcOverlay,
   renderKramatFlowLayer,
@@ -575,6 +576,23 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     focusedAutoSignalRef.current = focusedAutoSignal;
     const pendingSignalJumpRef = useRef<{ signal: AutoSignalItem; nonce: number } | null>(null);
     const lastHandledSignalJumpNonceRef = useRef<number>(0);
+    const lastSignalHistoryLoadKeyRef = useRef<string>('');
+    const doesFocusedSignalMatchSymbol = useCallback(
+      (sig: AutoSignalItem | null | undefined, sym: { id: string; code?: string } | null | undefined): boolean => {
+        if (!sig || !sym) return false;
+        if (sig.symbolId === sym.id) return true;
+        const sigIsBroker = sig.symbolId.startsWith('bq_broker_');
+        const symIsBroker = sym.id.startsWith('bq_broker_');
+        if (sigIsBroker !== symIsBroker) return false;
+        const sigCode = resolveCanonicalSymbolCode(sig.symbolCode || '');
+        const symCode = resolveCanonicalSymbolCode(sym.code || '');
+        return Boolean(sigCode && symCode && sigCode === symCode);
+      },
+      []
+    );
+    const applyFocusedSignalJumpRef = useRef<
+      ((signal: AutoSignalItem, candles: Candle[], nonce: number) => boolean) | null
+    >(null);
 
     const replayIndexRef = useRef<number | undefined>(replayIndex);
     replayIndexRef.current = replayIndex;
@@ -1048,10 +1066,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           // 4. Focused Auto Signal Strip
           let focusedSignalStrip: CapturedFocusedSignalStrip | null = null;
           const snapSig = focusedAutoSignalRef.current;
-          if (snapSig && snapSig.symbolId === symbolInfo.id) {
+          if (doesFocusedSignalMatchSymbol(snapSig, symbolInfo) && snapSig) {
+            const stratTag = snapSig.primaryIndicator ? snapSig.primaryIndicator.toUpperCase() : '';
             focusedSignalStrip = {
               side: snapSig.side,
-              detailText: `${snapSig.timeframeLabel} · TP 1:1–1:3 · ${snapSig.status}`,
+              detailText: `${stratTag ? `${stratTag} · ` : ''}${snapSig.timeframeLabel} · TP 1:1–1:3 · ${snapSig.status}`,
             };
           }
 
@@ -1528,7 +1547,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           let kramatFlow4kCanvas: HTMLCanvasElement | null = null;
           const snapFocusedSig = focusedAutoSignalRef.current;
           const includeFocusedSigFlag = Boolean(
-            snapFocusedSig && snapFocusedSig.symbolId === symbolInfo.id
+            doesFocusedSignalMatchSymbol(snapFocusedSig, symbolInfo)
           );
           const shouldRenderSnapSmc =
             includeSmcFlag &&
@@ -13945,49 +13964,21 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const pendingJump = pendingSignalJumpRef.current;
           const matchesPendingJump =
             pendingJump &&
-            pendingJump.signal.symbolId === symbolInfo.id &&
+            doesFocusedSignalMatchSymbol(pendingJump.signal, symbolInfoRef.current) &&
             pendingJump.signal.timeframeSec === granularity &&
             sanitized.length > 0;
 
           if (matchesPendingJump && pendingJump) {
-            const targetTime = pendingJump.signal.confirmCandleTime;
-            let closestIdx = 0;
-            let minDiff = Infinity;
-            for (let i = 0; i < sanitized.length; i++) {
-              const diff = Math.abs(sanitized[i].time - targetTime);
-              if (diff < minDiff) {
-                minDiff = diff;
-                closestIdx = i;
-                if (diff === 0) break;
-              }
-            }
-            const targetRange = {
-              from: Math.max(-5, closestIdx - 22),
-              to: closestIdx + 42,
-            };
-            isUserScrolledAwayRef.current = closestIdx < sanitized.length - 12;
-            showScrollToRealtimeRef.current = closestIdx < sanitized.length - 12;
-            userVisibleLogicalRangeRef.current = targetRange;
-            visibleAnchorTimeRef.current = {
-              centerTime: sanitized[closestIdx].time,
-              span: 64,
-              offsetFromCenter: 42,
-            };
-            setShowScrollToRealtime(closestIdx < sanitized.length - 12);
-            pendingSignalJumpRef.current = null;
-            try {
-              chartRef.current.priceScale('right').applyOptions({ autoScale: true });
-              currentShiftVisibleRangeRef.current = false;
-              chartRef.current.timeScale().applyOptions({
-                shiftVisibleRangeOnNewBar: false,
-                allowShiftVisibleRangeOnWhitespaceReplacement: false,
-              });
-              chartRef.current.timeScale().setVisibleLogicalRange(targetRange);
-            } catch {
-              // ignore
-            } finally {
-              isUpdatingDatasetRef.current = false;
-              isReplayCutInProgressRef.current = false;
+            const didApplyJump = Boolean(
+              applyFocusedSignalJumpRef.current?.(
+                pendingJump.signal,
+                sanitized,
+                pendingJump.nonce
+              )
+            );
+            isUpdatingDatasetRef.current = false;
+            isReplayCutInProgressRef.current = false;
+            if (didApplyJump) {
               requestAnimationFrame(() => {
                 renderPenCanvasRef.current?.();
                 smcOverlayRenderRef.current?.();
@@ -14776,7 +14767,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const currentData = smcDataRef.current;
         const currentFocusedSig = focusedAutoSignalRef.current;
         const hasSignalOverlay = Boolean(
-          currentFocusedSig && currentFocusedSig.symbolId === symbolInfoRef.current.id
+          doesFocusedSignalMatchSymbol(currentFocusedSig, symbolInfoRef.current)
         );
 
         if ((!currentSettings?.enabled || !currentData) && !hasSignalOverlay) {
@@ -15101,12 +15092,114 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             }
           }
         }
+        const pendingJump = pendingSignalJumpRef.current;
+        if (pendingJump) {
+          const activeCandles =
+            sanitizedCandlesRef.current.length > 0
+              ? sanitizedCandlesRef.current
+              : candlesRef.current;
+          if (activeCandles.length > 0) {
+            applyFocusedSignalJumpRef.current?.(
+              pendingJump.signal,
+              activeCandles,
+              pendingJump.nonce
+            );
+          }
+        }
         smcOverlayRenderRef.current?.();
         schedulePenCanvasRender();
         updatePriceBadgePosition();
       });
       return () => cancelAnimationFrame(raf);
     }, [isPaused, schedulePenCanvasRender, updatePriceBadgePosition]);
+
+    applyFocusedSignalJumpRef.current = (
+      signal: AutoSignalItem,
+      activeCandles: Candle[],
+      nonce: number
+    ): boolean => {
+      if (isPausedRef.current) return false;
+      const chart = chartRef.current;
+      const containerEl = containerRef.current;
+      if (!chart || !containerEl || activeCandles.length === 0) return false;
+      if (
+        !doesFocusedSignalMatchSymbol(signal, symbolInfoRef.current) ||
+        signal.timeframeSec !== granularityRef.current
+      ) {
+        return false;
+      }
+      const cssWidth = containerEl.clientWidth || containerSizeRef.current.cssWidth || 0;
+      if (cssWidth <= 0) return false;
+
+      const targetTime = signal.confirmCandleTime;
+      const isOlderThanLoaded = targetTime < activeCandles[0].time;
+      let closestIdx = 0;
+      let minDiff = Infinity;
+      for (let i = 0; i < activeCandles.length; i++) {
+        const diff = Math.abs(activeCandles[i].time - targetTime);
+        if (diff < minDiff) {
+          minDiff = diff;
+          closestIdx = i;
+          if (diff === 0) break;
+        }
+      }
+
+      const isMobileViewport = cssWidth < 640;
+      const leftBars = isMobileViewport ? 14 : 24;
+      const rightBars = isMobileViewport ? 24 : 36;
+      const span = leftBars + rightBars;
+      const targetRange = {
+        from: Math.max(-5, closestIdx - leftBars),
+        to: closestIdx + rightBars,
+      };
+      const isAwayFromRealtime = closestIdx < activeCandles.length - 6;
+
+      // Always hold viewport at the robot signal position instead of snapping back to live edge
+      isUserScrolledAwayRef.current = true;
+      showScrollToRealtimeRef.current = isAwayFromRealtime;
+      userVisibleLogicalRangeRef.current = targetRange;
+      visibleAnchorTimeRef.current = {
+        centerTime: activeCandles[closestIdx].time,
+        span,
+        offsetFromCenter: rightBars,
+      };
+      setShowScrollToRealtime(isAwayFromRealtime);
+
+      if (isOlderThanLoaded) {
+        const loadKey = `${nonce}:${activeCandles[0].time}`;
+        if (lastSignalHistoryLoadKeyRef.current !== loadKey) {
+          lastSignalHistoryLoadKeyRef.current = loadKey;
+          onLoadMoreHistoryRef.current?.();
+        }
+      } else {
+        pendingSignalJumpRef.current = null;
+      }
+
+      try {
+        chart.priceScale('right').applyOptions({ autoScale: true });
+        currentShiftVisibleRangeRef.current = false;
+        chart.timeScale().applyOptions({
+          shiftVisibleRangeOnNewBar: false,
+          allowShiftVisibleRangeOnWhitespaceReplacement: false,
+        });
+        chart.timeScale().setVisibleLogicalRange(targetRange);
+      } catch {
+        // ignore
+      }
+
+      requestAnimationFrame(() => {
+        if (!chartRef.current || isPausedRef.current) return;
+        try {
+          chartRef.current.timeScale().setVisibleLogicalRange(targetRange);
+        } catch {
+          // ignore
+        }
+        renderPenCanvasRef.current?.();
+        smcOverlayRenderRef.current?.();
+        economicMarkersRecomputeRef.current?.();
+      });
+      return true;
+    };
 
     useEffect(() => {
       if (!focusedAutoSignal || !signalJumpNonce || signalJumpNonce === lastHandledSignalJumpNonceRef.current) {
@@ -15121,57 +15214,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ? sanitizedCandlesRef.current
           : candlesRef.current;
 
-      if (
-        chartRef.current &&
-        activeCandles.length > 0 &&
-        focusedAutoSignal.symbolId === symbolInfo.id &&
-        focusedAutoSignal.timeframeSec === granularity
-      ) {
-        const targetTime = focusedAutoSignal.confirmCandleTime;
-        let closestIdx = 0;
-        let minDiff = Infinity;
-        for (let i = 0; i < activeCandles.length; i++) {
-          const diff = Math.abs(activeCandles[i].time - targetTime);
-          if (diff < minDiff) {
-            minDiff = diff;
-            closestIdx = i;
-            if (diff === 0) break;
-          }
-        }
-        const targetRange = {
-          from: Math.max(-5, closestIdx - 22),
-          to: closestIdx + 42,
-        };
-        isUserScrolledAwayRef.current = closestIdx < activeCandles.length - 12;
-        showScrollToRealtimeRef.current = closestIdx < activeCandles.length - 12;
-        userVisibleLogicalRangeRef.current = targetRange;
-        visibleAnchorTimeRef.current = {
-          centerTime: activeCandles[closestIdx].time,
-          span: 64,
-          offsetFromCenter: 42,
-        };
-        setShowScrollToRealtime(closestIdx < activeCandles.length - 12);
-        pendingSignalJumpRef.current = null;
-        try {
-          chartRef.current.priceScale('right').applyOptions({ autoScale: true });
-          currentShiftVisibleRangeRef.current = false;
-          chartRef.current.timeScale().applyOptions({
-            shiftVisibleRangeOnNewBar: false,
-            allowShiftVisibleRangeOnWhitespaceReplacement: false,
-          });
-          chartRef.current.timeScale().setVisibleLogicalRange(targetRange);
-        } catch {
-          // ignore
-        }
-        if (targetTime < activeCandles[0].time) {
-          onLoadMoreHistoryRef.current?.();
-        }
+      if (activeCandles.length > 0 && !isPaused) {
+        applyFocusedSignalJumpRef.current?.(focusedAutoSignal, activeCandles, signalJumpNonce);
       }
 
       requestAnimationFrame(() => {
         smcOverlayRenderRef.current?.();
       });
-    }, [focusedAutoSignal, signalJumpNonce, symbolInfo.id, granularity]);
+    }, [focusedAutoSignal, signalJumpNonce, symbolInfo.id, granularity, isPaused]);
 
     useEffect(() => {
       smcOverlayRenderRef.current?.();
@@ -15926,7 +15976,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         )}
 
         {/* Focused Auto Signal Chart Info Strip */}
-        {focusedAutoSignal && focusedAutoSignal.symbolId === symbolInfo.id && (
+        {doesFocusedSignalMatchSymbol(focusedAutoSignal, symbolInfo) && focusedAutoSignal && (
           <div
             id="chart_focused_autosignal_strip"
             onPointerDown={(e) => e.stopPropagation()}
@@ -15948,6 +15998,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             >
               {focusedAutoSignal.side}
             </span>
+            {focusedAutoSignal.primaryIndicator && (
+              <span className="px-1.5 py-0.5 rounded bg-[#f59e0b]/15 text-[#d97706] dark:text-[#fbbf24] font-bold text-[10px] leading-none shrink-0 uppercase">
+                {focusedAutoSignal.primaryIndicator}
+              </span>
+            )}
             <span className="text-[#737373] dark:text-[#8a8a8a] truncate">
               {focusedAutoSignal.timeframeLabel} · TP 1:1–1:3 · {focusedAutoSignal.status}
             </span>

@@ -32,6 +32,52 @@ function formatSignalTfForSmcRenderer(tfSec: number): string {
   return `w${Math.round(tfSec / 604800)}`;
 }
 
+function formatTfBadgeUpper(tfSec: number): string {
+  if (!Number.isFinite(tfSec) || tfSec <= 0) return '';
+  if (tfSec < 60) return `${Math.round(tfSec)}S`;
+  if (tfSec < 3600) return `M${Math.round(tfSec / 60)}`;
+  if (tfSec < 86400) return `H${Math.round(tfSec / 3600)}`;
+  if (tfSec < 604800) return `D${Math.round(tfSec / 86400)}`;
+  return `W${Math.round(tfSec / 604800)}`;
+}
+
+function resampleCandlesToTf(
+  candles: Candle[],
+  targetTfSec: number
+): { resampled: Candle[]; bucketIndexByCandle: number[] } {
+  const safeTf = Math.max(1, Math.floor(targetTfSec));
+  const resampled: Candle[] = [];
+  const bucketIndexByCandle: number[] = new Array(candles.length);
+  let lastBucketTime = -Infinity;
+
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    const bucketTime = Math.floor(c.time / safeTf) * safeTf;
+    if (resampled.length === 0 || bucketTime !== lastBucketTime) {
+      lastBucketTime = bucketTime;
+      resampled.push({
+        time: bucketTime,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: typeof c.volume === 'number' && Number.isFinite(c.volume) ? c.volume : 0,
+      });
+    } else {
+      const cur = resampled[resampled.length - 1];
+      if (c.high > cur.high) cur.high = c.high;
+      if (c.low < cur.low) cur.low = c.low;
+      cur.close = c.close;
+      if (typeof c.volume === 'number' && Number.isFinite(c.volume)) {
+        cur.volume = (cur.volume || 0) + c.volume;
+      }
+    }
+    bucketIndexByCandle[i] = resampled.length - 1;
+  }
+
+  return { resampled, bucketIndexByCandle };
+}
+
 function getTimeCoordinateSafe(
   chart: IChartApi,
   candles: Candle[],
@@ -121,6 +167,7 @@ function renderTouchedIndicatorZonesViaExistingRenderer(
 
   const isBuy = signal.side === 'BUY';
   const fallbackTime = signal.zoneTouchTime || signal.confirmCandleTime;
+  const fallbackTfStr = formatSignalTfForSmcRenderer(signal.timeframeSec);
   const zonesToDraw: AutoSignalZoneSummary[] =
     Array.isArray(signal.zonesUsed) && signal.zonesUsed.length > 0
       ? signal.zonesUsed.filter(
@@ -146,14 +193,24 @@ function renderTouchedIndicatorZonesViaExistingRenderer(
           ]
         : [];
 
+  // Always include a BBMA zone entry when the focused robot signal strategy is BBMA
+  if (signal.primaryIndicator === 'bbma' && !zonesToDraw.some((z) => z.indicator === 'bbma')) {
+    zonesToDraw.push({
+      indicator: 'bbma',
+      label: 'BBMA',
+      timeframeStr: fallbackTfStr,
+      top: Number.isFinite(signal.entryPrice) && signal.entryPrice > 0 ? signal.entryPrice : candles[candles.length - 1].close,
+      bottom: Number.isFinite(signal.entryPrice) && signal.entryPrice > 0 ? signal.entryPrice : candles[candles.length - 1].close,
+      formedAtSec: fallbackTime,
+    });
+  }
+
   if (zonesToDraw.length === 0) return;
 
   const chartSmc = options?.chartSmcSettings;
   const chartData = options?.chartSmcData;
   const chartVisible = Boolean(options?.chartIndicatorsVisible && chartSmc?.enabled && chartData);
   const hiddenChartSet = new Set(chartSmc?.hiddenLayerIds || []);
-
-  const fallbackTfStr = formatSignalTfForSmcRenderer(signal.timeframeSec);
 
   const bbmaSignals: SmcBbmaSeriesItem[] = [];
   const seenBbmaTfs = new Set<string>();
@@ -163,13 +220,20 @@ function renderTouchedIndicatorZonesViaExistingRenderer(
     const zoneTfStr = z.timeframeStr || fallbackTfStr;
 
     if (z.indicator === 'bbma') {
+      const hasMatchingTfBbma = Boolean(
+        chartData?.bbmaSignals?.some(
+          (b) =>
+            b &&
+            typeof b.timeframeStr === 'string' &&
+            b.timeframeStr.toLowerCase() === zoneTfStr.toLowerCase()
+        )
+      );
       const bbmaAlreadyDrawnOnChart =
         chartVisible &&
         chartSmc?.showBbma &&
         (chartSmc.bbmaTF1Enabled !== false || chartSmc.bbmaTF2Enabled !== false) &&
         !hiddenChartSet.has('bbma') &&
-        chartData?.bbmaSignals &&
-        chartData.bbmaSignals.length > 0;
+        hasMatchingTfBbma;
       if (bbmaAlreadyDrawnOnChart) continue;
       if (seenBbmaTfs.has(zoneTfStr)) continue;
       seenBbmaTfs.add(zoneTfStr);
@@ -259,8 +323,11 @@ function renderTouchedIndicatorZonesViaExistingRenderer(
     dailyBiasShowMid: false,
     dailyBiasShowDashboard: false,
     showBbma: bbmaSignals.length > 0,
+    bbmaTimeframes: Array.from(seenBbmaTfs),
+    bbmaTF1: Array.from(seenBbmaTfs)[0] || fallbackTfStr,
     bbmaTF1Enabled: bbmaSignals.length > 0,
     bbmaTF2Enabled: false,
+    bbmaTF3Enabled: false,
     bbmaShowBands: bbmaSignals.length > 0,
     bbmaShowBbFill: bbmaSignals.length > 0,
     bbmaShowMaHigh: bbmaSignals.length > 0,
@@ -344,15 +411,23 @@ export function renderFocusedAutoSignalOverlay(
     options
   );
 
-  // Render Grid Trading Bot dashed Buy/Sell order ladder lines (matching video mechanics)
+  // Render Grid Trading Bot dashed Buy/Sell order ladder lines (always visible when focused on a GRID robot signal)
   const gridSnap = signal.gridSnapshot;
-  const showGridLines =
-    signal.primaryIndicator === 'grid' &&
-    gridSnap &&
-    Array.isArray(gridSnap.levels) &&
-    gridSnap.levels.length >= 2 &&
-    signal.configSnapshot?.indicatorConfig?.grid?.gridShowPreviewLines !== false;
-  if (showGridLines && gridSnap) {
+  const gridLevelsToDraw =
+    gridSnap && Array.isArray(gridSnap.levels) && gridSnap.levels.length >= 2
+      ? gridSnap.levels
+      : gridSnap &&
+          Number.isFinite(gridSnap.lower) &&
+          Number.isFinite(gridSnap.upper) &&
+          gridSnap.lower > 0 &&
+          gridSnap.upper > gridSnap.lower
+        ? [
+            { index: 0, price: gridSnap.lower, side: 'BUY' as const, isFilled: false },
+            { index: 1, price: gridSnap.upper, side: 'SELL' as const, isFilled: false },
+          ]
+        : [];
+  const showGridLines = signal.primaryIndicator === 'grid' && gridLevelsToDraw.length >= 2;
+  if (showGridLines) {
     const lineSnap = snapHairlineWidth(0.9, dpr);
     const leftEdge = 0;
     const rightEdge = drawW;
@@ -370,8 +445,8 @@ export function renderFocusedAutoSignalOverlay(
       ctx.clip();
 
       const placedLabelYs: number[] = [];
-      for (let i = 0; i < gridSnap.levels.length; i++) {
-        const lvl = gridSnap.levels[i];
+      for (let i = 0; i < gridLevelsToDraw.length; i++) {
+        const lvl = gridLevelsToDraw[i];
         const yRaw = series.priceToCoordinate(lvl.price);
         if (yRaw === null || !Number.isFinite(yRaw) || yRaw < 6 || yRaw > height - 6) continue;
 
@@ -429,8 +504,21 @@ export function renderFocusedAutoSignalOverlay(
     }
   }
 
-  // Render Moving Average lines for focused MA strategy signals (parity with BBMA & Grid overlays)
-  const maLinesCfg = signal.configSnapshot?.indicatorConfig?.ma?.maLines;
+  // Render Moving Average lines for focused MA strategy signals (with snapshot & default fallbacks + MTF resampling)
+  const rawMaLinesCfg = signal.configSnapshot?.indicatorConfig?.ma?.maLines;
+  const maLinesCfg =
+    Array.isArray(rawMaLinesCfg) && rawMaLinesCfg.length > 0
+      ? rawMaLinesCfg
+      : Array.isArray(signal.maSnapshot?.lines) && signal.maSnapshot.lines.length > 0
+        ? signal.maSnapshot.lines.map((l) => ({
+            id: l.id,
+            type: l.type,
+            period: l.period,
+            source: 'close' as const,
+            timeframes: l.timeframeSec > 0 ? [l.timeframeSec] : [],
+            timeframeSec: l.timeframeSec,
+          }))
+        : DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.ma.maLines;
   const showMaLines =
     signal.primaryIndicator === 'ma' &&
     Array.isArray(maLinesCfg) &&
@@ -452,6 +540,7 @@ export function renderFocusedAutoSignalOverlay(
       signal.maSnapshot?.triggerLineId ||
       signal.configSnapshot?.indicatorConfig?.ma?.maTriggerLineId ||
       maLinesCfg[0]?.id;
+    const resampledCache = new Map<number, { resampled: Candle[]; bucketIndexByCandle: number[] }>();
 
     ctx.save();
     try {
@@ -462,23 +551,63 @@ export function renderFocusedAutoSignalOverlay(
       const placedMaLabelYs: number[] = [];
       for (let m = 0; m < maLinesCfg.length; m++) {
         const line = maLinesCfg[m];
-        if (!line || candles.length < Math.max(2, line.period)) continue;
+        if (!line) continue;
+        const safePeriod = Math.max(1, Math.floor(Number(line.period) || 1));
+        if (candles.length < Math.max(2, safePeriod)) continue;
         const lineTfs =
           Array.isArray(line.timeframes) && line.timeframes.length > 0
             ? line.timeframes
             : typeof line.timeframeSec === 'number' && line.timeframeSec > 0
               ? [line.timeframeSec]
               : [];
-        if (lineTfs.length > 0 && granularity > 0 && !lineTfs.includes(granularity)) {
-          continue;
+        const matchesCurrentTf =
+          lineTfs.length === 0 || granularity <= 0 || lineTfs.includes(granularity);
+        let vals: Float64Array;
+        let badgeTfLabel = '';
+
+        if (matchesCurrentTf) {
+          vals = computeMovingAverageValues(candles, line.type, safePeriod, line.source || 'close');
+        } else {
+          // Use the nearest higher TF if available, else compute on current chart candles as fallback
+          const higherTfs = lineTfs.filter((tf) => tf > granularity).sort((a, b) => a - b);
+          const effTfSec = higherTfs.length > 0 ? higherTfs[0] : lineTfs[0];
+          let didResample = false;
+          if (effTfSec > granularity) {
+            let cached = resampledCache.get(effTfSec);
+            if (!cached) {
+              cached = resampleCandlesToTf(candles, effTfSec);
+              resampledCache.set(effTfSec, cached);
+            }
+            if (cached.resampled.length >= Math.max(2, safePeriod)) {
+              const resampledVals = computeMovingAverageValues(
+                cached.resampled,
+                line.type,
+                safePeriod,
+                line.source || 'close'
+              );
+              vals = new Float64Array(candles.length);
+              for (let i = 0; i < candles.length; i++) {
+                vals[i] = resampledVals[cached.bucketIndexByCandle[i]];
+              }
+              badgeTfLabel = formatTfBadgeUpper(effTfSec);
+              didResample = true;
+            } else {
+              vals = computeMovingAverageValues(candles, line.type, safePeriod, line.source || 'close');
+            }
+          } else {
+            vals = computeMovingAverageValues(candles, line.type, safePeriod, line.source || 'close');
+          }
+          if (!didResample && effTfSec > 0 && effTfSec !== granularity) {
+            badgeTfLabel = '';
+          }
         }
-        const vals = computeMovingAverageValues(candles, line.type, line.period, line.source);
+
         const color = maPalette[m % maPalette.length];
         const isTrigger = line.id === triggerLineId;
 
         ctx.beginPath();
         ctx.strokeStyle = color;
-        ctx.lineWidth = isTrigger ? Math.max(1.8, 1.5) : 1.25;
+        ctx.lineWidth = isTrigger ? 1.8 : 1.25;
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
         ctx.setLineDash([]);
@@ -515,21 +644,21 @@ export function renderFocusedAutoSignalOverlay(
         ctx.stroke();
 
         if (
-          lastDrawnX > 40 &&
+          lastDrawnX > 20 &&
           lastDrawnY >= 10 &&
           lastDrawnY <= height - 10 &&
           drawW >= 160 &&
           !placedMaLabelYs.some((py) => Math.abs(py - lastDrawnY) < 15)
         ) {
           placedMaLabelYs.push(lastDrawnY);
-          const tagText = `${line.type} ${line.period}${isTrigger ? ' ★' : ''}`;
+          const tagText = `${line.type} ${safePeriod}${badgeTfLabel ? ` ${badgeTfLabel}` : ''}${isTrigger ? ' ★' : ''}`;
           ctx.save();
           ctx.font = '700 9px "JetBrains Mono", monospace';
           const tw = ctx.measureText(tagText).width;
           const padX = 5;
           const pillH = 14;
           const pillW = tw + padX * 2;
-          const pillX = Math.min(drawW - pillW - 4, Math.max(4, lastDrawnX + 6));
+          const pillX = Math.min(Math.max(4, drawW - pillW - 4), Math.max(4, lastDrawnX + 6));
           const pillY = lastDrawnY - pillH / 2;
           ctx.fillStyle = isDarkTheme ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)';
           ctx.fillRect(pillX, pillY, pillW, pillH);
