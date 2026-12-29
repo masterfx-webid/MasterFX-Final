@@ -329,10 +329,23 @@ class VpsAutoTradeService {
     const localInd = autoSignalService.getIndicatorConfig();
     const localSlTp = autoSignalService.getSlTpConfig();
     const localScope = mtAutoTradeService.getSignalScope();
-    const localAutoEnabled = Boolean(mtAutoTradeService.getSnapshot().config.enabled);
+    const localAutoCfg = mtAutoTradeService.getSnapshot().config;
+    const localAutoEnabled = Boolean(localAutoCfg.enabled);
 
     if (Boolean(remoteStatus.autoTradeEnabled) !== localAutoEnabled) {
       return false;
+    }
+
+    if (remoteStatus.autoTradeConfig) {
+      const remCfg = remoteStatus.autoTradeConfig;
+      if (
+        Math.abs(Number(remCfg.lotSize) - Number(localAutoCfg.lotSize)) > 1e-6 ||
+        Boolean(remCfg.slEnabled) !== Boolean(localAutoCfg.slEnabled) ||
+        Boolean(remCfg.autoCloseOnSignalEnd) !== Boolean(localAutoCfg.autoCloseOnSignalEnd) ||
+        Boolean(remCfg.autoCloseOnOppositeSignal) !== Boolean(localAutoCfg.autoCloseOnOppositeSignal)
+      ) {
+        return false;
+      }
     }
 
     const remoteHash =
@@ -413,6 +426,7 @@ class VpsAutoTradeService {
     try {
       mtAutoTradeService.hydrateFromVps({
         autoTradeConfig: {
+          ...(remoteStatus.autoTradeConfig || {}),
           enabled: Boolean(remoteStatus.autoTradeEnabled),
           armedAtSec: remoteStatus.armedAtSec ?? null,
         },

@@ -78,7 +78,6 @@ export class VpsSignalEngine extends EventEmitter {
   >();
   private lastScanMeta = new Map<string, VpsScanSignature>();
   private symbolConfigKeyCache = new Map<string, { versionKey: string; key: string }>();
-  private pendingNewCandleScanTimers = new Map<string, NodeJS.Immediate>();
   private dirtyNewCandleSeries = new Map<string, Set<string>>();
   private lastSeenSeriesClosedSig = new Map<string, string>();
   private lastScannedTfByUser = new Map<string, number>();
@@ -241,22 +240,7 @@ export class VpsSignalEngine extends EventEmitter {
       clearInterval(this.scanTimer);
       this.scanTimer = null;
     }
-    for (const timer of this.pendingNewCandleScanTimers.values()) {
-      clearImmediate(timer);
-    }
-    this.pendingNewCandleScanTimers.clear();
     this.dirtyNewCandleSeries.clear();
-  }
-
-  private scheduleNewCandleScan(uid: string) {
-    if (!this.started || this.pendingNewCandleScanTimers.has(uid)) return;
-    const timer = setImmediate(() => {
-      this.pendingNewCandleScanTimers.delete(uid);
-      if (this.started) {
-        void this.scanUserNow(uid);
-      }
-    });
-    this.pendingNewCandleScanTimers.set(uid, timer);
   }
 
   private getClosedTipInfo(
@@ -543,7 +527,7 @@ export class VpsSignalEngine extends EventEmitter {
           if (queued) {
             queued.prioritySeriesKeys.add(taskKey);
           }
-          this.scheduleNewCandleScan(uid);
+          void this.scanUserNow(uid);
         }
       }
     }
@@ -555,8 +539,7 @@ export class VpsSignalEngine extends EventEmitter {
     try {
       const userIds = this.storage.getUserIds();
       const hasNamedUsers = userIds.some((id) => id !== 'default');
-      for (const uid of userIds) {
-        if (!this.started) break;
+      const eligibleIds = userIds.filter((uid) => {
         if (uid === 'default' && hasNamedUsers) {
           const def = this.storage.getUserState('default');
           if (
@@ -564,11 +547,21 @@ export class VpsSignalEngine extends EventEmitter {
             !def.mtCredentials?.accountNumber &&
             this.storage.getUserPushSubscriptions('default', true).length === 0
           ) {
-            continue;
+            return false;
           }
         }
-        await this.scanUserNow(uid);
-      }
+        return true;
+      });
+      const CONCURRENCY = Math.min(4, Math.max(1, eligibleIds.length));
+      let nextIdx = 0;
+      await Promise.allSettled(
+        Array.from({ length: CONCURRENCY }, async () => {
+          while (this.started && nextIdx < eligibleIds.length) {
+            const uid = eligibleIds[nextIdx++];
+            await this.scanUserNow(uid);
+          }
+        })
+      );
       this.lastScanAtMs = Date.now();
       this.lastError = null;
     } catch (err: any) {

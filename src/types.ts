@@ -3393,6 +3393,7 @@ export interface VpsWorkerStatus {
   mtCurrency?: string;
   mtOpenTradesCount: number;
   scopedSymbolIds: string[];
+  autoTradeConfig?: MtAutoTradeConfig;
   slTpConfig?: AutoSignalSlTpConfig;
   indicatorConfig?: AutoSignalIndicatorSettings;
   signalConfigHash?: string;
