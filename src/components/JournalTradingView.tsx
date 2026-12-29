@@ -125,12 +125,14 @@ function extractTradeDateKey(rawTime?: string): string {
 }
 
 interface JournalTradingViewProps {
+  isActive?: boolean;
   onOpenConnectSheet?: () => void;
   brokerHmr?: BrokerHmrStatus | null;
   onOpenHmrModal?: () => void;
 }
 
 export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
+  isActive = true,
   onOpenConnectSheet,
   brokerHmr: propBrokerHmr,
   onOpenHmrModal,
@@ -316,7 +318,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
 
   // Persistent live streaming pipeline (ultra-low latency real-time data push)
   useEffect(() => {
-    if (!session) return;
+    if (!session || !isActive) return;
 
     // 1. Initial snapshot fetch so data is available immediately
     loadAccountData();
@@ -324,7 +326,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
     // 2. Start persistent streaming pipeline
     journalService.startLiveStream();
 
-    // 3. Subscribe to real-time live stream updates
+    // 3. Subscribe to real-time live stream updates (only while Journal tab is active)
     const unsubscribeLive = journalService.onLiveStream((summary, freshOpenTrades, isNewTradeEvent) => {
       const active = journalService.getSession();
       if (summary) {
@@ -352,7 +354,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
       }
     });
 
-    // 4. Background safety sync for trade history (every 30s)
+    // 4. Background safety sync for trade history (every 30s, only while active & visible)
     const historyIntervalId = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         loadAccountData();
@@ -363,7 +365,7 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
       unsubscribeLive();
       clearInterval(historyIntervalId);
     };
-  }, [session, loadAccountData]);
+  }, [session, isActive, loadAccountData]);
 
   // Keep Journal synced whenever MetaTrader account connects/disconnects from other views
   useEffect(() => {

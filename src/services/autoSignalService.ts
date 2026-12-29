@@ -1776,7 +1776,8 @@ class AutoSignalService {
         ...(typeof ask === 'number' && ask > 0 ? { ask } : {}),
       });
       if (this.liveTickFlushTimer === null && typeof window !== 'undefined') {
-        this.liveTickFlushTimer = window.setTimeout(flushLiveTicks, 16);
+        const delayMs = idleScheduler.getIsInteracting() ? 240 : 150;
+        this.liveTickFlushTimer = window.setTimeout(flushLiveTicks, delayMs);
       }
     };
 
@@ -2408,6 +2409,13 @@ class AutoSignalService {
     }
     if (this.listeners.size === 0) return;
     if (this.notifyRafId !== null && typeof window !== 'undefined') return;
+    if (typeof window !== 'undefined' && idleScheduler.getIsInteracting()) {
+      this.notifyThrottleTimer = window.setTimeout(() => {
+        this.notifyThrottleTimer = null;
+        this.emitSnapshot();
+      }, 180);
+      return;
+    }
     if (typeof window !== 'undefined' && 'requestAnimationFrame' in window) {
       this.notifyRafId = window.requestAnimationFrame(() => {
         this.notifyRafId = null;

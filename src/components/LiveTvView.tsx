@@ -297,10 +297,15 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
       }
     };
 
-    prefetchAll();
-    const interval = setInterval(prefetchAll, 30000);
+    const runIfVisible = () => {
+      if (!isActiveTab) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void prefetchAll();
+    };
+    runIfVisible();
+    const interval = setInterval(runIfVisible, 30000);
     return () => clearInterval(interval);
-  }, [fetchSchedule]);
+  }, [fetchSchedule, isActiveTab]);
 
   // Stream verification and health status: 'checking' | 'active' | 'coming_soon'
   const [streamStatus, setStreamStatus] = useState<'checking' | 'active' | 'coming_soon'>(() => {

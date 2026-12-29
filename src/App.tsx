@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Candle,
@@ -922,7 +922,7 @@ export default function App() {
         });
       };
 
-      const minIntervalMs = activeTabRef.current === 'chart' ? 60 : 450;
+      const minIntervalMs = activeTabRef.current === 'chart' ? 60 : 1500;
       const elapsed = nowMs - lastBrokerQuoteFlushAtRef.current;
       if (!idleScheduler.getIsInteracting() && brokerQuoteFlushTimerRef.current === null && elapsed >= minIntervalMs) {
         commitBrokerQuote();
@@ -1220,14 +1220,18 @@ export default function App() {
     setIsMetaTraderConnectOpen(false);
     // Note: Do NOT stop speechService here. Mentor Trading MasterFX remains active in background!
     if (tab === 'calendar' || tab === 'tv') {
-      setNewsSubTab(tab);
-      setActiveTab('news');
+      startTransition(() => {
+        setNewsSubTab(tab);
+        setActiveTab('news');
+      });
       return;
     }
     if (tab === 'account') {
       setBacktestModalView('overview');
     }
-    setActiveTab(tab);
+    startTransition(() => {
+      setActiveTab(tab);
+    });
   }, []);
 
   const navigateDeepLink = useCallback(
@@ -3896,7 +3900,7 @@ export default function App() {
           setLivePriceSymbolId(pending.symbolId);
         };
 
-        const priceMinIntervalMs = activeTabRef.current === 'chart' ? 45 : 450;
+        const priceMinIntervalMs = activeTabRef.current === 'chart' ? 45 : 1500;
         const priceElapsed = tickNowMs - lastLivePriceFlushAtRef.current;
         if (
           !idleScheduler.getIsInteracting() &&
@@ -3955,7 +3959,7 @@ export default function App() {
 
         // When user is on another tab (Robot/News/Journal/Community/Account) or actively touching/scrolling,
         // skip copying the full candle array on same-bar ticks to keep mobile UI instant at 60/120fps.
-        const candleMinIntervalMs = activeTabRef.current === 'chart' ? 45 : 450;
+        const candleMinIntervalMs = activeTabRef.current === 'chart' ? 45 : 1500;
         if (
           !isNewCandle &&
           (idleScheduler.getIsInteracting() || tickNowMs - lastCandleCommitAtRef.current < candleMinIntervalMs)
@@ -7915,6 +7919,7 @@ export default function App() {
         {visitedTabs.has('journal') && (
           <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'journal' ? '' : 'hidden'}`}>
             <JournalTradingView
+              isActive={activeTab === 'journal'}
               brokerHmr={activeBrokerHmr}
               onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
               onOpenConnectSheet={() => {

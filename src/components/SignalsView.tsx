@@ -901,7 +901,40 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   screenRef.current = screen;
 
   useEffect(() => {
-    const syncMt = () => {
+    if (!isActive) return;
+    let mtDirty = false;
+    let autoDirty = false;
+    let vpsDirty = false;
+    let syncTimer: number | null = null;
+
+    const flushPendingSync = () => {
+      syncTimer = null;
+      if (!isActiveRef.current) return;
+      if (idleScheduler.getIsInteracting()) {
+        syncTimer = window.setTimeout(flushPendingSync, 180);
+        return;
+      }
+      if (mtDirty) {
+        mtDirty = false;
+        syncMtNow();
+      }
+      if (autoDirty) {
+        autoDirty = false;
+        setMtSnapshot(mtAutoTradeService.getSnapshot());
+      }
+      if (vpsDirty) {
+        vpsDirty = false;
+        setVpsSnapshot(vpsAutoTradeService.getSnapshot());
+      }
+    };
+
+    const scheduleFlush = () => {
+      if (syncTimer === null) {
+        syncTimer = window.setTimeout(flushPendingSync, 180);
+      }
+    };
+
+    const syncMtNow = () => {
       const nextSession = journalService.getSession();
       setMtSession(nextSession);
       setMtSummary(journalService.getLatestSummary());
@@ -918,7 +951,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       setMtLoadingState(journalService.getLoadingState(nextSession?.accountNumber));
       setJournalTradingMode(journalService.getTradingMode());
     };
-    syncMt();
+
+    const syncMt = () => {
+      if (!isActiveRef.current) return;
+      if (idleScheduler.getIsInteracting()) {
+        mtDirty = true;
+        scheduleFlush();
+        return;
+      }
+      syncMtNow();
+    };
+
+    syncMtNow();
+    setMtSnapshot(mtAutoTradeService.getSnapshot());
+    setVpsSnapshot(vpsAutoTradeService.getSnapshot());
     const unsubJournal = journalService.subscribeState(syncMt);
     let quoteFlushTimer: number | null = null;
     let lastQuoteFlushMs = 0;
@@ -931,7 +977,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         return;
       }
       if (idleScheduler.getIsInteracting()) {
-        quoteFlushTimer = window.setTimeout(flushQuoteTick, 110);
+        quoteFlushTimer = window.setTimeout(flushQuoteTick, 180);
         return;
       }
       pendingQuoteTick = false;
@@ -947,7 +993,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         return;
       }
       const elapsed = Date.now() - lastQuoteFlushMs;
-      if (!idleScheduler.getIsInteracting() && quoteFlushTimer === null && elapsed >= 180) {
+      if (!idleScheduler.getIsInteracting() && quoteFlushTimer === null && elapsed >= 280) {
         lastQuoteFlushMs = Date.now();
         setMtQuoteTickSeq((v) => (v + 1) % 1_000_000);
         return;
@@ -956,24 +1002,37 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       if (quoteFlushTimer === null) {
         quoteFlushTimer = window.setTimeout(
           flushQuoteTick,
-          idleScheduler.getIsInteracting() ? 110 : Math.max(40, 180 - elapsed)
+          idleScheduler.getIsInteracting() ? 180 : Math.max(80, 280 - elapsed)
         );
       }
     });
     const unsubAuto = mtAutoTradeService.subscribe((next) => {
+      if (!isActiveRef.current) return;
+      if (idleScheduler.getIsInteracting()) {
+        autoDirty = true;
+        scheduleFlush();
+        return;
+      }
       setMtSnapshot(next);
     });
     const unsubVps = vpsAutoTradeService.subscribe((next) => {
+      if (!isActiveRef.current) return;
+      if (idleScheduler.getIsInteracting()) {
+        vpsDirty = true;
+        scheduleFlush();
+        return;
+      }
       setVpsSnapshot(next);
     });
     return () => {
       unsubJournal();
       unsubJournalQuote();
       if (quoteFlushTimer !== null) clearTimeout(quoteFlushTimer);
+      if (syncTimer !== null) clearTimeout(syncTimer);
       unsubAuto();
       unsubVps();
     };
-  }, []);
+  }, [isActive]);
 
   // Actively verify real MetaTrader open positions, pending orders, and closed history
   useEffect(() => {
@@ -1183,7 +1242,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         return;
       }
       if (idleScheduler.getIsInteracting()) {
-        heroTimer = window.setTimeout(flushHeroPrice, 110);
+        heroTimer = window.setTimeout(flushHeroPrice, 180);
         return;
       }
       const next = pendingHeroPrice;
@@ -1203,7 +1262,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             ? ticker.price
             : null;
       const elapsed = Date.now() - lastHeroFlushMs;
-      if (!idleScheduler.getIsInteracting() && heroTimer === null && elapsed >= 180) {
+      if (!idleScheduler.getIsInteracting() && heroTimer === null && elapsed >= 280) {
         lastHeroFlushMs = Date.now();
         setHeroTickerPrice((prev) => (prev === nextPrice ? prev : nextPrice));
         return;
@@ -1213,7 +1272,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       if (heroTimer === null) {
         heroTimer = window.setTimeout(
           flushHeroPrice,
-          idleScheduler.getIsInteracting() ? 110 : Math.max(40, 180 - elapsed)
+          idleScheduler.getIsInteracting() ? 180 : Math.max(80, 280 - elapsed)
         );
       }
     };
@@ -1871,7 +1930,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     brokerAccountSymbols,
     availableSymbols,
     snapshot.signals,
-    mtQuoteTickSeq,
   ]);
 
   const robotMtHistorySignals = robotMtHistoryData.signals;

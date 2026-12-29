@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
+import { idleScheduler } from '../utils/idleScheduler';
 import {
   Users,
   Send,
@@ -583,11 +584,45 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
   // Subscribe to real-time market tickers for Signal Cards & Signal Composer
   useEffect(() => {
+    if (!isActive) return;
+    let flushTimer: number | null = null;
+    let lastFlushMs = 0;
+    let pendingTickers: Record<string, MarketTicker> | null = null;
+
+    const flush = () => {
+      flushTimer = null;
+      if (!pendingTickers) return;
+      if (idleScheduler.getIsInteracting()) {
+        flushTimer = window.setTimeout(flush, 180);
+        return;
+      }
+      const next = pendingTickers;
+      pendingTickers = null;
+      lastFlushMs = Date.now();
+      setTickers(next);
+    };
+
+    setTickers(marketPriceService.getAllTickers());
     const unsub = marketPriceService.subscribe((nextTickers) => {
-      setTickers(nextTickers);
+      const elapsed = Date.now() - lastFlushMs;
+      if (!idleScheduler.getIsInteracting() && flushTimer === null && elapsed >= 350) {
+        lastFlushMs = Date.now();
+        setTickers(nextTickers);
+        return;
+      }
+      pendingTickers = nextTickers;
+      if (flushTimer === null) {
+        flushTimer = window.setTimeout(
+          flush,
+          idleScheduler.getIsInteracting() ? 180 : Math.max(80, 350 - elapsed)
+        );
+      }
     });
-    return () => unsub();
-  }, []);
+    return () => {
+      unsub();
+      if (flushTimer !== null) clearTimeout(flushTimer);
+    };
+  }, [isActive]);
 
   // Keep relative timestamps ("baru saja", "sejak ... mnt") updating in real time
   useEffect(() => {
@@ -1699,6 +1734,8 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
       void syncSecondaryRoomFromServer(secondaryChannelId);
     }
     const syncBoth = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (idleScheduler.getIsInteracting()) return;
       void syncRoomFromServer(activeChannelRef.current);
       const sec = secondaryChannelRef.current;
       if (sec && sec !== activeChannelRef.current) {

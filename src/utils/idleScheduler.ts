@@ -25,13 +25,15 @@ class IdleTaskScheduler {
   private idleCallbackId: number | null = null;
   private readonly MAX_FRAME_SLICE_MS = 6; // Max ms budget per frame slice
 
+  private idleWaiters: Set<() => void> = new Set();
+
   constructor() {
     this.setupInteractionListeners();
   }
 
   /**
-   * Listen to user touch/pointer interactions to pause heavy background work
-   * during chart dragging, pinch-zooming, or modal scrolling.
+   * Listen to user touch/pointer/scroll interactions to pause heavy background work
+   * during chart dragging, pinch-zooming, button taps, or momentum scrolling.
    */
   private setupInteractionListeners() {
     if (typeof window === 'undefined') return;
@@ -42,12 +44,39 @@ class IdleTaskScheduler {
       this.interactionTimeout = setTimeout(() => {
         this.isInteracting = false;
         this.scheduleNextTick();
-      }, 150);
+        if (this.idleWaiters.size > 0) {
+          const waiters = Array.from(this.idleWaiters);
+          this.idleWaiters.clear();
+          for (const fn of waiters) {
+            try {
+              fn();
+            } catch {
+              // ignore waiter error
+            }
+          }
+        }
+      }, 220);
     };
 
     window.addEventListener('pointerdown', onUserInteraction, { passive: true });
-    window.addEventListener('wheel', onUserInteraction, { passive: true });
+    window.addEventListener('touchstart', onUserInteraction, { passive: true });
     window.addEventListener('touchmove', onUserInteraction, { passive: true });
+    window.addEventListener('wheel', onUserInteraction, { passive: true });
+    window.addEventListener('scroll', onUserInteraction, { passive: true, capture: true });
+  }
+
+  /**
+   * Register a one-shot callback invoked as soon as active scroll/touch interaction settles.
+   */
+  public onceIdle(cb: () => void): () => void {
+    if (!this.isInteracting) {
+      cb();
+      return () => {};
+    }
+    this.idleWaiters.add(cb);
+    return () => {
+      this.idleWaiters.delete(cb);
+    };
   }
 
   /**
