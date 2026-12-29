@@ -449,7 +449,7 @@ export function computeRobotPerformanceMetrics(
 }
 
 let cachedLogoPromise: Promise<HTMLImageElement | null> | null = null;
-let cachedMascotPromise: Promise<HTMLImageElement | null> | null = null;
+const cachedMascotPromises = new Map<string, Promise<HTMLImageElement | null>>();
 
 export function loadMasterFxLogoImage(): Promise<HTMLImageElement | null> {
   if (typeof Image === 'undefined') return Promise.resolve(null);
@@ -470,19 +470,21 @@ export function loadMasterFxLogoImage(): Promise<HTMLImageElement | null> {
 
 export function loadMasterFxMascotImage(src: string): Promise<HTMLImageElement | null> {
   if (typeof Image === 'undefined' || !src) return Promise.resolve(null);
-  if (cachedMascotPromise) return cachedMascotPromise;
+  const existing = cachedMascotPromises.get(src);
+  if (existing) return existing;
 
-  cachedMascotPromise = new Promise((resolve) => {
+  const promise = new Promise<HTMLImageElement | null>((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () => {
-      cachedMascotPromise = null;
+      cachedMascotPromises.delete(src);
       resolve(null);
     };
     img.src = src;
   });
-  return cachedMascotPromise;
+  cachedMascotPromises.set(src, promise);
+  return promise;
 }
 
 function drawRoundedRect(
@@ -930,7 +932,7 @@ export function renderRobotPerformanceCardCanvas(
   // --- 4. CLEAN KEY-VALUE STATS BLOCK (matching reference's BTCUSDT / Entry / Current grid) ---
   const labelColW = 310;
   const valueX = padX + labelColW;
-  const rowGap = isStory ? 62 : 48;
+  const rowGap = isStory ? 60 : 44;
 
   const hasBalance =
     !input.hideMonetary &&
@@ -1011,22 +1013,33 @@ export function renderRobotPerformanceCardCanvas(
     value: `${pfText}  ·  ${ddText}`,
   });
 
-  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   statsRows.forEach((row, idx) => {
     const ry = y + idx * rowGap;
-    ctx.font = isStory
-      ? '500 29px "Plus Jakarta Sans", sans-serif'
-      : '500 24px "Plus Jakarta Sans", sans-serif';
-    ctx.fillStyle = palette.label;
-    ctx.fillText(fitText(ctx, row.label, labelColW - 24), padX, ry);
+    if (idx > 0) {
+      ctx.strokeStyle = palette.divider;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(padX, ry - rowGap / 2);
+      ctx.lineTo(W - padX, ry - rowGap / 2);
+      ctx.stroke();
+    }
 
+    ctx.textAlign = 'left';
     ctx.font = isStory
-      ? '700 32px "JetBrains Mono", monospace'
-      : '700 26px "JetBrains Mono", monospace';
+      ? '500 28px "Plus Jakarta Sans", sans-serif'
+      : '500 23px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = palette.label;
+    ctx.fillText(fitText(ctx, row.label, labelColW - 20), padX, ry);
+
+    ctx.textAlign = 'right';
+    ctx.font = isStory
+      ? '700 31px "JetBrains Mono", monospace'
+      : '700 25px "JetBrains Mono", monospace';
     ctx.fillStyle = row.valueColor || palette.value;
-    ctx.fillText(fitText(ctx, row.value, W - valueX - padX), valueX, ry);
+    ctx.fillText(fitText(ctx, row.value, W - padX * 2 - labelColW + 24), W - padX, ry);
   });
+  void valueX;
 
   // Real mini equity sparkline in the top-right opposite the headline (unobstructed!)
   if (metrics.equitySeries.length >= 2) {
@@ -1052,56 +1065,81 @@ export function renderRobotPerformanceCardCanvas(
     );
   }
 
-  const waveCenterY = isStory ? 1480 : 1030;
-  const waveEdgeY = isStory ? 1560 : 1095;
+  const waveCenterY = isStory ? 1480 : 1052;
+  const waveEdgeY = isStory ? 1560 : 1112;
+  const waveApexY = waveEdgeY * 0.5 + (waveCenterY - (isStory ? 120 : 88)) * 0.5;
+  const centerX = W * 0.5;
 
-  // --- 5. FLOATING CANDLESTICKS, SPARKLES & MASTERFX ROBOT MASCOT ---
-  // Left & right candlesticks echoing the reference illustration
+  // --- 5. FLOATING CANDLESTICKS, SPARKLES & FULL-BODY FLYING MASTERFX ROBOT ---
+  const mascotDrawH = isStory ? 540 : 378;
+  const hoverGapAboveArc = isStory ? 46 : 30;
+  const mascotBottomY = waveApexY - hoverGapAboveArc;
+  const mascotMidY = mascotBottomY - mascotDrawH * 0.52;
+
+  // Balanced left & right candlesticks framing the flying robot symmetrically
   drawStylizedCandle(
     ctx,
-    isStory ? 225 : 220,
-    waveCenterY - (isStory ? 195 : 150),
-    isStory ? 34 : 28,
-    isStory ? 112 : 88,
-    isStory ? 44 : 34,
-    isStory ? 40 : 30,
-    palette.candleColor,
-    palette.candleWick
-  );
-  drawStylizedCandle(
-    ctx,
-    isStory ? 345 : 330,
-    waveCenterY - (isStory ? 320 : 235),
-    isStory ? 28 : 22,
-    isStory ? 82 : 66,
-    isStory ? 52 : 38,
-    isStory ? 62 : 44,
-    palette.candleColor,
-    palette.candleWick
-  );
-  drawStylizedCandle(
-    ctx,
-    isStory ? 805 : 800,
-    waveCenterY - (isStory ? 105 : 80),
-    isStory ? 32 : 26,
-    isStory ? 96 : 74,
-    isStory ? 40 : 30,
+    centerX - (isStory ? 335 : 315),
+    mascotMidY + (isStory ? 28 : 22),
     isStory ? 30 : 24,
+    isStory ? 102 : 76,
+    isStory ? 40 : 30,
+    isStory ? 36 : 26,
+    palette.candleColor,
+    palette.candleWick
+  );
+  drawStylizedCandle(
+    ctx,
+    centerX - (isStory ? 260 : 238),
+    mascotMidY - (isStory ? 145 : 105),
+    isStory ? 24 : 20,
+    isStory ? 68 : 50,
+    isStory ? 42 : 30,
+    isStory ? 46 : 34,
+    palette.candleColor,
+    palette.candleWick
+  );
+  drawStylizedCandle(
+    ctx,
+    centerX + (isStory ? 335 : 315),
+    mascotMidY + (isStory ? 38 : 26),
+    isStory ? 30 : 24,
+    isStory ? 94 : 70,
+    isStory ? 38 : 28,
+    isStory ? 32 : 24,
     palette.candleColor,
     palette.candleWick
   );
 
-  // Subtle four-point sparkle stars
-  drawFourPointStar(ctx, isStory ? 560 : 550, waveCenterY - (isStory ? 420 : 305), 14, 4, palette.candleColor);
-  drawFourPointStar(ctx, isStory ? 740 : 730, waveCenterY - (isStory ? 470 : 340), 10, 3, palette.sparkColor);
-  drawFourPointStar(ctx, isStory ? 865 : 855, waveCenterY - (isStory ? 285 : 205), 14, 4, palette.candleColor);
-  drawFourPointStar(ctx, isStory ? 285 : 275, waveCenterY - (isStory ? 410 : 295), 9, 3, palette.sparkColor);
+  // Subtle four-point sparkle stars symmetrically around the flight zone
+  drawFourPointStar(ctx, centerX - (isStory ? 195 : 170), mascotBottomY - mascotDrawH - (isStory ? 10 : 6), 12, 3.5, palette.candleColor);
+  drawFourPointStar(ctx, centerX + (isStory ? 195 : 170), mascotBottomY - mascotDrawH - (isStory ? 10 : 6), 12, 3.5, palette.sparkColor);
+  drawFourPointStar(ctx, centerX + (isStory ? 380 : 350), mascotMidY - (isStory ? 120 : 88), 11, 3, palette.candleColor);
+  drawFourPointStar(ctx, centerX - (isStory ? 380 : 350), mascotMidY - (isStory ? 115 : 85), 9, 2.5, palette.sparkColor);
 
-  // Draw the MasterFX Robot Mascot peeking right above the white horizon arc
-  const mascotDrawH = isStory ? 450 : 325;
-  const mascotCenterX = W * 0.49;
-  const mascotBottomY = waveCenterY + (isStory ? 98 : 68);
+  // Soft hover thruster glow & ground shadow right below the boots (sells mid-air flight!)
+  const shadowY = waveApexY - (isStory ? 14 : 10);
+  const shadowRx = isStory ? 108 : 78;
+  const shadowRy = isStory ? 13 : 9;
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(centerX, shadowY, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+  const shadowGrad = ctx.createRadialGradient(centerX, shadowY, 4, centerX, shadowY, shadowRx);
+  if (input.theme === 'obsidian') {
+    shadowGrad.addColorStop(0, 'rgba(251, 146, 60, 0.34)');
+    shadowGrad.addColorStop(0.55, 'rgba(0, 230, 153, 0.12)');
+    shadowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  } else {
+    shadowGrad.addColorStop(0, 'rgba(17, 18, 26, 0.16)');
+    shadowGrad.addColorStop(0.6, 'rgba(234, 88, 12, 0.09)');
+    shadowGrad.addColorStop(1, 'rgba(17, 18, 26, 0)');
+  }
+  ctx.fillStyle = shadowGrad;
+  ctx.fill();
+  ctx.restore();
 
+  // Draw the full-body flying MasterFX Robot Mascot dead-center above the horizon arc
+  const mascotCenterX = centerX;
   if (mascotImage && mascotImage.naturalWidth > 0) {
     const aspect = mascotImage.naturalWidth / mascotImage.naturalHeight;
     const drawW = mascotDrawH * aspect;
@@ -1114,10 +1152,10 @@ export function renderRobotPerformanceCardCanvas(
     );
   } else {
     // Clean vector helmet fallback if mascot fails to load
-    const r = isStory ? 140 : 105;
+    const r = isStory ? 120 : 88;
     ctx.save();
     ctx.beginPath();
-    ctx.arc(mascotCenterX, mascotBottomY - r * 0.9, r, 0, Math.PI * 2);
+    ctx.arc(mascotCenterX, mascotBottomY - r * 1.1, r, 0, Math.PI * 2);
     ctx.fillStyle = '#f8f5ef';
     ctx.fill();
     ctx.lineWidth = 10;
@@ -1127,7 +1165,7 @@ export function renderRobotPerformanceCardCanvas(
     drawRoundedRect(
       ctx,
       mascotCenterX - r * 0.65,
-      mascotBottomY - r * 1.25,
+      mascotBottomY - r * 1.45,
       r * 1.3,
       r * 0.8,
       r * 0.28
@@ -1137,12 +1175,12 @@ export function renderRobotPerformanceCardCanvas(
     ctx.restore();
   }
 
-  // Golden star badge floating near the robot's upper right (matching the reference's star!)
+  // Golden star badge floating cleanly near the robot's upper right (clear of helmet & hand)
   drawProfitStarBadge(
     ctx,
-    mascotCenterX + (isStory ? 215 : 170),
-    mascotBottomY - (isStory ? 355 : 262),
-    isStory ? 74 : 58,
+    mascotCenterX + (isStory ? 268 : 202),
+    mascotBottomY - mascotDrawH * (isStory ? 0.72 : 0.74),
+    isStory ? 66 : 48,
     heroIsPositive,
     palette.accent,
     heroIsPositive ? '$' : '!'
@@ -1167,8 +1205,11 @@ export function renderRobotPerformanceCardCanvas(
   const logoY = footerCenterY - logoBoxSize / 2;
 
   drawRoundedRect(ctx, logoX, logoY, logoBoxSize, logoBoxSize, isStory ? 28 : 22);
-  ctx.fillStyle = palette.logoBg;
+  ctx.fillStyle = '#f4f6f8';
   ctx.fill();
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
 
   if (logoImage && logoImage.naturalWidth > 0) {
     const innerPad = 12;
