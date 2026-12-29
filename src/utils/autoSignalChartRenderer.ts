@@ -15,6 +15,7 @@ import {
   calculateBbmaEngine,
   findFirstCandleIndexAtOrAfter,
 } from '../services/smcMtfEngine';
+import { computeMovingAverageValues } from '../services/movingAverageEngine';
 import { snapFillRect, snapHairlineWidth, snapStrokeCoord, snapTextCoord } from './canvasResolution';
 import { renderSmcOverlay, resolveChartThemePalette } from './smcCanvasRenderer';
 
@@ -421,6 +422,123 @@ export function renderFocusedAutoSignalOverlay(
             ctx.fillText(tagText, snapTextCoord(pillX + padX, dpr), snapTextCoord(yRaw, dpr));
             ctx.restore();
           }
+        }
+      }
+    } finally {
+      ctx.restore();
+    }
+  }
+
+  // Render Moving Average lines for focused MA strategy signals (parity with BBMA & Grid overlays)
+  const maLinesCfg = signal.configSnapshot?.indicatorConfig?.ma?.maLines;
+  const showMaLines =
+    signal.primaryIndicator === 'ma' &&
+    Array.isArray(maLinesCfg) &&
+    maLinesCfg.length > 0 &&
+    candles.length >= 2;
+  if (showMaLines && maLinesCfg) {
+    const maPalette = isDarkTheme
+      ? ['#fb923c', '#38bdf8', '#a78bfa', '#34d399', '#facc15', '#fb7185']
+      : ['#ea580c', '#0284c7', '#7c3aed', '#059669', '#d97706', '#e11d48'];
+    const timeScale = chart.timeScale();
+    const visibleRange = timeScale.getVisibleLogicalRange();
+    const startIdx = visibleRange
+      ? Math.max(0, Math.floor(visibleRange.from) - 2)
+      : Math.max(0, candles.length - 250);
+    const endIdx = visibleRange
+      ? Math.min(candles.length - 1, Math.ceil(visibleRange.to) + 2)
+      : candles.length - 1;
+    const triggerLineId =
+      signal.maSnapshot?.triggerLineId ||
+      signal.configSnapshot?.indicatorConfig?.ma?.maTriggerLineId ||
+      maLinesCfg[0]?.id;
+
+    ctx.save();
+    try {
+      ctx.beginPath();
+      ctx.rect(0, 0, drawW, height);
+      ctx.clip();
+
+      const placedMaLabelYs: number[] = [];
+      for (let m = 0; m < maLinesCfg.length; m++) {
+        const line = maLinesCfg[m];
+        if (!line || candles.length < Math.max(2, line.period)) continue;
+        const lineTfs =
+          Array.isArray(line.timeframes) && line.timeframes.length > 0
+            ? line.timeframes
+            : typeof line.timeframeSec === 'number' && line.timeframeSec > 0
+              ? [line.timeframeSec]
+              : [];
+        if (lineTfs.length > 0 && granularity > 0 && !lineTfs.includes(granularity)) {
+          continue;
+        }
+        const vals = computeMovingAverageValues(candles, line.type, line.period, line.source);
+        const color = maPalette[m % maPalette.length];
+        const isTrigger = line.id === triggerLineId;
+
+        ctx.beginPath();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isTrigger ? Math.max(1.8, 1.5) : 1.25;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.setLineDash([]);
+
+        let started = false;
+        let lastDrawnX = -1;
+        let lastDrawnY = -1;
+        for (let i = startIdx; i <= endIdx; i++) {
+          const val = vals[i];
+          if (!Number.isFinite(val)) {
+            started = false;
+            continue;
+          }
+          const xRaw = timeScale.logicalToCoordinate(i as any);
+          const yRaw = series.priceToCoordinate(val);
+          if (
+            xRaw === null ||
+            yRaw === null ||
+            !Number.isFinite(xRaw) ||
+            !Number.isFinite(yRaw)
+          ) {
+            started = false;
+            continue;
+          }
+          if (!started) {
+            ctx.moveTo(xRaw, yRaw);
+            started = true;
+          } else {
+            ctx.lineTo(xRaw, yRaw);
+          }
+          lastDrawnX = xRaw;
+          lastDrawnY = yRaw;
+        }
+        ctx.stroke();
+
+        if (
+          lastDrawnX > 40 &&
+          lastDrawnY >= 10 &&
+          lastDrawnY <= height - 10 &&
+          drawW >= 160 &&
+          !placedMaLabelYs.some((py) => Math.abs(py - lastDrawnY) < 15)
+        ) {
+          placedMaLabelYs.push(lastDrawnY);
+          const tagText = `${line.type} ${line.period}${isTrigger ? ' ★' : ''}`;
+          ctx.save();
+          ctx.font = '700 9px "JetBrains Mono", monospace';
+          const tw = ctx.measureText(tagText).width;
+          const padX = 5;
+          const pillH = 14;
+          const pillW = tw + padX * 2;
+          const pillX = Math.min(drawW - pillW - 4, Math.max(4, lastDrawnX + 6));
+          const pillY = lastDrawnY - pillH / 2;
+          ctx.fillStyle = isDarkTheme ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+          ctx.fillRect(pillX, pillY, pillW, pillH);
+          ctx.fillStyle = color;
+          ctx.fillRect(pillX, pillY, 2.5, pillH);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tagText, snapTextCoord(pillX + padX, dpr), snapTextCoord(lastDrawnY, dpr));
+          ctx.restore();
         }
       }
     } finally {

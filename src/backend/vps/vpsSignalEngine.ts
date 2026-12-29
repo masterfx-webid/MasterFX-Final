@@ -425,15 +425,35 @@ export class VpsSignalEngine extends EventEmitter {
     if (evt.isNewCandle) {
       for (const uid of userIds) {
         const u = this.storage.getUserState(uid);
-        const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) =>
-          isIndicatorActiveOnSymbolAndTimeframe(
-            u.indicatorConfig,
-            key,
-            evt.symbolCode,
-            evt.granularity,
-            evt.symbolCode
-          )
-        );
+        const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) => {
+          if (
+            isIndicatorActiveOnSymbolAndTimeframe(
+              u.indicatorConfig,
+              key,
+              evt.symbolCode,
+              evt.granularity,
+              evt.symbolCode
+            )
+          ) {
+            return true;
+          }
+          if (key === 'ma' && u.indicatorConfig.ma?.enabled) {
+            const activeScanTfs = Array.isArray(u.indicatorConfig.ma.signalTimeframes)
+              ? u.indicatorConfig.ma.signalTimeframes
+              : [];
+            return activeScanTfs.some(
+              (scanTf) =>
+                isIndicatorActiveOnSymbolAndTimeframe(
+                  u.indicatorConfig,
+                  'ma',
+                  evt.symbolCode,
+                  scanTf,
+                  evt.symbolCode
+                ) && getRequiredMaMtfTimeframes(u.indicatorConfig, scanTf).includes(evt.granularity)
+            );
+          }
+          return false;
+        });
         if (matchesStrategyTf) {
           let dirtySet = this.dirtyNewCandleSeries.get(uid);
           if (!dirtySet) {

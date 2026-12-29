@@ -2544,6 +2544,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       symbolCode: string;
       tfText: string;
       slTpSummary: string;
+      shortSlLabel: string;
+      shortTpBeLabel: string;
       botRules: AutoSignalBotExecutionRules;
     }> = [];
     for (const key of SIGNAL_INDICATOR_ORDER) {
@@ -2563,6 +2565,25 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         mtSnapshot.config
       );
       const slTpSummary = formatSlTpSummaryText(stratSlTp);
+      const shortSlLabel = !stratSlTp.slEnabled
+        ? 'SL Off'
+        : stratSlTp.slPips && stratSlTp.slPips > 0
+          ? `SL ${stratSlTp.slPips}p`
+          : 'SL Auto';
+      const activeTpNums: number[] = [];
+      if (stratSlTp.tp1Enabled) activeTpNums.push(1);
+      if (stratSlTp.tp2Enabled) activeTpNums.push(2);
+      if (stratSlTp.tp3Enabled) activeTpNums.push(3);
+      const shortTpLabel =
+        activeTpNums.length === 0
+          ? 'TP Off'
+          : activeTpNums.length === 1
+            ? `TP${activeTpNums[0]}`
+            : activeTpNums.length === 3
+              ? 'TP1-3'
+              : `TP${activeTpNums.join('/')}`;
+      const shortBeLabel = stratSlTp.beEnabled !== false ? 'BE' : 'No BE';
+      const shortTpBeLabel = `${shortTpLabel} · ${shortBeLabel}`;
       enabledPerStrategySlTp.push({
         shortTag: INDICATOR_SHORT_BADGES[key],
         summary: slTpSummary,
@@ -2590,6 +2611,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               ? activeKeyTfs.map(formatSignalTimeframeLabel).join(', ')
               : '-',
         slTpSummary,
+        shortSlLabel,
+        shortTpBeLabel,
         botRules: stratBotRules,
       });
     }
@@ -2615,16 +2638,15 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       if (uniqueSummaries.length === 1) {
         slTpText = uniqueSummaries[0];
       } else {
-        const preview = enabledPerStrategySlTp
-          .slice(0, 2)
+        slTpText = enabledPerStrategySlTp
           .map((item) => `${item.shortTag}: ${item.summary}`)
           .join(' | ');
-        slTpText =
-          enabledPerStrategySlTp.length > 2
-            ? `${preview} +${enabledPerStrategySlTp.length - 2}`
-            : preview;
       }
     }
+
+    const activeStrategyTagsText = enabledStrategyDetails
+      .map((item) => item.shortTag)
+      .join(' · ');
 
     let lotText: string;
     if (enabledStrategyDetails.length === 0) {
@@ -2644,6 +2666,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       tfText,
       slTpText,
       lotText,
+      activeStrategyTagsText,
       enabledStrategyDetails,
     };
   }, [
@@ -7409,22 +7432,25 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       {renderHeroRobotPowerControl()}
 
                       <div className="flex-1 min-w-0 flex flex-col justify-center gap-1.5">
-                        <div className="flex items-center flex-wrap gap-1.5">
-                          <span className="text-[22px] sm:text-[26px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none">
-                            {heroSignal.symbolCode}
-                          </span>
-                          {getSignalIndicatorBadges(heroSignal).map((indKey) => (
-                            <span
-                              key={indKey}
-                              title={INDICATOR_LABELS[indKey]}
-                              className="px-1.5 py-[2px] rounded-[5px] bg-[#f4f4f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-none shrink-0"
-                            >
-                              {INDICATOR_SHORT_BADGES[indKey]}
-                            </span>
-                          ))}
-                        </div>
+                        <span className="text-[22px] sm:text-[26px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none truncate">
+                          {heroSignal.symbolCode}
+                        </span>
 
-                        <div className="text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] leading-snug">
+                        {getSignalIndicatorBadges(heroSignal).length > 0 && (
+                          <div className="flex items-center flex-wrap gap-1.5">
+                            {getSignalIndicatorBadges(heroSignal).map((indKey) => (
+                              <span
+                                key={indKey}
+                                title={INDICATOR_LABELS[indKey]}
+                                className="h-[20px] px-2 inline-flex items-center justify-center rounded-md bg-[#f4f4f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] text-[9.5px] font-mono-num font-extrabold uppercase tracking-wider leading-none shrink-0"
+                              >
+                                {INDICATOR_SHORT_BADGES[indKey]}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] leading-snug truncate">
                           {heroSignal.timeframeLabel}
                           {heroSignal.beEnabled
                             ? ` · ${heroLiveData.effectiveBeTriggered ? 'BE AKTIF' : `BE ${heroSignal.beTriggerRuleLabel || 'Auto'}`}`
@@ -7711,38 +7737,45 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           {renderHeroRobotPowerControl()}
 
                           <div className="flex-1 min-w-0 flex flex-col justify-center gap-1.5">
-                            <div className="flex items-center flex-wrap gap-1.5">
-                              <span className="text-[22px] sm:text-[26px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none">
-                                {selectedTargetSymbols.length > 1
-                                  ? `${selectedTargetSymbols.length} PAIR`
-                                  : activeTargetSymbol.code}
-                              </span>
-                              {enabledIndKeys.map((indKey) => (
-                                <span
-                                  key={indKey}
-                                  title={INDICATOR_LABELS[indKey]}
-                                  className="px-1.5 py-[2px] rounded-[5px] bg-[#f4f4f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5] text-[9px] font-mono-num font-bold uppercase tracking-wider leading-none shrink-0"
-                                >
-                                  {INDICATOR_SHORT_BADGES[indKey]}
-                                </span>
-                              ))}
-                            </div>
+                            <span className="text-[22px] sm:text-[26px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none truncate">
+                              {selectedTargetSymbols.length > 1
+                                ? `${selectedTargetSymbols.length} PAIR`
+                                : activeTargetSymbol.code}
+                            </span>
 
-                            <div className="text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] leading-snug">
+                            {enabledIndKeys.length > 0 && (
+                              <div className="flex items-center flex-wrap gap-1.5">
+                                {enabledIndKeys.map((indKey) => (
+                                  <span
+                                    key={indKey}
+                                    title={INDICATOR_LABELS[indKey]}
+                                    className={`h-[20px] px-2 inline-flex items-center justify-center rounded-md border text-[9.5px] font-mono-num font-extrabold uppercase tracking-wider leading-none shrink-0 ${
+                                      heroIsActive && mtAutoEnabled
+                                        ? 'bg-[#089981]/8 dark:bg-[#089981]/15 border-[#089981]/30 text-[#059669] dark:text-[#34d399]'
+                                        : 'bg-[#f4f4f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#e5e5e5]'
+                                    }`}
+                                  >
+                                    {INDICATOR_SHORT_BADGES[indKey]}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] leading-snug truncate">
                               {selectedTargetSymbols.length > 1
                                 ? `${selectedTargetSymbols
-                                    .slice(0, 2)
+                                    .slice(0, 3)
                                     .map((s) => s.code)
                                     .join(' · ')}${
-                                    selectedTargetSymbols.length > 2
-                                      ? ` +${selectedTargetSymbols.length - 2}`
+                                    selectedTargetSymbols.length > 3
+                                      ? ` +${selectedTargetSymbols.length - 3}`
                                       : ''
-                                  }`
-                                : `${botSignalSyncSummary.tfText} · ${botSignalSyncSummary.slTpText}`}
+                                  } · ${botSignalSyncSummary.tfText}`
+                                : botSignalSyncSummary.tfText}
                             </div>
 
                             <div
-                              className={`mt-0.5 text-[11px] font-mono-num font-extrabold tracking-[0.03em] tabular-nums leading-snug ${
+                              className={`text-[11px] font-mono-num font-extrabold tracking-[0.03em] tabular-nums leading-snug truncate ${
                                 !isRobotReady
                                   ? 'text-[#ea580c] dark:text-[#fb923c]'
                                   : mtAutoEnabled
@@ -7766,6 +7799,46 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             </div>
                           </div>
                         </div>
+
+                        {/* Row 2.5: Symmetrical Per-Strategy Summary Strip (shows ALL active strategies incl. MA) */}
+                        {botSignalSyncSummary.enabledStrategyDetails.length > 0 && (
+                          <div
+                            className={`py-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] grid divide-x divide-[#f0f0f0] dark:divide-[#2a2e39] ${
+                              botSignalSyncSummary.enabledStrategyDetails.length === 1
+                                ? 'grid-cols-1'
+                                : botSignalSyncSummary.enabledStrategyDetails.length === 2
+                                  ? 'grid-cols-2'
+                                  : 'grid-cols-3'
+                            }`}
+                          >
+                            {botSignalSyncSummary.enabledStrategyDetails.map((strat) => (
+                              <div
+                                key={strat.key}
+                                title={`${strat.title} (${strat.symbolCode}) · ${strat.tfText} · ${strat.botRules.lotSize.toFixed(2)} lot · ${strat.slTpSummary}`}
+                                className="px-1.5 text-center min-w-0 flex flex-col items-center justify-center gap-0.5"
+                              >
+                                <div className="inline-flex items-center justify-center gap-1 min-w-0 max-w-full">
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                      heroIsActive && mtAutoEnabled
+                                        ? 'bg-[#089981]'
+                                        : 'bg-[#ea580c]'
+                                    }`}
+                                  />
+                                  <span className="text-[10px] font-mono-num font-extrabold uppercase tracking-[0.06em] text-[#131722] dark:text-[#e5e5e5] truncate">
+                                    {strat.shortTag}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] font-mono-num font-bold text-[#525252] dark:text-[#d4d4d4] tabular-nums truncate w-full">
+                                  {strat.shortSlLabel}
+                                </div>
+                                <div className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums truncate w-full">
+                                  {strat.shortTpBeLabel}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
 
                         {/* Row 3: Symmetrical 3-Column Metrics Grid (TARGET | STRATEGI | STATUS) */}
                         <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] grid grid-cols-3 divide-x divide-[#f0f0f0] dark:divide-[#2a2e39]">
@@ -7803,7 +7876,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                                   : 'text-[#737373] dark:text-[#8a8a8a]'
                               }`}
                             >
-                              {activeIndicatorCount > 0 ? 'Konfluensi SMC' : 'Nonaktif'}
+                              {activeIndicatorCount > 0
+                                ? botSignalSyncSummary.activeStrategyTagsText
+                                : 'Nonaktif'}
                             </div>
                           </div>
 

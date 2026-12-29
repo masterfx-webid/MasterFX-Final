@@ -5257,7 +5257,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       const zoneSummary: AutoSignalZoneSummary = {
         indicator: 'ma',
         label: `MA ${side} ${triggerLabel}`,
-        timeframeStr: timeframeLabel,
+        timeframeStr: secondsToMtfParam(tfSec),
         top: roundPriceToDecimals(zoneTop, symbol.decimals),
         bottom: roundPriceToDecimals(zoneBottom, symbol.decimals),
         formedAtSec: bar.time,
