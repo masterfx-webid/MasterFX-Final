@@ -990,6 +990,9 @@ export class VpsOrchestrator {
           wsAutoTradeEnabled &&
           (didSlTpChange || didWsBotRulesChange || msg.autoTradeConfig || wsCredentialsChanged || incomingSessionId)
         ) {
+          if (didSlTpChange || didWsBotRulesChange) {
+            this.autoTrade.clearModifyCooldown(uid);
+          }
           void this.autoTrade
             .ensureMtSessionConnected(uid, {
               bypassBackoff: true,
@@ -1701,6 +1704,9 @@ export class VpsOrchestrator {
         void this.recomputeUserSignalsWithLoadedSeries(uid);
       }
       if ((didSyncSlTpChange || didSyncBotRulesChange || body.autoTradeConfig) && updated.autoTradeConfig.enabled) {
+        if (didSyncSlTpChange || didSyncBotRulesChange) {
+          this.autoTrade.clearModifyCooldown(uid);
+        }
         void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
       }
     } else if (!isStaleStrategySync && body.autoTradeConfig && updated.autoTradeConfig.enabled) {

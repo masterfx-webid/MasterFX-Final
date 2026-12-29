@@ -227,6 +227,21 @@ export class VpsAutoTradeEngine extends EventEmitter {
   private newsCloseCooldown = new Map<string, number>();
   private oppositeCloseCooldown = new Map<string, number>();
   private basketCloseCooldown = new Map<string, number>();
+
+  public clearModifyCooldown(rawUserId: string): void {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const prefix = `${uid}:`;
+    for (const key of this.modifyAttemptCooldown.keys()) {
+      if (key.startsWith(prefix)) {
+        this.modifyAttemptCooldown.delete(key);
+      }
+    }
+    for (const key of this.adaptiveStopDistByTicket.keys()) {
+      if (key.startsWith(prefix)) {
+        this.adaptiveStopDistByTicket.delete(key);
+      }
+    }
+  }
   private economicEventsCache: { events: EconomicEvent[]; fetchedAtMs: number } = {
     events: [],
     fetchedAtMs: 0,
@@ -3304,12 +3319,109 @@ export class VpsAutoTradeEngine extends EventEmitter {
       }
     };
 
+    const buildFallbackSignalForOpenTrade = (
+      rec: MtAutoTradeRecord | null,
+      openTrade: MtOpenTradeSnapshot
+    ): AutoSignalItem | null => {
+      const openPx = Number(openTrade.openPrice || rec?.entryPrice || 0);
+      if (!Number.isFinite(openPx) || openPx <= 0) return null;
+      const comment = String(openTrade.comment || rec?.comment || '');
+      const parsed = parseBotOrderComment(comment);
+      if (!rec && !parsed) return null;
+      const brokerSym = String(openTrade.symbol || rec?.brokerSymbol || rec?.symbolCode || '').trim();
+      const symCode = resolveCanonicalSymbolCode(brokerSym) || brokerSym;
+      const symUp = brokerSym.toUpperCase();
+      const brokerMeta = this.getBrokerSymbolMetaForUser(uid, brokerSym);
+      const decimals =
+        typeof brokerMeta?.digits === 'number' && Number.isFinite(brokerMeta.digits) && brokerMeta.digits >= 0 && brokerMeta.digits <= 8
+          ? Math.round(brokerMeta.digits)
+          : symUp.includes('JPY')
+            ? 3
+            : /XAU|XAG|GOLD|BTC|ETH|US30|NAS|SPX/.test(symUp)
+              ? 2
+              : 5;
+      const pipSize =
+        typeof brokerMeta?.pipSize === 'number' && Number.isFinite(brokerMeta.pipSize) && brokerMeta.pipSize > 0
+          ? brokerMeta.pipSize
+          : undefined;
+      const side: 'BUY' | 'SELL' =
+        String(openTrade.type || '').toUpperCase().includes('SELL') ||
+        parsed?.side === 'SELL' ||
+        rec?.side === 'SELL'
+          ? 'SELL'
+          : 'BUY';
+      const primaryIndicator: AutoSignalIndicatorKey =
+        parsed?.indicatorKey === 'grid' || rec?.primaryIndicator === 'grid' ? 'grid' : 'bbma';
+      const timeframeLabel = parsed?.timeframeLabel || rec?.timeframeLabel || 'M5';
+      const tfMatch = /^([MDWH])(\d+)$/i.exec(timeframeLabel);
+      const timeframeSec = tfMatch
+        ? Math.max(60, Number(tfMatch[2]) * (tfMatch[1].toUpperCase() === 'H' ? 3600 : tfMatch[1].toUpperCase() === 'D' ? 86400 : tfMatch[1].toUpperCase() === 'W' ? 604800 : 60))
+        : 300;
+      const openSec =
+        parseTradeTimeSec(openTrade.openTime)?.sec ??
+        (rec?.openTimeMs && rec.openTimeMs > 0 ? Math.floor(rec.openTimeMs / 1000) : Math.floor(Date.now() / 1000));
+      const curSl = openTrade.stopLoss && openTrade.stopLoss > 0 ? openTrade.stopLoss : rec?.stopLoss && rec.stopLoss > 0 ? rec.stopLoss : 0;
+      const curTp = openTrade.takeProfit && openTrade.takeProfit > 0 ? openTrade.takeProfit : rec?.takeProfit && rec.takeProfit > 0 ? rec.takeProfit : 0;
+      return {
+        id: rec?.signalId || `mt_vps_${String(openTrade.ticket)}`,
+        symbolId: `bq_broker_${brokerSym}`,
+        symbolCode: symCode,
+        symbolName: brokerSym,
+        decimals,
+        pipSize,
+        timeframeSec,
+        timeframeLabel,
+        side,
+        zoneTouchTime: openSec,
+        confirmCandleTime: parsed?.confirmTimeSec ?? openSec,
+        createdAtSec: openSec,
+        entryPrice: openPx,
+        autoSlPrice: curSl > 0 ? curSl : 0,
+        autoTpPrice: curTp > 0 ? curTp : undefined,
+        slPrice: curSl,
+        tp1Price: curTp,
+        tp2Price: 0,
+        tp3Price: 0,
+        slEnabled: curSl > 0,
+        tp1Enabled: curTp > 0,
+        tp2Enabled: false,
+        tp3Enabled: false,
+        beEnabled: false,
+        atrValue: 0,
+        rrRatio: 3,
+        zoneTop: openPx,
+        zoneBottom: openPx,
+        primaryIndicator,
+        indicators: [primaryIndicator],
+        zonesUsed: [],
+        reasons: [],
+        status: 'RUNNING',
+        activatedAtSec: openSec,
+        isClosed: false,
+        resultPips: 0,
+        resultR: 0,
+        isHistoricalReconstruction: false,
+        verificationMethod: 'live_tick',
+        lastEvaluatedAtSec: openSec,
+      };
+    };
+
     for (const rec of [...userState.records]) {
       if (rec.status !== 'ordered' || rec.ticket === undefined) continue;
       const ticketKey = String(rec.ticket);
       const openTrade = openByTicket.get(ticketKey);
       if (!openTrade) continue;
-      const sig = byId.get(rec.signalId);
+      const comment = String(openTrade.comment || rec.comment || '');
+      const sig =
+        byId.get(rec.signalId) ||
+        allSignals.find(
+          (s) =>
+            !s.isClosed &&
+            comment &&
+            matchesBotOrderComment(comment, s) &&
+            isBrokerTradeConsistentWithSignal(openTrade, s)
+        ) ||
+        buildFallbackSignalForOpenTrade(rec, openTrade);
       if (!sig) continue;
       await syncCandidate(rec, openTrade, sig);
     }
@@ -3319,12 +3431,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
       if (handledTickets.has(ticketKey)) continue;
       const comment = String(openTrade.comment || '');
       if (!isBotOrderComment(comment)) continue;
-      const matchedSig = allSignals.find(
-        (s) =>
-          !s.isClosed &&
-          matchesBotOrderComment(comment, s) &&
-          isBrokerTradeConsistentWithSignal(openTrade, s)
-      );
+      const matchedSig =
+        allSignals.find(
+          (s) =>
+            !s.isClosed &&
+            matchesBotOrderComment(comment, s) &&
+            isBrokerTradeConsistentWithSignal(openTrade, s)
+        ) || buildFallbackSignalForOpenTrade(null, openTrade);
       if (matchedSig) {
         await syncCandidate(null, openTrade, matchedSig);
       }

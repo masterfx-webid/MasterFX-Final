@@ -5364,10 +5364,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
           if (active && typeof active.blur === 'function') active.blur();
           flushSlTpPipsDrafts();
+          void vpsAutoTradeService.flushPendingSync();
           if (indicatorNeedsRescanRef.current) {
             triggerDebouncedIndicatorRescan(true);
-          } else {
-            void vpsAutoTradeService.flushPendingSync();
           }
           setActivePicker(null);
           setScreen('main');
@@ -6502,10 +6501,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
           if (active && typeof active.blur === 'function') active.blur();
           flushSlTpPipsDrafts();
+          void vpsAutoTradeService.flushPendingSync();
           if (indicatorNeedsRescanRef.current) {
             triggerDebouncedIndicatorRescan(true);
-          } else {
-            void vpsAutoTradeService.flushPendingSync();
           }
           setActivePicker(null);
           setScreen('settings');
