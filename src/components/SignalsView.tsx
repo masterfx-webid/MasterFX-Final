@@ -182,10 +182,37 @@ const SIGNAL_INDICATOR_META: Record<
   ma: {
     title: 'MOVING AVERAGE',
     shortTitle: 'Moving Average',
-    badge: 'EMA 8/21/125 · MTF',
+    badge: 'MA Kustom · MTF',
     subtitle: 'Aturan urutan MA kustom & eksekusi saat candle cross tertutup',
   },
 };
+
+function getStrategyHeaderBadge(
+  key: AutoSignalIndicatorKey,
+  cfg: AutoSignalIndicatorSettings
+): string {
+  if (key === 'bbma') {
+    const b = cfg.bbma;
+    const mtfTag = (b.bbmaRequireMtf ?? true) ? ' · MTF' : '';
+    return `BB ${b.bbmaBbPeriod} · MA ${b.bbmaMaFastPeriod}/${b.bbmaMaSlowPeriod} · EMA ${b.bbmaEmaTrendPeriod}${mtfTag}`;
+  }
+  if (key === 'grid') {
+    const g = cfg.grid;
+    const dirLabel =
+      g.gridDirection === 'long' ? 'Long' : g.gridDirection === 'short' ? 'Short' : 'Neutral';
+    const flipTag = g.gridAutoFlipEnabled ? ' Flip' : '';
+    return `${g.gridCount} Level · ${dirLabel}${flipTag}`;
+  }
+  const m = cfg.ma;
+  const linePeriods =
+    m.maLines.length > 0
+      ? m.maLines.map((l) => l.period).join('/')
+      : '—';
+  const distinctTypes = Array.from(new Set(m.maLines.map((l) => l.type)));
+  const typePrefix = distinctTypes.length === 1 ? distinctTypes[0] : 'MA';
+  const tfSummary = formatSignalTimeframeSummary(m.signalTimeframes);
+  return `${typePrefix} ${linePeriods} · ${tfSummary}`;
+}
 
 const SIGNAL_INDICATOR_ORDER: AutoSignalIndicatorKey[] = ['bbma', 'grid', 'ma'];
 
@@ -7135,7 +7162,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                   <div className="min-w-0 text-left">
                     <span className="text-[8.5px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
-                      {meta.badge}
+                      {getStrategyHeaderBadge(editingIndicator, snapshot.indicatorConfig)}
                     </span>
                     <h1 className="text-[11px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
                       {meta.title}

@@ -22,6 +22,7 @@ import {
   evaluateSignalStatusFromCandles,
   formatSignalTimeframeLabel,
   getPreferredLowerTimeframe,
+  getRequiredBbmaHtfTimeframe,
   getRequiredMaMtfTimeframes,
   getStrategyBotRules,
   getStrategySlTpConfig,
@@ -495,10 +496,27 @@ export class VpsSignalEngine extends EventEmitter {
           ) {
             return true;
           }
+          if (key === 'bbma' && u.indicatorConfig.bbma?.enabled && (u.indicatorConfig.bbma.bbmaRequireMtf ?? true)) {
+            const rawBbmaTfs = Array.isArray(u.indicatorConfig.bbma.signalTimeframes)
+              ? u.indicatorConfig.bbma.signalTimeframes
+              : [];
+            const activeBbmaTfs = rawBbmaTfs.length > 0 ? rawBbmaTfs : ALL_TF_SECONDS;
+            return activeBbmaTfs.some(
+              (scanTf) =>
+                isIndicatorActiveOnSymbolAndTimeframe(
+                  u.indicatorConfig,
+                  'bbma',
+                  evt.symbolCode,
+                  scanTf,
+                  evt.symbolCode
+                ) && getRequiredBbmaHtfTimeframe(scanTf) === evt.granularity
+            );
+          }
           if (key === 'ma' && u.indicatorConfig.ma?.enabled) {
-            const activeScanTfs = Array.isArray(u.indicatorConfig.ma.signalTimeframes)
+            const rawMaScanTfs = Array.isArray(u.indicatorConfig.ma.signalTimeframes)
               ? u.indicatorConfig.ma.signalTimeframes
               : [];
+            const activeScanTfs = rawMaScanTfs.length > 0 ? rawMaScanTfs : ALL_TF_SECONDS;
             return activeScanTfs.some(
               (scanTf) =>
                 isIndicatorActiveOnSymbolAndTimeframe(
@@ -800,12 +818,22 @@ export class VpsSignalEngine extends EventEmitter {
         );
         symbolActiveTfsMap.set(item.sym.id, symTfs);
         for (const tfSec of symTfs) {
-          const tvBarLimit = tfSec <= 300 ? 2500 : tfSec <= 3600 ? 1500 : 900;
+          const baseTvLimit = tfSec <= 300 ? 2500 : tfSec <= 3600 ? 1500 : 900;
+          const gridNeeded = isIndicatorActiveOnSymbolAndTimeframe(
+            userState.indicatorConfig,
+            'grid',
+            item.sym.id,
+            tfSec,
+            item.sym.code
+          )
+            ? Math.min(2500, Math.max(200, (userState.indicatorConfig.grid.gridLookbackBars || 48) + 80))
+            : 0;
+          const tvBarLimit = Math.max(baseTvLimit, gridNeeded);
           registerPreloadTask(
             item.source,
             item.code,
             tfSec,
-            item.source === 'broker' ? 900 : tvBarLimit
+            item.source === 'broker' ? Math.max(900, Math.min(1200, gridNeeded)) : tvBarLimit
           );
           const ltfSec = getPreferredLowerTimeframe(tfSec);
           if (ltfSec) {
@@ -815,6 +843,27 @@ export class VpsSignalEngine extends EventEmitter {
               ltfSec,
               item.source === 'broker' ? 1200 : 2500
             );
+          }
+          if (
+            isIndicatorActiveOnSymbolAndTimeframe(
+              userState.indicatorConfig,
+              'bbma',
+              item.sym.id,
+              tfSec,
+              item.sym.code
+            ) &&
+            (userState.indicatorConfig.bbma.bbmaRequireMtf ?? true)
+          ) {
+            const bbmaHtfSec = getRequiredBbmaHtfTimeframe(tfSec);
+            if (bbmaHtfSec) {
+              const bbmaHtfLimit = bbmaHtfSec <= 300 ? 1500 : 700;
+              registerPreloadTask(
+                item.source,
+                item.code,
+                bbmaHtfSec,
+                item.source === 'broker' ? Math.min(1200, bbmaHtfLimit) : bbmaHtfLimit
+              );
+            }
           }
           if (
             isIndicatorActiveOnSymbolAndTimeframe(
@@ -834,7 +883,7 @@ export class VpsSignalEngine extends EventEmitter {
                     : l.timeframeSec
                       ? [l.timeframeSec]
                       : [];
-                  return tfs.includes(mtfSec);
+                  return tfs.length === 0 || tfs.includes(mtfSec);
                 })
                 .reduce((mx, l) => Math.max(mx, l.period || 0), 21);
               const neededBars = Math.max(
@@ -956,6 +1005,57 @@ export class VpsSignalEngine extends EventEmitter {
             if (
               isIndicatorActiveOnSymbolAndTimeframe(
                 userState.indicatorConfig,
+                'bbma',
+                item.sym.id,
+                tfSec,
+                item.sym.code
+              ) &&
+              (userState.indicatorConfig.bbma.bbmaRequireMtf ?? true)
+            ) {
+              const bbmaHtfSec = getRequiredBbmaHtfTimeframe(tfSec);
+              if (bbmaHtfSec) {
+                const htfTaskKey = `${item.source}::${uidKey}::${item.code}::${bbmaHtfSec}`;
+                let htfCandles = resolvedCandlesMap.get(htfTaskKey);
+                if (!htfCandles) {
+                  const htfSeries = this.marketData.getSeriesIfLoaded(
+                    item.source,
+                    item.code,
+                    bbmaHtfSec,
+                    item.source === 'broker' ? uid : undefined
+                  );
+                  if (htfSeries && htfSeries.candles.length > 0) {
+                    htfCandles = htfSeries.candles;
+                    resolvedCandlesMap.set(htfTaskKey, htfCandles);
+                  } else {
+                    try {
+                      const bbmaHtfLimit = bbmaHtfSec <= 300 ? 1500 : 700;
+                      const loaded = await this.marketData.ensureSeriesLoaded({
+                        source: item.source,
+                        symbolCode: item.code,
+                        granularity: bbmaHtfSec,
+                        userId: item.source === 'broker' ? uid : undefined,
+                        limit: item.source === 'broker' ? Math.min(1200, bbmaHtfLimit) : bbmaHtfLimit,
+                        origin: 'signal_scan',
+                      });
+                      if (loaded && loaded.candles.length > 0) {
+                        htfCandles = loaded.candles;
+                        resolvedCandlesMap.set(htfTaskKey, htfCandles);
+                      }
+                    } catch {
+                      // Leave missing if upstream fetch fails temporarily
+                    }
+                  }
+                }
+                if (htfCandles && htfCandles.length > 0) {
+                  htfCandlesByTf[bbmaHtfSec] = htfCandles;
+                  const htfClosed = this.getClosedTipInfo(htfCandles, bbmaHtfSec, nowSec);
+                  mtfTipParts.push(`bbma:${bbmaHtfSec}:${htfClosed.time}:${htfClosed.ohlc}`);
+                }
+              }
+            }
+            if (
+              isIndicatorActiveOnSymbolAndTimeframe(
+                userState.indicatorConfig,
                 'ma',
                 item.sym.id,
                 tfSec,
@@ -985,7 +1085,7 @@ export class VpsSignalEngine extends EventEmitter {
                             : l.timeframeSec
                               ? [l.timeframeSec]
                               : [];
-                          return tfs.includes(mtfSec);
+                          return tfs.length === 0 || tfs.includes(mtfSec);
                         })
                         .reduce((mx, l) => Math.max(mx, l.period || 0), 21);
                       const neededBars = Math.max(

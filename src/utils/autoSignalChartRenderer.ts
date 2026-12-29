@@ -504,8 +504,11 @@ export function renderFocusedAutoSignalOverlay(
     }
   }
 
-  // Render Moving Average lines for focused MA strategy signals (with snapshot & default fallbacks + MTF resampling)
+  // Render Moving Average lines strictly from the signal's recorded snapshot/config (never inject default EMA 8/21/125 M15)
   const rawMaLinesCfg = signal.configSnapshot?.indicatorConfig?.ma?.maLines;
+  const maSnapshotLineById = new Map(
+    (Array.isArray(signal.maSnapshot?.lines) ? signal.maSnapshot!.lines : []).map((l) => [l.id, l])
+  );
   const maLinesCfg =
     Array.isArray(rawMaLinesCfg) && rawMaLinesCfg.length > 0
       ? rawMaLinesCfg
@@ -518,13 +521,12 @@ export function renderFocusedAutoSignalOverlay(
             timeframes: l.timeframeSec > 0 ? [l.timeframeSec] : [],
             timeframeSec: l.timeframeSec,
           }))
-        : DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS.ma.maLines;
+        : [];
   const showMaLines =
     signal.primaryIndicator === 'ma' &&
-    Array.isArray(maLinesCfg) &&
     maLinesCfg.length > 0 &&
     candles.length >= 2;
-  if (showMaLines && maLinesCfg) {
+  if (showMaLines) {
     const maPalette = isDarkTheme
       ? ['#fb923c', '#38bdf8', '#a78bfa', '#34d399', '#facc15', '#fb7185']
       : ['#ea580c', '#0284c7', '#7c3aed', '#059669', '#d97706', '#e11d48'];
@@ -554,29 +556,40 @@ export function renderFocusedAutoSignalOverlay(
         if (!line) continue;
         const safePeriod = Math.max(1, Math.floor(Number(line.period) || 1));
         if (candles.length < Math.max(2, safePeriod)) continue;
+        const snapLine = maSnapshotLineById.get(line.id);
         const lineTfs =
           Array.isArray(line.timeframes) && line.timeframes.length > 0
             ? line.timeframes
             : typeof line.timeframeSec === 'number' && line.timeframeSec > 0
               ? [line.timeframeSec]
               : [];
+        const recordedTfSec =
+          snapLine && typeof snapLine.timeframeSec === 'number' && snapLine.timeframeSec > 0
+            ? snapLine.timeframeSec
+            : 0;
+        const targetTfSec =
+          recordedTfSec > 0
+            ? recordedTfSec
+            : lineTfs.length === 0 || (granularity > 0 && lineTfs.includes(granularity))
+              ? granularity
+              : (() => {
+                  const higherTfs = lineTfs.filter((tf) => tf > granularity).sort((a, b) => a - b);
+                  return higherTfs.length > 0 ? higherTfs[0] : lineTfs[0];
+                })();
         const matchesCurrentTf =
-          lineTfs.length === 0 || granularity <= 0 || lineTfs.includes(granularity);
+          targetTfSec <= 0 || granularity <= 0 || targetTfSec === granularity;
         let vals: Float64Array;
         let badgeTfLabel = '';
 
         if (matchesCurrentTf) {
           vals = computeMovingAverageValues(candles, line.type, safePeriod, line.source || 'close');
         } else {
-          // Use the nearest higher TF if available, else compute on current chart candles as fallback
-          const higherTfs = lineTfs.filter((tf) => tf > granularity).sort((a, b) => a - b);
-          const effTfSec = higherTfs.length > 0 ? higherTfs[0] : lineTfs[0];
           let didResample = false;
-          if (effTfSec > granularity) {
-            let cached = resampledCache.get(effTfSec);
+          if (targetTfSec > granularity) {
+            let cached = resampledCache.get(targetTfSec);
             if (!cached) {
-              cached = resampleCandlesToTf(candles, effTfSec);
-              resampledCache.set(effTfSec, cached);
+              cached = resampleCandlesToTf(candles, targetTfSec);
+              resampledCache.set(targetTfSec, cached);
             }
             if (cached.resampled.length >= Math.max(2, safePeriod)) {
               const resampledVals = computeMovingAverageValues(
@@ -589,7 +602,7 @@ export function renderFocusedAutoSignalOverlay(
               for (let i = 0; i < candles.length; i++) {
                 vals[i] = resampledVals[cached.bucketIndexByCandle[i]];
               }
-              badgeTfLabel = formatTfBadgeUpper(effTfSec);
+              badgeTfLabel = formatTfBadgeUpper(targetTfSec);
               didResample = true;
             } else {
               vals = computeMovingAverageValues(candles, line.type, safePeriod, line.source || 'close');
@@ -597,7 +610,7 @@ export function renderFocusedAutoSignalOverlay(
           } else {
             vals = computeMovingAverageValues(candles, line.type, safePeriod, line.source || 'close');
           }
-          if (!didResample && effTfSec > 0 && effTfSec !== granularity) {
+          if (!didResample && targetTfSec > 0 && targetTfSec !== granularity) {
             badgeTfLabel = '';
           }
         }
