@@ -263,8 +263,24 @@ class VpsAutoTradeService {
     const mtStatus =
       raw.mtSessionStatus ??
       (raw.mtConnected ? 'connected' : 'disconnected');
+    const cleanRecords = Array.isArray(raw.records)
+      ? raw.records.filter(
+          (r) => !(r.status === 'skipped' && String(r.note || '').startsWith('[Filter Institusi]'))
+        )
+      : raw.records;
+    const cleanLogs = Array.isArray(raw.logs)
+      ? raw.logs.filter(
+          (l) =>
+            !(
+              String(l.message || '').includes('[Filter Institusi]') &&
+              String(l.message || '').includes('ditahan')
+            )
+        )
+      : raw.logs;
     return {
       ...raw,
+      records: cleanRecords,
+      logs: cleanLogs,
       vpsProcessRunning: raw.vpsProcessRunning ?? Boolean(raw.ok),
       brokerConnectionStatus: raw.brokerConnectionStatus ?? mtStatus,
       mtSessionStatus: mtStatus,
@@ -313,23 +329,10 @@ class VpsAutoTradeService {
     const localInd = autoSignalService.getIndicatorConfig();
     const localSlTp = autoSignalService.getSlTpConfig();
     const localScope = mtAutoTradeService.getSignalScope();
-    const localAutoCfg = mtAutoTradeService.getSnapshot().config;
-    const localAutoEnabled = Boolean(localAutoCfg.enabled);
+    const localAutoEnabled = Boolean(mtAutoTradeService.getSnapshot().config.enabled);
 
     if (Boolean(remoteStatus.autoTradeEnabled) !== localAutoEnabled) {
       return false;
-    }
-
-    if (remoteStatus.autoTradeConfig) {
-      const remCfg = remoteStatus.autoTradeConfig;
-      if (
-        Math.abs(Number(remCfg.lotSize) - Number(localAutoCfg.lotSize)) > 1e-6 ||
-        Boolean(remCfg.slEnabled) !== Boolean(localAutoCfg.slEnabled) ||
-        Boolean(remCfg.autoCloseOnSignalEnd) !== Boolean(localAutoCfg.autoCloseOnSignalEnd) ||
-        Boolean(remCfg.autoCloseOnOppositeSignal) !== Boolean(localAutoCfg.autoCloseOnOppositeSignal)
-      ) {
-        return false;
-      }
     }
 
     const remoteHash =
@@ -410,7 +413,6 @@ class VpsAutoTradeService {
     try {
       mtAutoTradeService.hydrateFromVps({
         autoTradeConfig: {
-          ...(remoteStatus.autoTradeConfig || {}),
           enabled: Boolean(remoteStatus.autoTradeEnabled),
           armedAtSec: remoteStatus.armedAtSec ?? null,
         },

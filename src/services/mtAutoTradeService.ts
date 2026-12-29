@@ -239,6 +239,12 @@ class MtAutoTradeService {
       const nextMap = new Map<string, MtAutoTradeRecord>();
       for (const item of params.records.slice(0, MAX_IN_MEMORY_RECORDS)) {
         if (!item || typeof item.signalId !== 'string' || !item.signalId) continue;
+        if (
+          item.status === 'skipped' &&
+          String(item.note || '').startsWith('[Filter Institusi]')
+        ) {
+          continue;
+        }
         nextMap.set(item.signalId, item);
       }
       let recChanged = nextMap.size !== this.recordsMap.size;

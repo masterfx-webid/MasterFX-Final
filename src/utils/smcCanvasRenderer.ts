@@ -27,13 +27,6 @@ import {
 } from './chartTimeframeUtils';
 import { formatPrice } from './formatters';
 import { RSI_DIV_COLORS } from '../services/patternEngine';
-import {
-  ChartLabelRegistry,
-  attachLabelRegistry,
-  detachLabelRegistry,
-  drawStackedFillText,
-  getActiveLabelRegistry,
-} from './chartLabelCollision';
 
 export function hexToRgba(hex: string, alpha: number): string {
   if (!hex) return `rgba(128, 128, 128, ${alpha})`;
@@ -308,34 +301,13 @@ function drawIctCleanLabel(
   align: 'left' | 'center' | 'right',
   col: string,
   dpr: number,
-  alpha: number = 0.9,
-  skipStack: boolean = false
+  alpha: number = 0.9
 ): void {
   ctx.save();
   ctx.fillStyle = hexToRgba(col, alpha);
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
-  if (skipStack) {
-    const sx = snapTextCoord(anchorX, dpr);
-    const sy = snapTextCoord(centerY, dpr);
-    ctx.fillText(text, sx, sy);
-    const reg = getActiveLabelRegistry(ctx);
-    if (reg) {
-      const tw = ctx.measureText(text).width;
-      const left = align === 'left' ? sx : align === 'right' ? sx - tw : sx - tw * 0.5;
-      reg.registerRect({ left, right: left + tw, top: sy - 5, bottom: sy + 5 });
-    }
-  } else {
-    drawStackedFillText(ctx, text, anchorX, centerY, {
-      dpr,
-      prefer: 'auto',
-      halo: 'auto',
-      gap: 2.5,
-      padX: 2,
-      padY: 1.5,
-      maxSteps: 14,
-    });
-  }
+  ctx.fillText(text, snapTextCoord(anchorX, dpr), snapTextCoord(centerY, dpr));
   ctx.restore();
 }
 
@@ -693,7 +665,6 @@ export interface RenderSmcOverlayOptions {
   onRenderStroke?: (strokeId: string, ctx: CanvasRenderingContext2D) => void;
   skipClear?: boolean;
   topHudClearance?: SmcTopHudClearance;
-  labelRegistry?: ChartLabelRegistry;
 }
 
 const smcTextWidthCache = new Map<string, number>();
@@ -1141,22 +1112,6 @@ export function renderSmcOverlay(
     return { width: w } as TextMetrics;
   }) as typeof ctx.measureText;
 
-  const activeLabelRegistry =
-    optsObj?.labelRegistry ??
-    getActiveLabelRegistry(ctx) ??
-    new ChartLabelRegistry(maxRenderX, height, effectiveDark, themePalette.canvasBg);
-  if (optsObj?.labelRegistry) {
-    activeLabelRegistry.drawWidth = maxRenderX;
-    activeLabelRegistry.height = height;
-    activeLabelRegistry.isDarkTheme = effectiveDark;
-    if (themePalette.canvasBg) {
-      activeLabelRegistry.haloColor = hexToRgba(themePalette.canvasBg, effectiveDark ? 0.88 : 0.94);
-    }
-  } else if (themePalette.canvasBg) {
-    activeLabelRegistry.haloColor = hexToRgba(themePalette.canvasBg, effectiveDark ? 0.88 : 0.94);
-  }
-  const prevLabelRegistry = attachLabelRegistry(ctx, activeLabelRegistry);
-
   ctx.save();
   try {
     // Clip viewport to chart drawing area (never overlaps the right price scale)
@@ -1268,12 +1223,7 @@ export function renderSmcOverlay(
               ctx.fillStyle = hexToRgba(boxColor, 0.85);
               ctx.textAlign = 'left';
               ctx.textBaseline = 'top';
-              drawStackedFillText(ctx, titleTxt, crispBox.x + 5, crispBox.y + 4, {
-                dpr: activeDpr,
-                prefer: 'below',
-                halo: 'auto',
-                maxSteps: 6,
-              });
+              ctx.fillText(titleTxt, snapTextCoord(crispBox.x + 5, activeDpr), snapTextCoord(crispBox.y + 4, activeDpr));
             }
             ctx.restore();
           }
@@ -1338,20 +1288,10 @@ export function renderSmcOverlay(
               ctx.textAlign = 'left';
               if (l.labelPosition === 'above') {
                 ctx.textBaseline = 'bottom';
-                drawStackedFillText(ctx, l.labelText, lx, crispY - 3, {
-                  dpr: activeDpr,
-                  prefer: 'above',
-                  halo: 'auto',
-                  maxSteps: 10,
-                });
+                ctx.fillText(l.labelText, lx, snapTextCoord(crispY - 3, activeDpr));
               } else {
                 ctx.textBaseline = 'top';
-                drawStackedFillText(ctx, l.labelText, lx, crispY + 3, {
-                  dpr: activeDpr,
-                  prefer: 'below',
-                  halo: 'auto',
-                  maxSteps: 10,
-                });
+                ctx.fillText(l.labelText, lx, snapTextCoord(crispY + 3, activeDpr));
               }
             } else {
               drawIctCleanLabel(ctx, l.labelText, x2 + 5, crispY, 'left', lineColor, activeDpr, 0.9);
@@ -1656,14 +1596,6 @@ export function renderSmcOverlay(
                 const sx = snapTextCoord(startX + buyW + sepW, activeDpr);
                 ctx.fillStyle = sellTextColor;
                 ctx.fillText(chosenPair.sellText, sx, textY);
-
-                // Register full VP triplet rect so other indicators stack away cleanly
-                activeLabelRegistry.registerRect({
-                  left: startX,
-                  right: startX + buyW + sepW + sellW,
-                  top: validCand.top,
-                  bottom: validCand.btm,
-                });
               }
             }
             ctx.restore();
@@ -3047,12 +2979,7 @@ export function renderSmcOverlay(
             ctx.globalAlpha = isBroken ? 0.72 : 0.92;
             ctx.fillStyle = strokeColor;
             ctx.textBaseline = 'bottom';
-            drawStackedFillText(ctx, label, tagMidX, crispMidY - 2, {
-              dpr: activeDpr,
-              prefer: 'above',
-              halo: 'auto',
-              maxSteps: 10,
-            });
+            ctx.fillText(label, snapTextCoord(tagMidX, activeDpr), snapTextCoord(crispMidY - 2, activeDpr));
           }
           ctx.restore();
         }
@@ -3332,12 +3259,7 @@ export function renderSmcOverlay(
             ctx.globalAlpha = isMitigated ? 0.65 : 0.92;
             ctx.fillStyle = colorHex;
             ctx.textBaseline = 'bottom';
-            drawStackedFillText(ctx, label, tagMidX, crispMidY - 2, {
-              dpr: activeDpr,
-              prefer: 'above',
-              halo: 'auto',
-              maxSteps: 10,
-            });
+            ctx.fillText(label, snapTextCoord(tagMidX, activeDpr), snapTextCoord(crispMidY - 2, activeDpr));
           }
           ctx.restore();
         }
@@ -4347,26 +4269,12 @@ export function renderSmcOverlay(
               ctx.font = `700 ${divFontPx}px "Plus Jakarta Sans", sans-serif`;
               ctx.textAlign = 'center';
               ctx.textBaseline = isBullDiv ? 'top' : 'bottom';
-              const divRes = activeLabelRegistry.resolveVerticalStack({
-                ctx,
-                text: lblText,
-                x: tx,
-                y: ty,
-                align: 'center',
-                baseline: isBullDiv ? 'top' : 'bottom',
-                fontSize: divFontPx,
-                prefer: isBullDiv ? 'below' : 'above',
-                gap: 2.5,
-                maxSteps: 12,
-              });
-              const rtx = snapTextCoord(divRes.x, activeDpr);
-              const rty = snapTextCoord(divRes.y, activeDpr);
               ctx.lineWidth = 2.6;
               ctx.lineJoin = 'round';
               ctx.strokeStyle = effectiveDark ? 'rgba(15, 17, 22, 0.88)' : 'rgba(255, 255, 255, 0.94)';
-              ctx.strokeText(lblText, rtx, rty);
+              ctx.strokeText(lblText, tx, ty);
               ctx.fillStyle = hexToRgba(col, isTF2 ? 0.9 : 1);
-              ctx.fillText(lblText, rtx, rty);
+              ctx.fillText(lblText, tx, ty);
               ctx.restore();
             }
           }
@@ -4673,16 +4581,8 @@ export function renderSmcOverlay(
               ctx.font = `500 ${Math.max(7, Math.round(fontSize * 0.75))}px "JetBrains Mono", monospace`;
               ctx.textAlign = 'left';
               ctx.fillStyle = subtleText;
-              drawStackedFillText(ctx, `(${formatPrice(pat.retracementHigh, priceDecimals)})`, rRight + 4, rTop, {
-                dpr: activeDpr,
-                prefer: 'above',
-                halo: 'auto',
-              });
-              drawStackedFillText(ctx, `(${formatPrice(pat.retracementLow, priceDecimals)})`, rRight + 4, rTop + rH, {
-                dpr: activeDpr,
-                prefer: 'below',
-                halo: 'auto',
-              });
+              ctx.fillText(`(${formatPrice(pat.retracementHigh, priceDecimals)})`, rRight + 4, rTop);
+              ctx.fillText(`(${formatPrice(pat.retracementLow, priceDecimals)})`, rRight + 4, rTop + rH);
               ctx.restore();
             }
           }
@@ -4737,13 +4637,7 @@ export function renderSmcOverlay(
             const przLabel = isMultiBtf || !isSameChartTf(pat.timeframeStr)
               ? `${baseZoneWord} · ${pat.timeframeStr}`
               : baseZoneWord;
-            drawStackedFillText(ctx, przLabel, (boxLeft + boxRight) * 0.5, drawTop + przH * 0.5, {
-              dpr: activeDpr,
-              prefer: isBull ? 'below' : 'above',
-              halo: 'auto',
-              fontSize: przTextFont,
-              maxSteps: 14,
-            });
+            ctx.fillText(przLabel, (boxLeft + boxRight) * 0.5, drawTop + przH * 0.5);
 
             const tagFont = Math.max(7, Math.round(fontSize * 0.78));
             ctx.font = `500 ${tagFont}px "JetBrains Mono", monospace`;
@@ -4775,26 +4669,11 @@ export function renderSmcOverlay(
             if (tagX >= -140 && tagX <= maxRenderX + 40) {
               ctx.fillStyle = subtleText;
               if (isChartPat) {
-                drawStackedFillText(ctx, topLabel, tagX, drawTop + przH * 0.5, {
-                  dpr: activeDpr,
-                  prefer: 'auto',
-                  halo: 'auto',
-                  fontSize: tagFont,
-                });
+                ctx.fillText(topLabel, tagX, drawTop + przH * 0.5);
               } else {
-                drawStackedFillText(ctx, topLabel, tagX, drawTop, {
-                  dpr: activeDpr,
-                  prefer: 'above',
-                  halo: 'auto',
-                  fontSize: tagFont,
-                });
-                if (botLabel) {
-                  drawStackedFillText(ctx, botLabel, tagX, drawTop + przH, {
-                    dpr: activeDpr,
-                    prefer: 'below',
-                    halo: 'auto',
-                    fontSize: tagFont,
-                  });
+                ctx.fillText(topLabel, tagX, drawTop);
+                if (przH >= 14 && botLabel) {
+                  ctx.fillText(botLabel, tagX, drawTop + przH);
                 }
               }
             }
@@ -4826,12 +4705,7 @@ export function renderSmcOverlay(
               ctx.textAlign = 'left';
               ctx.textBaseline = 'bottom';
               ctx.fillStyle = hexToRgba(invCol, 0.92);
-              drawStackedFillText(ctx, '· SL / Invalid', invLeft, yInv - 1.5, {
-                dpr: activeDpr,
-                prefer: isBull ? 'below' : 'above',
-                halo: 'auto',
-                fontSize: invFont,
-              });
+              ctx.fillText('· SL / Invalid', snapTextCoord(invLeft, activeDpr), snapTextCoord(yInv - 1.5, activeDpr));
 
               const priceStr = formatPrice(pat.invalidPrice, priceDecimals);
               const tagFont = Math.max(7.5, Math.round(fontSize * 0.8));
@@ -4841,15 +4715,7 @@ export function renderSmcOverlay(
               const tagH = tagFont + 5;
               const tagX = invLineRight + 2;
               const tagY = yInv - tagH * 0.5;
-              const stackedTag = activeLabelRegistry.resolveBoxStack({
-                left: tagX,
-                top: tagY,
-                width: tagW,
-                height: tagH,
-                prefer: isBull ? 'below' : 'above',
-                gap: 2.5,
-              });
-              const crispTag = snapFillRect(tagX, stackedTag.top, tagW, tagH, activeDpr);
+              const crispTag = snapFillRect(tagX, tagY, tagW, tagH, activeDpr);
 
               ctx.fillStyle = hexToRgba(invCol, effectiveDark ? 0.16 : 0.12);
               ctx.fillRect(crispTag.x, crispTag.y, crispTag.w, crispTag.h);
@@ -4857,7 +4723,7 @@ export function renderSmcOverlay(
               ctx.fillStyle = invCol;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(priceStr, crispTag.x + crispTag.w * 0.5, crispTag.y + crispTag.h * 0.5);
+              ctx.fillText(priceStr, crispTag.x + crispTag.w * 0.5, yInv);
               ctx.restore();
             }
           }
@@ -4899,12 +4765,7 @@ export function renderSmcOverlay(
 
               const lbl = `${tp.tpLabel} ${tp.ratio} (${formatPrice(tp.price, priceDecimals)})`;
               ctx.fillStyle = subtleText;
-              drawStackedFillText(ctx, lbl, tpRight + 6, crispTpY, {
-                dpr: activeDpr,
-                prefer: isBull ? 'above' : 'below',
-                halo: 'auto',
-                fontSize: tpFont,
-              });
+              ctx.fillText(lbl, snapTextCoord(tpRight + 6, activeDpr), snapTextCoord(crispTpY, activeDpr));
             }
             ctx.restore();
           }
@@ -4970,12 +4831,7 @@ export function renderSmcOverlay(
               for (let rIdx = 0; rIdx < ratios.length; rIdx++) {
                 const r = ratios[rIdx];
                 if (r.x < -40 || r.x > maxRenderX + 40 || r.y < -30 || r.y > height + 30) continue;
-                drawStackedFillText(ctx, r.val, r.x, r.y, {
-                  dpr: activeDpr,
-                  prefer: isBull ? 'below' : 'above',
-                  halo: 'auto',
-                  fontSize: ratioFont,
-                });
+                ctx.fillText(r.val, snapTextCoord(r.x, activeDpr), snapTextCoord(r.y, activeDpr));
               }
               ctx.restore();
             }
@@ -5001,17 +4857,10 @@ export function renderSmcOverlay(
                 const mx = (rx1 + rx2) * 0.5;
                 const my = (ry1 + ry2) * 0.5 + (isBull ? 8 : -8);
                 if (mx < -40 || mx > maxRenderX + 40 || my < -30 || my > height + 30) continue;
-                drawStackedFillText(
-                  ctx,
+                ctx.fillText(
                   lr.label ? lr.label : lr.ratio.toFixed(3),
-                  mx,
-                  my,
-                  {
-                    dpr: activeDpr,
-                    prefer: isBull ? 'below' : 'above',
-                    halo: 'auto',
-                    fontSize: ratioFont,
-                  }
+                  snapTextCoord(mx, activeDpr),
+                  snapTextCoord(my, activeDpr)
                 );
               }
               ctx.restore();
@@ -5050,12 +4899,7 @@ export function renderSmcOverlay(
           const sy = snapTextCoord(rawLy, activeDpr);
 
           ctx.fillStyle = isLastPt ? wingColor : textDark;
-          drawStackedFillText(ctx, pm.label, sx, sy, {
-            dpr: activeDpr,
-            prefer: isTop ? 'above' : 'below',
-            halo: 'auto',
-            fontSize,
-          });
+          ctx.fillText(pm.label, sx, sy);
         }
 
         // Clean Pattern Motif Name Tag anchored at point D (no rounded pills)
@@ -5091,15 +4935,7 @@ export function renderSmcOverlay(
           if (badgeCenterY >= -20 && badgeCenterY <= height + 20) {
             const bx = Math.max(4, Math.min(maxRenderX - bw - 4, xD - bw * 0.5));
             const by = badgeCenterY - bh * 0.5;
-            const stackedBadge = activeLabelRegistry.resolveBoxStack({
-              left: bx,
-              top: by,
-              width: bw,
-              height: bh,
-              prefer: dIsTop ? 'above' : 'below',
-              gap: 2.5,
-            });
-            const tagRect = snapFillRect(bx, stackedBadge.top, bw, bh, activeDpr);
+            const tagRect = snapFillRect(bx, by, bw, bh, activeDpr);
 
             ctx.fillStyle = hexToRgba(wingColor, effectiveDark ? 0.14 : 0.11);
             ctx.fillRect(tagRect.x, tagRect.y, tagRect.w, tagRect.h);
@@ -5107,7 +4943,7 @@ export function renderSmcOverlay(
             ctx.fillStyle = wingColor;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(badgeText, tagRect.x + tagRect.w * 0.5, tagRect.y + tagRect.h * 0.5);
+            ctx.fillText(badgeText, tagRect.x + tagRect.w * 0.5, badgeCenterY);
           }
         }
 
@@ -5216,10 +5052,10 @@ export function renderSmcOverlay(
               const tok = tokens[t];
               const tokW = ctx.measureText(tok.txt).width;
               if (cursorX - tokW < minSafeX) break;
-              drawIctCleanLabel(ctx, tok.txt, cursorX, curY, 'right', tok.col, activeDpr, 0.92, true);
+              drawIctCleanLabel(ctx, tok.txt, cursorX, curY, 'right', tok.col, activeDpr, 0.92);
               cursorX -= tokW;
               if (t > 0 && cursorX - sepW >= minSafeX) {
-                drawIctCleanLabel(ctx, sepTxt, cursorX, curY, 'right', themePalette.mutedInk, activeDpr, 0.55, true);
+                drawIctCleanLabel(ctx, sepTxt, cursorX, curY, 'right', themePalette.mutedInk, activeDpr, 0.55);
                 cursorX -= sepW;
               }
             }
@@ -5456,25 +5292,7 @@ export function renderSmcOverlay(
         ctx.fillStyle = effectiveDark
           ? mixRgbHex(baseColor, '#ffffff', 0.32)
           : mixRgbHex(baseColor, '#131722', 0.12);
-        const stackedPat = drawStackedFillText(ctx, labelText, labelCenterX, labelCenterY, {
-          dpr: activeDpr,
-          prefer: isBelow ? 'below' : 'above',
-          halo: 'auto',
-          fontSize: effFont,
-          gap: 2.5,
-          padX: 3,
-          padY: 1.5,
-          maxSteps: 10,
-          skipIfNoSpace: true,
-        });
-        if (stackedPat && !stackedPat.collided) {
-          list.push({
-            x1: stackedPat.rect.left,
-            x2: stackedPat.rect.right,
-            y1: stackedPat.rect.top,
-            y2: stackedPat.rect.bottom,
-          });
-        }
+        ctx.fillText(labelText, labelCenterX, labelCenterY);
       }
 
       ctx.restore();
@@ -6064,12 +5882,15 @@ export function renderSmcOverlay(
               if (rightEdgeLabelAnchors.length > 0) {
                 ctx.save();
                 ctx.font = `600 7.5px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
+                const placedRightYs: number[] = [];
                 const labelX = snapTextCoord(Math.min(maxRenderX - 6, lastDrawnX + 6), activeDpr);
                 for (let rIdx = 0; rIdx < rightEdgeLabelAnchors.length; rIdx++) {
                   const item = rightEdgeLabelAnchors[rIdx];
-                  if (item.y < 10 || item.y > height - 10) continue;
+                  if (item.y < 14 || item.y > height - 14) continue;
+                  if (placedRightYs.some((py) => Math.abs(py - item.y) < 13)) continue;
                   const tw = ctx.measureText(item.text).width;
                   if (labelX + tw > maxRenderX - 3) continue;
+                  placedRightYs.push(item.y);
                   drawIctCleanLabel(ctx, item.text, labelX, item.y, 'left', item.color, activeDpr, 0.78);
                 }
                 ctx.restore();
@@ -6281,25 +6102,7 @@ export function renderSmcOverlay(
               ctx.fillStyle = effectiveDark
                 ? mixRgbHex(mkCol, '#ffffff', isPrimary ? 0.34 : 0.18)
                 : mixRgbHex(mkCol, '#131722', 0.14);
-              const stackedBbma = drawStackedFillText(ctx, textStr, labelCX, labelCY, {
-                dpr: activeDpr,
-                prefer: isBull ? 'below' : 'above',
-                halo: 'auto',
-                fontSize: effFont,
-                gap: 2.5,
-                padX: 3,
-                padY: 1.5,
-                maxSteps: 10,
-                skipIfNoSpace: true,
-              });
-              if (stackedBbma && !stackedBbma.collided) {
-                list.push({
-                  x1: stackedBbma.rect.left,
-                  x2: stackedBbma.rect.right,
-                  y1: stackedBbma.rect.top,
-                  y2: stackedBbma.rect.bottom,
-                });
-              }
+              ctx.fillText(textStr, snapTextCoord(labelCX, activeDpr), snapTextCoord(labelCY, activeDpr));
             }
 
             ctx.restore();
@@ -6445,8 +6248,7 @@ export function renderSmcOverlay(
               'right',
               isAct ? headerDirCol : themePalette.mutedInk,
               activeDpr,
-              isAct ? 0.95 : 0.45,
-              true
+              isAct ? 0.95 : 0.45
             );
             if (p < phases.length - 1) {
               drawIctCleanLabel(
@@ -6457,8 +6259,7 @@ export function renderSmcOverlay(
                 'right',
                 themePalette.mutedInk,
                 activeDpr,
-                0.35,
-                true
+                0.35
               );
             }
             cursorX -= tokW;
@@ -6648,13 +6449,16 @@ export function renderSmcOverlay(
 
       if (rightEdgeAnchors.length > 0) {
         ctx.save();
+        const placedRightYs: number[] = [];
         for (let i = 0; i < rightEdgeAnchors.length; i++) {
           const item = rightEdgeAnchors[i];
-          if (item.y < 10 || item.y > height - 10) continue;
+          if (item.y < 14 || item.y > height - 14) continue;
+          if (placedRightYs.some((py) => Math.abs(py - item.y) < 13)) continue;
           ctx.font = `600 ${item.fontSize}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
           const labelX = snapTextCoord(Math.min(maxRenderX - 6, item.x + 6), activeDpr);
           const tw = ctx.measureText(item.text).width;
           if (labelX + tw > maxRenderX - 3) continue;
+          placedRightYs.push(item.y);
           drawIctCleanLabel(ctx, item.text, labelX, item.y, 'left', item.color, activeDpr, 0.88);
         }
         ctx.restore();
@@ -7065,14 +6869,16 @@ export function renderSmcOverlay(
           lastDrawnY <= height - 14 &&
           lastDrawnX < maxRenderX - 32
         ) {
-          ctx.font = `600 8px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
-          const lbl = labelText;
-          const lx = snapTextCoord(lastDrawnX + 5, activeDpr);
-          const tw = ctx.measureText(lbl).width;
-          const emaRect: LabelBoxRect = { left: lx, right: lx + tw, top: lastDrawnY - 6, bottom: lastDrawnY + 6 };
-          if (lx + tw <= maxRenderX - 4 && (!dashSafeRect || !boxesOverlap(emaRect, dashSafeRect, 4))) {
-            placedEmaEdgeYs.push(lastDrawnY);
-            drawIctCleanLabel(ctx, lbl, lx, lastDrawnY, 'left', color, activeDpr, 0.85);
+          if (!placedEmaEdgeYs.some((py) => Math.abs(py - lastDrawnY!) < 12)) {
+            ctx.font = `600 8px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
+            const lbl = labelText;
+            const lx = snapTextCoord(lastDrawnX + 5, activeDpr);
+            const tw = ctx.measureText(lbl).width;
+            const emaRect: LabelBoxRect = { left: lx, right: lx + tw, top: lastDrawnY - 6, bottom: lastDrawnY + 6 };
+            if (lx + tw <= maxRenderX - 4 && (!dashSafeRect || !boxesOverlap(emaRect, dashSafeRect, 4))) {
+              placedEmaEdgeYs.push(lastDrawnY);
+              drawIctCleanLabel(ctx, lbl, lx, lastDrawnY, 'left', color, activeDpr, 0.85);
+            }
           }
         }
         ctx.restore();
@@ -7351,6 +7157,11 @@ export function renderSmcOverlay(
               bottom: crispY + boxH * 0.5,
             };
 
+            const collidesPrev = placedFiboLabelRects.some((r) => boxesOverlap(candRect, r, 2));
+            if (collidesPrev) {
+              ctx.restore();
+              continue;
+            }
             placedFiboLabelRects.push(candRect);
 
             drawIctCleanLabel(
@@ -7431,8 +7242,10 @@ export function renderSmcOverlay(
                 top: labelCy - tgtFontPx * 0.55,
                 bottom: labelCy + tgtFontPx * 0.55,
               };
+              const hitsPrev = placedTgtRects.some((r) => boxesOverlap(candRect, r, 2));
               const hitsZone = placedZoneLabels.some((r) => boxesOverlap(candRect, r, 3));
-              if (!hitsZone) {
+              const hitsFibo = placedFiboLabelRects.some((r) => boxesOverlap(candRect, r, 3));
+              if (!hitsPrev && !hitsZone && !hitsFibo) {
                 placedTgtRects.push(candRect);
                 drawIctCleanLabel(ctx, chosen, anchorX, labelCy, 'left', col, activeDpr, 0.9);
               }
@@ -7490,7 +7303,8 @@ export function renderSmcOverlay(
             bottom: cy + lh * 0.5,
           };
 
-          if (cy > -12 && cy < height + 12) {
+          const hitsPrev = placedSigRects.some((r) => boxesOverlap(candRect, r, 3));
+          if (!hitsPrev && cy > -12 && cy < height + 12) {
             placedSigRects.push(candRect);
             drawIctCleanLabel(ctx, sig.label, cx, cy, 'center', sigCol, activeDpr, 0.94);
           }
@@ -7622,17 +7436,12 @@ export function renderSmcOverlay(
         ctx.textAlign = align;
         ctx.textBaseline = baseline;
         ctx.globalAlpha = alpha;
+        const sx = snapTextCoord(x, activeDpr);
+        const sy = snapTextCoord(y, activeDpr);
         ctx.fillStyle = color;
-        const stacked = drawStackedFillText(ctx, text, x, y, {
-          dpr: activeDpr,
-          prefer: baseline === 'top' ? 'below' : baseline === 'bottom' ? 'above' : 'auto',
-          halo: 'auto',
-          fontSize: fontPx,
-          gap: 2.5,
-          maxSteps: 12,
-        });
+        ctx.fillText(text, sx, sy);
         ctx.restore();
-        return stacked ? stacked.rect : rect;
+        return rect;
       };
 
       // Strictly 1px crisp institutional hairlines (zero dots at endpoints!)
@@ -8096,7 +7905,6 @@ export function renderSmcOverlay(
       }
     }
   } finally {
-    detachLabelRegistry(ctx, prevLabelRegistry);
     ctx.measureText = nativeMeasureText;
     ctx.restore();
   }

@@ -136,7 +136,7 @@ export const MaStrategySettingsSection: React.FC<MaStrategySettingsSectionProps>
       seq += 1;
       nextId = `ma_${seq}`;
     }
-    const inheritedTfs = last ? getMaLineTimeframes(last) : [];
+    const inheritedTfs = last ? getMaLineTimeframes(last) : [900];
     const newLine: AutoSignalMaLineConfig = {
       id: nextId,
       type: last?.type || 'EMA',

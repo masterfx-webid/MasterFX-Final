@@ -129,24 +129,6 @@ export interface ScanTimeframeInput {
   blockedSignalIds?: string[];
   /** Optional output array receiving candidate signal IDs blocked by protection filters */
   blockedIdsOut?: string[];
-  /** Optional diagnostic callback fired whenever a live-window signal is held/blocked by protection filters */
-  onProtectionBlocked?: (info: {
-    candId: string;
-    indKey: AutoSignalIndicatorKey;
-    side: 'BUY' | 'SELL';
-    timeframeLabel: string;
-    reasonCode: string;
-    reason: string;
-    isTransient: boolean;
-  }) => void;
-  /** Optional diagnostic callback fired when a recent closed Grid bar is skipped due to fee/min-profit threshold */
-  onGridStepFiltered?: (info: {
-    timeframeLabel: string;
-    netProfitPct: number;
-    minNetProfitPct: number;
-    feePct: number;
-    stepAbs: number;
-  }) => void;
   /** Skip institutional protection filters (e.g. isolated strategy benchmark backtests) */
   bypassProtectionFilters?: boolean;
   /** Live broker quote/account context for Filter Spread & Filter HMR */
@@ -294,11 +276,6 @@ export function getEffectiveMaScanTimeframes(
   const trigTfs = getMaLineTimeframes(triggerLine);
   if (trigTfs.length > 0) {
     return trigTfs;
-  }
-  // If trigger line explicitly uses "Semua TF" (empty array), never collapse
-  // scan timeframes to a single non-trigger helper line's timeframe.
-  if (triggerLine) {
-    return [];
   }
   const union = new Set<number>();
   for (const line of maLines) {
@@ -1879,18 +1856,6 @@ export function getPreferredLowerTimeframe(tfSec: number): number | null {
   if (tfSec <= 14400) return 900; // H4 -> verify with M15
   if (tfSec <= 86400) return 3600; // D1 -> verify with H1
   return 14400; // W1 -> verify with H4
-}
-
-export function getRequiredBbmaHtfTimeframe(tfSec: number): number | null {
-  if (tfSec <= 60) return 300; // M1 -> M5
-  if (tfSec <= 180) return 900; // M3 -> M15
-  if (tfSec <= 300) return 900; // M5 -> M15
-  if (tfSec <= 900) return 3600; // M15 -> H1
-  if (tfSec <= 1800) return 3600; // M30 -> H1
-  if (tfSec <= 3600) return 14400; // H1 -> H4
-  if (tfSec <= 14400) return 86400; // H4 -> D1
-  if (tfSec <= 86400) return 604800; // D1 -> W1
-  return null;
 }
 
 export function areIndicatorSubConfigsEqual(
@@ -4051,12 +4016,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
     createdAtSec: number;
     candId: string;
     indKey: AutoSignalIndicatorKey;
-    side: 'BUY' | 'SELL';
     entryPrice: number;
     stopLoss: number | null;
   }): boolean => {
     if (protectionBypassed) return false;
-    const { createdAtSec, candId, indKey, side, entryPrice, stopLoss } = params;
+    const { barIdx, createdAtSec, candId, indKey, entryPrice, stopLoss } = params;
     if (protectedSignalIdSet?.has(candId)) return false;
     const inLiveWindow = isBarInLiveCreationWindow(createdAtSec);
     if (blockedSignalIdSet?.has(candId)) {
@@ -4068,31 +4032,17 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
     if (rules.newsFilterEnabled && economicEventsList.length > 0) {
       const newsKey = `${createdAtSec}:${rules.newsImpactScope}:${rules.newsBeforeMinutes}:${rules.newsAfterMinutes}`;
       let newsBlocked = causalNewsBlockCache.get(newsKey);
-      let newsReason = '';
-      if (newsBlocked === undefined || (newsBlocked && inLiveWindow && input.onProtectionBlocked)) {
-        const newsRes = evaluateInstitutionalNewsFilter({
+      if (newsBlocked === undefined) {
+        newsBlocked = evaluateInstitutionalNewsFilter({
           symbolCode: guardSymbolCode,
           economicEvents: economicEventsList,
           rules,
           nowSec: createdAtSec,
-        });
-        newsBlocked = newsRes.blocked;
-        newsReason = newsRes.reason || 'Filter News aktif';
+        }).blocked;
         causalNewsBlockCache.set(newsKey, newsBlocked);
       }
       if (newsBlocked) {
-        if (inLiveWindow) {
-          input.blockedIdsOut?.push(candId);
-          input.onProtectionBlocked?.({
-            candId,
-            indKey,
-            side,
-            timeframeLabel,
-            reasonCode: 'news_window',
-            reason: newsReason || 'Filter News aktif',
-            isTransient: true,
-          });
-        }
+        if (inLiveWindow && input.blockedIdsOut) input.blockedIdsOut.push(candId);
         return true;
       }
     }
@@ -4101,9 +4051,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
     if (rules.hmrFilterEnabled && hmrSymbolInfo && input.liveGuard?.session) {
       const hmrKey = `${createdAtSec}:${rules.hmrGuardMode}`;
       let hmrBlocked = causalHmrBlockCache.get(hmrKey);
-      let hmrReason = '';
-      let hmrCode = 'hmr_active';
-      if (hmrBlocked === undefined || (hmrBlocked && inLiveWindow && input.onProtectionBlocked)) {
+      if (hmrBlocked === undefined) {
         const hmrCheck = evaluateInstitutionalHmrGuard({
           session: input.liveGuard.session,
           summary: null,
@@ -4119,23 +4067,10 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         hmrBlocked =
           hmrCheck.blocked &&
           (hmrCheck.reasonCode === 'hmr_active' || hmrCheck.reasonCode === 'hmr_imminent');
-        hmrCode = hmrCheck.reasonCode || 'hmr_active';
-        hmrReason = hmrCheck.reason || 'Jendela HMR broker aktif';
         causalHmrBlockCache.set(hmrKey, hmrBlocked);
       }
       if (hmrBlocked) {
-        if (inLiveWindow) {
-          input.blockedIdsOut?.push(candId);
-          input.onProtectionBlocked?.({
-            candId,
-            indKey,
-            side,
-            timeframeLabel,
-            reasonCode: hmrCode,
-            reason: hmrReason || 'Jendela HMR broker aktif',
-            isTransient: true,
-          });
-        }
+        if (inLiveWindow && input.blockedIdsOut) input.blockedIdsOut.push(candId);
         return true;
       }
     }
@@ -4169,15 +4104,14 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         nowSec: effectiveEvalSec,
       });
       if (!guardRes.allowed) {
-        input.onProtectionBlocked?.({
-          candId,
-          indKey,
-          side,
-          timeframeLabel,
-          reasonCode: guardRes.reasonCode || 'protected',
-          reason: guardRes.reason || guardRes.reasonCode || 'Tertahan filter proteksi',
-          isTransient: true,
-        });
+        // Never permanently blacklist signals on transient live spread/margin spikes
+        const isTransientLiveBlock =
+          guardRes.reasonCode === 'wide_spread' ||
+          guardRes.reasonCode === 'spread_sl_ratio' ||
+          guardRes.reasonCode === 'hmr_margin_low';
+        if (!isTransientLiveBlock && input.blockedIdsOut) {
+          input.blockedIdsOut.push(candId);
+        }
         return true;
       }
     }
@@ -4533,25 +4467,16 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           return;
         }
 
-        const indSlTp = getEffectiveSlTpForInd(indKey);
-        const usesAutoSl =
-          indSlTp.slEnabled !== false && !(typeof indSlTp.slPips === 'number' && indSlTp.slPips > 0);
         const atrBuffer = atrVal * 0.35;
         let autoSlPrice: number;
         if (isBuy) {
           const swingFloor = Math.min(slZoneBottom, touchBar.low, bar.low);
           autoSlPrice = roundPriceToDecimals(swingFloor - atrBuffer, symbol.decimals);
-          if (usesAutoSl && (entryPrice - autoSlPrice < atrVal * 0.35 || entryPrice - autoSlPrice > atrVal * 6.0)) return;
-          if (!usesAutoSl && autoSlPrice >= entryPrice) {
-            autoSlPrice = roundPriceToDecimals(entryPrice - atrVal, symbol.decimals);
-          }
+          if (entryPrice - autoSlPrice < atrVal * 0.35 || entryPrice - autoSlPrice > atrVal * 6.0) return;
         } else {
           const swingCeil = Math.max(slZoneTop, touchBar.high, bar.high);
           autoSlPrice = roundPriceToDecimals(swingCeil + atrBuffer, symbol.decimals);
-          if (usesAutoSl && (autoSlPrice - entryPrice < atrVal * 0.35 || autoSlPrice - entryPrice > atrVal * 6.0)) return;
-          if (!usesAutoSl && autoSlPrice <= entryPrice) {
-            autoSlPrice = roundPriceToDecimals(entryPrice + atrVal, symbol.decimals);
-          }
+          if (autoSlPrice - entryPrice < atrVal * 0.35 || autoSlPrice - entryPrice > atrVal * 6.0) return;
         }
 
         const autoTpPrice = undefined;
@@ -4594,7 +4519,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
             createdAtSec: candCreatedAtSec,
             candId,
             indKey,
-            side,
             entryPrice,
             stopLoss: slEnabled ? slPrice : null,
           })
@@ -4726,15 +4650,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
               nowSec: effectiveEvalSec,
             });
             if (!actGuardRes.allowed) {
-              input.onProtectionBlocked?.({
-                candId,
-                indKey,
-                side,
-                timeframeLabel,
-                reasonCode: actGuardRes.reasonCode || 'protected',
-                reason: actGuardRes.reason || actGuardRes.reasonCode || 'Tertahan filter proteksi',
-                isTransient: true,
-              });
+              const isTransientLiveBlock =
+                actGuardRes.reasonCode === 'wide_spread' ||
+                actGuardRes.reasonCode === 'spread_sl_ratio' ||
+                actGuardRes.reasonCode === 'hmr_margin_low';
+              if (!isTransientLiveBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
               return;
             }
           }
@@ -4841,18 +4761,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       const loPrice = Math.min(levelPrice, pairedTpPrice);
       const hiPrice = Math.max(levelPrice, pairedTpPrice);
       const netProfitPct = loPrice > 0 ? ((hiPrice / loPrice) * feeFactor - 1) * 100 : 0;
-      if (netProfitPct < minNetProfitPct) {
-        if (!isHistoricalMode && barIdx >= closedCandles.length - 2) {
-          input.onGridStepFiltered?.({
-            timeframeLabel,
-            netProfitPct,
-            minNetProfitPct,
-            feePct: gCfg.gridFeePct,
-            stepAbs: Math.max(0, hiPrice - loPrice),
-          });
-        }
-        return false;
-      }
+      if (netProfitPct < minNetProfitPct) return false;
 
       const entryPrice = roundPriceToDecimals(bar.close, symbol.decimals);
       const gridStepAbs = Math.max(1e-6, hiPrice - loPrice);
@@ -4862,9 +4771,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           ? pairedTpPrice
           : roundPriceToDecimals(entryPrice + (isBuy ? 1 : -1) * gridStepAbs, symbol.decimals);
 
-      const gridSlTp = getEffectiveSlTpForInd('grid');
-      const gridUsesAutoSl =
-        gridSlTp.slEnabled !== false && !(typeof gridSlTp.slPips === 'number' && gridSlTp.slPips > 0);
       let autoSlPrice: number;
       const slBuffer = Math.max(atrVal * 0.45, gridStepAbs * 0.5);
       if (isBuy) {
@@ -4873,20 +4779,14 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           Math.max(rawRangeSl, entryPrice - Math.max(atrVal * 8, gridStepAbs * 5)),
           symbol.decimals
         );
-        if (gridUsesAutoSl && entryPrice - autoSlPrice < Math.max(minSafeTpDist * 2, atrVal * 0.25)) return false;
-        if (!gridUsesAutoSl && autoSlPrice >= entryPrice) {
-          autoSlPrice = roundPriceToDecimals(entryPrice - Math.max(gridStepAbs, atrVal * 0.5), symbol.decimals);
-        }
+        if (entryPrice - autoSlPrice < Math.max(minSafeTpDist * 2, atrVal * 0.25)) return false;
       } else {
         const rawRangeSl = Math.max(gridUpper + slBuffer, entryPrice + gridStepAbs * 1.25);
         autoSlPrice = roundPriceToDecimals(
           Math.min(rawRangeSl, entryPrice + Math.max(atrVal * 8, gridStepAbs * 5)),
           symbol.decimals
         );
-        if (gridUsesAutoSl && autoSlPrice - entryPrice < Math.max(minSafeTpDist * 2, atrVal * 0.25)) return false;
-        if (!gridUsesAutoSl && autoSlPrice <= entryPrice) {
-          autoSlPrice = roundPriceToDecimals(entryPrice + Math.max(gridStepAbs, atrVal * 0.5), symbol.decimals);
-        }
+        if (autoSlPrice - entryPrice < Math.max(minSafeTpDist * 2, atrVal * 0.25)) return false;
       }
 
       const candCreatedAtSec = bar.time + tfSec;
@@ -4927,7 +4827,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           createdAtSec: candCreatedAtSec,
           candId,
           indKey: 'grid',
-          side,
           entryPrice,
           stopLoss: slEnabled ? slPrice : null,
         })
@@ -5110,15 +5009,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
             nowSec: effectiveEvalSec,
           });
           if (!actGuardRes.allowed) {
-            input.onProtectionBlocked?.({
-              candId,
-              indKey: 'grid',
-              side,
-              timeframeLabel,
-              reasonCode: actGuardRes.reasonCode || 'protected',
-              reason: actGuardRes.reason || actGuardRes.reasonCode || 'Tertahan filter proteksi',
-              isTransient: true,
-            });
+            const isTransientLiveBlock =
+              actGuardRes.reasonCode === 'wide_spread' ||
+              actGuardRes.reasonCode === 'spread_sl_ratio' ||
+              actGuardRes.reasonCode === 'hmr_margin_low';
+            if (!isTransientLiveBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
             return false;
           }
         }
@@ -5377,15 +5272,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           nowSec: effectiveEvalSec,
         });
         if (!guardRes.allowed) {
-          input.onProtectionBlocked?.({
-            candId,
-            indKey: 'ma',
-            side,
-            timeframeLabel,
-            reasonCode: guardRes.reasonCode || 'protected',
-            reason: guardRes.reason || guardRes.reasonCode || 'Tertahan filter proteksi',
-            isTransient: true,
-          });
+          const isTransientLiveBlock =
+            guardRes.reasonCode === 'wide_spread' ||
+            guardRes.reasonCode === 'spread_sl_ratio' ||
+            guardRes.reasonCode === 'hmr_margin_low';
+          if (!isTransientLiveBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
           return;
         }
       }
@@ -5561,15 +5452,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           nowSec: effectiveEvalSec,
         });
         if (!actGuardRes.allowed) {
-          input.onProtectionBlocked?.({
-            candId,
-            indKey: 'ma',
-            side,
-            timeframeLabel,
-            reasonCode: actGuardRes.reasonCode || 'protected',
-            reason: actGuardRes.reason || actGuardRes.reasonCode || 'Tertahan filter proteksi',
-            isTransient: true,
-          });
+          const isTransientLiveBlock =
+            actGuardRes.reasonCode === 'wide_spread' ||
+            actGuardRes.reasonCode === 'spread_sl_ratio' ||
+            actGuardRes.reasonCode === 'hmr_margin_low';
+          if (!isTransientLiveBlock && input.blockedIdsOut) input.blockedIdsOut.push(candId);
           return;
         }
       }

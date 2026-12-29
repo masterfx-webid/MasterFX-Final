@@ -112,7 +112,6 @@ import { journalService, buildMetaTraderBacktestAccount, JournalLoadingState } f
 import { historyPreloader } from './services/historyPreloader';
 import { newsPreloader } from './services/newsPreloader';
 import { autoSignalService } from './services/autoSignalService';
-import { isSignalMatchingUserConfig } from './services/autoSignalEngine';
 import { mtAutoTradeService } from './services/mtAutoTradeService';
 import { ChartCanvasSkeleton } from './components/SkeletonLoader';
 import { vpsAutoTradeService } from './services/vpsAutoTradeService';
@@ -1193,21 +1192,11 @@ export default function App() {
             prev.tp1Enabled === latest.tp1Enabled &&
             prev.tp2Enabled === latest.tp2Enabled &&
             prev.tp3Enabled === latest.tp3Enabled &&
-            prev.resultPips === latest.resultPips &&
-            prev.configSnapshot?.configHash === latest.configSnapshot?.configHash &&
-            prev.maSnapshot === latest.maSnapshot
+            prev.resultPips === latest.resultPips
           ) {
             return prev;
           }
           return latest;
-        });
-      } else if (snap.hasCompletedInitialHydration) {
-        setFocusedAutoSignal((prev) => {
-          if (!prev || prev.id !== focusedId) return prev;
-          if (!isSignalMatchingUserConfig(prev, null, snap.indicatorConfig, { checkClosedConfig: true })) {
-            return null;
-          }
-          return prev;
         });
       }
     });

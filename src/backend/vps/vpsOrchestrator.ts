@@ -18,8 +18,6 @@ import {
   collectStrategySymbolIds,
   computeUserSignalConfigHash,
   getPreferredLowerTimeframe,
-  getRequiredBbmaHtfTimeframe,
-  getRequiredMaMtfTimeframes,
   getStrategyBotRules,
   getStrategySlTpConfig,
   isIndicatorActiveOnSymbolAndTimeframe,
@@ -28,8 +26,6 @@ import {
   normalizeIndicatorSettings,
   normalizeSlTpConfig,
 } from '../../services/autoSignalEngine';
-
-const ALL_TF_SECONDS = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
 
 export const VPS_WORKER_BUILD_VERSION = EXPECTED_VPS_WORKER_BUILD_VERSION;
 import { VpsStorage } from './vpsStorage';
@@ -238,56 +234,15 @@ export class VpsOrchestrator {
           evt.source === 'broker' && evt.userId ? [evt.userId] : this.storage.getUserIds();
         for (const uid of targetUsers) {
           const u = this.storage.getUserState(uid);
-          const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) => {
-            if (
-              isIndicatorActiveOnSymbolAndTimeframe(
-                u.indicatorConfig,
-                key,
-                evt.symbolCode,
-                evt.granularity,
-                evt.symbolCode
-              )
-            ) {
-              return true;
-            }
-            if (
-              key === 'bbma' &&
-              u.indicatorConfig.bbma?.enabled &&
-              (u.indicatorConfig.bbma.bbmaRequireMtf ?? true)
-            ) {
-              const rawBbmaTfs = Array.isArray(u.indicatorConfig.bbma.signalTimeframes)
-                ? u.indicatorConfig.bbma.signalTimeframes
-                : [];
-              const activeBbmaTfs = rawBbmaTfs.length > 0 ? rawBbmaTfs : ALL_TF_SECONDS;
-              return activeBbmaTfs.some(
-                (scanTf) =>
-                  isIndicatorActiveOnSymbolAndTimeframe(
-                    u.indicatorConfig,
-                    'bbma',
-                    evt.symbolCode,
-                    scanTf,
-                    evt.symbolCode
-                  ) && getRequiredBbmaHtfTimeframe(scanTf) === evt.granularity
-              );
-            }
-            if (key === 'ma' && u.indicatorConfig.ma?.enabled) {
-              const rawMaScanTfs = Array.isArray(u.indicatorConfig.ma.signalTimeframes)
-                ? u.indicatorConfig.ma.signalTimeframes
-                : [];
-              const activeScanTfs = rawMaScanTfs.length > 0 ? rawMaScanTfs : ALL_TF_SECONDS;
-              return activeScanTfs.some(
-                (scanTf) =>
-                  isIndicatorActiveOnSymbolAndTimeframe(
-                    u.indicatorConfig,
-                    'ma',
-                    evt.symbolCode,
-                    scanTf,
-                    evt.symbolCode
-                  ) && getRequiredMaMtfTimeframes(u.indicatorConfig, scanTf).includes(evt.granularity)
-              );
-            }
-            return false;
-          });
+          const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) =>
+            isIndicatorActiveOnSymbolAndTimeframe(
+              u.indicatorConfig,
+              key,
+              evt.symbolCode,
+              evt.granularity,
+              evt.symbolCode
+            )
+          );
           if (matchesStrategyTf) {
             void this.signals.scanUserNow(uid, {
               prioritySeriesKeys: [
@@ -1042,20 +997,9 @@ export class VpsOrchestrator {
             })
             .then(() => {
               void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
+              void this.autoTrade.tickAllArmedUsers();
             });
         }
-      }
-
-      // Start strategy/config signal scan immediately without waiting for chart candle loading or SMC computation
-      if (shouldRescanSignals) {
-        shouldRescanSignals = false;
-        void this.signals
-          .scanUserNow(uid, { notifyAlways: msg.type === 'update_config' || msg.type === 'subscribe' })
-          .then((freshSignals) => {
-            if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
-              void this.autoTrade.processSignalsForUser(uid, freshSignals);
-            }
-          });
       }
 
       const targetChart = msg.chart || client.chart;
@@ -1162,9 +1106,9 @@ export class VpsOrchestrator {
       if (shouldRescanSignals) {
         void this.signals
           .scanUserNow(uid, { notifyAlways: msg.type === 'update_config' || msg.type === 'subscribe' })
-          .then((freshSignals) => {
+          .then(() => {
             if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
-              void this.autoTrade.processSignalsForUser(uid, freshSignals);
+              void this.autoTrade.tickAllArmedUsers();
             }
           });
       }
@@ -1442,7 +1386,6 @@ export class VpsOrchestrator {
       mtCurrency: rt.mtLastSummary?.currency,
       mtOpenTradesCount: rt.mtOpenTrades.length,
       scopedSymbolIds: userState.signalScope.symbolIds,
-      autoTradeConfig: { ...userState.autoTradeConfig },
       slTpConfig: userState.slTpConfig,
       indicatorConfig: userState.indicatorConfig,
       signalConfigHash: hashEntry.hash,
@@ -1787,11 +1730,12 @@ export class VpsOrchestrator {
         })
         .then(() => {
           void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
+          void this.autoTrade.tickAllArmedUsers();
         });
     }
-    void this.signals.scanUserNow(uid, { notifyAlways: hasSignalConfigSync }).then((freshSignals) => {
-      if (this.storage.getUserState(uid).autoTradeConfig.enabled) {
-        void this.autoTrade.processSignalsForUser(uid, freshSignals);
+    void this.signals.scanUserNow(uid, { notifyAlways: hasSignalConfigSync }).then(() => {
+      if (updated.autoTradeConfig.enabled) {
+        void this.autoTrade.tickAllArmedUsers();
       }
     });
 

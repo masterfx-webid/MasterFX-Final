@@ -2994,8 +2994,8 @@ export const DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS: AutoSignalIndicatorSettings
     gridStopAboveUpper: true,
     gridTrailEnabled: true,
     gridAutoFlipEnabled: true,
-    gridFeePct: 0,
-    gridMinProfitPct: 0,
+    gridFeePct: 0.02,
+    gridMinProfitPct: 0.02,
     gridCooldownBars: 1,
     gridShowPreviewLines: true,
   },
@@ -3393,7 +3393,6 @@ export interface VpsWorkerStatus {
   mtCurrency?: string;
   mtOpenTradesCount: number;
   scopedSymbolIds: string[];
-  autoTradeConfig?: MtAutoTradeConfig;
   slTpConfig?: AutoSignalSlTpConfig;
   indicatorConfig?: AutoSignalIndicatorSettings;
   signalConfigHash?: string;
