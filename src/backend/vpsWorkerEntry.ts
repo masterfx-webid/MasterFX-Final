@@ -47,6 +47,15 @@ function startWorker() {
     socket.destroy();
   });
 
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    logStructured('error', 'vps_worker_listen_failed', {
+      port: PORT,
+      code: err?.code,
+      error: err?.message || String(err),
+    });
+    process.exit(1);
+  });
+
   server.listen(PORT, '0.0.0.0', () => {
     orchestrator.start();
     orchestrator.storage.addLog(
@@ -91,4 +100,17 @@ function startWorker() {
   });
 }
 
-startWorker();
+try {
+  startWorker();
+} catch (err: any) {
+  const isMissingMod = err?.code === 'MODULE_NOT_FOUND' || /Cannot find module/i.test(String(err?.message || ''));
+  logStructured('error', isMissingMod ? 'vps_worker_missing_dependency' : 'vps_worker_startup_failed', {
+    code: err?.code,
+    error: err?.message || String(err),
+    stack: err?.stack,
+    hint: isMissingMod
+      ? 'Bundle vps-worker.cjs kehilangan dependency runtime. Jalankan provisioning ulang dari MasterFX agar bundle terbaru diunggah.'
+      : undefined,
+  });
+  process.exit(1);
+}
