@@ -159,30 +159,6 @@ type SnapshotListener = (snapshot: AutoSignalServiceSnapshot) => void;
 
 export type HistoryPeriodMode = 'daily' | 'weekly' | 'custom';
 
-export interface CandleCoverageEntry {
-  symbolId: string;
-  timeframeSec: number;
-  timeframeLabel: string;
-  candleCount: number;
-  firstCandleSec: number;
-  lastCandleSec: number;
-  fetchedAtMs: number;
-  signalsFound: number;
-  status: AutoSignalTimeframeProgress['status'];
-}
-
-export interface PeriodCoverageSnapshot {
-  isLoading: boolean;
-  completedCount: number;
-  totalCount: number;
-  activeLabel: string;
-  entries: CandleCoverageEntry[];
-  exhaustedKeys: string[];
-  errorKeys: string[];
-  targetStartSec: number;
-  targetEndSec: number;
-}
-
 interface ScanSignature {
   closedTipSec: number;
   candleLen: number;
@@ -665,11 +641,9 @@ class AutoSignalService {
       scannedMinTimeSec?: number;
       indicatorConfig?: AutoSignalIndicatorSettings;
       isDeactivatedTf?: boolean;
-      historyOnlyMerge?: boolean;
     }
   ) {
     const activeIndCfg = options?.indicatorConfig ?? this.getIndicatorConfig();
-    const historyOnlyMerge = Boolean(options?.historyOnlyMerge);
     const activeConfigHash = computeAutoSignalConfigSnapshot({
       capturedAtSec: 0,
       timeframeSec: tfSec,
@@ -684,10 +658,6 @@ class AutoSignalService {
     const toRemove: string[] = [];
     this.signalsMap.forEach((sig, id) => {
       if (sig.symbolId !== symbolId || sig.timeframeSec !== tfSec || nextIds.has(id)) {
-        return;
-      }
-      // When enriching history alongside an authoritative VPS feed, never touch open/live VPS signals
-      if (historyOnlyMerge && !sig.isClosed) {
         return;
       }
       const isStaleOpen = !sig.isClosed;
@@ -706,13 +676,7 @@ class AutoSignalService {
       this.removeSignalById(id);
     }
     for (const rawSig of nextSignals) {
-      if (historyOnlyMerge && !rawSig.isClosed) {
-        continue;
-      }
       const existing = this.signalsMap.get(rawSig.id);
-      if (historyOnlyMerge && existing && !existing.isClosed) {
-        continue;
-      }
       const sig = mergePreservedSignalActivation(existing, rawSig);
       if (existing && existing.isClosed && !sig.isClosed) {
         const incomingHash = sig.configSnapshot?.configHash ?? activeConfigHash;
@@ -738,9 +702,7 @@ class AutoSignalService {
       }
       this.upsertSignal(sig, true);
     }
-    if (!historyOnlyMerge) {
-      this.reconcileOpenOppositeSignals(symbolId);
-    }
+    this.reconcileOpenOppositeSignals(symbolId);
   }
 
   private hasSignalChanged(prev: AutoSignalItem, next: AutoSignalItem): boolean {
@@ -3601,7 +3563,6 @@ class AutoSignalService {
       keepScanningFlag?: boolean;
       watchlistRunId?: number;
       isMultiPair?: boolean;
-      allowLocalHistoryScan?: boolean;
     }
   ): Promise<AutoSignalItem[]> {
     const forceRefresh = Boolean(options?.forceRefresh);
@@ -3612,28 +3573,22 @@ class AutoSignalService {
     const isWatchlistCancelled = () =>
       expectedWatchlistRunId !== undefined && expectedWatchlistRunId !== this.watchlistRunId;
 
-    // Avoid double browser/VPS live scanning while VPS is authoritative AND already supplying/synced,
-    // while still allowing local history reconstruction over downloaded candle caches.
+    // Avoid double browser/VPS live scanning while VPS is authoritative AND already supplying/synced
     const isVpsAuth = this.isVpsAuthoritativeForSymbol(symbol);
-    const allowLocalHistoryScan = Boolean(options?.allowLocalHistoryScan);
     if (isVpsAuth) {
       if (!isBackground || forceRefresh) {
         const sent = vpsStreamService.requestSignals();
         if (this.vpsSignalSyncHandler && (!sent || forceRefresh)) {
           void this.vpsSignalSyncHandler(forceRefresh);
         }
-        if (forceRefresh && (sent || this.vpsSignalSyncHandler) && !allowLocalHistoryScan) {
+        if (forceRefresh && (sent || this.vpsSignalSyncHandler)) {
           this.startVpsManualScanWait();
         }
       }
-      if (!allowLocalHistoryScan && !this.shouldRunLocalFallbackScan(symbol)) {
+      if (!this.shouldRunLocalFallbackScan(symbol)) {
         return this.getSortedSignals().filter((s) => s.symbolId === symbol.id);
       }
     }
-    const historyOnlyMerge =
-      isVpsAuth &&
-      (allowLocalHistoryScan ||
-        this.hasMatchingSignalsForSymbol(symbol.id, this.getIndicatorConfig(), symbol.code));
     const validTfs = timeframesSec.filter((t) => t >= 60);
     if (validTfs.length === 0) return [];
 
@@ -3815,11 +3770,10 @@ class AutoSignalService {
               cached.length >= minDeepThreshold &&
               isCandlesMatchingGranularity(cached, tfSec) &&
               (this.isCacheFreshForTimeframe(cached, tfSec, nowSec) ||
-                historyOnlyMerge ||
                 (!isBackground && cached.length >= (isBrokerSym ? 120 : 500)))
           );
 
-          if ((!forceRefresh || (historyOnlyMerge && cached && cached.length >= minDeepThreshold)) && isFreshOrReusable && cached) {
+          if (!forceRefresh && isFreshOrReusable && cached) {
             tfCandles = cached;
             this.setCandleMemEntry(pKey, cached);
           } else if (!isBrokerSym && this.getWorker() && !this.inflightFetches.has(pKey)) {
@@ -3949,7 +3903,6 @@ class AutoSignalService {
               this.replaceSignalsForSymbolTimeframe(symbol.id, tfSec, workerOut.signals, {
                 scannedMinTimeSec: workerOut.candles[0]?.time,
                 indicatorConfig: indicatorConfigSnapshot,
-                historyOnlyMerge,
               });
               collected.push(...workerOut.signals);
               this.setScanProgressEntry(pKey, {
@@ -4164,7 +4117,6 @@ class AutoSignalService {
           this.replaceSignalsForSymbolTimeframe(symbol.id, tfSec, signals, {
             scannedMinTimeSec: tfCandles[0]?.time,
             indicatorConfig: indicatorConfigSnapshot,
-            historyOnlyMerge,
           });
           collected.push(...signals);
         }
@@ -4393,23 +4345,6 @@ class AutoSignalService {
     }, 60_000);
   }
 
-  public filterTodaySignals(
-    signals: AutoSignalItem[],
-    nowSec: number = Math.floor(Date.now() / 1000)
-  ): AutoSignalItem[] {
-    const nowDate = new Date(nowSec * 1000);
-    const startOfDay = new Date(
-      nowDate.getFullYear(),
-      nowDate.getMonth(),
-      nowDate.getDate(),
-      0,
-      0,
-      0
-    );
-    const cutoffSec = Math.floor(startOfDay.getTime() / 1000);
-    return signals.filter((s) => s.createdAtSec >= cutoffSec);
-  }
-
   public getPeriodBoundsSec(
     mode: HistoryPeriodMode,
     customStartDate?: string,
@@ -4475,776 +4410,6 @@ class AutoSignalService {
       startSec: Math.floor(startOfToday.getTime() / 1000),
       endSec: Math.floor(endOfToday.getTime() / 1000),
     };
-  }
-
-  public filterSignalsByPeriod(
-    signals: AutoSignalItem[],
-    mode: HistoryPeriodMode,
-    customStartDate?: string,
-    customEndDate?: string,
-    nowSec: number = Math.floor(Date.now() / 1000)
-  ): AutoSignalItem[] {
-    const { startSec, endSec } = this.getPeriodBoundsSec(
-      mode,
-      customStartDate,
-      customEndDate,
-      nowSec
-    );
-    return signals.filter((s) => s.createdAtSec >= startSec && s.createdAtSec <= endSec);
-  }
-
-  public getCandleCoverageForSymbols(symbolIds: string[]): CandleCoverageEntry[] {
-    const allowed = new Set(symbolIds.filter(Boolean));
-    const merged = new Map<string, CandleCoverageEntry>();
-
-    this.scanProgress.forEach((prog, key) => {
-      const sepIdx = key.lastIndexOf('_');
-      if (sepIdx <= 0) return;
-      const symbolId = key.slice(0, sepIdx);
-      if (allowed.size > 0 && !allowed.has(symbolId)) return;
-
-      const mem = this.candleMemCache.get(key);
-      const memCandles = mem?.candles;
-      const memBounds = this.getCandleBounds(memCandles);
-      const candleCount = memCandles?.length || prog.candleCount || 0;
-      const firstCandleSec = memBounds.firstCandleSec ?? prog.firstCandleSec ?? 0;
-      const lastCandleSec = memBounds.lastCandleSec ?? prog.lastCandleSec ?? 0;
-      const fetchedAtMs = prog.lastScannedAtMs ?? mem?.fetchedAtMs ?? 0;
-
-      merged.set(key, {
-        symbolId,
-        timeframeSec: prog.timeframeSec,
-        timeframeLabel: prog.timeframeLabel || formatSignalTimeframeLabel(prog.timeframeSec),
-        candleCount,
-        firstCandleSec,
-        lastCandleSec,
-        fetchedAtMs,
-        signalsFound: prog.signalsFound || 0,
-        status: prog.status,
-      });
-    });
-
-    this.candleMemCache.forEach((mem, key) => {
-      if (merged.has(key)) return;
-      const sepIdx = key.lastIndexOf('_');
-      if (sepIdx <= 0) return;
-      const symbolId = key.slice(0, sepIdx);
-      const tfSec = Number(key.slice(sepIdx + 1));
-      if (!Number.isFinite(tfSec) || tfSec <= 0) return;
-      if (allowed.size > 0 && !allowed.has(symbolId)) return;
-      if (!mem.candles || mem.candles.length === 0) return;
-
-      const bounds = this.getCandleBounds(mem.candles);
-      merged.set(key, {
-        symbolId,
-        timeframeSec: tfSec,
-        timeframeLabel: formatSignalTimeframeLabel(tfSec),
-        candleCount: mem.candles.length,
-        firstCandleSec: bounds.firstCandleSec ?? 0,
-        lastCandleSec: bounds.lastCandleSec ?? 0,
-        fetchedAtMs: mem.fetchedAtMs,
-        signalsFound: 0,
-        status: 'ready',
-      });
-    });
-
-    return Array.from(merged.values()).sort((a, b) => {
-      if (a.timeframeSec !== b.timeframeSec) return a.timeframeSec - b.timeframeSec;
-      return a.symbolId.localeCompare(b.symbolId);
-    });
-  }
-
-  private getGapBridgeStepSec(timeframeSec: number): number {
-    if (timeframeSec <= 3600) return 54 * 3600;
-    if (timeframeSec <= 14400) return 7 * 86400;
-    if (timeframeSec <= 86400) return 14 * 86400;
-    return 45 * 86400;
-  }
-
-  private async fetchOlderBarsPage(
-    symbol: SymbolInfo,
-    timeframeSec: number,
-    endEpochSec: number,
-    limit: number,
-    options?: { force?: boolean; signal?: AbortSignal }
-  ): Promise<Candle[]> {
-    // Connected MetaTrader broker feed: paginate historical OHLC directly from MT4/MT5 account
-    if (this.isBrokerSymbol(symbol)) {
-      const brokerCode = symbol.brokerSymbol || symbol.code;
-      if (!journalService.getSession() || !brokerCode) return [];
-      try {
-        const brokerRaw = await journalService.fetchBrokerBars(
-          brokerCode,
-          timeframeSec,
-          Math.min(1000, Math.max(100, limit)),
-          Math.max(1, Math.floor(endEpochSec))
-        );
-        let brokerCandles: Candle[] = brokerRaw
-          .map((c) => ({
-            time: Number(c.time),
-            open: Number(c.open),
-            high: Number(c.high),
-            low: Number(c.low),
-            close: Number(c.close),
-            volume: Number(c.volume || 1),
-          }))
-          .filter(
-            (c) =>
-              Number.isFinite(c.time) &&
-              c.time > 0 &&
-              c.time < endEpochSec &&
-              Number.isFinite(c.close) &&
-              c.close > 0
-          )
-          .sort((a, b) => a.time - b.time);
-        if (timeframeSec > 60 && brokerCandles.length > 1) {
-          if (!isCandlesMatchingGranularity(brokerCandles, timeframeSec)) {
-            brokerCandles = aggregateCandlesToTimeframe(brokerCandles, timeframeSec);
-          }
-          brokerCandles = deduplicateCollidingBarsClient(brokerCandles, timeframeSec);
-        }
-        return brokerCandles;
-      } catch {
-        return [];
-      }
-    }
-
-    const { fetchInterval } = mapGranularityToBiquoteInterval(timeframeSec);
-    const queryCode = resolveCanonicalSymbolCode(symbol.brokerSymbol || symbol.code);
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const forceQuery = options?.force ? '&force=1' : '';
-    const path = `/api/tradingview/history?symbol=${encodeURIComponent(queryCode)}&interval=${fetchInterval}&end=${Math.max(1, Math.floor(endEpochSec))}&limit=${limit}&granularity=${timeframeSec}${forceQuery}`;
-    const url = origin ? `${origin}${path}` : path;
-
-    try {
-      const timeoutMs = options?.force ? 36000 : 25000;
-      const reqSignal =
-        options?.signal && typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).any === 'function'
-          ? (AbortSignal as any).any([options.signal, AbortSignal.timeout(timeoutMs)])
-          : options?.signal || AbortSignal.timeout(timeoutMs);
-      const res = await fetch(url, { signal: reqSignal });
-      if (!res.ok) return [];
-      const data: BiquoteOHLCResponse = await res.json();
-      if (!data || !Array.isArray(data.bars) || data.bars.length === 0) return [];
-      let candles: Candle[] = data.bars
-        .map((b) => ({
-          time:
-            typeof b.epoch === 'number' && b.epoch > 0
-              ? b.epoch
-              : Math.floor(new Date(b.openTime).getTime() / 1000),
-          open: Number(b.open),
-          high: Number(b.high),
-          low: Number(b.low),
-          close: Number(b.close),
-          volume: Number(b.tickVolume || b.volume || 1),
-        }))
-        .filter(
-          (c) =>
-            Number.isFinite(c.time) &&
-            c.time > 0 &&
-            c.time < endEpochSec &&
-            Number.isFinite(c.close) &&
-            c.close > 0
-        )
-        .sort((a, b) => a.time - b.time);
-      if (timeframeSec > 60 && candles.length > 1) {
-        if (!isCandlesMatchingGranularity(candles, timeframeSec)) {
-          candles = aggregateCandlesToTimeframe(candles, timeframeSec);
-        }
-        candles = deduplicateCollidingBarsClient(candles, timeframeSec);
-      }
-      return candles;
-    } catch {
-      return [];
-    }
-  }
-
-  public async loadMoreHistoryForSymbolTimeframe(
-    symbol: SymbolInfo,
-    timeframeSec: number,
-    options?: {
-      pages?: number;
-      signal?: AbortSignal;
-      onProgress?: (info: {
-        key: string;
-        addedCount: number;
-        totalCount: number;
-        firstCandleSec: number;
-        lastCandleSec: number;
-        activeLabel: string;
-      }) => void;
-    }
-  ): Promise<{
-    key: string;
-    addedCount: number;
-    totalCount: number;
-    firstCandleSec: number;
-    lastCandleSec: number;
-    attemptedGapBridge: boolean;
-  }> {
-    const key = `${symbol.id}_${timeframeSec}`;
-    const tfLabel = formatSignalTimeframeLabel(timeframeSec);
-    const isBroker = this.isBrokerSymbol(symbol);
-    const pages = Math.max(1, options?.pages ?? (isBroker ? 5 : 3));
-    const batchLimit = isBroker
-      ? 1000
-      : timeframeSec <= 60
-        ? 20000
-        : timeframeSec <= 300
-          ? 15000
-          : timeframeSec <= 1800
-            ? 10000
-            : timeframeSec <= 3600
-              ? 8000
-              : timeframeSec <= 14400
-                ? 6500
-                : timeframeSec <= 86400
-                  ? 4000
-                  : 1500;
-
-    // 1. Hydrate deepest existing candles from memory + IndexedDB
-    let merged: Candle[] = this.getCandleMemEntry(key)?.candles || [];
-    const syncMem = loadCandlesCache(symbol.id, timeframeSec);
-    const idbCached = await loadCandlesCacheAsync(symbol.id, timeframeSec);
-    if (idbCached && idbCached.length > 0 && isCandlesMatchingGranularity(idbCached, timeframeSec)) {
-      merged =
-        merged.length > 0
-          ? mergeCandleArrays(idbCached, merged, timeframeSec)
-          : [...idbCached];
-    } else if (syncMem && syncMem.length > 0 && isCandlesMatchingGranularity(syncMem, timeframeSec)) {
-      merged =
-        merged.length > 0
-          ? mergeCandleArrays(syncMem, merged, timeframeSec)
-          : [...syncMem];
-    }
-
-    const initialCount = merged.length;
-    let totalAdded = 0;
-    let attemptedGapBridge = false;
-    let emptyStreak = 0;
-
-    const emitState = (label: string) => {
-      const bounds = this.getCandleBounds(merged);
-      const prevProg = this.scanProgress.get(key);
-      this.setScanProgressEntry(key, {
-        timeframeSec,
-        timeframeLabel: tfLabel,
-        status: merged.length > 0 ? 'ready' : 'error',
-        candleCount: merged.length,
-        ...bounds,
-        signalsFound: prevProg?.signalsFound || 0,
-        lastScannedAtMs: Date.now(),
-      });
-      options?.onProgress?.({
-        key,
-        addedCount: totalAdded,
-        totalCount: merged.length,
-        firstCandleSec: bounds.firstCandleSec,
-        lastCandleSec: bounds.lastCandleSec,
-        activeLabel: label,
-      });
-    };
-
-    // 2. If completely empty, pull latest authoritative bars first
-    if (merged.length === 0) {
-      emitState(`Memuat awal ${symbol.code} ${tfLabel}...`);
-      const initialFetch = await this.fetchCandlesForTimeframeIsolated(symbol, timeframeSec, true);
-      if (initialFetch.length > 0) {
-        merged = [...initialFetch];
-        totalAdded = merged.length;
-        markCandlesVerifiedClean(merged, timeframeSec);
-        this.setCandleMemEntry(key, merged, Date.now());
-        saveCandlesCache(symbol.id, timeframeSec, merged);
-        emitState(`Memuat ${symbol.code} ${tfLabel} (${merged.length.toLocaleString('id-ID')} candle)...`);
-      }
-    }
-
-    // 3. Paginate strictly backwards with NO maximum total candle cap
-    for (let page = 0; page < pages; page++) {
-      if (options?.signal?.aborted) break;
-      const oldestTime = merged[0]?.time || 0;
-      if (oldestTime <= 0) break;
-
-      emitState(
-        `Menarik riwayat ${symbol.code} ${tfLabel} (batch ${page + 1}/${pages}, ${merged.length.toLocaleString('id-ID')} candle)...`
-      );
-
-      let older = await this.fetchOlderBarsPage(symbol, timeframeSec, oldestTime, batchLimit, {
-        force: true,
-        signal: options?.signal,
-      });
-      let nextMerged = older.length > 0 ? mergeCandleArrays(older, merged, timeframeSec) : merged;
-
-      // If no strictly older bar returned (often a weekend/holiday market closure), step back across the closure and retry once
-      if (older.length === 0 || nextMerged[0].time >= oldestTime) {
-        attemptedGapBridge = true;
-        const bridgeStep = this.getGapBridgeStepSec(timeframeSec);
-        const bridgedEnd = Math.max(1, oldestTime - bridgeStep);
-        if (bridgedEnd < oldestTime) {
-          emitState(`Melewati jeda pasar ${symbol.code} ${tfLabel}...`);
-          const bridgedOlder = await this.fetchOlderBarsPage(symbol, timeframeSec, bridgedEnd, batchLimit, {
-            force: true,
-            signal: options?.signal,
-          });
-          if (bridgedOlder.length > 0) {
-            older = bridgedOlder;
-            nextMerged = mergeCandleArrays(bridgedOlder, merged, timeframeSec);
-          }
-        }
-      }
-
-      if (nextMerged.length <= merged.length && (nextMerged[0]?.time ?? oldestTime) >= oldestTime) {
-        emptyStreak += 1;
-        if (emptyStreak >= 2) break;
-        continue;
-      }
-
-      emptyStreak = 0;
-      const pageAdded = Math.max(0, nextMerged.length - merged.length);
-      merged = nextMerged;
-      totalAdded = Math.max(0, merged.length - initialCount);
-
-      markCandlesVerifiedClean(merged, timeframeSec);
-      this.setCandleMemEntry(key, merged, Date.now());
-      saveCandlesCache(symbol.id, timeframeSec, merged);
-      emitState(
-        `+${pageAdded.toLocaleString('id-ID')} candle ${symbol.code} ${tfLabel} (total ${merged.length.toLocaleString('id-ID')})`
-      );
-      this.emitSnapshotThrottled();
-    }
-
-    const finalBounds = this.getCandleBounds(merged);
-    if (totalAdded > 0) {
-      this.lastScanMeta.delete(key);
-      this.lastSymbolScanMeta.delete(symbol.id);
-      this.completedScanSymbolIds.delete(symbol.id);
-      this.syncScanningSnapshots();
-      emitState(`Memindai ulang sinyal ${symbol.code} ${tfLabel}...`);
-      await this.scanSymbolAcrossTimeframes(symbol, [timeframeSec], {
-        forceRefresh: true,
-        background: false,
-        allowLocalHistoryScan: true,
-      });
-    }
-    emitState('');
-    this.emitSnapshotThrottled();
-
-    return {
-      key,
-      addedCount: totalAdded,
-      totalCount: merged.length,
-      firstCandleSec: finalBounds.firstCandleSec,
-      lastCandleSec: finalBounds.lastCandleSec,
-      attemptedGapBridge,
-    };
-  }
-
-  public async ensurePeriodCoverageForSymbols(
-    symbols: SymbolInfo[],
-    targetStartSec: number,
-    targetEndSec: number,
-    options?: {
-      forceRefresh?: boolean;
-      signal?: AbortSignal;
-      onProgress?: (snap: PeriodCoverageSnapshot) => void;
-    }
-  ): Promise<PeriodCoverageSnapshot> {
-    const validSymbols = symbols.filter((s) => Boolean(s && s.id));
-    const orderedTfs = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
-    const totalCount = validSymbols.length * orderedTfs.length;
-    const targetIds = validSymbols.map((s) => s.id);
-    const exhaustedKeys = new Set<string>();
-    const errorKeys = new Set<string>();
-    const forceRefresh = Boolean(options?.forceRefresh);
-    let completedCount = 0;
-
-    const emitProgress = (isLoading: boolean, activeLabel: string): PeriodCoverageSnapshot => {
-      const snap: PeriodCoverageSnapshot = {
-        isLoading,
-        completedCount,
-        totalCount,
-        activeLabel,
-        entries: this.getCandleCoverageForSymbols(targetIds),
-        exhaustedKeys: Array.from(exhaustedKeys),
-        errorKeys: Array.from(errorKeys),
-        targetStartSec,
-        targetEndSec,
-      };
-      options?.onProgress?.(snap);
-      return snap;
-    };
-
-    if (validSymbols.length === 0) {
-      return emitProgress(false, '');
-    }
-
-    // 1. Deep hydration from IndexedDB (never stop at a 300-bar localStorage cold-boot slice!)
-    for (const sym of validSymbols) {
-      if (options?.signal?.aborted) break;
-      for (const tfSec of orderedTfs) {
-        const key = `${sym.id}_${tfSec}`;
-        const mem = this.getCandleMemEntry(key);
-        if (mem && mem.candles.length > 400) continue;
-        const syncMem = loadCandlesCache(sym.id, tfSec);
-        // Always inspect IndexedDB when syncMem looks like a compact 300-bar localStorage slice
-        const idbCached =
-          syncMem && syncMem.length > 400
-            ? null
-            : await loadCandlesCacheAsync(sym.id, tfSec);
-        let bestCached: Candle[] | null = null;
-        if (idbCached && idbCached.length > 0 && isCandlesMatchingGranularity(idbCached, tfSec)) {
-          bestCached = idbCached;
-        }
-        if (
-          syncMem &&
-          syncMem.length > 0 &&
-          isCandlesMatchingGranularity(syncMem, tfSec) &&
-          (!bestCached || syncMem.length > bestCached.length)
-        ) {
-          bestCached = syncMem;
-        }
-        if (bestCached && mem && mem.candles.length > 0) {
-          if (bestCached.length > mem.candles.length || bestCached[0].time < mem.candles[0].time) {
-            bestCached = mergeCandleArrays(bestCached, mem.candles, tfSec);
-          } else {
-            bestCached = mem.candles;
-          }
-        }
-        if (bestCached && bestCached.length > 0) {
-          this.setCandleMemEntry(key, bestCached, Date.now());
-          const prevProg = this.scanProgress.get(key);
-          this.setScanProgressEntry(key, {
-            timeframeSec: tfSec,
-            timeframeLabel: formatSignalTimeframeLabel(tfSec),
-            status: 'ready',
-            candleCount: bestCached.length,
-            ...this.getCandleBounds(bestCached),
-            signalsFound: prevProg?.signalsFound || 0,
-            lastScannedAtMs: prevProg?.lastScannedAtMs || Date.now(),
-          });
-        }
-      }
-    }
-
-    if (options?.signal?.aborted) {
-      return emitProgress(false, '');
-    }
-    emitProgress(true, 'Memeriksa cache 1m – 1w...');
-
-    // 2. Ensure every timeframe 1m -> 1w covers [targetStartSec, targetEndSec] with automatic multi-page backfill
-    const getBatchLimitForTf = (tfSec: number, isBroker: boolean): number => {
-      if (isBroker) return 1000;
-      if (tfSec <= 60) return 20000;
-      if (tfSec <= 300) return 15000;
-      if (tfSec <= 1800) return 10000;
-      if (tfSec <= 3600) return 8000;
-      if (tfSec <= 14400) return 6500;
-      if (tfSec <= 86400) return 4000;
-      return 1500;
-    };
-
-    const getMinDepthForTf = (tfSec: number, isBroker: boolean): number => {
-      if (isBroker) return 500;
-      if (tfSec >= 604800) return 250;
-      if (tfSec >= 86400) return 1000;
-      if (tfSec >= 14400) return 1500;
-      return 2500;
-    };
-
-    const backfillUntilCovered = async (
-      sym: SymbolInfo,
-      tfSec: number,
-      tfLabel: string,
-      key: string,
-      initialCandles: Candle[],
-      isBroker: boolean
-    ): Promise<Candle[]> => {
-      const batchLimit = getBatchLimitForTf(tfSec, isBroker);
-      const maxPages = isBroker ? 15 : 6;
-      let merged = [...initialCandles];
-
-      for (let page = 0; page < maxPages; page++) {
-        if (options?.signal?.aborted) break;
-        const oldestTime = merged[0]?.time || 0;
-        if (oldestTime <= 0 || oldestTime <= targetStartSec) break;
-        emitProgress(
-          true,
-          `Menambah ${sym.code} ${tfLabel} (hal. ${page + 1}, ${merged.length.toLocaleString('id-ID')} candle)...`
-        );
-        const older = await this.fetchOlderBarsPage(sym, tfSec, oldestTime, batchLimit, {
-          force: forceRefresh,
-          signal: options?.signal,
-        });
-        let nextMerged = older.length > 0 ? mergeCandleArrays(older, merged, tfSec) : merged;
-        if (older.length === 0 || nextMerged.length === 0 || nextMerged[0].time >= oldestTime) {
-          const bridgeStep = this.getGapBridgeStepSec(tfSec);
-          const bridgedEnd = Math.max(1, oldestTime - bridgeStep);
-          const bridgedOlder =
-            bridgedEnd < oldestTime
-              ? await this.fetchOlderBarsPage(sym, tfSec, bridgedEnd, batchLimit, {
-                  force: forceRefresh,
-                  signal: options?.signal,
-                })
-              : [];
-          if (bridgedOlder.length > 0) {
-            nextMerged = mergeCandleArrays(bridgedOlder, merged, tfSec);
-          }
-        }
-        if (nextMerged.length === 0 || nextMerged[0].time >= oldestTime) {
-          exhaustedKeys.add(key);
-          break;
-        }
-        merged = nextMerged;
-        markCandlesVerifiedClean(merged, tfSec);
-        this.setCandleMemEntry(key, merged, Date.now());
-        this.setScanProgressEntry(key, {
-          timeframeSec: tfSec,
-          timeframeLabel: tfLabel,
-          status: 'loading',
-          candleCount: merged.length,
-          ...this.getCandleBounds(merged),
-          signalsFound: this.scanProgress.get(key)?.signalsFound || 0,
-          lastScannedAtMs: Date.now(),
-        });
-        emitProgress(
-          true,
-          `Memuat ${sym.code} ${tfLabel} (${merged.length.toLocaleString('id-ID')} candle)...`
-        );
-      }
-      return merged;
-    };
-
-    for (const sym of validSymbols) {
-      const isBroker = this.isBrokerSymbol(sym);
-
-      const processTf = async (tfSec: number) => {
-        if (options?.signal?.aborted) return;
-        const tfLabel = formatSignalTimeframeLabel(tfSec);
-        const key = `${sym.id}_${tfSec}`;
-        emitProgress(true, `Memuat ${sym.code} ${tfLabel}...`);
-
-        const prevProg = this.scanProgress.get(key);
-        this.setScanProgressEntry(key, {
-          timeframeSec: tfSec,
-          timeframeLabel: tfLabel,
-          status: 'loading',
-          candleCount: this.candleMemCache.get(key)?.candles.length || prevProg?.candleCount || 0,
-          ...this.getCandleBounds(this.candleMemCache.get(key)?.candles),
-          signalsFound: prevProg?.signalsFound || 0,
-          lastScannedAtMs: prevProg?.lastScannedAtMs,
-        });
-
-        try {
-          let candles: Candle[] = [];
-          const existingMem = this.getCandleMemEntry(key)?.candles || [];
-          const minDepth = getMinDepthForTf(tfSec, isBroker);
-          const alreadyCoversTarget =
-            !forceRefresh &&
-            existingMem.length >= minDepth &&
-            existingMem[0].time <= targetStartSec &&
-            this.isCacheFreshForTimeframe(
-              existingMem,
-              tfSec,
-              Math.floor(Date.now() / 1000)
-            );
-
-          if (alreadyCoversTarget) {
-            candles = existingMem;
-          } else if (tfSec === 180 && isBroker) {
-            // Broker MT4/MT5: fetch native 3m if supported or aggregate from deep 1m
-            candles = await this.fetchCandlesForTimeframeIsolated(sym, tfSec, forceRefresh);
-            if (candles.length === 0) {
-              const base1m = this.getCandleMemEntry(`${sym.id}_60`)?.candles || [];
-              if (base1m.length > 0) {
-                await yieldToMainThread();
-                candles = deduplicateCollidingBarsClient(
-                  aggregateCandlesToTimeframe(base1m, 180),
-                  180
-                );
-              }
-            }
-            if (candles.length > 0 && candles[0].time > targetStartSec) {
-              candles = await backfillUntilCovered(sym, tfSec, tfLabel, key, candles, true);
-            }
-            if (candles.length > 0) {
-              markCandlesVerifiedClean(candles, tfSec);
-              this.setCandleMemEntry(key, candles, Date.now());
-              saveCandlesCache(sym.id, tfSec, candles, { immediate: true });
-            }
-          } else if (tfSec === 604800) {
-            const base1d = this.getCandleMemEntry(`${sym.id}_86400`)?.candles || [];
-            if (base1d.length >= 14) {
-              await yieldToMainThread();
-              candles = deduplicateCollidingBarsClient(
-                aggregateCandlesToTimeframe(base1d, 604800),
-                604800
-              );
-            }
-            if (candles.length < minDepth || (candles.length > 0 && candles[0].time > targetStartSec)) {
-              const direct1w = await this.fetchCandlesForTimeframeIsolated(sym, tfSec, forceRefresh);
-              candles =
-                direct1w.length > 0 && candles.length > 0
-                  ? mergeCandleArrays(direct1w, candles, 604800)
-                  : direct1w.length > 0
-                    ? direct1w
-                    : candles;
-            }
-            if (candles.length > 0 && candles[0].time > targetStartSec) {
-              candles = await backfillUntilCovered(sym, tfSec, tfLabel, key, candles, isBroker);
-            }
-            if (candles.length > 0) {
-              markCandlesVerifiedClean(candles, 604800);
-              this.setCandleMemEntry(key, candles, Date.now());
-              saveCandlesCache(sym.id, 604800, candles, { immediate: true });
-            }
-          } else {
-            candles = await this.fetchCandlesForTimeframeIsolated(sym, tfSec, forceRefresh);
-            // If native 3m came back empty on TradingView, fall back to aggregating 1m
-            if (tfSec === 180 && candles.length === 0) {
-              const base1m = this.getCandleMemEntry(`${sym.id}_60`)?.candles || [];
-              if (base1m.length > 0) {
-                await yieldToMainThread();
-                candles = deduplicateCollidingBarsClient(
-                  aggregateCandlesToTimeframe(base1m, 180),
-                  180
-                );
-              }
-            }
-            // Merge with any deeper previously-cached history so we never regress coverage
-            if (existingMem.length > 0 && candles.length > 0 && existingMem[0].time < candles[0].time) {
-              candles = mergeCandleArrays(existingMem, candles, tfSec);
-            }
-            if (candles.length > 0 && candles[0].time > targetStartSec) {
-              candles = await backfillUntilCovered(sym, tfSec, tfLabel, key, candles, isBroker);
-            }
-            if (candles.length > 0) {
-              markCandlesVerifiedClean(candles, tfSec);
-              this.setCandleMemEntry(key, candles, Date.now());
-              saveCandlesCache(sym.id, tfSec, candles, { immediate: true });
-            }
-          }
-
-          // Count real signals belonging to this symbol+timeframe for accurate per-row readout
-          let matchedSignals = 0;
-          this.signalsMap.forEach((s) => {
-            if (
-              s.symbolId === sym.id &&
-              s.timeframeSec === tfSec &&
-              s.createdAtSec >= targetStartSec &&
-              s.createdAtSec <= targetEndSec
-            ) {
-              matchedSignals += 1;
-            }
-          });
-
-          this.setScanProgressEntry(key, {
-            timeframeSec: tfSec,
-            timeframeLabel: tfLabel,
-            status: candles.length > 0 ? 'ready' : 'error',
-            candleCount: candles.length,
-            ...this.getCandleBounds(candles),
-            signalsFound: matchedSignals,
-            lastScannedAtMs: Date.now(),
-          });
-          if (candles.length === 0) {
-            errorKeys.add(key);
-          }
-        } catch {
-          errorKeys.add(key);
-          const fallbackCandles = this.candleMemCache.get(key)?.candles || [];
-          this.setScanProgressEntry(key, {
-            timeframeSec: tfSec,
-            timeframeLabel: tfLabel,
-            status: fallbackCandles.length > 0 ? 'ready' : 'error',
-            candleCount: fallbackCandles.length,
-            ...this.getCandleBounds(fallbackCandles),
-            signalsFound: prevProg?.signalsFound || 0,
-            lastScannedAtMs: Date.now(),
-          });
-        }
-
-        completedCount += 1;
-        this.emitSnapshotThrottled();
-        emitProgress(completedCount < totalCount, completedCount < totalCount ? `Menyiapkan ${sym.code}...` : '');
-      };
-
-      // Download base timeframes first (1m and 1d) in parallel so derived 3m/1w reuse them cleanly,
-      // then download remaining timeframes in fast parallel batches of 3.
-      const baseTfs = orderedTfs.filter((tf) => tf === 60 || tf === 86400);
-      const restTfs = orderedTfs.filter((tf) => tf !== 60 && tf !== 86400);
-      await Promise.all(baseTfs.map((tf) => processTf(tf)));
-      for (let i = 0; i < restTfs.length; i += 3) {
-        if (options?.signal?.aborted) {
-          return emitProgress(false, '');
-        }
-        await Promise.all(restTfs.slice(i, i + 3).map((tf) => processTf(tf)));
-      }
-    }
-
-    if (!options?.signal?.aborted) {
-      const indCfgNow = this.getIndicatorConfig();
-      for (const sym of validSymbols) {
-        if (options?.signal?.aborted) break;
-        const activeTfsForSym = orderedTfs.filter((tfSec) =>
-          AUTO_SIGNAL_INDICATOR_KEYS.some((k) =>
-            isIndicatorActiveOnSymbolAndTimeframe(indCfgNow, k, sym.id, tfSec, sym.code)
-          )
-        );
-        if (activeTfsForSym.length === 0) continue;
-        const expectedIndKey = this.getSymbolDetectionConfigKey(sym.id, sym.code, indCfgNow);
-        const needsScanTfs: number[] = [];
-        for (const tfSec of activeTfsForSym) {
-          const key = `${sym.id}_${tfSec}`;
-          const memCandles = this.candleMemCache.get(key)?.candles;
-          if (!memCandles || memCandles.length < 36) continue;
-          const prevMeta = this.lastScanMeta.get(key);
-          const hasScanMetaMatch = Boolean(
-            prevMeta &&
-              prevMeta.candleLen === memCandles.length &&
-              prevMeta.indicatorConfigKey === expectedIndKey
-          );
-          if (forceRefresh || !hasScanMetaMatch || !this.completedScanSymbolIds.has(sym.id)) {
-            needsScanTfs.push(tfSec);
-          }
-        }
-        if (needsScanTfs.length > 0) {
-          emitProgress(true, `Memindai history ${sym.code}...`);
-          await this.scanSymbolAcrossTimeframes(sym, needsScanTfs, {
-            forceRefresh: forceRefresh || needsScanTfs.some((tf) => {
-              const prevMeta = this.lastScanMeta.get(`${sym.id}_${tf}`);
-              const memLen = this.candleMemCache.get(`${sym.id}_${tf}`)?.candles.length || 0;
-              return !prevMeta || prevMeta.candleLen !== memLen || prevMeta.indicatorConfigKey !== expectedIndKey;
-            }),
-            background: false,
-            allowLocalHistoryScan: true,
-          });
-          // Re-sync per-timeframe matched signals count in scanProgress for this period window
-          for (const tfSec of activeTfsForSym) {
-            const key = `${sym.id}_${tfSec}`;
-            const curProg = this.scanProgress.get(key);
-            if (!curProg) continue;
-            let matchedSignals = 0;
-            this.signalsMap.forEach((s) => {
-              if (
-                s.symbolId === sym.id &&
-                s.timeframeSec === tfSec &&
-                s.createdAtSec >= targetStartSec &&
-                s.createdAtSec <= targetEndSec
-              ) {
-                matchedSignals += 1;
-              }
-            });
-            this.setScanProgressEntry(key, {
-              ...curProg,
-              signalsFound: matchedSignals,
-            });
-          }
-          this.emitSnapshotThrottled();
-        }
-      }
-    }
-
-    return emitProgress(false, '');
   }
 
   public computeStats(signals: AutoSignalItem[]): AutoSignalStats {

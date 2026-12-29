@@ -41,7 +41,6 @@ import {
   AutoSignalServiceSnapshot,
   DEFAULT_SCAN_SYMBOL_CODES,
   HistoryPeriodMode,
-  PeriodCoverageSnapshot,
 } from '../services/autoSignalService';
 import { journalService, JournalLoadingState } from '../services/journalService';
 import { mtAutoTradeService, MtAutoTradeSnapshot } from '../services/mtAutoTradeService';
@@ -64,10 +63,12 @@ import {
   normalizeIndicatorSettings,
 } from '../services/autoSignalEngine';
 import {
+  isBotOrderComment,
   isBrokerTradeConsistentWithSignal,
   isRecordScopedToSignalAndAccount,
   matchesBotOrderComment,
   parseBotOrderComment,
+  parseTradeTimeSec,
 } from '../services/botOrderMatcher';
 import { getInstitutionalSpreadBaseline } from '../services/institutionalRobotGuard';
 import {
@@ -95,7 +96,6 @@ import {
   SignalGrowthChartCard,
 } from './SignalGrowthChartCard';
 import {
-  DataSamplingInfoCard,
   SignalHistoryPeriodBar,
 } from './SignalHistoryPeriodPanel';
 import { SignalIndicatorDetailHub } from './SignalIndicatorDetailHub';
@@ -147,7 +147,6 @@ export interface SignalsViewProps {
 type SignalPageScreen =
   | 'main'
   | 'history'
-  | 'history_settings'
   | 'settings'
   | 'indicator_edit'
   | 'bot_settings'
@@ -356,6 +355,65 @@ function getStatusPillDisplay(sig: AutoSignalItem): {
     toneClass:
       'fintech-badge text-[#525252] dark:text-[#8a8a8a]',
   };
+}
+
+interface RobotMtOrderMeta {
+  ticket: string;
+  brokerSymbol: string;
+  lots: number;
+  netProfit?: number;
+  commission?: number;
+  swap?: number;
+  openPrice: number;
+  closePrice?: number;
+  openTimeSec: number;
+  closeTimeSec?: number;
+  comment?: string;
+  source: 'mt_open' | 'mt_pending' | 'mt_closed' | 'vps_record';
+  orderState: 'active' | 'pending' | 'closed';
+  accountNumber?: string;
+  platform?: string;
+  linkedSignalId?: string;
+}
+
+function parseTimeframeLabelToSec(label: string | undefined | null): number {
+  const raw = String(label || '').trim().toUpperCase();
+  const m = /^([MDWH])(\d+)$/.exec(raw);
+  if (m) {
+    const n = Math.max(1, Number(m[2]));
+    if (m[1] === 'M') return n * 60;
+    if (m[1] === 'H') return n * 3600;
+    if (m[1] === 'D') return n * 86400;
+    if (m[1] === 'W') return n * 604800;
+  }
+  const m2 = /^(\d+)([MHDW])$/.exec(raw);
+  if (m2) {
+    const n = Math.max(1, Number(m2[1]));
+    if (m2[2] === 'M') return n * 60;
+    if (m2[2] === 'H') return n * 3600;
+    if (m2[2] === 'D') return n * 86400;
+    if (m2[2] === 'W') return n * 604800;
+  }
+  return 300;
+}
+
+function formatSignedMoney(value: number): string {
+  if (!Number.isFinite(value)) return '$0,00';
+  const sign = value > 0 ? '+' : value < 0 ? '-' : '';
+  return `${sign}$${formatIndoNumber(Math.abs(value), 2)}`;
+}
+
+function isOrderInPeriodBounds(
+  sig: AutoSignalItem,
+  bounds: { startSec: number; endSec: number },
+  includeActive: boolean = false
+): boolean {
+  if (includeActive && !sig.isClosed) return true;
+  if (sig.createdAtSec >= bounds.startSec && sig.createdAtSec <= bounds.endSec) return true;
+  if (sig.closedAtSec && sig.closedAtSec >= bounds.startSec && sig.closedAtSec <= bounds.endSec) {
+    return true;
+  }
+  return false;
 }
 
 function formatReasonDescription(reason: string): string {
@@ -660,12 +718,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     const dd = String(d.getDate()).padStart(2, '0');
     return `${yyyy}-${mm}-${dd}`;
   });
-  const [periodCoverageSnap, setPeriodCoverageSnap] =
-    useState<PeriodCoverageSnapshot | null>(null);
-  const [periodCoverageRefreshTick, setPeriodCoverageRefreshTick] = useState(0);
-  const periodCoverageForceRef = useRef(false);
-  const [loadingMoreHistoryKeys, setLoadingMoreHistoryKeys] = useState<string[]>([]);
-  const [isLoadingMoreAllHistory, setIsLoadingMoreAllHistory] = useState(false);
   const [expandedSignalId, setExpandedSignalId] = useState<string | null>(null);
   const [actionChoiceSignalId, setActionChoiceSignalId] = useState<string | null>(null);
   const [heroActionMode, setHeroActionMode] = useState<'idle' | 'choices' | 'detail'>('idle');
@@ -1437,6 +1489,394 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     return undefined;
   };
 
+  // Build authentic Robot History strictly from MetaTrader robot orders (MFXVPS_/MFX_ comment or matched VPS/MT ticket)
+  const robotMtHistoryData = useMemo(() => {
+    const accRef = resolveActiveMtAccountRef();
+    const activeAccount = accRef?.accountNumber || '';
+    const activePlatform = accRef?.platform || '';
+
+    const accountScopedRecords = combinedAutoRecords.filter((r) => {
+      if (r.status !== 'ordered' && r.status !== 'closed') return false;
+      const t = r.ticket !== undefined && r.ticket !== null ? String(r.ticket).trim() : '';
+      if (!t || t === '0' || t.startsWith('opt_')) return false;
+      if (activeAccount && r.accountNumber && String(r.accountNumber).trim() !== activeAccount) {
+        return false;
+      }
+      if (activePlatform && r.platform && r.platform !== activePlatform) {
+        return false;
+      }
+      return true;
+    });
+
+    const recordsByTicket = new Map<string, MtAutoTradeRecord>();
+    for (const rec of accountScopedRecords) {
+      const t = String(rec.ticket).trim();
+      const existing = recordsByTicket.get(t);
+      if (!existing || rec.createdAtMs >= existing.createdAtMs) {
+        recordsByTicket.set(t, rec);
+      }
+    }
+
+    const liveSignalById = new Map<string, AutoSignalItem>();
+    for (const s of snapshot.signals) {
+      liveSignalById.set(s.id, s);
+    }
+
+    const liveQuotes = mtSession ? journalService.getLiveQuotes() : {};
+    const signals: AutoSignalItem[] = [];
+    const metaBySignalId = new Map<string, RobotMtOrderMeta>();
+    const seenTickets = new Set<string>();
+
+    const buildItem = (params: {
+      ticket: string;
+      brokerSymbol: string;
+      sideRaw: string;
+      lots: number;
+      openPrice: number;
+      closePrice?: number;
+      stopLoss?: number;
+      takeProfit?: number;
+      openTimeRaw?: string | number;
+      closeTimeRaw?: string | number;
+      comment?: string;
+      netProfit?: number;
+      commission?: number;
+      swap?: number;
+      source: RobotMtOrderMeta['source'];
+      orderState: RobotMtOrderMeta['orderState'];
+      rec?: MtAutoTradeRecord;
+    }) => {
+      if (!params.ticket || seenTickets.has(params.ticket)) return;
+      seenTickets.add(params.ticket);
+
+      const parsedComment = parseBotOrderComment(params.comment);
+      const rec = params.rec;
+      const linkedSig = rec?.signalId ? liveSignalById.get(rec.signalId) : undefined;
+      const brokerSym = String(params.brokerSymbol || rec?.brokerSymbol || linkedSig?.symbolCode || '').trim();
+      const matchedSym =
+        (brokerAccountSymbols.length > 0 ? findAnySymbol(brokerSym, brokerAccountSymbols) : undefined) ||
+        (availableSymbols && availableSymbols.length > 0 ? findAnySymbol(brokerSym, availableSymbols) : undefined) ||
+        findAnySymbol(brokerSym, BIQUOTE_SYMBOLS);
+
+      const decimals = matchedSym?.decimals ?? linkedSig?.decimals ?? (brokerSym.toUpperCase().includes('JPY') ? 3 : brokerSym.toUpperCase().includes('XAU') ? 2 : 5);
+      const pipSize = matchedSym?.pipSize ?? linkedSig?.pipSize;
+      const side: 'BUY' | 'SELL' =
+        String(params.sideRaw || '').toUpperCase().includes('SELL') || parsedComment?.side === 'SELL' || rec?.side === 'SELL'
+          ? 'SELL'
+          : 'BUY';
+      const isBuy = side === 'BUY';
+
+      const timeframeLabel =
+        parsedComment?.timeframeLabel || rec?.timeframeLabel || linkedSig?.timeframeLabel || 'M5';
+      const timeframeSec = parseTimeframeLabelToSec(timeframeLabel);
+      const primaryIndicator: AutoSignalIndicatorKey =
+        parsedComment?.indicatorKey || rec?.primaryIndicator || linkedSig?.primaryIndicator || 'bbma';
+
+      const openTimeSec =
+        parseTradeTimeSec(params.openTimeRaw)?.sec ??
+        (rec?.createdAtMs && rec.createdAtMs > 0 ? Math.floor(rec.createdAtMs / 1000) : Math.floor(Date.now() / 1000));
+      const closeTimeSec =
+        params.orderState === 'closed'
+          ? parseTradeTimeSec(params.closeTimeRaw)?.sec ??
+            (rec?.closedAtMs && rec.closedAtMs > 0 ? Math.floor(rec.closedAtMs / 1000) : openTimeSec)
+          : undefined;
+
+      const openPrice = params.openPrice > 0 ? params.openPrice : rec?.entryPrice || linkedSig?.entryPrice || 0;
+      const slPrice =
+        typeof params.stopLoss === 'number' && params.stopLoss > 0
+          ? params.stopLoss
+          : rec?.stopLoss && rec.stopLoss > 0
+            ? rec.stopLoss
+            : linkedSig?.slPrice ?? 0;
+      const tpPrice =
+        typeof params.takeProfit === 'number' && params.takeProfit > 0
+          ? params.takeProfit
+          : rec?.takeProfit && rec.takeProfit > 0
+            ? rec.takeProfit
+            : linkedSig?.tp1Price ?? 0;
+
+      let refCloseOrLivePrice = 0;
+      if (params.orderState === 'closed' && typeof params.closePrice === 'number' && params.closePrice > 0) {
+        refCloseOrLivePrice = params.closePrice;
+      } else if (params.orderState === 'active') {
+        const q = liveQuotes[brokerSym];
+        const qPrice =
+          q && typeof q.bid === 'number' && q.bid > 0
+            ? (isBuy ? q.bid : q.ask && q.ask > 0 ? q.ask : q.bid)
+            : 0;
+        refCloseOrLivePrice =
+          qPrice > 0
+            ? qPrice
+            : typeof params.closePrice === 'number' && params.closePrice > 0
+              ? params.closePrice
+              : 0;
+      }
+
+      const rawDiff =
+        openPrice > 0 && refCloseOrLivePrice > 0
+          ? isBuy
+            ? refCloseOrLivePrice - openPrice
+            : openPrice - refCloseOrLivePrice
+          : 0;
+      const resultPips =
+        params.orderState === 'pending' || openPrice <= 0 || refCloseOrLivePrice <= 0
+          ? 0
+          : Number(
+              computePricePips(rawDiff, brokerSym, decimals, pipSize, undefined, openPrice).toFixed(1)
+            );
+
+      const slDistancePips =
+        openPrice > 0 && slPrice > 0
+          ? Math.abs(
+              computePricePips(
+                slPrice - openPrice,
+                brokerSym,
+                decimals,
+                pipSize,
+                undefined,
+                openPrice
+              )
+            )
+          : 0;
+      const resultR =
+        params.orderState === 'pending'
+          ? 0
+          : slDistancePips > 0.1
+            ? Number((resultPips / slDistancePips).toFixed(2))
+            : Number((resultPips / 10).toFixed(2));
+
+      const rawComment = String(params.comment || '').toLowerCase();
+      const isTpComment = /\[tp\b|\btp\s+\d/i.test(rawComment);
+      const isSlComment = /\[sl\b|\bsl\s+\d/i.test(rawComment);
+      const isBeSl =
+        openPrice > 0 &&
+        slPrice > 0 &&
+        (isBuy ? slPrice >= openPrice : slPrice <= openPrice);
+
+      let status: AutoSignalItem['status'] = 'PENDING';
+      let closedReason: AutoSignalItem['closedReason'] | undefined;
+      if (params.orderState === 'active') {
+        status = 'RUNNING';
+      } else if (params.orderState === 'pending') {
+        status = 'PENDING';
+      } else if (isTpComment) {
+        status = 'TP1';
+        closedReason = 'tp';
+      } else if (isSlComment) {
+        if (resultPips > 0.5 || (typeof params.netProfit === 'number' && params.netProfit > 0)) {
+          status = 'TP1';
+          closedReason = 'be';
+        } else if (
+          Math.abs(resultPips) <= 0.5 &&
+          (typeof params.netProfit !== 'number' || Math.abs(params.netProfit) < 0.05)
+        ) {
+          status = 'RUNNING';
+          closedReason = 'be';
+        } else {
+          status = 'SL';
+          closedReason = 'sl';
+        }
+      } else {
+        status = 'RUNNING';
+      }
+
+      const itemId = `mt_robot_${params.ticket}`;
+      const isClosed = params.orderState === 'closed';
+      const item: AutoSignalItem = {
+        id: itemId,
+        symbolId: matchedSym?.id || linkedSig?.symbolId || `bq_broker_${brokerSym}`,
+        symbolCode: brokerSym || matchedSym?.code || 'MT',
+        symbolName: matchedSym?.name || brokerSym || 'MetaTrader',
+        decimals,
+        pipSize,
+        timeframeSec,
+        timeframeLabel,
+        side,
+        zoneTouchTime: linkedSig?.zoneTouchTime ?? openTimeSec,
+        confirmCandleTime: parsedComment?.confirmTimeSec ?? linkedSig?.confirmCandleTime ?? openTimeSec,
+        createdAtSec: openTimeSec,
+        entryPrice: openPrice,
+        slPrice,
+        slEnabled: slPrice > 0,
+        tp1Enabled: tpPrice > 0,
+        tp2Enabled: false,
+        tp3Enabled: false,
+        beEnabled: isBeSl || Boolean(linkedSig?.beEnabled),
+        beTriggered: isBeSl,
+        beLockPrice: isBeSl ? slPrice : undefined,
+        atrValue: linkedSig?.atrValue ?? 0,
+        rrRatio: 1,
+        tp1Price: tpPrice,
+        tp2Price: 0,
+        tp3Price: 0,
+        zoneTop: linkedSig?.zoneTop ?? openPrice,
+        zoneBottom: linkedSig?.zoneBottom ?? openPrice,
+        primaryIndicator,
+        indicators: linkedSig?.indicators?.length ? linkedSig.indicators : [primaryIndicator],
+        zonesUsed: linkedSig?.zonesUsed ?? [],
+        reasons:
+          linkedSig?.reasons && linkedSig.reasons.length > 0
+            ? linkedSig.reasons
+            : [
+                params.comment
+                  ? `Order MetaTrader #${params.ticket} (${params.comment})`
+                  : `Order MetaTrader #${params.ticket}`,
+              ],
+        status,
+        activatedAtSec: openTimeSec,
+        closedAtSec: closeTimeSec,
+        closedReason,
+        closedPrice: isClosed && refCloseOrLivePrice > 0 ? refCloseOrLivePrice : undefined,
+        isClosed,
+        resultPips,
+        resultR,
+        verificationMethod: 'live_tick',
+        isHistoricalReconstruction: false,
+        lastEvaluatedAtSec: closeTimeSec ?? openTimeSec,
+      };
+
+      signals.push(item);
+      metaBySignalId.set(itemId, {
+        ticket: params.ticket,
+        brokerSymbol: brokerSym,
+        lots: params.lots,
+        netProfit: params.netProfit,
+        commission: params.commission,
+        swap: params.swap,
+        openPrice,
+        closePrice: params.closePrice,
+        openTimeSec,
+        closeTimeSec,
+        comment: params.comment,
+        source: params.source,
+        orderState: params.orderState,
+        accountNumber: activeAccount || rec?.accountNumber,
+        platform: activePlatform || rec?.platform,
+        linkedSignalId: rec?.signalId || linkedSig?.id,
+      });
+    };
+
+    if (mtSession) {
+      // Primary source: live MetaTrader account open positions, pending orders, and history filtered to robot orders
+      for (const trade of mtOpenTrades) {
+        const ticket = String(trade.ticket).trim();
+        const rec = recordsByTicket.get(ticket);
+        if (!isBotOrderComment(trade.comment) && !rec) continue;
+        buildItem({
+          ticket,
+          brokerSymbol: trade.symbol,
+          sideRaw: trade.type,
+          lots: trade.lots,
+          openPrice: trade.openPrice,
+          closePrice: trade.closePrice,
+          stopLoss: trade.stopLoss,
+          takeProfit: trade.takeProfit,
+          openTimeRaw: trade.openTime,
+          comment: trade.comment,
+          netProfit: trade.netProfit,
+          commission: trade.commission,
+          swap: trade.swap,
+          source: 'mt_open',
+          orderState: 'active',
+          rec,
+        });
+      }
+
+      for (const order of mtPendingOrders) {
+        const ticket = String(order.ticket).trim();
+        const rec = recordsByTicket.get(ticket);
+        if (!isBotOrderComment(order.comment) && !rec) continue;
+        buildItem({
+          ticket,
+          brokerSymbol: order.symbol,
+          sideRaw: order.side,
+          lots: order.lots,
+          openPrice: order.openPrice,
+          stopLoss: order.stopLoss,
+          takeProfit: order.takeProfit,
+          openTimeRaw: order.openTime,
+          comment: order.comment,
+          source: 'mt_pending',
+          orderState: 'pending',
+          rec,
+        });
+      }
+
+      for (const trade of mtClosedTrades) {
+        const ticket = String(trade.ticket).trim();
+        const rec = recordsByTicket.get(ticket);
+        if (!isBotOrderComment(trade.comment) && !rec) continue;
+        buildItem({
+          ticket,
+          brokerSymbol: trade.symbol,
+          sideRaw: trade.type,
+          lots: trade.lots,
+          openPrice: trade.openPrice,
+          closePrice: trade.closePrice,
+          stopLoss: trade.stopLoss,
+          takeProfit: trade.takeProfit,
+          openTimeRaw: trade.openTime,
+          closeTimeRaw: trade.closeTime,
+          comment: trade.comment,
+          netProfit: trade.netProfit,
+          commission: trade.commission,
+          swap: trade.swap,
+          source: 'mt_closed',
+          orderState: 'closed',
+          rec,
+        });
+      }
+    } else {
+      // Fallback when browser MetaTrader session isn't directly connected: show VPS robot order records
+      for (const rec of accountScopedRecords) {
+        const ticket = String(rec.ticket).trim();
+        buildItem({
+          ticket,
+          brokerSymbol: rec.brokerSymbol || rec.symbolCode,
+          sideRaw: rec.side,
+          lots: rec.lots,
+          openPrice: rec.entryPrice,
+          stopLoss: rec.stopLoss ?? undefined,
+          takeProfit: rec.takeProfit ?? undefined,
+          openTimeRaw: rec.createdAtMs,
+          closeTimeRaw: rec.closedAtMs,
+          comment: rec.comment,
+          source: 'vps_record',
+          orderState: rec.status === 'closed' ? 'closed' : 'active',
+          rec,
+        });
+      }
+    }
+
+    signals.sort((a, b) => {
+      if (a.isClosed !== b.isClosed) return a.isClosed ? 1 : -1;
+      const ta = a.closedAtSec ?? a.createdAtSec;
+      const tb = b.closedAtSec ?? b.createdAtSec;
+      if (tb !== ta) return tb - ta;
+      return b.createdAtSec - a.createdAtSec;
+    });
+
+    return { signals, metaBySignalId };
+  }, [
+    mtSession,
+    mtOpenTrades,
+    mtPendingOrders,
+    mtClosedTrades,
+    combinedAutoRecords,
+    vpsSnapshot.status?.mtConnected,
+    vpsSnapshot.status?.mtAccountNumber,
+    vpsSnapshot.status?.mtPlatform,
+    vpsSnapshot.profile?.mtAccountNumber,
+    vpsSnapshot.profile?.mtPlatform,
+    brokerAccountSymbols,
+    availableSymbols,
+    snapshot.signals,
+    mtQuoteTickSeq,
+  ]);
+
+  const robotMtHistorySignals = robotMtHistoryData.signals;
+  const robotMtOrderMetaById = robotMtHistoryData.metaBySignalId;
+
   const getSignalBotOrderMatch = (
     sig: AutoSignalItem
   ): {
@@ -1451,6 +1891,30 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     takeProfit?: number;
     title: string;
   } | null => {
+    const directMeta = robotMtOrderMetaById.get(sig.id);
+    if (directMeta) {
+      const platLabel = (directMeta.platform || mtSession?.platform || 'MT').toUpperCase();
+      const accLabel = directMeta.accountNumber ? ` #${directMeta.accountNumber}` : '';
+      const stateTitle =
+        directMeta.orderState === 'active'
+          ? 'Order Aktif'
+          : directMeta.orderState === 'pending'
+            ? 'Pending Order'
+            : 'Riwayat Order';
+      return {
+        state: directMeta.orderState,
+        ticket: directMeta.ticket,
+        lots: directMeta.lots,
+        brokerSymbol: directMeta.brokerSymbol,
+        netProfit: directMeta.netProfit,
+        openPrice: directMeta.openPrice,
+        closePrice: directMeta.closePrice,
+        stopLoss: sig.slPrice > 0 ? sig.slPrice : undefined,
+        takeProfit: sig.tp1Price > 0 ? sig.tp1Price : undefined,
+        title: `${stateTitle} ${platLabel}${accLabel} · Ticket #${directMeta.ticket}${directMeta.lots ? ` (${directMeta.lots.toFixed(2)} lot)` : ''}`,
+      };
+    }
+
     const accRef = resolveActiveMtAccountRef();
     if (!accRef || !accRef.accountNumber) return null;
 
@@ -1921,33 +2385,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       return {} as Partial<Record<AutoSignalIndicatorKey, StrategyCardRecapStats>>;
     }
 
-    const expectBroker = effectiveTradingMode === 'metatrader';
     const normInd = normalizeIndicatorSettings(snapshot.indicatorConfig);
+    const todayBounds = autoSignalService.getPeriodBoundsSec('daily');
     const map: Partial<Record<AutoSignalIndicatorKey, StrategyCardRecapStats>> = {};
 
     for (const key of SIGNAL_INDICATOR_ORDER) {
       const stratSym = resolveStrategySymbol(key, normInd);
-      const stratScopedSignals =
-        expectBroker && !isBrokerSymbolsActive
-          ? []
-          : snapshot.signals.filter((s) => {
-              if (s.timeframeSec < 60) return false;
-              const isBrokerSig = s.symbolId.startsWith('bq_broker_');
-              if (isBrokerSig !== expectBroker) return false;
-              return s.symbolId === stratSym.id;
-            });
-
-      const dailySignals = autoSignalService.filterTodaySignals(stratScopedSignals);
-      const isolatedCfg: AutoSignalIndicatorSettings = {
-        bbma: { ...normInd.bbma, enabled: key === 'bbma' },
-        grid: { ...normInd.grid, enabled: key === 'grid' },
-        ma: { ...normInd.ma, enabled: key === 'ma' },
-      };
-      const matchingToday = dailySignals.filter((sig) =>
-        doesSignalMatchIndicatorConfig(sig, key, isolatedCfg, {
-          checkClosedConfig: true,
-          ignoreSymbolMatch: true,
-        })
+      const matchingToday = robotMtHistorySignals.filter(
+        (sig) =>
+          sig.primaryIndicator === key &&
+          isOrderInPeriodBounds(sig, todayBounds, true)
       );
 
       const stats = autoSignalService.computeStats(matchingToday);
@@ -2006,7 +2453,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
 
     return map;
-  }, [isActive, screen, snapshot.signals, resolveStrategySymbol, snapshot.indicatorConfig, effectiveTradingMode, isBrokerSymbolsActive]);
+  }, [isActive, screen, robotMtHistorySignals, resolveStrategySymbol, snapshot.indicatorConfig]);
 
   const sortedIndicatorOrder = useMemo(() => {
     if (!isActive || screen !== 'settings') {
@@ -2437,20 +2884,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     mtQuoteTickSeq,
   ]);
 
-  // Main Screen: "SINYAL HARI INI" uses all today's SMC signals
+  // Main Screen: "ROBOT HARI INI" uses real MetaTrader robot orders today (+ currently active/pending robot orders)
   const mainTodayFiltered = useMemo(() => {
     if (!isActive || (screen !== 'main' && !(screen === 'settings' && returnScreen === 'main'))) {
       return [];
     }
-    const todayRaw = autoSignalService.filterTodaySignals(symbolScopedSignals);
-    return applySecondaryFilters(todayRaw);
-  }, [
-    isActive,
-    screen,
-    returnScreen,
-    applySecondaryFilters,
-    symbolScopedSignals,
-  ]);
+    const todayBounds = autoSignalService.getPeriodBoundsSec('daily');
+    return robotMtHistorySignals.filter((sig) => isOrderInPeriodBounds(sig, todayBounds, true));
+  }, [isActive, screen, returnScreen, robotMtHistorySignals]);
 
   const todayStats = useMemo(() => {
     if (!isActive || screen !== 'main') {
@@ -2459,7 +2900,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     return autoSignalService.computeStats(mainTodayFiltered);
   }, [isActive, screen, mainTodayFiltered]);
 
-  // History Screen: Harian / Mingguan / Custom recap
+  // History Screen: Harian / Mingguan / Custom recap sourced directly from MetaTrader robot order history
   const historyPeriodBoundsSec = useMemo(
     () =>
       autoSignalService.getPeriodBoundsSec(
@@ -2471,30 +2912,28 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   );
 
   const isHistoryContext =
-    screen === 'history' ||
-    screen === 'history_settings' ||
-    (screen === 'settings' && returnScreen === 'history');
+    screen === 'history' || (screen === 'settings' && returnScreen === 'history');
 
   const historyPeriodCounts = useMemo(() => {
     if (!isActive || !isHistoryContext) {
       return { daily: 0, weekly: 0, custom: 0 };
     }
-    const base = applySecondaryFilters(symbolScopedSignals);
+    const dailyBounds = autoSignalService.getPeriodBoundsSec('daily');
+    const weeklyBounds = autoSignalService.getPeriodBoundsSec('weekly');
+    const customBounds = autoSignalService.getPeriodBoundsSec(
+      'custom',
+      historyCustomStartDate,
+      historyCustomEndDate
+    );
     return {
-      daily: autoSignalService.filterSignalsByPeriod(base, 'daily').length,
-      weekly: autoSignalService.filterSignalsByPeriod(base, 'weekly').length,
-      custom: autoSignalService.filterSignalsByPeriod(
-        base,
-        'custom',
-        historyCustomStartDate,
-        historyCustomEndDate
-      ).length,
+      daily: robotMtHistorySignals.filter((s) => isOrderInPeriodBounds(s, dailyBounds, true)).length,
+      weekly: robotMtHistorySignals.filter((s) => isOrderInPeriodBounds(s, weeklyBounds, true)).length,
+      custom: robotMtHistorySignals.filter((s) => isOrderInPeriodBounds(s, customBounds, false)).length,
     };
   }, [
     isActive,
     isHistoryContext,
-    applySecondaryFilters,
-    symbolScopedSignals,
+    robotMtHistorySignals,
     historyCustomStartDate,
     historyCustomEndDate,
   ]);
@@ -2503,22 +2942,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     if (!isActive || (screen !== 'history' && !(screen === 'settings' && returnScreen === 'history'))) {
       return [];
     }
-    const periodRaw = autoSignalService.filterSignalsByPeriod(
-      symbolScopedSignals,
-      historyPeriodMode,
-      historyCustomStartDate,
-      historyCustomEndDate
+    return robotMtHistorySignals.filter((s) =>
+      isOrderInPeriodBounds(s, historyPeriodBoundsSec, historyPeriodMode !== 'custom')
     );
-    return applySecondaryFilters(periodRaw);
   }, [
     isActive,
     screen,
     returnScreen,
-    applySecondaryFilters,
-    symbolScopedSignals,
+    robotMtHistorySignals,
+    historyPeriodBoundsSec,
     historyPeriodMode,
-    historyCustomStartDate,
-    historyCustomEndDate,
   ]);
 
   const historyStats = useMemo(() => {
@@ -2555,192 +2988,22 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     return `${startTxt} – ${endTxt}`;
   }, [isActive, screen, historyPeriodMode, historyPeriodBoundsSec, historyFilteredSignals]);
 
-  const historySymbolLabelsById = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const sym of selectedTargetSymbols) {
-      map[sym.id] = sym.code;
-    }
-    return map;
-  }, [selectedTargetSymbols]);
-
-  const historyTargetSymbolIds = useMemo(
-    () => selectedTargetSymbols.map((s) => s.id),
-    [selectedTargetSymbols]
-  );
-
-  const historyTargetSymbolIdsKey = useMemo(
-    () => historyTargetSymbolIds.join(','),
-    [historyTargetSymbolIds]
-  );
-
-  useEffect(() => {
-    if (
-      !isActive ||
-      (screen !== 'history' && screen !== 'history_settings') ||
-      selectedTargetSymbols.length === 0
-    ) {
-      return;
-    }
-
-    const controller = new AbortController();
-    const force = periodCoverageForceRef.current;
-    periodCoverageForceRef.current = false;
-
-    const totalCount = selectedTargetSymbols.length * 9;
-    setPeriodCoverageSnap({
-      isLoading: true,
-      completedCount: 0,
-      totalCount,
-      activeLabel: 'Memeriksa sampel 1m – 1w...',
-      entries: autoSignalService.getCandleCoverageForSymbols(historyTargetSymbolIds),
-      exhaustedKeys: [],
-      errorKeys: [],
-      targetStartSec: historyPeriodBoundsSec.startSec,
-      targetEndSec: historyPeriodBoundsSec.endSec,
-    });
-
-    void autoSignalService.ensurePeriodCoverageForSymbols(
-      selectedTargetSymbols,
-      historyPeriodBoundsSec.startSec,
-      historyPeriodBoundsSec.endSec,
-      {
-        forceRefresh: force,
-        signal: controller.signal,
-        onProgress: (nextSnap) => {
-          if (!controller.signal.aborted) {
-            setPeriodCoverageSnap(nextSnap);
-          }
-        },
-      }
-    );
-
-    return () => {
-      controller.abort();
-    };
-  }, [
-    isActive,
-    screen,
-    historyTargetSymbolIdsKey,
-    historyPeriodBoundsSec.startSec,
-    historyPeriodBoundsSec.endSec,
-    periodCoverageRefreshTick,
-  ]);
-
-  const historyCandleCoverage = useMemo(() => {
-    if (!isActive || (screen !== 'history' && screen !== 'history_settings')) return [];
-    if (periodCoverageSnap && periodCoverageSnap.entries.length > 0) {
-      return periodCoverageSnap.entries;
-    }
-    return autoSignalService.getCandleCoverageForSymbols(historyTargetSymbolIds);
-  }, [
-    isActive,
-    screen,
-    historyTargetSymbolIds,
-    periodCoverageSnap,
-    snapshot.scanProgress,
-    snapshot.lastScanCompletedAtMs,
-  ]);
-
-  const isLoadingHistoryCoverage = Boolean(periodCoverageSnap?.isLoading);
-
-  const handleLoadMoreHistory = useCallback(
-    async (symbolId: string, timeframeSec: number) => {
-      const sym = selectedTargetSymbols.find((s) => s.id === symbolId);
-      if (!sym) return;
-      const key = `${symbolId}_${timeframeSec}`;
-      setLoadingMoreHistoryKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
-      setPeriodCoverageSnap((prev) =>
-        prev
-          ? {
-              ...prev,
-              exhaustedKeys: prev.exhaustedKeys.filter((k) => k !== key),
-              errorKeys: prev.errorKeys.filter((k) => k !== key),
-              activeLabel: `Menarik history ${sym.code}...`,
-            }
-          : prev
-      );
-      try {
-        await autoSignalService.loadMoreHistoryForSymbolTimeframe(sym, timeframeSec, {
-          onProgress: (info) => {
-            const entries = autoSignalService.getCandleCoverageForSymbols(historyTargetSymbolIds);
-            setPeriodCoverageSnap((prev) => ({
-              isLoading: prev?.isLoading ?? false,
-              completedCount: prev?.completedCount ?? entries.length,
-              totalCount: prev?.totalCount ?? historyTargetSymbolIds.length * 9,
-              activeLabel: info.activeLabel,
-              entries,
-              exhaustedKeys: (prev?.exhaustedKeys ?? []).filter((k) => k !== key),
-              errorKeys: (prev?.errorKeys ?? []).filter((k) => k !== key),
-              targetStartSec: historyPeriodBoundsSec.startSec,
-              targetEndSec: historyPeriodBoundsSec.endSec,
-            }));
-          },
-        });
-      } finally {
-        setLoadingMoreHistoryKeys((prev) => prev.filter((k) => k !== key));
-        const finalEntries = autoSignalService.getCandleCoverageForSymbols(historyTargetSymbolIds);
-        setPeriodCoverageSnap((prev) =>
-          prev
-            ? {
-                ...prev,
-                activeLabel: '',
-                entries: finalEntries,
-              }
-            : prev
-        );
-      }
+  const fetchMtRobotHistory = useCallback(
+    async (force: boolean = false) => {
+      if (!mtSession || journalService.isOrderInFlight()) return;
+      // Pad +/- 1 day in UTC so broker server timezone differences never clip edge orders
+      const fromIso = new Date((historyPeriodBoundsSec.startSec - 86400) * 1000).toISOString();
+      const toIso = new Date((historyPeriodBoundsSec.endSec + 86400) * 1000).toISOString();
+      await journalService.fetchOrders(fromIso, toIso, force).catch(() => null);
     },
-    [
-      selectedTargetSymbols,
-      historyTargetSymbolIds,
-      historyPeriodBoundsSec.startSec,
-      historyPeriodBoundsSec.endSec,
-    ]
+    [mtSession, historyPeriodBoundsSec.startSec, historyPeriodBoundsSec.endSec]
   );
 
-  const handleLoadMoreAllHistory = useCallback(async () => {
-    if (selectedTargetSymbols.length === 0 || isLoadingMoreAllHistory) return;
-    setIsLoadingMoreAllHistory(true);
-    try {
-      const orderedTfs = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
-      const coverageByKey = new Map(
-        autoSignalService
-          .getCandleCoverageForSymbols(historyTargetSymbolIds)
-          .map((c) => [`${c.symbolId}_${c.timeframeSec}`, c])
-      );
-      const targets: Array<{ sym: SymbolInfo; tfSec: number }> = [];
-      for (const sym of selectedTargetSymbols) {
-        for (const tfSec of orderedTfs) {
-          const entry = coverageByKey.get(`${sym.id}_${tfSec}`);
-          const isComplete =
-            entry &&
-            entry.candleCount > 0 &&
-            entry.firstCandleSec > 0 &&
-            entry.firstCandleSec <= historyPeriodBoundsSec.startSec;
-          if (!isComplete) {
-            targets.push({ sym, tfSec });
-          }
-        }
-      }
-      // If every timeframe already covers the current filter window, load even deeper history for all timeframes
-      const queue =
-        targets.length > 0
-          ? targets
-          : selectedTargetSymbols.flatMap((sym) => orderedTfs.map((tfSec) => ({ sym, tfSec })));
-
-      for (const item of queue) {
-        await handleLoadMoreHistory(item.sym.id, item.tfSec);
-      }
-    } finally {
-      setIsLoadingMoreAllHistory(false);
-    }
-  }, [
-    selectedTargetSymbols,
-    isLoadingMoreAllHistory,
-    historyTargetSymbolIds,
-    historyPeriodBoundsSec.startSec,
-    handleLoadMoreHistory,
-  ]);
+  // Sync MetaTrader order history when opening Riwayat & Rekap or changing the selected date range
+  useEffect(() => {
+    if (!isActive || screen !== 'history' || !mtSession) return;
+    void fetchMtRobotHistory(false);
+  }, [isActive, screen, mtSession?.sessionId, fetchMtRobotHistory]);
 
   // Active ordered list for the currently displayed view (Main = SINYAL HARI INI, History = RIWAYAT SIGNAL)
   const orderedSignals = useMemo(() => {
@@ -2822,9 +3085,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         (prevScreen === 'bot_settings' && screen === 'settings') ||
         (prevScreen === 'vps_settings' && screen === 'bot_settings') ||
         (prevScreen === 'mt_settings' && screen !== 'mt_settings') ||
-        ((prevScreen === 'settings' || prevScreen === 'bot_settings' || prevScreen === 'history' || prevScreen === 'history_settings') &&
+        ((prevScreen === 'settings' || prevScreen === 'bot_settings' || prevScreen === 'history') &&
           screen === 'main') ||
-        ((prevScreen === 'settings' || prevScreen === 'bot_settings' || prevScreen === 'history_settings') &&
+        ((prevScreen === 'settings' || prevScreen === 'bot_settings') &&
           screen === 'history'));
 
     if (isReturning) {
@@ -3002,7 +3265,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     snapshot.scanningSymbolIds,
     selectedTargetSymbols,
   ]);
-  const isHistoryDataLoading = isTargetSignalsLoading || isLoadingHistoryCoverage;
+  const isHistoryDataLoading = Boolean(mtSession && mtLoadingState.isSyncingOrders);
   const hasAnyCustomIndicatorEnabled = SIGNAL_INDICATOR_ORDER.some(
     (k) => snapshot.indicatorConfig[k].enabled !== DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS[k].enabled
   );
@@ -6549,6 +6812,45 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
         {/* Symmetrical Key-Value Metadata Rows */}
         <div className="fintech-subcard rounded-xl px-3 py-1 divide-y divide-[#131722]/10 dark:divide-[#d4d4d4]/10 text-[10.5px] font-mono-num">
+          {(() => {
+            const mtHistoryMeta = robotMtOrderMetaById.get(sig.id);
+            if (!mtHistoryMeta) return null;
+            return (
+              <>
+                <div className="flex items-center justify-between gap-3 py-1.5">
+                  <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">Ticket MT</span>
+                  <span className="font-bold tabular-nums text-[#131722] dark:text-[#e5e5e5] text-right truncate">
+                    #{mtHistoryMeta.ticket} · {mtHistoryMeta.lots.toFixed(2)} lot
+                  </span>
+                </div>
+                {typeof mtHistoryMeta.netProfit === 'number' && (
+                  <div className="flex items-center justify-between gap-3 py-1.5">
+                    <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">Net P&amp;L</span>
+                    <span
+                      className={`font-bold tabular-nums text-right truncate ${
+                        mtHistoryMeta.netProfit >= 0
+                          ? 'text-[#059669] dark:text-[#34d399]'
+                          : 'text-[#e11d48] dark:text-[#fb7185]'
+                      }`}
+                    >
+                      {formatSignedMoney(mtHistoryMeta.netProfit)}
+                    </span>
+                  </div>
+                )}
+                {mtHistoryMeta.orderState === 'closed' &&
+                  typeof mtHistoryMeta.closePrice === 'number' &&
+                  mtHistoryMeta.closePrice > 0 && (
+                    <div className="flex items-center justify-between gap-3 py-1.5">
+                      <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">Harga Tutup</span>
+                      <span className="font-bold tabular-nums text-[#131722] dark:text-[#e5e5e5] text-right truncate">
+                        {formatIndoNumber(mtHistoryMeta.closePrice, dDec)}
+                        {mtHistoryMeta.closeTimeSec ? ` · ${formatShortIndoDateTime(mtHistoryMeta.closeTimeSec)}` : ''}
+                      </span>
+                    </div>
+                  )}
+              </>
+            );
+          })()}
           <div className="flex items-center justify-between gap-3 py-1.5">
             <span className="text-[#737373] dark:text-[#8a8a8a] shrink-0">Strategi</span>
             <span className="font-bold text-[#131722] dark:text-[#e5e5e5] text-right truncate">
@@ -6874,8 +7176,34 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 text-[10px] sm:text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5">
-                  <span className="truncate">{formatShortIndoDateTime(sig.createdAtSec)}</span>
+                <div className="flex items-center gap-1.5 text-[10px] sm:text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
+                  <span className="shrink-0">{formatShortIndoDateTime(sig.createdAtSec)}</span>
+                  {(() => {
+                    const mtHistoryMeta = robotMtOrderMetaById.get(sig.id);
+                    if (!mtHistoryMeta) return null;
+                    return (
+                      <>
+                        <span className="opacity-50 shrink-0">·</span>
+                        <span className="truncate">
+                          #{mtHistoryMeta.ticket} · {mtHistoryMeta.lots.toFixed(2)} lot
+                        </span>
+                        {typeof mtHistoryMeta.netProfit === 'number' && (
+                          <>
+                            <span className="opacity-50 shrink-0">·</span>
+                            <span
+                              className={`font-bold tabular-nums shrink-0 ${
+                                mtHistoryMeta.netProfit >= 0
+                                  ? 'text-[#059669] dark:text-[#34d399]'
+                                  : 'text-[#e11d48] dark:text-[#fb7185]'
+                              }`}
+                            >
+                              {formatSignedMoney(mtHistoryMeta.netProfit)}
+                            </span>
+                          </>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -6998,90 +7326,25 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               </div>
             </div>
 
-            {/* Right Floating Capsule (Settings + Refresh) */}
-            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] px-1.5 flex items-center gap-0.5 shrink-0`}>
-              <button
-                type="button"
-                id="btn_open_history_settings"
-                onClick={() => setScreen('history_settings')}
-                aria-label="Pengaturan Riwayat & Rekap"
-                title="Pengaturan Riwayat & Pengambilan Data"
-                className="relative w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] active:scale-95 transition-colors"
-              >
-                <Settings className="w-4 h-4" />
-                {isLoadingHistoryCoverage && (
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#ea580c] animate-pulse" />
-                )}
-              </button>
-              <span className="w-px h-5 bg-[#e5e5e5] dark:bg-[#2a2e39]" />
-              <button
-                type="button"
-                onClick={() => {
-                  periodCoverageForceRef.current = true;
-                  setPeriodCoverageRefreshTick((t) => t + 1);
-                  void handleManualScan();
-                }}
-                disabled={isTargetSignalsLoading || isLoadingHistoryCoverage}
-                aria-label="Pindai Ulang"
-                className={`w-[38px] h-[38px] rounded-full flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors ${isTargetSignalsLoading || isLoadingHistoryCoverage ? 'mfx-btn-skeleton !opacity-95' : ''}`}
-              >
-                <span
-                  className={`inline-flex items-center justify-center ${
-                    isTargetSignalsLoading || isLoadingHistoryCoverage
-                      ? 'mfx-gpu-spin text-[#ea580c] dark:text-[#fb923c]'
-                      : ''
-                  }`}
-                  style={isTargetSignalsLoading || isLoadingHistoryCoverage ? { animationDuration: '1s' } : undefined}
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </span>
-              </button>
-            </div>
-          </div>
-        </header>
-      ) : screen === 'history_settings' ? (
-        <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 fintech-floating-header select-none">
-          <div className="pointer-events-none max-w-3xl lg:max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
-            {/* Left Floating Capsule */}
-            <div className={`${floatingFintechCapsule} pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] flex items-center gap-2 min-w-0`}>
-              <button
-                type="button"
-                id="btn_back_from_history_settings"
-                aria-label="Kembali ke Riwayat & Rekap"
-                onClick={() => setScreen('history')}
-                className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center cursor-pointer shrink-0 active:scale-95 transition-colors"
-              >
-                <ChevronLeft className="w-4 h-4 text-[#131722] dark:text-[#e5e5e5]" />
-              </button>
-              <div className="min-w-0 text-left">
-                <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate">
-                  RIWAYAT &amp; REKAP
-                </span>
-                <h1 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
-                  PENGATURAN REKAP
-                </h1>
-              </div>
-            </div>
-
-            {/* Right Floating Capsule (Refresh Action) */}
+            {/* Right Floating Capsule (Refresh MetaTrader Robot History) */}
             <button
               type="button"
               onClick={() => {
-                periodCoverageForceRef.current = true;
-                setPeriodCoverageRefreshTick((t) => t + 1);
-                void handleManualScan();
+                void fetchMtRobotHistory(true);
+                void vpsAutoTradeService.syncSignalsFromVpsNow(true).catch(() => null);
               }}
-              disabled={isTargetSignalsLoading || isLoadingHistoryCoverage}
-              aria-label="Sinkron Ulang Data"
-              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isTargetSignalsLoading || isLoadingHistoryCoverage ? 'mfx-btn-skeleton !opacity-95' : ''}`}
+              disabled={isHistoryDataLoading}
+              aria-label="Sinkron Riwayat MetaTrader"
+              title="Sinkron ulang riwayat order robot dari MetaTrader"
+              className={`${floatingFintechCapsule} pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center cursor-pointer text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] disabled:opacity-80 active:scale-95 transition-colors shrink-0 ${isHistoryDataLoading ? 'mfx-btn-skeleton !opacity-95' : ''}`}
             >
               <span
                 className={`inline-flex items-center justify-center ${
-                  isTargetSignalsLoading || isLoadingHistoryCoverage
+                  isHistoryDataLoading
                     ? 'mfx-gpu-spin text-[#ea580c] dark:text-[#fb923c]'
                     : ''
                 }`}
-                style={isTargetSignalsLoading || isLoadingHistoryCoverage ? { animationDuration: '1s' } : undefined}
+                style={isHistoryDataLoading ? { animationDuration: '1s' } : undefined}
               >
                 <RefreshCw className="w-4 h-4" />
               </span>
@@ -7388,59 +7651,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             renderBotSettingsPage()
           ) : screen === 'settings' ? (
             renderSettingsPage()
-          ) : screen === 'history_settings' ? (
-            <>
-              <SignalHistoryPeriodBar
-                periodMode={historyPeriodMode}
-                onChangePeriodMode={setHistoryPeriodMode}
-                customStartDate={historyCustomStartDate}
-                customEndDate={historyCustomEndDate}
-                onChangeCustomStartDate={setHistoryCustomStartDate}
-                onChangeCustomEndDate={setHistoryCustomEndDate}
-                onApplyPresetDays={(days) => {
-                  const end = new Date();
-                  const start = new Date();
-                  start.setDate(end.getDate() - Math.max(0, days - 1));
-                  const toIso = (dt: Date) =>
-                    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-                  setHistoryPeriodMode('custom');
-                  setHistoryCustomStartDate(toIso(start));
-                  setHistoryCustomEndDate(toIso(end));
-                }}
-                periodCounts={historyPeriodCounts}
-                isLoading={isHistoryDataLoading}
-              />
-
-              <DataSamplingInfoCard
-                coverage={historyCandleCoverage}
-                symbolIds={historyTargetSymbolIds}
-                symbolLabelsById={historySymbolLabelsById}
-                periodBoundsSec={historyPeriodBoundsSec}
-                periodMode={historyPeriodMode}
-                isScanning={isTargetSignalsLoading}
-                isLoadingCoverage={isLoadingHistoryCoverage}
-                isLoadingMoreAll={isLoadingMoreAllHistory}
-                loadingMoreKeys={loadingMoreHistoryKeys}
-                completedTfCount={periodCoverageSnap?.completedCount ?? 0}
-                totalTfCount={periodCoverageSnap?.totalCount ?? historyTargetSymbolIds.length * 9}
-                activeLoadLabel={periodCoverageSnap?.activeLabel ?? ''}
-                exhaustedKeys={periodCoverageSnap?.exhaustedKeys ?? []}
-                errorKeys={periodCoverageSnap?.errorKeys ?? []}
-                defaultExpanded
-                lastScanCompletedAtMs={snapshot.lastScanCompletedAtMs}
-                onLoadMoreHistory={(symId, tfSec) => {
-                  void handleLoadMoreHistory(symId, tfSec);
-                }}
-                onLoadMoreAllHistory={() => {
-                  void handleLoadMoreAllHistory();
-                }}
-                onRefreshScan={() => {
-                  periodCoverageForceRef.current = true;
-                  setPeriodCoverageRefreshTick((t) => t + 1);
-                  void handleManualScan();
-                }}
-              />
-            </>
           ) : screen === 'main' ? (
             <>
               {/* Hero Live Signal Card */}
@@ -7955,7 +8165,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   </h2>
 
                   <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
-                    {orderedSignals.length === 0 && isTargetSignalsLoading ? (
+                    {orderedSignals.length === 0 && isHistoryDataLoading ? (
                       <SkeletonLine className="h-3.5 w-20" accent />
                     ) : (
                       <span
@@ -7981,25 +8191,34 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   </div>
                 </div>
 
-                {orderedSignals.length === 0 && isTargetSignalsLoading ? (
+                {orderedSignals.length === 0 && isHistoryDataLoading ? (
                   <SignalsCardListSkeleton count={3} />
                 ) : orderedSignals.length === 0 ? (
                   <div className="fintech-card rounded-2xl p-5 text-center">
                     <p className="text-[12px] font-semibold text-[#525252] dark:text-[#8a8a8a]">
-                      Belum ada riwayat robot tercatat hari ini untuk{' '}
-                      {selectedTargetSymbols.length > 1
-                        ? selectedTargetSymbols.map((s) => s.code).join(', ')
-                        : activeTargetSymbol.code}
-                      .
+                      {!mtSession && !resolveActiveMtAccountRef()?.accountNumber
+                        ? 'Hubungkan akun MetaTrader untuk menampilkan riwayat order robot dari VPS.'
+                        : 'Belum ada riwayat order robot MetaTrader hari ini.'}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setScreen('history')}
-                      className="mt-2.5 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold cursor-pointer"
-                    >
-                      <span>Buka Riwayat Lengkap</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
+                    {!mtSession && !resolveActiveMtAccountRef()?.accountNumber ? (
+                      <button
+                        type="button"
+                        onClick={() => openMetaTraderSettingsPage('main')}
+                        className="mt-2.5 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold cursor-pointer"
+                      >
+                        <MetaTraderIcon className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
+                        <span>Hubungkan MetaTrader</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setScreen('history')}
+                        className="mt-2.5 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold cursor-pointer"
+                      >
+                        <span>Buka Riwayat Lengkap</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <>
@@ -8094,8 +8313,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 ) : orderedSignals.length === 0 ? (
                   <div className="fintech-card rounded-2xl py-6 px-10 sm:px-6 text-center">
                     <p className="text-[12.5px] font-bold">
-                      Belum ada riwayat robot untuk periode ini.
+                      {!mtSession && !resolveActiveMtAccountRef()?.accountNumber
+                        ? 'Hubungkan akun MetaTrader untuk melihat riwayat order robot dari VPS.'
+                        : 'Belum ada riwayat order robot MetaTrader untuk periode ini.'}
                     </p>
+                    {!mtSession && !resolveActiveMtAccountRef()?.accountNumber && (
+                      <button
+                        type="button"
+                        onClick={() => openMetaTraderSettingsPage('history')}
+                        className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl fintech-pill-inactive text-[11px] font-mono-num font-bold cursor-pointer"
+                      >
+                        <MetaTraderIcon className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
+                        <span>Hubungkan MetaTrader</span>
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <>
