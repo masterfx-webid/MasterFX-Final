@@ -2545,7 +2545,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       tfText: string;
       slTpSummary: string;
       shortSlLabel: string;
+      shortBeLabel: string;
+      shortTpLabel: string;
+      shortTpDetailLabel: string;
       shortTpBeLabel: string;
+      shortRuleLabel: string;
+      shortRuleDetailLabel: string;
       botRules: AutoSignalBotExecutionRules;
     }> = [];
     for (const key of SIGNAL_INDICATOR_ORDER) {
@@ -2571,9 +2576,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           ? `SL ${stratSlTp.slPips}p`
           : 'SL Auto';
       const activeTpNums: number[] = [];
-      if (stratSlTp.tp1Enabled) activeTpNums.push(1);
-      if (stratSlTp.tp2Enabled) activeTpNums.push(2);
-      if (stratSlTp.tp3Enabled) activeTpNums.push(3);
+      const activeTpSpecs: string[] = [];
+      if (stratSlTp.tp1Enabled) {
+        activeTpNums.push(1);
+        activeTpSpecs.push(stratSlTp.tp1Pips && stratSlTp.tp1Pips > 0 ? `${stratSlTp.tp1Pips}p` : '1:1');
+      }
+      if (stratSlTp.tp2Enabled) {
+        activeTpNums.push(2);
+        activeTpSpecs.push(stratSlTp.tp2Pips && stratSlTp.tp2Pips > 0 ? `${stratSlTp.tp2Pips}p` : '1:2');
+      }
+      if (stratSlTp.tp3Enabled) {
+        activeTpNums.push(3);
+        activeTpSpecs.push(stratSlTp.tp3Pips && stratSlTp.tp3Pips > 0 ? `${stratSlTp.tp3Pips}p` : '1:3');
+      }
       const shortTpLabel =
         activeTpNums.length === 0
           ? 'TP Off'
@@ -2582,8 +2597,46 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             : activeTpNums.length === 3
               ? 'TP1-3'
               : `TP${activeTpNums.join('/')}`;
+      const shortTpDetailLabel =
+        activeTpSpecs.length > 0 ? activeTpSpecs.join(' · ') : 'Nonaktif';
+
+      const firstTpName = activeTpNums.length > 0 ? `TP${activeTpNums[0]}` : '1:1';
+      let shortBeDetailLabel = 'BE Off';
+      if (stratSlTp.beEnabled !== false) {
+        const mode = stratSlTp.beTriggerMode || 'auto';
+        if (mode === 'tp_pct') {
+          shortBeDetailLabel = `BE ${stratSlTp.beTriggerPct ?? (DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG.beTriggerPct ?? 20)}% ${firstTpName}`;
+        } else if (mode === 'pips') {
+          shortBeDetailLabel = `BE +${stratSlTp.beTriggerPips && stratSlTp.beTriggerPips > 0 ? stratSlTp.beTriggerPips : 25}p`;
+        } else if (activeTpNums.length === 1) {
+          shortBeDetailLabel = `BE 50% ${firstTpName}`;
+        } else if (activeTpNums.length >= 2) {
+          shortBeDetailLabel = `BE ${firstTpName} Hit`;
+        } else {
+          shortBeDetailLabel = 'BE 1:1';
+        }
+      }
       const shortBeLabel = stratSlTp.beEnabled !== false ? 'BE' : 'No BE';
       const shortTpBeLabel = `${shortTpLabel} · ${shortBeLabel}`;
+
+      const activeRuleFlags: string[] = [];
+      if (stratBotRules.newsFilterEnabled) activeRuleFlags.push('News');
+      if (stratBotRules.hmrFilterEnabled) activeRuleFlags.push('HMR');
+      if (stratBotRules.spreadFilterEnabled) activeRuleFlags.push('Spread');
+      const shortRuleLabel = stratBotRules.basketTpEnabled
+        ? 'Basket TP'
+        : stratBotRules.autoCloseOnSignalEnd || stratBotRules.autoCloseOnOppositeSignal
+          ? 'Auto Close'
+          : 'Manual';
+      const shortRuleDetailLabel =
+        activeRuleFlags.length > 0
+          ? activeRuleFlags.join(' · ')
+          : stratBotRules.autoCloseOnOppositeSignal
+            ? 'Balik Arah'
+            : stratBotRules.autoCloseOnSignalEnd
+              ? 'Akhir Sinyal'
+              : 'Standar';
+
       enabledPerStrategySlTp.push({
         shortTag: INDICATOR_SHORT_BADGES[key],
         summary: slTpSummary,
@@ -2612,7 +2665,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               : '-',
         slTpSummary,
         shortSlLabel,
+        shortBeLabel: shortBeDetailLabel,
+        shortTpLabel,
+        shortTpDetailLabel,
         shortTpBeLabel,
+        shortRuleLabel,
+        shortRuleDetailLabel,
         botRules: stratBotRules,
       });
     }
@@ -7690,7 +7748,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       <div className="relative z-10 p-3.5 sm:p-4">
                         {/* Row 1: Balanced Status Header */}
                         <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#f0f0f0] dark:border-[#2a2e39]">
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
                             <span
                               className={`w-2 h-2 rounded-full shrink-0 ${
                                 !heroIsActive
@@ -7701,7 +7759,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               }`}
                             />
                             <span
-                              className={`text-[10.5px] font-mono-num font-extrabold tracking-[0.08em] uppercase truncate ${
+                              className={`text-[10px] sm:text-[10.5px] font-mono-num font-extrabold tracking-[0.05em] uppercase leading-tight break-words ${
                                 !heroIsActive
                                   ? 'text-[#737373] dark:text-[#8a8a8a]'
                                   : mtAutoEnabled
@@ -7715,7 +7773,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span
-                              className={`h-[22px] inline-flex items-center px-2 rounded-md text-[10px] font-mono-num font-extrabold uppercase ${
+                              className={`h-[22px] inline-flex items-center px-2 rounded-md text-[10px] font-mono-num font-extrabold uppercase whitespace-nowrap ${
                                 !heroIsActive
                                   ? 'fintech-pill-inactive text-[#737373] dark:text-[#8a8a8a]'
                                   : mtAutoEnabled
@@ -7726,7 +7784,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               {heroBadgeText}
                             </span>
 
-                            <span className="h-[22px] inline-flex items-center px-2 rounded-md text-[10px] font-mono-num font-extrabold uppercase tabular-nums fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]">
+                            <span className="h-[22px] inline-flex items-center px-2 rounded-md text-[10px] font-mono-num font-extrabold uppercase tabular-nums whitespace-nowrap fintech-pill-inactive text-[#525252] dark:text-[#e5e5e5]">
                               {activeStrategyCount} STR
                             </span>
                           </div>
@@ -7737,7 +7795,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           {renderHeroRobotPowerControl()}
 
                           <div className="flex-1 min-w-0 flex flex-col justify-center gap-1.5">
-                            <span className="text-[22px] sm:text-[26px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-none truncate">
+                            <span className="text-[21px] sm:text-[25px] font-mono-num font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight break-words">
                               {selectedTargetSymbols.length > 1
                                 ? `${selectedTargetSymbols.length} PAIR`
                                 : activeTargetSymbol.code}
@@ -7761,7 +7819,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               </div>
                             )}
 
-                            <div className="text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] leading-snug truncate">
+                            <div className="text-[11px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] leading-snug break-words">
                               {selectedTargetSymbols.length > 1
                                 ? `${selectedTargetSymbols
                                     .slice(0, 3)
@@ -7775,7 +7833,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             </div>
 
                             <div
-                              className={`text-[11px] font-mono-num font-extrabold tracking-[0.03em] tabular-nums leading-snug truncate ${
+                              className={`text-[11px] font-mono-num font-extrabold tracking-[0.02em] tabular-nums leading-snug break-words ${
                                 !isRobotReady
                                   ? 'text-[#ea580c] dark:text-[#fb923c]'
                                   : mtAutoEnabled
@@ -7800,22 +7858,66 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           </div>
                         </div>
 
-                        {/* Row 2.5: Symmetrical Per-Strategy Summary Strip (shows ALL active strategies incl. MA) */}
-                        {botSignalSyncSummary.enabledStrategyDetails.length > 0 && (
+                        {/* Row 2.5: Symmetrical Strategy Strip (full 3-col layout even for 1 active strategy) */}
+                        {botSignalSyncSummary.enabledStrategyDetails.length === 1 && (() => {
+                          const strat = botSignalSyncSummary.enabledStrategyDetails[0];
+                          return (
+                            <div
+                              title={`${strat.title} (${strat.symbolCode}) · ${strat.tfText} · ${strat.botRules.lotSize.toFixed(2)} lot · ${strat.slTpSummary}`}
+                              className="py-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] grid grid-cols-3 divide-x divide-[#f0f0f0] dark:divide-[#2a2e39] items-stretch"
+                            >
+                              <div className="px-1.5 text-center min-w-0 flex flex-col items-center justify-start gap-0.5">
+                                <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a] leading-tight">
+                                  STOP LOSS
+                                </div>
+                                <div className="text-[11px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] tabular-nums leading-tight break-words w-full">
+                                  {strat.shortSlLabel}
+                                </div>
+                                <div className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums leading-tight break-words w-full">
+                                  {strat.shortBeLabel}
+                                </div>
+                              </div>
+
+                              <div className="px-1.5 text-center min-w-0 flex flex-col items-center justify-start gap-0.5">
+                                <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a] leading-tight">
+                                  TAKE PROFIT
+                                </div>
+                                <div className="text-[11px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] tabular-nums leading-tight break-words w-full">
+                                  {strat.shortTpLabel}
+                                </div>
+                                <div className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums leading-tight break-words w-full">
+                                  {strat.shortTpDetailLabel}
+                                </div>
+                              </div>
+
+                              <div className="px-1.5 text-center min-w-0 flex flex-col items-center justify-start gap-0.5">
+                                <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a] leading-tight">
+                                  EKSEKUSI
+                                </div>
+                                <div className="text-[11px] font-mono-num font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight break-words w-full">
+                                  {strat.shortRuleLabel}
+                                </div>
+                                <div className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-tight break-words w-full">
+                                  {strat.shortRuleDetailLabel}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {botSignalSyncSummary.enabledStrategyDetails.length >= 2 && (
                           <div
-                            className={`py-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] grid divide-x divide-[#f0f0f0] dark:divide-[#2a2e39] ${
-                              botSignalSyncSummary.enabledStrategyDetails.length === 1
-                                ? 'grid-cols-1'
-                                : botSignalSyncSummary.enabledStrategyDetails.length === 2
-                                  ? 'grid-cols-2'
-                                  : 'grid-cols-3'
+                            className={`py-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] grid divide-x divide-[#f0f0f0] dark:divide-[#2a2e39] items-stretch ${
+                              botSignalSyncSummary.enabledStrategyDetails.length === 2
+                                ? 'grid-cols-2'
+                                : 'grid-cols-3'
                             }`}
                           >
                             {botSignalSyncSummary.enabledStrategyDetails.map((strat) => (
                               <div
                                 key={strat.key}
                                 title={`${strat.title} (${strat.symbolCode}) · ${strat.tfText} · ${strat.botRules.lotSize.toFixed(2)} lot · ${strat.slTpSummary}`}
-                                className="px-1.5 text-center min-w-0 flex flex-col items-center justify-center gap-0.5"
+                                className="px-1.5 text-center min-w-0 flex flex-col items-center justify-start gap-0.5"
                               >
                                 <div className="inline-flex items-center justify-center gap-1 min-w-0 max-w-full">
                                   <span
@@ -7825,14 +7927,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                                         : 'bg-[#ea580c]'
                                     }`}
                                   />
-                                  <span className="text-[10px] font-mono-num font-extrabold uppercase tracking-[0.06em] text-[#131722] dark:text-[#e5e5e5] truncate">
+                                  <span className="text-[10px] font-mono-num font-extrabold uppercase tracking-[0.05em] text-[#131722] dark:text-[#e5e5e5] leading-tight break-words">
                                     {strat.shortTag}
                                   </span>
                                 </div>
-                                <div className="text-[10px] font-mono-num font-bold text-[#525252] dark:text-[#d4d4d4] tabular-nums truncate w-full">
+                                <div className="text-[10px] font-mono-num font-bold text-[#525252] dark:text-[#d4d4d4] tabular-nums leading-tight break-words w-full">
                                   {strat.shortSlLabel}
                                 </div>
-                                <div className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums truncate w-full">
+                                <div className="text-[9.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] tabular-nums leading-tight break-words w-full">
                                   {strat.shortTpBeLabel}
                                 </div>
                               </div>
@@ -7841,27 +7943,27 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         )}
 
                         {/* Row 3: Symmetrical 3-Column Metrics Grid (TARGET | STRATEGI | STATUS) */}
-                        <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] grid grid-cols-3 divide-x divide-[#f0f0f0] dark:divide-[#2a2e39]">
-                          <div className="text-center px-1 min-w-0">
-                            <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.08em] text-[#737373] dark:text-[#8a8a8a]">
+                        <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] grid grid-cols-3 divide-x divide-[#f0f0f0] dark:divide-[#2a2e39] items-stretch">
+                          <div className="text-center px-1.5 min-w-0 flex flex-col items-center justify-start gap-0.5">
+                            <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a] leading-tight">
                               TARGET
                             </div>
-                            <div className="text-[14px] sm:text-[16px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] mt-0.5 truncate">
+                            <div className="text-[13.5px] sm:text-[15.5px] font-mono-num font-extrabold tabular-nums text-[#131722] dark:text-[#e5e5e5] leading-tight break-words w-full">
                               {selectedTargetSymbols.length > 1
                                 ? `${selectedTargetSymbols.length} Pair`
                                 : activeTargetSymbol.code}
                             </div>
-                            <div className="text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
+                            <div className="text-[9.5px] sm:text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-tight break-words w-full">
                               BUY &amp; SELL
                             </div>
                           </div>
 
-                          <div className="text-center px-1 min-w-0">
-                            <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.08em] text-[#737373] dark:text-[#8a8a8a]">
+                          <div className="text-center px-1.5 min-w-0 flex flex-col items-center justify-start gap-0.5">
+                            <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a] leading-tight">
                               STRATEGI
                             </div>
                             <div
-                              className={`text-[14px] sm:text-[16px] font-mono-num font-extrabold tabular-nums mt-0.5 truncate ${
+                              className={`text-[13.5px] sm:text-[15.5px] font-mono-num font-extrabold tabular-nums leading-tight break-words w-full ${
                                 activeStrategyCount > 0
                                   ? 'text-[#059669] dark:text-[#34d399]'
                                   : 'text-[#737373] dark:text-[#8a8a8a]'
@@ -7870,7 +7972,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                               {activeStrategyCount > 0 ? `${activeStrategyCount} Aktif` : 'OFF'}
                             </div>
                             <div
-                              className={`text-[10px] font-mono-num font-semibold mt-0.5 truncate ${
+                              className={`text-[9.5px] sm:text-[10px] font-mono-num font-semibold leading-tight break-words w-full ${
                                 activeStrategyCount > 0
                                   ? 'text-[#059669] dark:text-[#34d399]'
                                   : 'text-[#737373] dark:text-[#8a8a8a]'
@@ -7882,12 +7984,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             </div>
                           </div>
 
-                          <div className="text-center px-1 min-w-0">
-                            <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.08em] text-[#737373] dark:text-[#8a8a8a]">
+                          <div className="text-center px-1.5 min-w-0 flex flex-col items-center justify-start gap-0.5">
+                            <div className="text-[9.5px] font-mono-num font-bold uppercase tracking-[0.06em] text-[#737373] dark:text-[#8a8a8a] leading-tight">
                               STATUS
                             </div>
                             <div
-                              className={`text-[14px] sm:text-[16px] font-mono-num font-extrabold tabular-nums mt-0.5 truncate ${
+                              className={`text-[13.5px] sm:text-[15.5px] font-mono-num font-extrabold tabular-nums leading-tight break-words w-full ${
                                 !heroIsActive
                                   ? 'text-[#737373] dark:text-[#8a8a8a]'
                                   : mtAutoEnabled
@@ -7908,7 +8010,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                                       : 'SIAGA'}
                             </div>
                             <div
-                              className={`text-[10px] font-mono-num font-semibold mt-0.5 truncate ${
+                              className={`text-[9.5px] sm:text-[10px] font-mono-num font-semibold leading-tight break-words w-full ${
                                 !heroIsActive
                                   ? 'text-[#737373] dark:text-[#8a8a8a]'
                                   : mtAutoEnabled

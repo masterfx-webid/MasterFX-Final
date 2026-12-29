@@ -908,6 +908,8 @@ async function ensureVpsWorkerBundle(
       `Validasi build vps-worker.cjs gagal sebelum unggah ke VPS: ${validation.errors.join(' ')}`
     );
   }
+  const cp = await import(/* @vite-ignore */ 'node:child_process');
+  cp.execFileSync(process.execPath, ['--check', distPath], { stdio: 'pipe' });
   return { bytes: builtBytes, validation };
 }
 
@@ -1737,24 +1739,32 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
       : `sudo -n mkdir -p ${INSTALL_DIR} && sudo -n chown ${username}:${username} ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR}`;
     await session.exec(prepDirCmd, 10_000);
 
-    // 3. Upload standalone worker atomically + validate syntax & runtime deps before touching live worker
-    const tmpWorkerPath = `${INSTALL_DIR}/vps-worker.cjs.tmp`;
+    // 3. Upload standalone worker atomically using a .cjs temp filename (never .tmp)
+    // so Node.js 22 validates it strictly as CommonJS without ERR_UNKNOWN_FILE_EXTENSION.
+    const tmpWorkerPath = `${INSTALL_DIR}/vps-worker.tmp.cjs`;
+    const prevWorkerPath = `${INSTALL_DIR}/vps-worker.prev.cjs`;
+    const legacyBadTmpPath = `${INSTALL_DIR}/vps-worker.cjs.tmp`;
+    await session.exec(`rm -f ${legacyBadTmpPath} ${tmpWorkerPath}`, 5000).catch(() => {});
     await session.writeFile(tmpWorkerPath, workerBundle, 0o700);
 
-    const syntaxCheck = await session.exec(`node --check ${tmpWorkerPath} 2>&1`, 15_000);
+    // Explicit CommonJS syntax + module-wrapper validation before touching the live worker
+    const syntaxCheck = await session.exec(
+      `node --check ${tmpWorkerPath} 2>&1 && node -e "const fs=require('fs'),vm=require('vm'),m=require('module');const p='${tmpWorkerPath}';const code=fs.readFileSync(p,'utf8');new vm.Script(m.wrap(code),{filename:p});" 2>&1`,
+      15_000
+    );
     if (syntaxCheck.code !== 0) {
       await session.exec(`rm -f ${tmpWorkerPath}`, 5000).catch(() => {});
       return jsonResponse(
         {
           success: false,
-          error: `Validasi sintaks vps-worker.cjs gagal di VPS: ${(syntaxCheck.stderr || syntaxCheck.stdout).slice(0, 260)}`,
+          error: `Validasi sintaks CommonJS vps-worker.tmp.cjs gagal di VPS (worker lama tetap dipertahankan): ${(syntaxCheck.stderr || syntaxCheck.stdout).slice(0, 280)}`,
         },
         500,
         'no-store'
       );
     }
 
-    // Auto-install any declared external runtime dependencies (preserving state.json, data/, SQLite DB)
+    // Verify no unexpected external require('ws') remains, and auto-install any declared external deps
     const externalPackages = getInstallableExternalPackages(bundleValidation.externalRequires);
     if (externalPackages.length > 0) {
       const pkgList = externalPackages.join(' ');
@@ -1776,16 +1786,36 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
           return jsonResponse(
             {
               success: false,
-              error: `Gagal memasang dependency runtime VPS (${pkgList}): ${(npmInstall.stderr || npmInstall.stdout).slice(0, 260)}`,
+              error: `Gagal memasang dependency runtime VPS (${pkgList}) (worker lama tetap dipertahankan): ${(npmInstall.stderr || npmInstall.stdout).slice(0, 260)}`,
             },
             500,
             'no-store'
           );
         }
       }
+      // Confirm Node.js can resolve every external dependency after installation
+      const verifyDeps = await session.exec(
+        `cd ${INSTALL_DIR} && node -e "for(const p of ${JSON.stringify(externalPackages)}){require.resolve(p)}" 2>&1`,
+        10_000
+      );
+      if (verifyDeps.code !== 0) {
+        await session.exec(`rm -f ${tmpWorkerPath}`, 5000).catch(() => {});
+        return jsonResponse(
+          {
+            success: false,
+            error: `Dependency runtime VPS (${pkgList}) belum dapat dimuat Node.js (worker lama tetap dipertahankan): ${(verifyDeps.stderr || verifyDeps.stdout).slice(0, 260)}`,
+          },
+          500,
+          'no-store'
+        );
+      }
     }
 
-    await session.exec(`mv -f ${tmpWorkerPath} ${INSTALL_DIR}/vps-worker.cjs && chmod 700 ${INSTALL_DIR}/vps-worker.cjs`, 10_000);
+    // Back up existing live worker before atomic swap so we can roll back if restart/health fails
+    await session.exec(
+      `if [ -f ${INSTALL_DIR}/vps-worker.cjs ]; then cp -f ${INSTALL_DIR}/vps-worker.cjs ${prevWorkerPath} && chmod 700 ${prevWorkerPath}; fi && mv -f ${tmpWorkerPath} ${INSTALL_DIR}/vps-worker.cjs && chmod 700 ${INSTALL_DIR}/vps-worker.cjs`,
+      10_000
+    );
 
     let existingState: any = {};
     const existingRaw = await session.readFile(`${INSTALL_DIR}/state.json`);
@@ -1963,15 +1993,25 @@ WantedBy=multi-user.target
     ].join('; ');
     await session.exec(`bash -lc '${fwOpenScript}'`, 12_000);
 
+    const rollbackWorker = async () => {
+      await session!
+        .exec(
+          `if [ -f ${prevWorkerPath} ]; then mv -f ${prevWorkerPath} ${INSTALL_DIR}/vps-worker.cjs && chmod 700 ${INSTALL_DIR}/vps-worker.cjs && ${sysPrefix}systemctl restart ${SERVICE_NAME}; fi`,
+          20_000
+        )
+        .catch(() => {});
+    };
+
     const startRes = await session.exec(
       `${sysPrefix}systemctl daemon-reload && ${sysPrefix}systemctl enable ${SERVICE_NAME} && ${sysPrefix}systemctl restart ${SERVICE_NAME}`,
       25_000
     );
     if (startRes.code !== 0) {
+      await rollbackWorker();
       return jsonResponse(
         {
           success: false,
-          error: `Service gagal dijalankan di VPS: ${(startRes.stderr || startRes.stdout).slice(0, 220)}`,
+          error: `Service gagal dijalankan di VPS (rollback otomatis ke worker sebelumnya): ${(startRes.stderr || startRes.stdout).slice(0, 220)}`,
         },
         500,
         'no-store'
@@ -1993,6 +2033,7 @@ WantedBy=multi-user.target
         `${sysPrefix}systemctl status ${SERVICE_NAME} --no-pager -l 2>/dev/null | tail -n 10 || true`,
         5000
       );
+      await rollbackWorker();
       const diag = `${journalLog.stdout || ''}\n${statusOut.stdout || ''}`.trim();
       const missingModMatch = diag.match(/Cannot find module ['"]([^'"]+)['"]/i);
       const extraHint = missingModMatch
@@ -2001,7 +2042,7 @@ WantedBy=multi-user.target
       return jsonResponse(
         {
           success: false,
-          error: `Worker terpasang tetapi layanan masterfx-autotrade gagal aktif.${extraHint} Log: ${diag.slice(-360)}`,
+          error: `Worker baru gagal aktif (rollback otomatis ke worker sebelumnya).${extraHint} Log: ${diag.slice(-360)}`,
         },
         500,
         'no-store'
@@ -2018,15 +2059,19 @@ WantedBy=multi-user.target
         `${sysPrefix}journalctl -u ${SERVICE_NAME} -n 20 --no-pager 2>/dev/null || true`,
         8000
       );
+      await rollbackWorker();
       return jsonResponse(
         {
           success: false,
-          error: `HTTP worker aktif tetapi verifikasi WebSocket (/ws) gagal (${(wsProbe.stdout || wsProbe.stderr).trim().slice(0, 120)}). Log: ${(journalLog.stdout || '').slice(-240)}`,
+          error: `HTTP worker aktif tetapi verifikasi WebSocket (/ws) gagal (rollback otomatis ke worker sebelumnya): ${(wsProbe.stdout || wsProbe.stderr).trim().slice(0, 120)}. Log: ${(journalLog.stdout || '').slice(-240)}`,
         },
         500,
         'no-store'
       );
     }
+
+    // Deployment succeeded — remove backup copy cleanly
+    await session.exec(`rm -f ${prevWorkerPath}`, 5000).catch(() => {});
 
     // 6. Probe OS install timestamp over SSH + external status reachability & network metadata
     let sshOsInstalledAtMs: number | null = null;
