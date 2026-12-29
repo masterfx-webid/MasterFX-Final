@@ -1622,30 +1622,30 @@ class JournalService {
     this.latestOpenTradesPlatform = plat;
 
     if (typeof window === 'undefined') return;
-    const envelope: CachedTradesEnvelope = {
+    const persisteableEnvelope: CachedTradesEnvelope = {
       accountNumber: acc,
       platform: plat,
-      trades,
+      trades: trades.slice(0, 100),
       openTrades,
       timestamp: Date.now(),
     };
     try {
-      // Remove redundant legacy general copies first to maximize available quota for large histories
+      // Remove redundant legacy general copies first to maximize available quota
       localStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
       sessionStorage.removeItem(STORAGE_KEY_CACHE_TRADES);
       sessionStorage.removeItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`);
 
-      const raw = JSON.stringify(envelope);
-      localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, raw);
+      localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, JSON.stringify(persisteableEnvelope));
     } catch {
-      // Fallback: if full history exceeds browser storage quota (~5MB), cache openTrades + latest 1000 closed trades
-      // while preserving 100% of trades in memory (`this.latestClosedTrades`)
+      // Fallback: cache openTrades + latest 30 closed trades while keeping 100% in memory
       try {
-        const trimmedRaw = JSON.stringify({
-          ...envelope,
-          trades: trades.slice(0, 1000),
-        });
-        localStorage.setItem(`${STORAGE_KEY_CACHE_TRADES}_${acc}`, trimmedRaw);
+        localStorage.setItem(
+          `${STORAGE_KEY_CACHE_TRADES}_${acc}`,
+          JSON.stringify({
+            ...persisteableEnvelope,
+            trades: trades.slice(0, 30),
+          })
+        );
       } catch {}
     }
   }

@@ -871,20 +871,21 @@ class MarketPriceService {
     let lastPollTickMs = 0;
 
     this.biquotePollTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const now = Date.now();
-      const pollIntervalMs = this.watchedSignalCodes.size > 0 ? 500 : 1200;
-      if (now - lastPollTickMs < pollIntervalMs - 40) {
+      const pollIntervalMs = this.watchedSignalCodes.size > 0 ? 1500 : 3000;
+      if (now - lastPollTickMs < pollIntervalMs - 80) {
         return;
       }
       lastPollTickMs = now;
       if (this.listeners.size > 0) {
         void this.fetchActiveQuotesOnce();
       } else if (this.usdIdrListeners.size > 0) {
-        if (now - this.lastConversionFetchAt >= 5000) {
+        if (now - this.lastConversionFetchAt >= 10000) {
           void this.fetchConversionRatesOnce(['USDIDR']);
         }
       }
-    }, 500);
+    }, 1500);
   }
 
   public async fetchConversionRatesOnce(codes: string[] = [...CONVERSION_CODES]): Promise<void> {

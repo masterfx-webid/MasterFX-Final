@@ -73,12 +73,6 @@ import {
   ScanTimeframeInput,
   trimSignalsBalanced,
 } from './autoSignalEngine';
-import type {
-  FetchAndScanPayload,
-  SignalWorkerRequest,
-  SignalWorkerResponse,
-} from '../workers/signalScanner.worker';
-
 const LS_SIGNALS_KEY = 'masterfx_autosignals_cache_v3';
 const LS_SL_TP_PIPS_KEY = 'masterfx_autosignal_sl_tp_pips_v1';
 const LS_SL_TP_CONFIG_KEY = 'masterfx_autosignal_sl_tp_config_v7';
@@ -86,9 +80,6 @@ const LS_SL_TP_PAIR_SCOPE_KEY = 'masterfx_autosignal_sl_tp_pair_scope_v1';
 const LS_INDICATOR_CONFIG_KEY = 'masterfx_autosignal_indicator_config_v7';
 const LS_INDICATOR_EDIT_AT_KEY = 'masterfx_autosignal_indicator_edit_at_v1';
 const LS_SELECTED_SYMBOLS_KEY = 'masterfx_autosignal_symbols_v1';
-const IDB_NAME = 'MasterFxAutoSignalsDB_v3';
-const IDB_VERSION = 1;
-const IDB_STORE = 'signals_store';
 
 const VALID_SIGNAL_INDICATORS = new Set<string>(['bbma', 'grid', 'ma']);
 
@@ -208,23 +199,12 @@ class AutoSignalService {
   private lastScanMeta: Map<string, ScanSignature> = new Map();
   private lastSymbolScanMeta: Map<string, { ts: number; indKey: string; slTpKey: string }> = new Map();
 
-  private worker: Worker | null = null;
-  private workerDisabled = false;
-  private static readonly MAX_WORKER_SIG_CACHE = 144;
-  private workerCandleSignatures: Map<string, string> = new Map();
-  private pendingWorkerJobs: Map<
-    string,
-    { resolve: (res: SignalWorkerResponse) => void; reject: (err: Error) => void }
-  > = new Map();
-  private jobCounter = 0;
-
-  private idbPromise: Promise<IDBDatabase | null> | null = null;
   private backgroundTimer: number | null = null;
   private persistTimer: number | null = null;
   private pendingMarkAllDirty = false;
   private notifyRafId: number | null = null;
   private notifyThrottleTimer: number | null = null;
-  private isHydrated = false;
+  private isHydrated = true;
   private scanQueueRunId = 0;
   private watchlistRunId = 0;
   private activeWatchlistSize = 1;
@@ -534,75 +514,7 @@ class AutoSignalService {
   }
 
 
-  private getCandleArraySignature(candles: Candle[] | undefined): string {
-    if (!candles || candles.length === 0) return '0_0';
-    return `${candles.length}_${candles[candles.length - 1].time}`;
-  }
 
-  private recordWorkerCandleSignature(cacheKey: string, sig: string) {
-    if (this.workerCandleSignatures.has(cacheKey)) {
-      this.workerCandleSignatures.delete(cacheKey);
-    } else if (this.workerCandleSignatures.size >= AutoSignalService.MAX_WORKER_SIG_CACHE) {
-      const oldestKey = this.workerCandleSignatures.keys().next().value;
-      if (oldestKey) this.workerCandleSignatures.delete(oldestKey);
-    }
-    this.workerCandleSignatures.set(cacheKey, sig);
-  }
-
-  private buildWorkerMtfPayload(
-    symbolId: string,
-    excludeTfSec: number,
-    requiredMtfSecs: number[],
-    ltfKey?: string
-  ): {
-    lowerTfCandles: Candle[] | undefined;
-    htfTfKeys: Record<number, string> | undefined;
-    htfCandlesByTf: Record<number, Candle[]> | undefined;
-    pendingSignatures: Array<[string, string]>;
-  } {
-    const pendingSignatures: Array<[string, string]> = [];
-
-    let lowerTfCandles: Candle[] | undefined;
-    if (ltfKey) {
-      const ltfArr = this.candleMemCache.get(ltfKey)?.candles;
-      if (ltfArr && ltfArr.length > 0) {
-        const sig = this.getCandleArraySignature(ltfArr);
-        if (this.workerCandleSignatures.get(ltfKey) !== sig) {
-          lowerTfCandles = ltfArr;
-          pendingSignatures.push([ltfKey, sig]);
-        }
-      }
-    }
-
-    const htfTfKeys: Record<number, string> = {};
-    const htfCandlesByTf: Record<number, Candle[]> = {};
-    let hasHtfKeys = false;
-    let hasHtfArrays = false;
-
-    for (const mtfSec of requiredMtfSecs) {
-      if (mtfSec === excludeTfSec) continue;
-      const cacheKey = `${symbolId}_${mtfSec}`;
-      const arr = this.candleMemCache.get(cacheKey)?.candles;
-      if (!arr || arr.length === 0) continue;
-
-      htfTfKeys[mtfSec] = cacheKey;
-      hasHtfKeys = true;
-
-      const sig = this.getCandleArraySignature(arr);
-      if (this.workerCandleSignatures.get(cacheKey) !== sig) {
-        htfCandlesByTf[mtfSec] = arr;
-        hasHtfArrays = true;
-        pendingSignatures.push([cacheKey, sig]);
-      }
-    }
-
-    return {
-      lowerTfCandles,
-      htfTfKeys: hasHtfKeys ? htfTfKeys : undefined,
-      htfCandlesByTf: hasHtfArrays ? htfCandlesByTf : undefined,
-      pendingSignatures,
-    };
-  }
 
   private buildMtfTipKey(
     symbolId: string,
@@ -977,275 +889,11 @@ class AutoSignalService {
     }
   }
 
-  private getIdb(): Promise<IDBDatabase | null> {
-    if (typeof window === 'undefined' || !window.indexedDB) {
-      return Promise.resolve(null);
-    }
-    if (!this.idbPromise) {
-      this.idbPromise = new Promise((resolve) => {
-        try {
-          const req = window.indexedDB.open(IDB_NAME, IDB_VERSION);
-          req.onupgradeneeded = (e: any) => {
-            const db: IDBDatabase = e.target.result;
-            if (!db.objectStoreNames.contains(IDB_STORE)) {
-              db.createObjectStore(IDB_STORE, { keyPath: 'id' });
-            }
-          };
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => resolve(null);
-          req.onblocked = () => resolve(null);
-        } catch {
-          resolve(null);
-        }
-      });
-    }
-    return this.idbPromise;
-  }
-
-  private async hydrateFromIndexedDb(): Promise<void> {
-    if (this.isHydrated) return;
-    this.isHydrated = true;
-    const db = await this.getIdb();
-    if (!db) return;
-
-    const loaded = await new Promise<AutoSignalItem[]>((resolve) => {
-      try {
-        const tx = db.transaction(IDB_STORE, 'readonly');
-        const store = tx.objectStore(IDB_STORE);
-        const req = store.getAll();
-        req.onsuccess = () => {
-          resolve(Array.isArray(req.result) ? req.result : []);
-        };
-        req.onerror = () => resolve([]);
-      } catch {
-        resolve([]);
-      }
-    });
-
-    if (loaded.length > 0) {
-      let changed = false;
-      const staleIds: string[] = [];
-      const nowSec = Math.floor(Date.now() / 1000);
-      for (let i = 0; i < loaded.length; i++) {
-        const rawSig = loaded[i];
-        if (!rawSig || !rawSig.id) continue;
-        if (rawSig.timeframeSec < 60) {
-          staleIds.push(rawSig.id);
-          if (this.removeSignalById(rawSig.id)) changed = true;
-          continue;
-        }
-        const cleaned = sanitizeSignalIndicators(rawSig);
-        if (!cleaned) {
-          staleIds.push(rawSig.id);
-          if (this.removeSignalById(rawSig.id)) changed = true;
-          continue;
-        }
-        const sigSlTp = getStrategySlTpConfig(
-          this.indicatorConfig,
-          cleaned.primaryIndicator,
-          this.slTpConfig,
-          cleaned.symbolCode
-        );
-        const needsRecompute = this.doesSignalNeedRecompute(cleaned, this.indicatorConfig);
-        const liveQuotePx =
-          marketPriceService.getVerifiedLiveQuote(cleaned.symbolId)?.price ??
-          marketPriceService.getVerifiedLiveQuote(cleaned.symbolCode)?.price ??
-          null;
-        let baseSig = cleaned;
-        if (needsRecompute) {
-          const idbTfCandles =
-            this.candleMemCache.get(`${cleaned.symbolId}_${cleaned.timeframeSec}`)?.candles ||
-            loadCandlesCache(cleaned.symbolId, cleaned.timeframeSec) ||
-            [];
-          const idbLtfSec = getPreferredLowerTimeframe(cleaned.timeframeSec);
-          const idbLtfCandles = idbLtfSec
-            ? this.candleMemCache.get(`${cleaned.symbolId}_${idbLtfSec}`)?.candles ||
-              loadCandlesCache(cleaned.symbolId, idbLtfSec) ||
-              undefined
-            : undefined;
-          baseSig = recomputeSignalForRiskReward(
-            cleaned,
-            3,
-            idbTfCandles,
-            idbLtfCandles,
-            liveQuotePx,
-            nowSec,
-            sigSlTp.slPips,
-            null,
-            sigSlTp,
-            { includeClosed: true }
-          );
-        }
-        const sig = refreshSignalPipsIfStale(baseSig, liveQuotePx);
-        if (isStaleUnfilledPendingSignal(sig, liveQuotePx, nowSec)) {
-          staleIds.push(rawSig.id);
-          if (this.removeSignalById(rawSig.id)) changed = true;
-          continue;
-        }
-        const existing = this.signalsMap.get(sig.id);
-        if (
-          !existing ||
-          cleaned !== rawSig ||
-          sig.resultPips !== rawSig.resultPips ||
-          existing.resultPips !== sig.resultPips ||
-          existing.status !== sig.status ||
-          existing.isClosed !== sig.isClosed ||
-          existing.slPrice !== sig.slPrice ||
-          existing.tp1Price !== sig.tp1Price ||
-          existing.tp2Price !== sig.tp2Price ||
-          existing.tp3Price !== sig.tp3Price ||
-          existing.rrRatio !== sig.rrRatio ||
-          (existing.slEnabled ?? true) !== (sig.slEnabled ?? true) ||
-          (existing.tp1Enabled ?? true) !== (sig.tp1Enabled ?? true) ||
-          (existing.tp2Enabled ?? true) !== (sig.tp2Enabled ?? true) ||
-          (existing.tp3Enabled ?? true) !== (sig.tp3Enabled ?? true) ||
-          (existing.customSlPips ?? null) !== (sig.customSlPips ?? null) ||
-          (existing.customTp1Pips ?? null) !== (sig.customTp1Pips ?? null) ||
-          (existing.customTp2Pips ?? null) !== (sig.customTp2Pips ?? null) ||
-          (existing.customTp3Pips ?? null) !== (sig.customTp3Pips ?? null) ||
-          (existing.beEnabled ?? false) !== (sig.beEnabled ?? false) ||
-          (existing.beTriggerPrice ?? 0) !== (sig.beTriggerPrice ?? 0) ||
-          (existing.beLockPrice ?? 0) !== (sig.beLockPrice ?? 0) ||
-          Boolean(existing.beTriggered) !== Boolean(sig.beTriggered) ||
-          existing.closedReason !== sig.closedReason ||
-          sig.lastEvaluatedAtSec > existing.lastEvaluatedAtSec
-        ) {
-          this.upsertSignal(sig, sig.resultPips !== rawSig.resultPips || sig.slPrice !== rawSig.slPrice);
-          changed = true;
-        }
-        if (i > 0 && i % 15 === 0) {
-          await waitUntilIdle();
-        }
-      }
-      if (this.reconcileOpenOppositeSignals()) {
-        changed = true;
-      }
-      if (staleIds.length > 0) {
-        try {
-          const delTx = db.transaction(IDB_STORE, 'readwrite');
-          const delStore = delTx.objectStore(IDB_STORE);
-          for (const staleId of staleIds) {
-            delStore.delete(staleId);
-          }
-        } catch {
-          // ignore
-        }
-      }
-      if (this.dirtySignalIds.size > 0) {
-        this.persistSignals();
-      }
-      if (changed) {
-        this.emitSnapshot();
-      }
-    }
-  }
-
-  private persistSignals(markAllDirty = false) {
-    if (markAllDirty) {
-      this.pendingMarkAllDirty = true;
-    }
-    if (typeof window === 'undefined') return;
-    if (this.persistTimer !== null) return;
-
-    this.persistTimer = window.setTimeout(() => {
-      this.persistTimer = null;
-      const scheduleFlush = () => {
-        const runFlush = () => {
-          if (idleScheduler.getIsInteracting()) {
-            setTimeout(scheduleFlush, 400);
-            return;
-          }
-          const flushAll = this.pendingMarkAllDirty;
-          this.pendingMarkAllDirty = false;
-          const all = this.getSortedSignals();
-
-          if (!idleScheduler.getIsInteracting()) {
-            try {
-              localStorage.setItem(LS_SIGNALS_KEY, JSON.stringify(trimSignalsBalanced(all, 120)));
-            } catch {
-              // ignore quota errors
-            }
-          }
-
-          const toWrite: AutoSignalItem[] = [];
-          if (flushAll) {
-            toWrite.push(...all);
-            this.dirtySignalIds.clear();
-          } else if (this.dirtySignalIds.size > 0) {
-            for (const id of this.dirtySignalIds) {
-              const item = this.signalsMap.get(id);
-              if (item) toWrite.push(item);
-            }
-            this.dirtySignalIds.clear();
-          }
-
-          const toDelete = Array.from(this.deletedSignalIds);
-          this.deletedSignalIds.clear();
-
-          if (toWrite.length === 0 && toDelete.length === 0) return;
-
-          this.getIdb().then((db) => {
-            if (!db) return;
-            try {
-              const tx = db.transaction(IDB_STORE, 'readwrite');
-              const store = tx.objectStore(IDB_STORE);
-              for (const delId of toDelete) {
-                store.delete(delId);
-              }
-              for (const sig of toWrite) {
-                store.put(sig);
-              }
-            } catch {
-              // ignore
-            }
-          });
-        };
-
-        if ('requestIdleCallback' in window) {
-          (window as any).requestIdleCallback(runFlush, { timeout: 2200 });
-        } else {
-          setTimeout(runFlush, 0);
-        }
-      };
-
-      scheduleFlush();
-    }, 650);
-  }
-
-  private getWorker(): Worker | null {
-    if (this.workerDisabled || typeof Worker === 'undefined') return null;
-    if (this.worker) return this.worker;
-
-    try {
-      const worker = new Worker(
-        new URL('../workers/signalScanner.worker.ts', import.meta.url),
-        { type: 'module' }
-      );
-      worker.onmessage = (e: MessageEvent<SignalWorkerResponse>) => {
-        const msg = e.data;
-        if (!msg || !msg.jobId) return;
-        const pending = this.pendingWorkerJobs.get(msg.jobId);
-        if (!pending) return;
-        this.pendingWorkerJobs.delete(msg.jobId);
-        if (msg.type === 'ERROR') {
-          pending.reject(new Error(msg.error));
-        } else {
-          pending.resolve(msg);
-        }
-      };
-      worker.onerror = () => {
-        this.workerDisabled = true;
-        this.worker = null;
-        this.workerCandleSignatures.clear();
-        this.pendingWorkerJobs.forEach((p) => p.reject(new Error('Worker failed')));
-        this.pendingWorkerJobs.clear();
-      };
-      this.worker = worker;
-      return worker;
-    } catch {
-      this.workerDisabled = true;
-      return null;
-    }
+  private persistSignals(_markAllDirty = false) {
+    // Local signal cache (localStorage + IndexedDB) removed: robot signals are VPS-authoritative.
+    this.pendingMarkAllDirty = false;
+    this.dirtySignalIds.clear();
+    this.deletedSignalIds.clear();
   }
 
   private recordBlockedSignalIds(ids?: string[]) {
@@ -1448,190 +1096,7 @@ class AutoSignalService {
     };
   }
 
-  private async runWorkerScan(
-    payload: ScanTimeframeInput & { lowerTfKey?: string; htfTfKeys?: Record<number, string> },
-    pendingSignatures?: Array<[string, string]>
-  ): Promise<AutoSignalItem[]> {
-    const runFallback = async () => {
-      await waitUntilIdle();
-      let hydratedLower = payload.lowerTfCandles;
-      if ((!hydratedLower || hydratedLower.length === 0) && payload.lowerTfKey) {
-        hydratedLower = this.candleMemCache.get(payload.lowerTfKey)?.candles;
-      }
-      let hydratedHtf: Record<number, Candle[]> | undefined = payload.htfCandlesByTf
-        ? { ...payload.htfCandlesByTf }
-        : undefined;
-      if (payload.htfTfKeys) {
-        for (const [tfKey, cacheKey] of Object.entries(payload.htfTfKeys)) {
-          const mtfSec = Number(tfKey);
-          if (!Number.isFinite(mtfSec) || mtfSec <= 0) continue;
-          if (!hydratedHtf || !hydratedHtf[mtfSec]) {
-            const cached = this.candleMemCache.get(cacheKey)?.candles;
-            if (cached && cached.length > 0) {
-              if (!hydratedHtf) hydratedHtf = {};
-              hydratedHtf[mtfSec] = cached;
-            }
-          }
-        }
-      }
-      const blockedIdsOut: string[] = [];
-      const out = scanTimeframeSignalsCausal({
-        ...payload,
-        lowerTfCandles: hydratedLower,
-        htfCandlesByTf: hydratedHtf,
-        blockedIdsOut,
-      });
-      this.recordBlockedSignalIds(blockedIdsOut);
-      return out;
-    };
 
-    const worker = this.getWorker();
-    if (!worker) {
-      return runFallback();
-    }
-
-    const jobId = `job_${++this.jobCounter}_${Date.now()}`;
-    return new Promise<AutoSignalItem[]>((resolve) => {
-      const timeoutId = window.setTimeout(() => {
-        if (this.pendingWorkerJobs.has(jobId)) {
-          this.pendingWorkerJobs.delete(jobId);
-          void runFallback().then(resolve);
-        }
-      }, 20000);
-
-      this.pendingWorkerJobs.set(jobId, {
-        resolve: (res) => {
-          clearTimeout(timeoutId);
-          if (res.type === 'SCAN_RESULT') {
-            this.recordBlockedSignalIds(res.blockedIds);
-            resolve(res.signals);
-          } else {
-            void runFallback().then(resolve);
-          }
-        },
-        reject: () => {
-          clearTimeout(timeoutId);
-          void runFallback().then(resolve);
-        },
-      });
-
-      const req: SignalWorkerRequest = {
-        type: 'SCAN_TIMEFRAME',
-        jobId,
-        payload,
-      };
-      worker.postMessage(req);
-      if (pendingSignatures) {
-        for (const [k, s] of pendingSignatures) {
-          this.recordWorkerCandleSignature(k, s);
-        }
-      }
-    });
-  }
-
-  private runWorkerFetchAndScan(
-    payload: FetchAndScanPayload,
-    pendingSignatures?: Array<[string, string]>
-  ): Promise<{ signals: AutoSignalItem[]; candles: Candle[] } | null> {
-    const worker = this.getWorker();
-    if (!worker) return null;
-
-    const jobId = `fscan_${++this.jobCounter}_${Date.now()}`;
-    return new Promise<{ signals: AutoSignalItem[]; candles: Candle[] } | null>((resolve) => {
-      const timeoutId = window.setTimeout(() => {
-        if (this.pendingWorkerJobs.has(jobId)) {
-          this.pendingWorkerJobs.delete(jobId);
-          resolve(null);
-        }
-      }, 26000);
-
-      this.pendingWorkerJobs.set(jobId, {
-        resolve: (res) => {
-          clearTimeout(timeoutId);
-          if (res.type === 'FETCH_AND_SCAN_RESULT') {
-            this.recordBlockedSignalIds(res.blockedIds);
-            resolve({ signals: res.signals, candles: res.candles });
-          } else {
-            resolve(null);
-          }
-        },
-        reject: () => {
-          clearTimeout(timeoutId);
-          resolve(null);
-        },
-      });
-
-      const req: SignalWorkerRequest = {
-        type: 'FETCH_AND_SCAN_TIMEFRAME',
-        jobId,
-        payload,
-      };
-      worker.postMessage(req);
-      if (pendingSignatures) {
-        for (const [k, s] of pendingSignatures) {
-          this.recordWorkerCandleSignature(k, s);
-        }
-      }
-    });
-  }
-
-  private runWorkerFetchCandles(
-    symbolId: string,
-    timeframeSec: number,
-    fetchUrl: string,
-    existingCached?: Candle[]
-  ): Promise<Candle[] | null> {
-    const worker = this.getWorker();
-    if (!worker) return Promise.resolve(null);
-
-    const key = `${symbolId}_${timeframeSec}`;
-    const existingSig = existingCached ? this.getCandleArraySignature(existingCached) : '';
-    const workerAlreadyHas = Boolean(
-      existingCached &&
-        existingCached.length > 0 &&
-        this.workerCandleSignatures.get(key) === existingSig
-    );
-
-    const jobId = `fc_${++this.jobCounter}_${Date.now()}`;
-    return new Promise<Candle[] | null>((resolve) => {
-      const timeoutId = window.setTimeout(() => {
-        if (this.pendingWorkerJobs.has(jobId)) {
-          this.pendingWorkerJobs.delete(jobId);
-          resolve(null);
-        }
-      }, 24000);
-
-      this.pendingWorkerJobs.set(jobId, {
-        resolve: (res) => {
-          clearTimeout(timeoutId);
-          if (res.type === 'FETCH_CANDLES_RESULT') {
-            if (res.candles.length > 0) {
-              this.recordWorkerCandleSignature(key, this.getCandleArraySignature(res.candles));
-            }
-            resolve(res.candles);
-          } else {
-            resolve(null);
-          }
-        },
-        reject: () => {
-          clearTimeout(timeoutId);
-          resolve(null);
-        },
-      });
-
-      const req: SignalWorkerRequest = {
-        type: 'FETCH_CANDLES_ONLY',
-        jobId,
-        payload: {
-          symbolId,
-          timeframeSec,
-          fetchUrl,
-          existingCached: workerAlreadyHas ? undefined : existingCached,
-        },
-      };
-      worker.postMessage(req);
-    });
-  }
 
   private attachLivePriceListeners() {
     const flushLiveTicks = () => {
@@ -2868,11 +2333,8 @@ class AutoSignalService {
             }
           }
           if (cached && cached.length > 0) {
-            const cachedSig = this.getCandleArraySignature(cached);
-            if (this.workerCandleSignatures.get(key) !== cachedSig) {
-              const firstIdx = cached.findIndex((c) => c.time >= minSec);
-              candlesByKey[key] = firstIdx > 0 ? cached.slice(firstIdx) : cached;
-            }
+            const firstIdx = cached.findIndex((c) => c.time >= minSec);
+            candlesByKey[key] = firstIdx > 0 ? cached.slice(firstIdx) : cached;
           }
         }
         const ltfSec = getPreferredLowerTimeframe(sig.timeframeSec);
@@ -2900,11 +2362,8 @@ class AutoSignalService {
             }
           }
           if (ltfCached && ltfCached.length > 0) {
-            const ltfSig = this.getCandleArraySignature(ltfCached);
-            if (this.workerCandleSignatures.get(ltfCacheKey) !== ltfSig) {
-              const firstIdx = ltfCached.findIndex((c) => c.time >= minSec);
-              lowerCandlesByKey[key] = firstIdx > 0 ? ltfCached.slice(firstIdx) : ltfCached;
-            }
+            const firstIdx = ltfCached.findIndex((c) => c.time >= minSec);
+            lowerCandlesByKey[key] = firstIdx > 0 ? ltfCached.slice(firstIdx) : ltfCached;
           }
         }
         if (livePricesByCode[sig.symbolCode] === undefined) {
@@ -2921,81 +2380,14 @@ class AutoSignalService {
         }
       }
 
-      const worker = this.getWorker();
-      if (worker) {
-        const jobId = `rr_${++this.jobCounter}_${Date.now()}`;
-        try {
-          const updatedList = await new Promise<AutoSignalItem[]>((resolve, reject) => {
-            const timeout = window.setTimeout(() => {
-              this.pendingWorkerJobs.delete(jobId);
-              reject(new Error('RR worker timeout'));
-            }, 15000);
-            this.pendingWorkerJobs.set(jobId, {
-              resolve: (res) => {
-                clearTimeout(timeout);
-                if (res.type === 'REEVALUATE_RESULT') resolve(res.signals);
-                else reject(new Error('Unexpected worker response'));
-              },
-              reject: (err) => {
-                clearTimeout(timeout);
-                reject(err);
-              },
-            });
-            const req: SignalWorkerRequest = {
-              type: 'REEVALUATE_SIGNALS_RR',
-              jobId,
-              signals: targetSignals,
-              rrRatio: 3,
-              slTpConfig: nextConfig,
-              indicatorConfig: activeIndCfg,
-              slPips: nextConfig.slPips,
-              tpPips: null,
-              candlesByKey,
-              lowerCandlesByKey,
-              livePricesByCode,
-              nowSec,
-            };
-            worker.postMessage(req);
-          });
-
-          if (changeVer !== this.rrChangeVersion) return;
-          const reconciled = reconcileOppositeSignalsWithCandles(
-            updatedList,
-            (symId, tfSec) => {
-              const k = `${symId}_${tfSec}`;
-              return {
-                tfCandles: candlesByKey[k],
-                lowerTfCandles: lowerCandlesByKey[k],
-              };
-            },
-            { indicatorConfig: activeIndCfg }
-          ).nextSignals;
-          for (const s of reconciled) {
-            this.upsertSignal(s, true);
-          }
-          this.rebuildOpenSignalsIndex();
-          this.sortedSignalsCache = null;
-        } catch {
-          if (changeVer !== this.rrChangeVersion) return;
-          await this.recomputeAllLocal(
-            nextConfig,
-            nowSec,
-            changeVer,
-            candlesByKey,
-            lowerCandlesByKey,
-            targetSet
-          );
-        }
-      } else {
-        await this.recomputeAllLocal(
-          nextConfig,
-          nowSec,
-          changeVer,
-          candlesByKey,
-          lowerCandlesByKey,
-          targetSet
-        );
-      }
+      await this.recomputeAllLocal(
+        nextConfig,
+        nowSec,
+        changeVer,
+        candlesByKey,
+        lowerCandlesByKey,
+        targetSet
+      );
 
       if (changeVer !== this.rrChangeVersion) return;
       this.persistSignals(targetSet === null);
@@ -3361,22 +2753,7 @@ class AutoSignalService {
           return mem?.candles || [];
         }
 
-        // Offload HTTP fetch, JSON.parse, sorting, aggregation, deduplication & merging to Web Worker when available
         const { url } = this.buildIsolatedHistoryUrl(symbol, timeframeSec, cached, forceRefresh);
-        const workerCandles = await this.runWorkerFetchCandles(
-          symbol.id,
-          timeframeSec,
-          url,
-          cached ?? undefined
-        );
-        if (workerCandles && workerCandles.length > 0) {
-          markCandlesVerifiedClean(workerCandles, timeframeSec);
-          this.setCandleMemEntry(key, workerCandles);
-          saveCandlesCache(symbol.id, timeframeSec, workerCandles, { immediate: true });
-          return workerCandles;
-        }
-
-        // Main-thread fallback ONLY if Web Worker is unavailable or timed out
         const res = await fetch(url, { signal: AbortSignal.timeout(22000) });
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);

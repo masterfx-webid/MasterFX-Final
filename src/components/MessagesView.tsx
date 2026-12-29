@@ -629,8 +629,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
     if (!isActive) return;
     setNowTick(Date.now());
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       setNowTick(Date.now());
-    }, 10_000);
+    }, 30_000);
     return () => clearInterval(timer);
   }, [isActive]);
 
@@ -1180,8 +1181,9 @@ export const MessagesView: React.FC<MessagesViewProps> = React.memo(({
 
     void verifyFromCandles();
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void verifyFromCandles();
-    }, 15_000);
+    }, 30_000);
 
     return () => {
       cancelled = true;

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, startTransition, Suspense, lazy } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Candle,
@@ -50,10 +50,10 @@ import { ChartHeaderOverlay, ChartTopHudLayout } from './components/ChartHeaderO
 import { ReplayBar } from './components/ReplayBar';
 import { BottomBar } from './components/BottomBar';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { PairPage } from './components/PairPage';
-import { TimeframeModal } from './components/TimeframeModal';
-import { IndicatorModal } from './components/IndicatorModal';
-import { PwaInstallModal } from './components/PwaInstallModal';
+const PairPage = lazy(() => import('./components/PairPage').then((m) => ({ default: m.PairPage })));
+const TimeframeModal = lazy(() => import('./components/TimeframeModal').then((m) => ({ default: m.TimeframeModal })));
+const IndicatorModal = lazy(() => import('./components/IndicatorModal').then((m) => ({ default: m.IndicatorModal })));
+const PwaInstallModal = lazy(() => import('./components/PwaInstallModal').then((m) => ({ default: m.PwaInstallModal })));
 import { ServerIframeOverlay } from './components/ServerIframeOverlay';
 import {
   BRIDGE_STORAGE_UPDATED_EVENT,
@@ -68,21 +68,22 @@ import {
   subscribePreloadingIframeServer,
 } from './services/serverBridgeService';
 import { usePWAInstall } from './hooks/usePWAInstall';
-import { EconomicCalendarModal } from './components/EconomicCalendarModal';
-import { ChartEconomicEventSheet } from './components/ChartEconomicEventSheet';
-import { NewsHubView, NewsHubSubTab } from './components/NewsHubView';
-import { JournalTradingView } from './components/JournalTradingView';
-import { MessagesView } from './components/MessagesView';
-import { SignalsView } from './components/SignalsView';
+import type { NewsHubSubTab } from './components/NewsHubView';
+import type { ChartSettingsTabKey } from './components/ChartSettingsPage';
+import type { TabType } from './components/SmcMtfModal';
+import type { ChartToolSheetMode } from './components/ChartToolsBottomModal';
 import { MasterFxChart, PenStroke } from './components/MasterFxChart';
-import { ChartSettingsPage, ChartSettingsTabKey } from './components/ChartSettingsPage';
-import { SmcMtfModal, TabType } from './components/SmcMtfModal';
-import { ChartSnapshotModal } from './components/ChartSnapshotModal';
-import {
-  ChartToolsBottomModal,
-  ChartToolSheetMode,
-} from './components/ChartToolsBottomModal';
-import { TodayNewsModal } from './components/TodayNewsModal';
+const EconomicCalendarModal = lazy(() => import('./components/EconomicCalendarModal').then((m) => ({ default: m.EconomicCalendarModal })));
+const ChartEconomicEventSheet = lazy(() => import('./components/ChartEconomicEventSheet').then((m) => ({ default: m.ChartEconomicEventSheet })));
+const NewsHubView = lazy(() => import('./components/NewsHubView').then((m) => ({ default: m.NewsHubView })));
+const JournalTradingView = lazy(() => import('./components/JournalTradingView').then((m) => ({ default: m.JournalTradingView })));
+const MessagesView = lazy(() => import('./components/MessagesView').then((m) => ({ default: m.MessagesView })));
+const SignalsView = lazy(() => import('./components/SignalsView').then((m) => ({ default: m.SignalsView })));
+const ChartSettingsPage = lazy(() => import('./components/ChartSettingsPage').then((m) => ({ default: m.ChartSettingsPage })));
+const SmcMtfModal = lazy(() => import('./components/SmcMtfModal').then((m) => ({ default: m.SmcMtfModal })));
+const ChartSnapshotModal = lazy(() => import('./components/ChartSnapshotModal').then((m) => ({ default: m.ChartSnapshotModal })));
+const ChartToolsBottomModal = lazy(() => import('./components/ChartToolsBottomModal').then((m) => ({ default: m.ChartToolsBottomModal })));
+const TodayNewsModal = lazy(() => import('./components/TodayNewsModal').then((m) => ({ default: m.TodayNewsModal })));
 import { DrawingModeToolbar } from './components/DrawingModeToolbar';
 import { MagnetMode } from './utils/drawingToolsEngine';
 import { areSmcSettingsEqual, describeSmcSettingsChange } from './utils/chartHistory';
@@ -118,15 +119,15 @@ import { vpsStreamService } from './services/vpsStreamService';
 import { notificationService } from './services/notificationService';
 import { speechService } from './services/speechService';
 import { idleScheduler, TaskPriority } from './utils/idleScheduler';
-import { MasterFxAiModal } from './components/MasterFxAiModal';
-import { AiSettingsPage } from './components/AiSettingsPage';
+const MasterFxAiModal = lazy(() => import('./components/MasterFxAiModal').then((m) => ({ default: m.MasterFxAiModal })));
+const AiSettingsPage = lazy(() => import('./components/AiSettingsPage').then((m) => ({ default: m.AiSettingsPage })));
 import { ChatMessage } from './services/prexzyAiService';
 import {
   AI_PLAN_STROKE_ID_PREFIX,
   buildAiPlanPenStrokes,
   ParsedAiExecutionPlan,
 } from './utils/aiExecutionPlanParser';
-import { OnboardingLandingPage } from './components/OnboardingLandingPage';
+const OnboardingLandingPage = lazy(() => import('./components/OnboardingLandingPage').then((m) => ({ default: m.OnboardingLandingPage })));
 import { AlertCircle, ChevronLeft, Megaphone, RefreshCw, Users, X } from 'lucide-react';
 import {
   ANNOUNCEMENTS_CHANNEL_ID,
@@ -139,8 +140,8 @@ import {
   migrateLegacySmcTimeframes,
 } from './utils/chartTimeframeUtils';
 import { updateDocumentSEO, TAB_SEO_CONFIGS } from './utils/seo';
-import { NotFoundPage } from './components/NotFoundPage';
-import { DonationView } from './components/DonationView';
+const NotFoundPage = lazy(() => import('./components/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
+const DonationView = lazy(() => import('./components/DonationView').then((m) => ({ default: m.DonationView })));
 import { CloudflareCreditExhaustedPopup } from './components/CloudflareCreditExhaustedPopup';
 import {
   fetchCloudflareUsage,
@@ -151,15 +152,15 @@ import {
 import { loadAllTvChannels } from './data/tvChannelsData';
 import { tvHealthService } from './services/tvHealthService';
 import { BacktestQuickTradeBar } from './components/BacktestQuickTradeBar';
-import { BacktestModal } from './components/BacktestModal';
+const BacktestModal = lazy(() => import('./components/BacktestModal').then((m) => ({ default: m.BacktestModal })));
 import { BacktestChartOrderSheet } from './components/BacktestChartOrderSheet';
 import { BacktestQuickOrderSheet, QuickOrderChartDraft } from './components/BacktestQuickOrderSheet';
 import {
   CloseOrderConfirmPayload,
   CloseOrderConfirmSheet,
 } from './components/CloseOrderConfirmSheet';
-import { MetaTraderSettingsPage } from './components/MetaTraderSettingsPage';
-import { BrokerHmrModal } from './components/BrokerHmrModal';
+const MetaTraderSettingsPage = lazy(() => import('./components/MetaTraderSettingsPage').then((m) => ({ default: m.MetaTraderSettingsPage })));
+const BrokerHmrModal = lazy(() => import('./components/BrokerHmrModal').then((m) => ({ default: m.BrokerHmrModal })));
 import { evaluateBrokerHmrStatus } from './services/brokerHmrService';
 import { BTN_PRIMARY_FINTECH } from './utils/buttonStyles';
 import { ChartOrderDraft } from './components/BacktestChartOrderOverlay';
@@ -388,15 +389,6 @@ export default function App() {
   const lastLivePriceFlushAtRef = useRef<number>(0);
   const lastCandleCommitAtRef = useRef<number>(0);
 
-  const [visitedTabs, setVisitedTabs] = useState<Set<NavigationTab>>(() => new Set([activeTab]));
-  useEffect(() => {
-    setVisitedTabs((prev) => {
-      if (prev.has(activeTab)) return prev;
-      const next = new Set(prev);
-      next.add(activeTab);
-      return next;
-    });
-  }, [activeTab]);
 
   const [newsSubTab, setNewsSubTab] = useState<NewsHubSubTab>(() => {
     if (typeof window !== 'undefined') {
@@ -523,6 +515,10 @@ export default function App() {
   const [isCalendarModalOpen, setIsCalendarModalOpen] = useState<boolean>(false);
   const [isTodayNewsModalOpen, setIsTodayNewsModalOpen] = useState<boolean>(false);
   const [isAiAnalysisOpen, setIsAiAnalysisOpen] = useState<boolean>(false);
+  const [hasOpenedAi, setHasOpenedAi] = useState<boolean>(false);
+  useEffect(() => {
+    if (isAiAnalysisOpen) setHasOpenedAi(true);
+  }, [isAiAnalysisOpen]);
   const [isMessagesComposerFocused, setIsMessagesComposerFocused] = useState<boolean>(false);
   const [isMessagesSettingsOpen, setIsMessagesSettingsOpen] = useState<boolean>(false);
   const [communityTabRequest, setCommunityTabRequest] = useState<{
@@ -1100,11 +1096,11 @@ export default function App() {
   useEffect(() => {
     const hostPaused = Boolean(activeIframeServer);
     autoSignalService.setHostPaused(hostPaused);
-    newsPreloader.setPaused(hostPaused);
+    newsPreloader.setPaused(hostPaused || (activeTab !== 'news' && !isTodayNewsModalOpen));
     if (hostPaused) {
       historyPreloader.pause();
     }
-  }, [activeIframeServer]);
+  }, [activeIframeServer, activeTab, isTodayNewsModalOpen]);
 
   useEffect(() => {
     if (isRunningInHostBridgeIframe()) return;
@@ -5373,9 +5369,12 @@ export default function App() {
       }
     };
 
-    const initialTimer = window.setTimeout(pollQuotesFallback, 200);
-    const intervalMs = 500;
-    const timer = window.setInterval(pollQuotesFallback, intervalMs);
+    const initialTimer = window.setTimeout(pollQuotesFallback, 300);
+    const intervalMs = 1500;
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void pollQuotesFallback();
+    }, intervalMs);
     return () => {
       isCancelled = true;
       clearTimeout(initialTimer);
@@ -7869,132 +7868,146 @@ export default function App() {
           />
         </div>
 
-        {/* AUTO SIGNAL & SIGNAL HISTORY (lazily mounted on first visit, then kept warm) */}
-        {visitedTabs.has('signals') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'signals' ? '' : 'hidden'}`}>
-            <SignalsView
-              isActive={activeTab === 'signals'}
-              currentSymbol={currentSymbol}
-              availableSymbols={activeAvailableSymbols}
-              isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && (isLoadingBrokerSymbols || journalLoadingState.isLoadingSymbols || !journalLoadingState.hasVerifiedSymbols)}
-              tradingMode={tradingMode}
-              onOpenSignalOnChart={handleOpenSignalOnChart}
-              deepLinkRequest={signalsDeepLinkRequest}
-            />
+        {/* AUTO SIGNAL & SIGNAL HISTORY (unmounted when inactive to free low-RAM mobile memory) */}
+        {activeTab === 'signals' && (
+          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
+            <Suspense fallback={null}>
+              <SignalsView
+                isActive={true}
+                currentSymbol={currentSymbol}
+                availableSymbols={activeAvailableSymbols}
+                isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && (isLoadingBrokerSymbols || journalLoadingState.isLoadingSymbols || !journalLoadingState.hasVerifiedSymbols)}
+                tradingMode={tradingMode}
+                onOpenSignalOnChart={handleOpenSignalOnChart}
+                deepLinkRequest={signalsDeepLinkRequest}
+              />
+            </Suspense>
           </div>
         )}
 
-        {/* UNIFIED NEWS HUB VIEW (Berita | Kalender | Live TV) (lazily mounted on first visit) */}
-        {visitedTabs.has('news') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'news' ? '' : 'hidden'}`}>
-            <NewsHubView
-              activeSubTab={newsSubTab}
-              onSelectSubTab={setNewsSubTab}
-              isActiveRootTab={activeTab === 'news'}
-              isPausedOverlays={isAiAnalysisOpen || isOnboardingOpen}
-              currentSymbol={currentSymbol}
-              onOpenSymbolPage={handleOpenPairPage}
-              economicEvents={economicEvents}
-              isCalendarLoading={isCalendarLoading}
-              onRefreshCalendar={loadEconomicEvents}
-              calendarLastUpdated={calendarLastUpdated}
-              calendarImpactFilter={calendarImpactFilter}
-              onChangeCalendarImpactFilter={handleChangeCalendarImpactFilter}
-              livePrice={livePrice}
-              onNavigateToChart={() => setActiveTab('chart')}
-              deepLinkArticleRequest={deepLinkArticleRequest}
-            />
+        {/* UNIFIED NEWS HUB VIEW (Berita | Kalender | Live TV) (unmounted when inactive) */}
+        {activeTab === 'news' && (
+          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
+            <Suspense fallback={null}>
+              <NewsHubView
+                activeSubTab={newsSubTab}
+                onSelectSubTab={setNewsSubTab}
+                isActiveRootTab={true}
+                isPausedOverlays={isAiAnalysisOpen || isOnboardingOpen}
+                currentSymbol={currentSymbol}
+                onOpenSymbolPage={handleOpenPairPage}
+                economicEvents={economicEvents}
+                isCalendarLoading={isCalendarLoading}
+                onRefreshCalendar={loadEconomicEvents}
+                calendarLastUpdated={calendarLastUpdated}
+                calendarImpactFilter={calendarImpactFilter}
+                onChangeCalendarImpactFilter={handleChangeCalendarImpactFilter}
+                livePrice={livePrice}
+                onNavigateToChart={() => setActiveTab('chart')}
+                deepLinkArticleRequest={deepLinkArticleRequest}
+              />
+            </Suspense>
           </div>
         )}
 
-        {/* MASTERFX JURNAL TRADING (MT4 & MT5 INTEGRATION) (lazily mounted on first visit, then kept warm) */}
-        {visitedTabs.has('journal') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'journal' ? '' : 'hidden'}`}>
-            <JournalTradingView
-              isActive={activeTab === 'journal'}
-              brokerHmr={activeBrokerHmr}
-              onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
-              onOpenConnectSheet={() => {
-                setMetaTraderConnectPurpose('journal');
-                setIsMetaTraderConnectOpen(true);
-              }}
-            />
+        {/* MASTERFX JURNAL TRADING (MT4 & MT5 INTEGRATION) (unmounted when inactive) */}
+        {activeTab === 'journal' && (
+          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
+            <Suspense fallback={null}>
+              <JournalTradingView
+                isActive={true}
+                brokerHmr={activeBrokerHmr}
+                onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
+                onOpenConnectSheet={() => {
+                  setMetaTraderConnectPurpose('journal');
+                  setIsMetaTraderConnectOpen(true);
+                }}
+              />
+            </Suspense>
           </div>
         )}
 
-        {/* MASTERFX COMMUNITY (OBROLAN & SINYAL TRADER) (lazily mounted on first visit) */}
-        {visitedTabs.has('messages') && (
-          <div translate="no" className={`w-full h-full relative overflow-clip flex flex-col notranslate ${activeTab === 'messages' ? '' : 'hidden'}`}>
-            <MessagesView
-              isActive={activeTab === 'messages'}
-              requestedTab={communityTabRequest}
-              currentSymbol={currentSymbol}
-              livePrice={isHistoryReady && !isReplayActive ? livePrice : null}
-              onComposerFocusChange={setIsMessagesComposerFocused}
-              onSettingsOpenChange={setIsMessagesSettingsOpen}
-            />
+        {/* MASTERFX COMMUNITY (OBROLAN & SINYAL TRADER) (unmounted when inactive) */}
+        {activeTab === 'messages' && (
+          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
+            <Suspense fallback={null}>
+              <MessagesView
+                isActive={true}
+                requestedTab={communityTabRequest}
+                currentSymbol={currentSymbol}
+                livePrice={isHistoryReady && !isReplayActive ? livePrice : null}
+                onComposerFocusChange={setIsMessagesComposerFocused}
+                onSettingsOpenChange={setIsMessagesSettingsOpen}
+              />
+            </Suspense>
           </div>
         )}
 
         {/* AKUN TRADING (METATRADER & SIMULASI BACKTEST) */}
         {activeTab === 'account' && (
           <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
-            <BacktestModal
-              isOpen={activeTab === 'account'}
-              initialView={backtestModalView}
-              onClose={() => setActiveTab('chart')}
-              account={activeAccount}
-              currentSymbol={currentSymbol}
-              activeLivePrice={activeLivePrice}
-              brokerSpread={activeBrokerSpread}
-              brokerHmr={activeBrokerHmr}
-              onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
-              isReplayActive={isReplayActive}
-              isDarkTheme={isDark}
-              tradingMode={tradingMode}
-              onChangeTradingMode={handleChangeTradingMode}
-              journalSession={journalSession}
-              journalSummary={journalSummary}
-              onOpenMetaTraderConnect={() => {
-                setMetaTraderConnectPurpose('trading');
-                setIsMetaTraderConnectOpen(true);
-              }}
-              onSyncMetaTrader={handleSyncMetaTrader}
-              onDisconnectMetaTrader={handleDisconnectMetaTrader}
-              isMetaTraderBusy={isMetaTraderSyncing}
-              isMtSummaryLoading={Boolean(journalSession) && (isMetaTraderSyncing || !journalLoadingState.hasVerifiedSummary)}
-              isMtOpenTradesLoading={Boolean(journalSession) && (isMetaTraderSyncing || !journalLoadingState.hasVerifiedOpenTrades)}
-              isMtOrdersLoading={Boolean(journalSession) && (isMetaTraderSyncing || !journalLoadingState.hasVerifiedOrders)}
-              isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && (isLoadingBrokerSymbols || journalLoadingState.isLoadingSymbols || !journalLoadingState.hasVerifiedSymbols)}
-              availableSymbols={activeAvailableSymbols}
-              onSelectSymbol={handleSelectSymbol}
-              onPlaceMarketOrder={handlePlaceBacktestMarketOrder}
-              onPlacePendingOrder={handlePlaceBacktestPendingOrder}
-              onModifyOrder={handleModifyBacktestOrder}
-              onClosePartial={handleCloseBacktestPartial}
-              onCloseBy={handleCloseBacktestBy}
-              onCloseAll={handleCloseAllBacktest}
-              onCancelPending={handleCancelBacktestPending}
-              onDeposit={handleBacktestDeposit}
-              onWithdraw={handleBacktestWithdraw}
-              onResetAccount={handleBacktestReset}
-              onUpdateSettings={handleUpdateBacktestSettings}
-              closeOnOrderPlaced={backtestCloseOnOrderPlaced}
-            />
+            <Suspense fallback={null}>
+              <BacktestModal
+                isOpen={activeTab === 'account'}
+                initialView={backtestModalView}
+                onClose={() => setActiveTab('chart')}
+                account={activeAccount}
+                currentSymbol={currentSymbol}
+                activeLivePrice={activeLivePrice}
+                brokerSpread={activeBrokerSpread}
+                brokerHmr={activeBrokerHmr}
+                onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
+                isReplayActive={isReplayActive}
+                isDarkTheme={isDark}
+                tradingMode={tradingMode}
+                onChangeTradingMode={handleChangeTradingMode}
+                journalSession={journalSession}
+                journalSummary={journalSummary}
+                onOpenMetaTraderConnect={() => {
+                  setMetaTraderConnectPurpose('trading');
+                  setIsMetaTraderConnectOpen(true);
+                }}
+                onSyncMetaTrader={handleSyncMetaTrader}
+                onDisconnectMetaTrader={handleDisconnectMetaTrader}
+                isMetaTraderBusy={isMetaTraderSyncing}
+                isMtSummaryLoading={Boolean(journalSession) && (isMetaTraderSyncing || !journalLoadingState.hasVerifiedSummary)}
+                isMtOpenTradesLoading={Boolean(journalSession) && (isMetaTraderSyncing || !journalLoadingState.hasVerifiedOpenTrades)}
+                isMtOrdersLoading={Boolean(journalSession) && (isMetaTraderSyncing || !journalLoadingState.hasVerifiedOrders)}
+                isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && (isLoadingBrokerSymbols || journalLoadingState.isLoadingSymbols || !journalLoadingState.hasVerifiedSymbols)}
+                availableSymbols={activeAvailableSymbols}
+                onSelectSymbol={handleSelectSymbol}
+                onPlaceMarketOrder={handlePlaceBacktestMarketOrder}
+                onPlacePendingOrder={handlePlaceBacktestPendingOrder}
+                onModifyOrder={handleModifyBacktestOrder}
+                onClosePartial={handleCloseBacktestPartial}
+                onCloseBy={handleCloseBacktestBy}
+                onCloseAll={handleCloseAllBacktest}
+                onCancelPending={handleCancelBacktestPending}
+                onDeposit={handleBacktestDeposit}
+                onWithdraw={handleBacktestWithdraw}
+                onResetAccount={handleBacktestReset}
+                onUpdateSettings={handleUpdateBacktestSettings}
+                closeOnOrderPlaced={backtestCloseOnOrderPlaced}
+              />
+            </Suspense>
           </div>
         )}
 
         {/* DONASI KOMUNITAS (FULL PAGE) */}
         {activeTab === 'donation' && (
           <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
-            <DonationView onBack={() => handleSelectTab('chart')} />
+            <Suspense fallback={null}>
+              <DonationView onBack={() => handleSelectTab('chart')} />
+            </Suspense>
           </div>
         )}
 
         {/* 404 NOT FOUND PAGE */}
         {activeTab === '404' && (
           <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
-            <NotFoundPage onNavigate={(tab) => handleSelectTab(tab as NavigationTab)} />
+            <Suspense fallback={null}>
+              <NotFoundPage onNavigate={(tab) => handleSelectTab(tab as NavigationTab)} />
+            </Suspense>
           </div>
         )}
       </main>
@@ -8188,29 +8201,31 @@ export default function App() {
       {/* Full-Screen Pair Selection Page */}
       <AnimatePresence>
         {isPairPageOpen && (
-          <PairPage
-            currentSymbol={currentSymbol}
-            symbols={activeAvailableSymbols}
-            sourceBadgeLabel={
-              tradingMode === 'metatrader'
-                ? journalSession
-                  ? `${journalSession.platform.toUpperCase()} · ${journalSession.brokerName}`
-                  : 'METATRADER · BELUM TERHUBUNG'
-                : 'BACKTEST · MASTERFX'
-            }
-            isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && isLoadingBrokerSymbols}
-            onRefreshSymbols={
-              tradingMode === 'metatrader' && journalSession
-                ? () => {
-                    refreshBrokerSymbols(true);
-                  }
-                : undefined
-            }
-            onSelectSymbol={handleSelectSymbol}
-            onBack={handleClosePairPage}
-            onClose={handleClosePairPage}
-            livePrice={livePrice}
-          />
+          <Suspense fallback={null}>
+            <PairPage
+              currentSymbol={currentSymbol}
+              symbols={activeAvailableSymbols}
+              sourceBadgeLabel={
+                tradingMode === 'metatrader'
+                  ? journalSession
+                    ? `${journalSession.platform.toUpperCase()} · ${journalSession.brokerName}`
+                    : 'METATRADER · BELUM TERHUBUNG'
+                  : 'BACKTEST · MASTERFX'
+              }
+              isLoadingSymbols={tradingMode === 'metatrader' && Boolean(journalSession) && isLoadingBrokerSymbols}
+              onRefreshSymbols={
+                tradingMode === 'metatrader' && journalSession
+                  ? () => {
+                      refreshBrokerSymbols(true);
+                    }
+                  : undefined
+              }
+              onSelectSymbol={handleSelectSymbol}
+              onBack={handleClosePairPage}
+              onClose={handleClosePairPage}
+              livePrice={livePrice}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
@@ -8267,13 +8282,15 @@ export default function App() {
 
             <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-5 pt-[calc(60px+max(10px,env(safe-area-inset-top,10px)))] sm:pt-[calc(64px+max(10px,env(safe-area-inset-top,10px)))] pb-10">
               <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-3.5">
-                <MetaTraderSettingsPage
-                  brokerHmr={activeBrokerHmr}
-                  onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
-                  onConnected={(sess) => {
-                    void handleMetaTraderConnected(sess);
-                  }}
-                />
+                <Suspense fallback={null}>
+                  <MetaTraderSettingsPage
+                    brokerHmr={activeBrokerHmr}
+                    onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
+                    onConnected={(sess) => {
+                      void handleMetaTraderConnected(sess);
+                    }}
+                  />
+                </Suspense>
               </div>
             </div>
           </motion.div>
@@ -8283,224 +8300,250 @@ export default function App() {
       {/* Timeframe Popup Modal - Muncul dari bawah */}
       <AnimatePresence>
         {isTimeframeModalOpen && (
-          <TimeframeModal
-            currentGranularity={granularity}
-            onSelectGranularity={handleSelectGranularity}
-            onClose={handleCloseTimeframeModal}
-          />
+          <Suspense fallback={null}>
+            <TimeframeModal
+              currentGranularity={granularity}
+              onSelectGranularity={handleSelectGranularity}
+              onClose={handleCloseTimeframeModal}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* Indikator SMC Sliding Bottom Sheet Modal - Muncul dari bawah seperti menu timeframe */}
       <AnimatePresence>
         {isIndicatorMenuOpen && (
-          <IndicatorModal
-            isOpen={isIndicatorMenuOpen}
-            onClose={() => setIsIndicatorMenuOpen(false)}
-            smcSettings={smcSettings}
-            onUpdateSmcSettings={handleUpdateSmcSettings}
-            onOpenSmcModal={handleOpenSmcModal}
-            chartSettings={chartSettings}
-            disableEscape={isSmcModalOpen}
-          />
+          <Suspense fallback={null}>
+            <IndicatorModal
+              isOpen={isIndicatorMenuOpen}
+              onClose={() => setIsIndicatorMenuOpen(false)}
+              smcSettings={smcSettings}
+              onUpdateSmcSettings={handleUpdateSmcSettings}
+              onOpenSmcModal={handleOpenSmcModal}
+              chartSettings={chartSettings}
+              disableEscape={isSmcModalOpen}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* PWA Install Bottom Sheet Modal - Pops up only when user is not installed and opens modal */}
       <AnimatePresence>
         {!pwa.isInstalled && pwa.isModalOpen && (
-          <PwaInstallModal
-            isOpen={!pwa.isInstalled && pwa.isModalOpen}
-            isInstallable={pwa.isInstallable}
-            isIOS={pwa.isIOS}
-            onInstall={pwa.promptInstall}
-            onClose={pwa.closeModal}
-            hasUpdate={pwa.hasUpdate}
-            onUpdate={pwa.updateApp}
-          />
+          <Suspense fallback={null}>
+            <PwaInstallModal
+              isOpen={!pwa.isInstalled && pwa.isModalOpen}
+              isInstallable={pwa.isInstallable}
+              isIOS={pwa.isIOS}
+              onInstall={pwa.promptInstall}
+              onClose={pwa.closeModal}
+              hasUpdate={pwa.hasUpdate}
+              onUpdate={pwa.updateApp}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* Economic Calendar Popup Modal */}
       <AnimatePresence>
         {isCalendarModalOpen && (
-          <EconomicCalendarModal
-            isOpen={isCalendarModalOpen}
-            onClose={handleCloseEconomicCalendar}
-            currentSymbol={currentSymbol}
-            events={economicEvents}
-            isLoading={isCalendarLoading}
-            onRefresh={loadEconomicEvents}
-            lastUpdated={calendarLastUpdated}
-            onOpenSymbolPage={handleOpenPairPage}
-            impactFilter={calendarImpactFilter}
-            onChangeImpactFilter={handleChangeCalendarImpactFilter}
-          />
+          <Suspense fallback={null}>
+            <EconomicCalendarModal
+              isOpen={isCalendarModalOpen}
+              onClose={handleCloseEconomicCalendar}
+              currentSymbol={currentSymbol}
+              events={economicEvents}
+              isLoading={isCalendarLoading}
+              onRefresh={loadEconomicEvents}
+              lastUpdated={calendarLastUpdated}
+              onOpenSymbolPage={handleOpenPairPage}
+              impactFilter={calendarImpactFilter}
+              onChangeImpactFilter={handleChangeCalendarImpactFilter}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* Chart Marker Click Bottom Sheet (KALENDER EKONOMI) */}
       <AnimatePresence>
         {chartEconomicSheetState && (
-          <ChartEconomicEventSheet
-            events={chartEconomicSheetState.events}
-            currentSymbol={currentSymbol}
-            onClose={() => setChartEconomicSheetState(null)}
-            onOpenFullCalendar={() => {
-              setChartEconomicSheetState(null);
-              handleOpenEconomicCalendar();
-            }}
-          />
+          <Suspense fallback={null}>
+            <ChartEconomicEventSheet
+              events={chartEconomicSheetState.events}
+              currentSymbol={currentSymbol}
+              onClose={() => setChartEconomicSheetState(null)}
+              onOpenFullCalendar={() => {
+                setChartEconomicSheetState(null);
+                handleOpenEconomicCalendar();
+              }}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* Full-Screen Professional Chart Settings Page (Simbol, Tipe Chart, Warna, Garis Skala, Kanvas) */}
       <AnimatePresence>
         {isChartSettingsOpen && (
-          <ChartSettingsPage
-            isOpen={isChartSettingsOpen}
-            onClose={() => setIsChartSettingsOpen(false)}
-            currentSymbol={currentSymbol}
-            granularity={granularity}
-            settings={chartSettings}
-            onUpdateSettings={handleUpdateChartSettings}
-            onSaveSettings={handleUpdateChartSettings}
-            onResetSettings={handleResetChartSettings}
-            onCaptureChart={() => setIsSnapshotModalOpen(true)}
-            initialTab={chartSettingsInitialTab}
-          />
+          <Suspense fallback={null}>
+            <ChartSettingsPage
+              isOpen={isChartSettingsOpen}
+              onClose={() => setIsChartSettingsOpen(false)}
+              currentSymbol={currentSymbol}
+              granularity={granularity}
+              settings={chartSettings}
+              onUpdateSettings={handleUpdateChartSettings}
+              onSaveSettings={handleUpdateChartSettings}
+              onResetSettings={handleResetChartSettings}
+              onCaptureChart={() => setIsSnapshotModalOpen(true)}
+              initialTab={chartSettingsInitialTab}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* Chart Tools Bottom Sheet (Objek, Tipe Chart) */}
       <AnimatePresence>
         {chartToolSheetMode && (
-          <ChartToolsBottomModal
-            mode={chartToolSheetMode}
-            onClose={() => setChartToolSheetMode(null)}
-            currentSymbol={currentSymbol}
-            granularity={granularity}
-            chartType={chartSettings.chartType}
-            onSelectChartType={(nextType) => handleUpdateChartSettings({ chartType: nextType })}
-            showMainSeries={chartSettings.showMainSeries !== false}
-            onToggleMainSeriesVisibility={() =>
-              handleUpdateChartSettings({
-                showMainSeries: chartSettings.showMainSeries === false,
-              })
-            }
-            onOpenChartSettings={handleOpenChartSettings}
-            onShowFeedback={showBacktestToast}
-            smcSettings={smcSettings}
-            onUpdateSmcSettings={handleUpdateSmcSettings}
-            onOpenSmcModal={handleOpenSmcModal}
-            hideIndicators={hideIndicators}
-            onSetHideIndicators={setHideIndicators}
-            hidePositionsAndOrders={hidePositionsAndOrders}
-            onSetHidePositionsAndOrders={setHidePositionsAndOrders}
-            penStrokes={penHistoryState.strokes}
-            selectedStrokeId={penHistoryState.selectedStrokeId ?? null}
-            onSelectPenStroke={handleSelectPenStrokeById}
-            onDuplicatePenStroke={handleDuplicatePenStrokeById}
-            onRemovePenStroke={handleRemovePenStrokeById}
-            onRemoveManyPenStrokes={handleRemoveManyPenStrokesByIds}
-            onTogglePenStrokeHidden={handleTogglePenStrokeHiddenById}
-            onSetPenStrokesHidden={handleSetPenStrokesHiddenByIds}
-            onTogglePenStrokeLock={handleTogglePenStrokeLockById}
-            onSetPenStrokesLock={handleSetPenStrokesLockByIds}
-            onAssignPenStrokesGroup={handleAssignPenStrokesGroupByIds}
-            onSetAllPenHidden={handleSetAllPenHidden}
-            onReorderPenStrokes={handleReorderPenStrokes}
-            onOpenPenStrokeSettings={handleOpenPenStrokeSettingsById}
-            onClearAllPen={handleClearPenChart}
-            backtestOrders={chartBacktestOrders}
-            backtestCurrency={backtestCurrency}
-            selectedChartOrderId={selectedChartOrder?.id ?? null}
-            onSelectChartOrder={handleSelectChartOrder}
-            onCloseChartOrder={handleCloseChartOrder}
-            onOpenBacktest={() => handleOpenBacktestModal('overview')}
-            disableEscape={isSmcModalOpen || isChartSettingsOpen || Boolean(chartOrderCloseConfirm)}
-          />
+          <Suspense fallback={null}>
+            <ChartToolsBottomModal
+              mode={chartToolSheetMode}
+              onClose={() => setChartToolSheetMode(null)}
+              currentSymbol={currentSymbol}
+              granularity={granularity}
+              chartType={chartSettings.chartType}
+              onSelectChartType={(nextType) => handleUpdateChartSettings({ chartType: nextType })}
+              showMainSeries={chartSettings.showMainSeries !== false}
+              onToggleMainSeriesVisibility={() =>
+                handleUpdateChartSettings({
+                  showMainSeries: chartSettings.showMainSeries === false,
+                })
+              }
+              onOpenChartSettings={handleOpenChartSettings}
+              onShowFeedback={showBacktestToast}
+              smcSettings={smcSettings}
+              onUpdateSmcSettings={handleUpdateSmcSettings}
+              onOpenSmcModal={handleOpenSmcModal}
+              hideIndicators={hideIndicators}
+              onSetHideIndicators={setHideIndicators}
+              hidePositionsAndOrders={hidePositionsAndOrders}
+              onSetHidePositionsAndOrders={setHidePositionsAndOrders}
+              penStrokes={penHistoryState.strokes}
+              selectedStrokeId={penHistoryState.selectedStrokeId ?? null}
+              onSelectPenStroke={handleSelectPenStrokeById}
+              onDuplicatePenStroke={handleDuplicatePenStrokeById}
+              onRemovePenStroke={handleRemovePenStrokeById}
+              onRemoveManyPenStrokes={handleRemoveManyPenStrokesByIds}
+              onTogglePenStrokeHidden={handleTogglePenStrokeHiddenById}
+              onSetPenStrokesHidden={handleSetPenStrokesHiddenByIds}
+              onTogglePenStrokeLock={handleTogglePenStrokeLockById}
+              onSetPenStrokesLock={handleSetPenStrokesLockByIds}
+              onAssignPenStrokesGroup={handleAssignPenStrokesGroupByIds}
+              onSetAllPenHidden={handleSetAllPenHidden}
+              onReorderPenStrokes={handleReorderPenStrokes}
+              onOpenPenStrokeSettings={handleOpenPenStrokeSettingsById}
+              onClearAllPen={handleClearPenChart}
+              backtestOrders={chartBacktestOrders}
+              backtestCurrency={backtestCurrency}
+              selectedChartOrderId={selectedChartOrder?.id ?? null}
+              onSelectChartOrder={handleSelectChartOrder}
+              onCloseChartOrder={handleCloseChartOrder}
+              onOpenBacktest={() => handleOpenBacktestModal('overview')}
+              disableEscape={isSmcModalOpen || isChartSettingsOpen || Boolean(chartOrderCloseConfirm)}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* SMC Multi-Timeframe Settings & Pine Script Modal */}
       <AnimatePresence>
         {isSmcModalOpen && (
-          <SmcMtfModal
-            isOpen={isSmcModalOpen}
-            onClose={() => setIsSmcModalOpen(false)}
-            settings={smcSettings}
-            onUpdateSettings={handleUpdateSmcSettings}
-            onResetSettings={handleResetSmcSettings}
-            initialTab={smcInitialTab}
-          />
+          <Suspense fallback={null}>
+            <SmcMtfModal
+              isOpen={isSmcModalOpen}
+              onClose={() => setIsSmcModalOpen(false)}
+              settings={smcSettings}
+              onUpdateSettings={handleUpdateSmcSettings}
+              onResetSettings={handleResetSmcSettings}
+              initialTab={smcInitialTab}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* Chart Snapshot / Download PNG Bottom Sheet */}
       <AnimatePresence>
         {isSnapshotModalOpen && (
-          <ChartSnapshotModal
-            isOpen={isSnapshotModalOpen}
-            onClose={() => setIsSnapshotModalOpen(false)}
-            onGenerateCanvas={handleGenerateSnapshotCanvas}
-            currentSymbol={currentSymbol}
-            granularity={granularity}
-            livePrice={activeLivePrice}
-            openPrice={dayOpenPrice}
-            theme={chartSettings.theme}
-          />
+          <Suspense fallback={null}>
+            <ChartSnapshotModal
+              isOpen={isSnapshotModalOpen}
+              onClose={() => setIsSnapshotModalOpen(false)}
+              onGenerateCanvas={handleGenerateSnapshotCanvas}
+              currentSymbol={currentSymbol}
+              granularity={granularity}
+              livePrice={activeLivePrice}
+              openPrice={dayOpenPrice}
+              theme={chartSettings.theme}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* Today's News Articles Modal */}
       <AnimatePresence>
         {isTodayNewsModalOpen && (
-          <TodayNewsModal
-            isOpen={isTodayNewsModalOpen}
-            onClose={() => setIsTodayNewsModalOpen(false)}
-            currentSymbol={currentSymbol}
-            onOpenSymbolPage={handleOpenPairPage}
-            events={economicEvents}
-            onOpenCalendar={() => {
-              setIsTodayNewsModalOpen(false);
-              setIsCalendarModalOpen(false);
-              setNewsSubTab('calendar');
-              setActiveTab('news');
-            }}
-          />
+          <Suspense fallback={null}>
+            <TodayNewsModal
+              isOpen={isTodayNewsModalOpen}
+              onClose={() => setIsTodayNewsModalOpen(false)}
+              currentSymbol={currentSymbol}
+              onOpenSymbolPage={handleOpenPairPage}
+              events={economicEvents}
+              onOpenCalendar={() => {
+                setIsTodayNewsModalOpen(false);
+                setIsCalendarModalOpen(false);
+                setNewsSubTab('calendar');
+                setActiveTab('news');
+              }}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
-      {/* MasterFX AI Modal / Transparent Frosted Sheet - Kept mounted so AI analysis, speech, and subtitles continue seamlessly across all menus */}
-      <MasterFxAiModal
-        isOpen={isAiAnalysisOpen}
-        onClose={() => {
-          // Minimize modal to background, keeping Mentor speech playback and analysis active across all menus
-          setIsAiAnalysisOpen(false);
-        }}
-        currentSymbol={currentSymbol}
-        livePrice={activeLivePrice}
-        dayOpenPrice={dayOpenPrice}
-        granularity={granularity}
-        candles={visibleCandles}
-        smcData={smcData}
-        smcSettings={smcSettings}
-        newsHeadlines={newsHeadlines && newsHeadlines.length > 0 ? newsHeadlines : newsPreloader.getHeadlines(currentSymbol.code)}
-        upcomingEvents={economicEvents}
-        activeTab={activeTab === 'news' ? newsSubTab : activeTab}
-        onApplyAiExecutionPlan={handleApplyAiExecutionPlan}
-        onClearAiExecutionPlan={handleClearAiExecutionPlan}
-        onOpenAiSettings={() => setIsAiSettingsOpen(true)}
-      />
+      {/* MasterFX AI Modal / Transparent Frosted Sheet - Lazy-loaded on first open, then kept mounted for uninterrupted speech */}
+      {hasOpenedAi && (
+        <Suspense fallback={null}>
+          <MasterFxAiModal
+            isOpen={isAiAnalysisOpen}
+            onClose={() => {
+              // Minimize modal to background, keeping Mentor speech playback and analysis active across all menus
+              setIsAiAnalysisOpen(false);
+            }}
+            currentSymbol={currentSymbol}
+            livePrice={activeLivePrice}
+            dayOpenPrice={dayOpenPrice}
+            granularity={granularity}
+            candles={visibleCandles}
+            smcData={smcData}
+            smcSettings={smcSettings}
+            newsHeadlines={newsHeadlines && newsHeadlines.length > 0 ? newsHeadlines : newsPreloader.getHeadlines(currentSymbol.code)}
+            upcomingEvents={economicEvents}
+            activeTab={activeTab === 'news' ? newsSubTab : activeTab}
+            onApplyAiExecutionPlan={handleApplyAiExecutionPlan}
+            onClearAiExecutionPlan={handleClearAiExecutionPlan}
+            onOpenAiSettings={() => setIsAiSettingsOpen(true)}
+          />
+        </Suspense>
+      )}
 
       {/* Full-Screen Pengaturan AI MasterFX */}
       <AnimatePresence>
         {isAiSettingsOpen && (
-          <AiSettingsPage
-            isOpen={isAiSettingsOpen}
-            onClose={() => setIsAiSettingsOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <AiSettingsPage
+              isOpen={isAiSettingsOpen}
+              onClose={() => setIsAiSettingsOpen(false)}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
@@ -8527,35 +8570,41 @@ export default function App() {
         }}
       />
 
-      <BrokerHmrModal
-        isOpen={isBrokerHmrModalOpen}
-        hmrStatus={activeBrokerHmr}
-        brokerSpread={activeBrokerSpread}
-        onClose={() => setIsBrokerHmrModalOpen(false)}
-        onOpenCalendar={handleOpenEconomicCalendar}
-        onOpenMetaTraderSettings={() => {
-          setIsPairPageOpen(false);
-          setIsChartSettingsOpen(false);
-          setIsSmcModalOpen(false);
-          setIsIndicatorMenuOpen(false);
-          setIsTimeframeModalOpen(false);
-          setIsTodayNewsModalOpen(false);
-          setIsAiAnalysisOpen(false);
-          setChartToolSheetMode(null);
-          setIsChartFullscreen(false);
-          setMetaTraderConnectPurpose('trading');
-          setIsMetaTraderConnectOpen(true);
-        }}
-      />
+      {isBrokerHmrModalOpen && (
+        <Suspense fallback={null}>
+          <BrokerHmrModal
+            isOpen={isBrokerHmrModalOpen}
+            hmrStatus={activeBrokerHmr}
+            brokerSpread={activeBrokerSpread}
+            onClose={() => setIsBrokerHmrModalOpen(false)}
+            onOpenCalendar={handleOpenEconomicCalendar}
+            onOpenMetaTraderSettings={() => {
+              setIsPairPageOpen(false);
+              setIsChartSettingsOpen(false);
+              setIsSmcModalOpen(false);
+              setIsIndicatorMenuOpen(false);
+              setIsTimeframeModalOpen(false);
+              setIsTodayNewsModalOpen(false);
+              setIsAiAnalysisOpen(false);
+              setChartToolSheetMode(null);
+              setIsChartFullscreen(false);
+              setMetaTraderConnectPurpose('trading');
+              setIsMetaTraderConnectOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Modern Multi-Step Onboarding Landing Page (Welcome → Pengenalan Fitur → Keunggulan → Halaman Terakhir) */}
       <AnimatePresence>
         {isOnboardingOpen && (
-          <OnboardingLandingPage
-            isOpen={isOnboardingOpen}
-            onComplete={handleCompleteOnboarding}
-            onSkip={handleCompleteOnboarding}
-          />
+          <Suspense fallback={null}>
+            <OnboardingLandingPage
+              isOpen={isOnboardingOpen}
+              onComplete={handleCompleteOnboarding}
+              onSkip={handleCompleteOnboarding}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 

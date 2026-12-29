@@ -24,9 +24,11 @@ import { marketPriceService } from './marketPriceService';
 import { mapGranularityToBiquoteInterval } from './biquoteService';
 import { journalService } from './journalService';
 
+import { idleScheduler } from '../utils/idleScheduler';
+
 const OFFICIAL_TFS = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
 const LS_SELECTED_SYMBOLS_KEY = 'masterfx_autosignal_symbols_v1';
-const CONCURRENCY_LIMIT = 3;
+const CONCURRENCY_LIMIT = 1;
 
 interface PreloadTask {
   key: string;
@@ -179,12 +181,12 @@ class HistoryPreloaderService {
   public preloadRobotSymbols(symbols: SymbolInfo[]) {
     if (!symbols || symbols.length === 0) return;
     this.isPaused = false;
-    const coreTfs = [60, 300, 900, 3600, 14400, 86400, 180, 1800, 604800];
-    for (const sym of symbols) {
+    // Limit preloading to the active timeframe + 1 core neighbor for the first few symbols
+    const coreTfs = [this.activeGranularity || 300];
+    for (const sym of symbols.slice(0, 3)) {
       if (!sym?.id) continue;
       for (const tf of coreTfs) {
-        const isCore = [60, 300, 900, 3600].includes(tf);
-        this.enqueueTask(sym, tf, isCore ? 150 : 110);
+        this.enqueueTask(sym, tf, 110);
       }
     }
     this.queue.sort((a, b) => b.priority - a.priority);
@@ -206,33 +208,12 @@ class HistoryPreloaderService {
   private enqueueMatrix(activeSymbolId: string, activeGranularity: number, extraSymbol?: SymbolInfo) {
     const activeSym = this.resolveSymbol(activeSymbolId, extraSymbol);
     if (activeSym) {
-      // Priority 1: Active symbol × active timeframe first, then all remaining 8 timeframes
+      // Priority 1: Active symbol × active timeframe + up to 2 neighbor core TFs only
       this.enqueueTask(activeSym, activeGranularity, 300);
-      for (const tf of OFFICIAL_TFS) {
-        if (tf === activeGranularity) continue;
-        const isCore = [60, 300, 900, 3600, 14400].includes(tf);
-        this.enqueueTask(activeSym, tf, isCore ? 220 : 180);
+      const neighborTfs = [60, 300, 900, 3600].filter((tf) => tf !== activeGranularity).slice(0, 2);
+      for (const tf of neighborTfs) {
+        this.enqueueTask(activeSym, tf, 200);
       }
-    }
-
-    // Priority 2: Configured Robot Sinyal watchlist symbols × core timeframes
-    const robotIds = readConfiguredRobotSymbolIds();
-    const robotCoreTfs = [300, 900, 3600, 60, 14400, 86400];
-    for (const symId of robotIds) {
-      if (symId === activeSymbolId) continue;
-      if (symId.startsWith('bq_broker_') && !journalService.getSession()) continue;
-      const sym = this.resolveSymbol(symId);
-      if (!sym) continue;
-      for (const tf of robotCoreTfs) {
-        this.enqueueTask(sym, tf, tf === 300 || tf === 900 ? 120 : 90);
-      }
-    }
-
-    // Priority 3: Default watchlist BiQuote symbols × 5m (fast chart switching)
-    for (const sym of BIQUOTE_SYMBOLS) {
-      if (sym.id === activeSymbolId) continue;
-      this.enqueueTask(sym, DEFAULT_GRANULARITY, 40);
-      this.enqueueTask(sym, TIMEFRAMES[0]?.value || 60, 20);
     }
 
     this.queue.sort((a, b) => b.priority - a.priority);
@@ -261,6 +242,11 @@ class HistoryPreloaderService {
 
   private pumpQueue() {
     if (this.isPaused) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (idleScheduler.getIsInteracting()) {
+      setTimeout(() => this.pumpQueue(), 600);
+      return;
+    }
     while (this.activeWorkers < CONCURRENCY_LIMIT && this.queue.length > 0) {
       const task = this.queue.shift()!;
       this.queuedKeys.delete(task.key);
@@ -271,7 +257,7 @@ class HistoryPreloaderService {
         this.inflightKeys.delete(task.key);
         this.activeWorkers -= 1;
         if (!this.isPaused && this.queue.length > 0) {
-          this.pumpQueue();
+          setTimeout(() => this.pumpQueue(), 250);
         }
       });
     }
@@ -292,7 +278,7 @@ class HistoryPreloaderService {
       }
 
       const nowSec = Math.floor(Date.now() / 1000);
-      const minDeepThreshold = isBroker ? 200 : tf >= 86400 ? 350 : 1500;
+      const minDeepThreshold = isBroker ? 200 : tf >= 86400 ? 250 : 500;
 
       if (cached && cached.length >= minDeepThreshold && isCandlesMatchingGranularity(cached, tf)) {
         const latestTime = cached[cached.length - 1].time;
@@ -312,7 +298,7 @@ class HistoryPreloaderService {
         if (isBroker) {
           if (!journalService.getSession()) return;
           const brokerCode = extractRawBrokerSymbol(symbol);
-          const deltaCount = Math.min(1000, Math.max(100, missingBars + 20));
+          const deltaCount = Math.min(500, Math.max(80, missingBars + 20));
           const delta = await this.fetchBrokerNormalized(brokerCode, tf, deltaCount);
           if (delta.length > 0) {
             const merged = mergeCandleArrays(cached, delta, tf);
@@ -328,7 +314,7 @@ class HistoryPreloaderService {
         }
 
         const { fetchInterval } = mapGranularityToBiquoteInterval(tf);
-        const deltaLimit = Math.min(5000, Math.max(80, missingBars + 15));
+        const deltaLimit = Math.min(500, Math.max(60, missingBars + 15));
         const deltaStart = Math.max(1, latestTime - tf * 3);
         const deltaUrl = `/api/tradingview/history?symbol=${symbol.code}&interval=${fetchInterval}&start=${deltaStart}&limit=${deltaLimit}&granularity=${tf}`;
         const resDelta = await fetch(deltaUrl, { signal: AbortSignal.timeout(9000) });
@@ -358,13 +344,13 @@ class HistoryPreloaderService {
       if (isBroker) {
         if (!journalService.getSession()) return;
         const brokerCode = extractRawBrokerSymbol(symbol);
-        let brokerCandles = await this.fetchBrokerNormalized(brokerCode, tf, 1000);
+        let brokerCandles = await this.fetchBrokerNormalized(brokerCode, tf, 500);
 
         // MT4 fallback: derive 3m from cached/fetched 1m if native 3m is unavailable
         if (tf === 180 && brokerCandles.length === 0) {
           const base1m =
             loadCandlesCache(symbol.id, 60) ||
-            (await this.fetchBrokerNormalized(brokerCode, 60, 1000));
+            (await this.fetchBrokerNormalized(brokerCode, 60, 500));
           if (base1m.length >= 20) {
             brokerCandles = deduplicateCollidingBarsClient(
               aggregateCandlesToTimeframe(base1m, 180),
@@ -390,8 +376,9 @@ class HistoryPreloaderService {
       }
 
       const { fetchInterval } = mapGranularityToBiquoteInterval(tf);
+      const initialLimit = tf >= 86400 ? 600 : 1500;
       const res = await fetch(
-        `/api/tradingview/history?symbol=${symbol.code}&interval=${fetchInterval}&limit=50000&granularity=${tf}`,
+        `/api/tradingview/history?symbol=${symbol.code}&interval=${fetchInterval}&limit=${initialLimit}&granularity=${tf}`,
         { signal: AbortSignal.timeout(15000) }
       );
       if (!res.ok) return;

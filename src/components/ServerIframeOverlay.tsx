@@ -962,7 +962,10 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
 
     window.addEventListener('resize', scheduleRecompute);
     window.addEventListener('scroll', scheduleRecompute, { passive: true, capture: true });
-    const intervalId = window.setInterval(scheduleRecompute, 350);
+    const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      scheduleRecompute();
+    }, 1500);
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);

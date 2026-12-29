@@ -1364,7 +1364,10 @@ export function installChildRightEdgeObstacleReporter(): () => void {
 
   window.addEventListener('resize', scheduleReport);
   window.addEventListener('scroll', scheduleReport, { passive: true, capture: true });
-  const intervalId = window.setInterval(scheduleReport, 400);
+  const intervalId = window.setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    scheduleReport();
+  }, 1500);
 
   return () => {
     if (rafId) window.cancelAnimationFrame(rafId);

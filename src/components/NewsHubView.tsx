@@ -1,10 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy } from 'react';
 import { CalendarImpactFilter, EconomicEvent, SymbolInfo } from '../types';
-import { NewsView } from './NewsView';
-import { EconomicCalendarModal } from './EconomicCalendarModal';
-import { LiveTvView } from './LiveTvView';
 import { PairIcon } from './PairIcon';
 import { Newspaper, Calendar, Tv, Flame } from 'lucide-react';
+
+const NewsView = lazy(() => import('./NewsView').then((m) => ({ default: m.NewsView })));
+const EconomicCalendarModal = lazy(() =>
+  import('./EconomicCalendarModal').then((m) => ({ default: m.EconomicCalendarModal }))
+);
+const LiveTvView = lazy(() => import('./LiveTvView').then((m) => ({ default: m.LiveTvView })));
 
 export type NewsHubSubTab = 'news' | 'calendar' | 'tv';
 
@@ -79,18 +82,6 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
   deepLinkArticleRequest = null,
 }) => {
   const activeMeta = SUB_TABS.find((t) => t.id === activeSubTab) || SUB_TABS[0];
-  const [visitedSubTabs, setVisitedSubTabs] = useState<Set<NewsHubSubTab>>(
-    () => new Set([activeSubTab])
-  );
-
-  useEffect(() => {
-    setVisitedSubTabs((prev) => {
-      if (prev.has(activeSubTab)) return prev;
-      const next = new Set(prev);
-      next.add(activeSubTab);
-      return next;
-    });
-  }, [activeSubTab]);
 
   const triggerHaptic = () => {
     try {
@@ -198,65 +189,56 @@ export const NewsHubView: React.FC<NewsHubViewProps> = React.memo(({
         </div>
       </header>
 
-      {/* Active Sub-Tab Content Area — keep visited sub-tabs warm in DOM like native Android tabs */}
+      {/* Active Sub-Tab Content Area — mount only the active sub-tab to minimize RAM/CPU on mobile */}
       <div className="flex-1 min-h-0 relative overflow-hidden">
-        {visitedSubTabs.has('news') && (
-          <div
-            className={`w-full h-full relative overflow-hidden flex flex-col ${
-              isActiveRootTab && activeSubTab === 'news' ? '' : 'hidden'
-            }`}
-          >
-            <NewsView
-              currentSymbol={currentSymbol}
-              onOpenSymbolPage={onOpenSymbolPage}
-              hideHeader={true}
-              topTabsSlot={segmentedTabsBar}
-              deepLinkArticleRequest={deepLinkArticleRequest}
-            />
-          </div>
-        )}
+        <Suspense fallback={null}>
+          {isActiveRootTab && activeSubTab === 'news' && (
+            <div className="w-full h-full relative overflow-hidden flex flex-col">
+              <NewsView
+                currentSymbol={currentSymbol}
+                onOpenSymbolPage={onOpenSymbolPage}
+                hideHeader={true}
+                topTabsSlot={segmentedTabsBar}
+                deepLinkArticleRequest={deepLinkArticleRequest}
+              />
+            </div>
+          )}
 
-        {visitedSubTabs.has('calendar') && (
-          <div
-            className={`w-full h-full relative overflow-hidden flex flex-col ${
-              isActiveRootTab && activeSubTab === 'calendar' ? '' : 'hidden'
-            }`}
-          >
-            <EconomicCalendarModal
-              isOpen={isActiveRootTab && activeSubTab === 'calendar'}
-              isEmbeddedView={true}
-              hideHeader={true}
-              topTabsSlot={segmentedTabsBar}
-              onClose={onNavigateToChart}
-              currentSymbol={currentSymbol}
-              events={economicEvents}
-              isLoading={isCalendarLoading}
-              onRefresh={onRefreshCalendar}
-              lastUpdated={calendarLastUpdated}
-              onOpenSymbolPage={onOpenSymbolPage}
-              impactFilter={calendarImpactFilter}
-              onChangeImpactFilter={onChangeCalendarImpactFilter}
-            />
-          </div>
-        )}
+          {isActiveRootTab && activeSubTab === 'calendar' && (
+            <div className="w-full h-full relative overflow-hidden flex flex-col">
+              <EconomicCalendarModal
+                isOpen={true}
+                isEmbeddedView={true}
+                hideHeader={true}
+                topTabsSlot={segmentedTabsBar}
+                onClose={onNavigateToChart}
+                currentSymbol={currentSymbol}
+                events={economicEvents}
+                isLoading={isCalendarLoading}
+                onRefresh={onRefreshCalendar}
+                lastUpdated={calendarLastUpdated}
+                onOpenSymbolPage={onOpenSymbolPage}
+                impactFilter={calendarImpactFilter}
+                onChangeImpactFilter={onChangeCalendarImpactFilter}
+              />
+            </div>
+          )}
 
-        {/* Keep LiveTvView mounted so HLS stream state & channel cache persist, while pausing cleanly when hidden */}
-        <div
-          className={`w-full h-full relative overflow-hidden flex flex-col ${
-            isActiveRootTab && activeSubTab === 'tv' ? '' : 'hidden'
-          }`}
-        >
-          <LiveTvView
-            isActiveTab={isActiveRootTab && activeSubTab === 'tv' && !isPausedOverlays}
-            currentSymbol={currentSymbol}
-            livePrice={livePrice}
-            onNavigateToChart={onNavigateToChart}
-            onNavigateToNews={() => onSelectSubTab('news')}
-            onNavigateToCalendar={() => onSelectSubTab('calendar')}
-            hideHeader={true}
-            topTabsSlot={segmentedTabsBar}
-          />
-        </div>
+          {isActiveRootTab && activeSubTab === 'tv' && (
+            <div className="w-full h-full relative overflow-hidden flex flex-col">
+              <LiveTvView
+                isActiveTab={!isPausedOverlays}
+                currentSymbol={currentSymbol}
+                livePrice={livePrice}
+                onNavigateToChart={onNavigateToChart}
+                onNavigateToNews={() => onSelectSubTab('news')}
+                onNavigateToCalendar={() => onSelectSubTab('calendar')}
+                hideHeader={true}
+                topTabsSlot={segmentedTabsBar}
+              />
+            </div>
+          )}
+        </Suspense>
       </div>
     </div>
   );

@@ -1331,7 +1331,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       }
     };
     void pollSignalQuotes();
-    const timer = window.setInterval(pollSignalQuotes, 1500);
+    const timer = window.setInterval(() => {
+      if (idleScheduler.getIsInteracting()) return;
+      void pollSignalQuotes();
+    }, 3000);
     return () => {
       cancelled = true;
       clearInterval(timer);

@@ -1238,7 +1238,10 @@ export class BiquoteService {
 
     // First immediate poll
     void poll();
-    this.pollInterval = window.setInterval(poll, 400);
+    this.pollInterval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void poll();
+    }, 1500);
   }
 
   private stopFallbackPolling() {

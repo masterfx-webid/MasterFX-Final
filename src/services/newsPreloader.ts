@@ -97,24 +97,15 @@ class NewsPreloaderService {
 
     this.isPreloading = true;
 
-    // Start preloading current symbol + primary market sectors
+    // Preload headlines for current symbol only (avoid 4 extra categories on startup)
     this.scheduleIdle(() => {
       if (this.isPaused) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (idleScheduler.getIsInteracting()) return;
       this.preloadCategory(symbol, 15);
-      // Preload primary categories in background staggered cleanly after chart settles
-      const otherSymbols = ['XAUUSD', 'EURUSD', 'BTCUSD', 'ETHUSD'].filter((s) => s !== symbol);
-      otherSymbols.forEach((s, idx) => {
-        setTimeout(() => {
-          if (this.isPaused) return;
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-          if (idleScheduler.getIsInteracting()) return;
-          this.preloadCategory(s, 10 - idx);
-        }, 4000 * (idx + 1));
-      });
     });
 
-    // Auto-update news articles in the background every 40 seconds
-    // so user encounters zero loading when opening the menu ("tanpa membuka membuka menunya")
+    // Relax background refresh to 3 minutes so it never competes with chart/UI
     if (this.autoUpdateTimer) {
       clearInterval(this.autoUpdateTimer);
     }
@@ -123,7 +114,7 @@ class NewsPreloaderService {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (idleScheduler.getIsInteracting()) return;
       this.preloadCategory(this.currentActiveSymbol || 'XAUUSD', 12);
-    }, 45000);
+    }, 180_000);
   }
 
   private async preloadCategory(sym: string, priority: number, region?: NewsRegion) {
@@ -132,28 +123,11 @@ class NewsPreloaderService {
     this.inFlightHeadlineCounts.set(key, (this.inFlightHeadlineCounts.get(key) || 0) + 1);
     this.notifyListeners(sym);
     try {
-      const headlines = await fetchNewsHeadlines(sym, '', 50, targetRegion);
+      const headlines = await fetchNewsHeadlines(sym, '', 30, targetRegion);
       if (headlines && headlines.length > 0) {
         this.preloadedHeadlines.set(key, headlines);
-
-        // Queue all article stories for non-blocking detail fetching
-        for (let i = 0; i < headlines.length; i++) {
-          const item = headlines[i];
-          if (item.storyPath && !this.completedPaths.has(item.storyPath)) {
-            this.queue.push({
-              id: item.id,
-              storyPath: item.storyPath,
-              symbol: sym,
-              priority: priority + (headlines.length - i),
-            });
-          }
-        }
-
-        // Sort queue by highest priority first
-        this.queue.sort((a, b) => b.priority - a.priority);
-
-        // Start background consumption if not already running
-        this.startQueueConsumer();
+        // Full article details are fetched on demand when a user opens an article
+        // instead of downloading all 50 articles in the background.
       }
       this.loadedHeadlineSymbols.add(key);
     } catch (err) {
@@ -268,23 +242,9 @@ class NewsPreloaderService {
     this.inFlightHeadlineCounts.set(key, (this.inFlightHeadlineCounts.get(key) || 0) + 1);
     this.notifyListeners(symbol);
     try {
-      const headlines = await fetchNewsHeadlines(symbol, '', 50, targetRegion);
+      const headlines = await fetchNewsHeadlines(symbol, '', 30, targetRegion);
       if (headlines && headlines.length > 0) {
         this.preloadedHeadlines.set(key, headlines);
-
-        for (let i = 0; i < headlines.length; i++) {
-          const item = headlines[i];
-          if (item.storyPath && !this.completedPaths.has(item.storyPath)) {
-            this.queue.push({
-              id: item.id,
-              storyPath: item.storyPath,
-              symbol,
-              priority: 10 + (headlines.length - i),
-            });
-          }
-        }
-        this.queue.sort((a, b) => b.priority - a.priority);
-        this.startQueueConsumer();
         this.loadedHeadlineSymbols.add(key);
         return headlines;
       }
