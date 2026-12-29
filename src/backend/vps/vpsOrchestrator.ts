@@ -192,6 +192,16 @@ export class VpsOrchestrator {
     this.marketData.on('tick', (evt: MarketTickEvent) => {
       this.signals.handleMarketTick(evt);
 
+      const tickSpread =
+        typeof evt.bid === 'number' && typeof evt.ask === 'number' && evt.ask >= evt.bid && evt.bid > 0
+          ? evt.ask - evt.bid
+          : null;
+      this.autoTrade.triggerPendingOrdersOnTick(
+        evt.source === 'broker' ? evt.userId : undefined,
+        evt.symbolCode,
+        tickSpread
+      );
+
       if (evt.userId) {
         void this.autoTrade.syncOpenTradesOnTick(evt.userId);
       } else {

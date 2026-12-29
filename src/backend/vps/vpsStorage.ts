@@ -2168,7 +2168,13 @@ export class VpsStorage {
   ): PersistedUserState {
     const uid = sanitizeVpsUserId(rawUserId);
     const current = this.getUserState(uid);
-    const next = this.normalizeUserState(uid, updater(current));
+    const updatedRaw = updater(current);
+    const next = this.normalizeUserState(
+      uid,
+      options?.markUserConfigured !== false
+        ? { ...updatedRaw, hasUserConfig: true }
+        : updatedRaw
+    );
     const now = Date.now();
     next.updatedAtMs = now;
     if (options?.markUserConfigured !== false) {

@@ -137,10 +137,13 @@ export class VpsSignalEngine extends EventEmitter {
     userState: PersistedUserState;
     candles?: Candle[] | null;
     livePrice?: number | null;
+    liveBid?: number | null;
+    liveAsk?: number | null;
     economicEvents: EconomicEvent[];
     nowSec: number;
   }): { blocked: boolean; isTransient: boolean } {
-    const { uid, sig, symCode, userState, livePrice, economicEvents, nowSec } = params;
+    const { uid, sig, symCode, userState, livePrice, liveBid, liveAsk, economicEvents, nowSec } =
+      params;
     const rules = getStrategyBotRules(
       userState.indicatorConfig,
       sig.primaryIndicator,
@@ -153,6 +156,18 @@ export class VpsSignalEngine extends EventEmitter {
     }
 
     const liveGuard = this.institutionalLiveGuardResolver?.(uid, symCode);
+    const resolvedBid =
+      typeof liveBid === 'number' && Number.isFinite(liveBid) && liveBid > 0
+        ? liveBid
+        : liveGuard?.bid ?? null;
+    const resolvedAsk =
+      typeof liveAsk === 'number' && Number.isFinite(liveAsk) && liveAsk > 0
+        ? liveAsk
+        : liveGuard?.ask ?? null;
+    const resolvedSpreadPrice =
+      resolvedBid && resolvedAsk && resolvedAsk >= resolvedBid
+        ? resolvedAsk - resolvedBid
+        : liveGuard?.spreadPrice ?? null;
     const guardRes = evaluateInstitutionalEntryGuard({
       symbolCode: sig.symbolCode,
       brokerSymbol: liveGuard?.brokerSymbol,
@@ -164,9 +179,9 @@ export class VpsSignalEngine extends EventEmitter {
           ? livePrice
           : sig.entryPrice,
       stopLoss: sig.slEnabled && sig.slPrice > 0 ? sig.slPrice : null,
-      bid: liveGuard?.bid ?? null,
-      ask: liveGuard?.ask ?? null,
-      spreadPrice: liveGuard?.spreadPrice ?? null,
+      bid: resolvedBid,
+      ask: resolvedAsk,
+      spreadPrice: resolvedSpreadPrice,
       spreadPoints: liveGuard?.spreadPoints ?? null,
       session: liveGuard?.session ?? null,
       summary: liveGuard?.summary ?? null,
@@ -356,21 +371,24 @@ export class VpsSignalEngine extends EventEmitter {
               sig.timeframeSec,
               sigSource === 'broker' ? uid : undefined
             )?.candles;
-          if (
-            this.isActivationBlockedByProtection({
-              uid,
-              sig,
-              symCode: sigCode,
-              userState,
-              candles: seriesForGuard,
-              livePrice: tickPx,
-              economicEvents: this.cachedEconomicEvents,
-              nowSec,
-            })
-          ) {
-            this.recordBlockedSignalId(blockedBucket, sig.id);
-            if (this.storage.deleteUserSignal(uid, sig.id)) {
-              removedAny = true;
+          const actBlock = this.isActivationBlockedByProtection({
+            uid,
+            sig,
+            symCode: sigCode,
+            userState,
+            candles: seriesForGuard,
+            livePrice: tickPx,
+            liveBid: evt.source === 'broker' ? evt.bid ?? null : null,
+            liveAsk: evt.source === 'broker' ? evt.ask ?? null : null,
+            economicEvents: this.cachedEconomicEvents,
+            nowSec,
+          });
+          if (actBlock.blocked) {
+            if (!actBlock.isTransient) {
+              this.recordBlockedSignalId(blockedBucket, sig.id);
+              if (this.storage.deleteUserSignal(uid, sig.id)) {
+                removedAny = true;
+              }
             }
             continue;
           }
@@ -644,7 +662,7 @@ export class VpsSignalEngine extends EventEmitter {
         needsEconomicEvents && this.institutionalEventsResolver
           ? await this.institutionalEventsResolver().catch(() => [] as EconomicEvent[])
           : ([] as EconomicEvent[]);
-      if (userEconomicEvents.length > 0) {
+      if (needsEconomicEvents && this.institutionalEventsResolver) {
         this.cachedEconomicEvents = userEconomicEvents;
       }
 

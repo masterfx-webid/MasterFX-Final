@@ -2533,6 +2533,44 @@ export function evaluateHistoricalSignalFromCandles(
  * Pure Live Evaluation update on top of an already-evaluated open signal.
  * Never mutates closed historical signals.
  */
+function shouldActivateImmediateCloseSignalLive(
+  signal: AutoSignalItem,
+  livePrice: number,
+  nowSec: number
+): boolean {
+  if (signal.status !== 'PENDING' || signal.isClosed) return false;
+  const tfSec = Math.max(60, signal.timeframeSec);
+  const afterTime = signal.confirmCandleTime + tfSec;
+  if (nowSec < afterTime) return false;
+  const maxFreshWindowSec = Math.max(120, Math.min(300, tfSec));
+  if (nowSec - signal.createdAtSec > maxFreshWindowSec) return false;
+  const isCloseEntry =
+    Array.isArray(signal.reasons) &&
+    signal.reasons.some((r) => String(r || '').includes('Eksekusi Langsung Candle Close'));
+  if (!isCloseEntry) return false;
+
+  const isBuy = signal.side === 'BUY';
+  if (signal.slEnabled !== false && signal.slPrice > 0) {
+    if (isBuy ? livePrice <= signal.slPrice : livePrice >= signal.slPrice) {
+      return false;
+    }
+  }
+  const tp1Active = signal.tp1Enabled !== false && signal.tp1Price > 0;
+  const tp2Active = signal.tp2Enabled !== false && signal.tp2Price > 0;
+  const tp3Active = signal.tp3Enabled !== false && signal.tp3Price > 0;
+  const furthestTp = tp3Active
+    ? signal.tp3Price
+    : tp2Active
+      ? signal.tp2Price
+      : tp1Active
+        ? signal.tp1Price
+        : null;
+  if (furthestTp !== null && (isBuy ? livePrice >= furthestTp : livePrice <= furthestTp)) {
+    return false;
+  }
+  return true;
+}
+
 export function evaluateLiveSignalUpdate(
   signal: AutoSignalItem,
   livePrice: number | null | undefined,
@@ -2592,7 +2630,7 @@ export function evaluateLiveSignalUpdate(
     const touchedLiveEntry = isBuy
       ? livePrice <= signal.entryPrice + entryGapTol
       : livePrice >= signal.entryPrice - entryGapTol;
-    if (touchedLiveEntry) {
+    if (touchedLiveEntry || shouldActivateImmediateCloseSignalLive(signal, livePrice, nowSec)) {
       status = 'RUNNING';
       activatedAtSec = nowSec;
       verificationMethod = 'live_tick';
@@ -2827,7 +2865,7 @@ export function evaluateSignalLiveTickFast(
     const touchedLiveEntry = isBuy
       ? livePrice <= signal.entryPrice + entryGapTol
       : livePrice >= signal.entryPrice - entryGapTol;
-    if (!touchedLiveEntry) {
+    if (!touchedLiveEntry && !shouldActivateImmediateCloseSignalLive(signal, livePrice, nowSec)) {
       return signal;
     }
     status = 'RUNNING';

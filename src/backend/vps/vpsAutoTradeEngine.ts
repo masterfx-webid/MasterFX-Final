@@ -221,7 +221,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
   private lastTickSyncAtByUser = new Map<string, number>();
   private guardHoldMap = new Map<
     string,
-    { lastEvalAtMs: number; lastLogAtMs: number; lastCode: string }
+    { lastEvalAtMs: number; lastLogAtMs: number; lastCode: string; lastSpreadPrice?: number | null }
   >();
   private newsCloseCooldown = new Map<string, number>();
   private oppositeCloseCooldown = new Map<string, number>();
@@ -1761,6 +1761,17 @@ export class VpsAutoTradeEngine extends EventEmitter {
         const sameTf = Boolean(parsed?.timeframeLabel && sigTf && parsed.timeframeLabel === sigTf);
         const sameInd = !parsed?.indicatorKey || parsed.indicatorKey === sig.primaryIndicator;
         if (sameCanon && sameTf && sameInd) {
+          // For GRID strategy, allow distinct ladder levels / candle bars to open independently
+          // while still deduplicating rescans/races of the same bar.
+          if (
+            sig.primaryIndicator === 'grid' &&
+            parsed?.isStructuredV2 &&
+            typeof parsed.confirmTimeSec === 'number' &&
+            parsed.confirmTimeSec > 0 &&
+            Math.abs(parsed.confirmTimeSec - sig.confirmCandleTime) >= Math.max(30, sig.timeframeSec * 0.5)
+          ) {
+            continue;
+          }
           return t;
         }
       }
@@ -1991,6 +2002,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
           lastEvalAtMs: nowGuardMs,
           lastLogAtMs: shouldLogHold ? nowGuardMs : prevHold.lastLogAtMs,
           lastCode: guardResult.reasonCode,
+          lastSpreadPrice: spreadPx > 0 ? spreadPx : null,
         });
         if (shouldLogHold) {
           this.storage.addLog(
@@ -2011,6 +2023,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
         }
         return;
       }
+      this.guardHoldMap.delete(`${uid}::${sig.id}`);
     }
 
     // Hard live-broker deduplication guard: never send a second order if a matching bot trade is already open
@@ -2554,6 +2567,68 @@ export class VpsAutoTradeEngine extends EventEmitter {
           void this.processSignalsForUser(uid, latestSignals);
         });
       }
+    }
+  }
+
+  public triggerPendingOrdersOnTick(
+    rawUserId: string | undefined,
+    symbolCode: string,
+    liveSpreadPrice?: number | null
+  ): void {
+    if (!this.started || this.guardHoldMap.size === 0) return;
+    const targetCanon = resolveCanonicalSymbolCode(symbolCode || '');
+    const candidateUids = rawUserId ? [sanitizeVpsUserId(rawUserId)] : this.storage.getUserIds();
+    const nowMs = Date.now();
+
+    for (const uid of candidateUids) {
+      if (this.busyUsers.has(uid)) continue;
+      const prefix = `${uid}::`;
+      let shouldRetry = false;
+      for (const [key, entry] of this.guardHoldMap.entries()) {
+        if (!key.startsWith(prefix)) continue;
+        const isTransient =
+          entry.lastCode === 'wide_spread' ||
+          entry.lastCode === 'spread_sl_ratio' ||
+          entry.lastCode === 'hmr_margin_low' ||
+          entry.lastCode === 'stale_quote';
+        if (!isTransient) continue;
+        if (entry.lastCode === 'stale_quote') {
+          shouldRetry = true;
+          break;
+        }
+        if (
+          (entry.lastCode === 'wide_spread' || entry.lastCode === 'spread_sl_ratio') &&
+          typeof liveSpreadPrice === 'number' &&
+          Number.isFinite(liveSpreadPrice) &&
+          liveSpreadPrice > 0 &&
+          typeof entry.lastSpreadPrice === 'number' &&
+          entry.lastSpreadPrice > 0 &&
+          liveSpreadPrice < entry.lastSpreadPrice
+        ) {
+          shouldRetry = true;
+          break;
+        }
+        if (nowMs - entry.lastEvalAtMs >= 1_000) {
+          shouldRetry = true;
+          break;
+        }
+      }
+      if (!shouldRetry) continue;
+      const userState = this.storage.getUserState(uid);
+      if (!userState.autoTradeConfig.enabled || !userState.mtCredentials?.accountNumber) continue;
+      const sigs = this.storage.getUserSignals(uid);
+      if (
+        targetCanon &&
+        !sigs.some(
+          (s) =>
+            !s.isClosed &&
+            s.status === 'RUNNING' &&
+            resolveCanonicalSymbolCode(s.symbolCode) === targetCanon
+        )
+      ) {
+        continue;
+      }
+      void this.processSignalsForUser(uid, sigs);
     }
   }
 
@@ -3406,7 +3481,37 @@ export class VpsAutoTradeEngine extends EventEmitter {
             isLegacyHoldSkip && rec ? rec.createdAtMs || 0 : 0,
             holdEntry?.lastEvalAtMs || 0
           );
-          if (lastHoldAt > 0 && nowMs - lastHoldAt < 15_000) return false;
+          if (lastHoldAt > 0) {
+            const isTransientHold =
+              !holdEntry ||
+              holdEntry.lastCode === 'wide_spread' ||
+              holdEntry.lastCode === 'spread_sl_ratio' ||
+              holdEntry.lastCode === 'hmr_margin_low' ||
+              holdEntry.lastCode === 'stale_quote';
+            if (isTransientHold) {
+              const brokerSymForCheck = this.resolveBrokerOrderSymbol(rt, sig.symbolCode);
+              const liveMdQ = this.marketData.getBrokerBidAsk(uid, brokerSymForCheck, 25_000);
+              const liveCachedQ = this.getCachedBrokerQuote(uid, brokerSymForCheck, 25_000);
+              const liveSpread =
+                liveMdQ?.spread ||
+                liveCachedQ?.spread ||
+                (liveMdQ && liveMdQ.ask >= liveMdQ.bid ? liveMdQ.ask - liveMdQ.bid : 0) ||
+                (liveCachedQ && liveCachedQ.ask >= liveCachedQ.bid ? liveCachedQ.ask - liveCachedQ.bid : 0);
+              const quoteRecovered =
+                holdEntry?.lastCode === 'stale_quote' && Boolean(liveMdQ || liveCachedQ);
+              const spreadImproved =
+                (holdEntry?.lastCode === 'wide_spread' || holdEntry?.lastCode === 'spread_sl_ratio') &&
+                liveSpread > 0 &&
+                typeof holdEntry?.lastSpreadPrice === 'number' &&
+                holdEntry.lastSpreadPrice > 0 &&
+                liveSpread < holdEntry.lastSpreadPrice;
+              if (!quoteRecovered && !spreadImproved && nowMs - lastHoldAt < 1_000) {
+                return false;
+              }
+            } else if (nowMs - lastHoldAt < 5_000) {
+              return false;
+            }
+          }
           const intent = intentBySignalId.get(sig.id);
           if (intent && !this.storage.canRetryOrderIntent(uid, sig.id, setupKey, nowMs)) {
             return false;
@@ -3529,6 +3634,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
             lastEvalAtMs: nowHoldMs,
             lastLogAtMs: shouldLogHold ? nowHoldMs : prevHold.lastLogAtMs,
             lastCode: 'stale_quote',
+            lastSpreadPrice: null,
           });
           if (shouldLogHold) {
             this.storage.setUserExecutionMeta(uid, { lastExecutionError: blockReason });
@@ -3540,6 +3646,10 @@ export class VpsAutoTradeEngine extends EventEmitter {
             this.emit('userUpdated', uid);
           }
           continue;
+        }
+        const prevQuoteHold = this.guardHoldMap.get(`${uid}::${sig.id}`);
+        if (prevQuoteHold?.lastCode === 'stale_quote') {
+          this.guardHoldMap.delete(`${uid}::${sig.id}`);
         }
 
         const latestSig = this.storage.getUserSignalById(uid, sig.id);
