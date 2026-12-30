@@ -85,6 +85,11 @@ import {
   ProfessionalSelect,
 } from './ProfessionalSelect';
 import { NumberStepper } from './settings/SettingsControls';
+import {
+  VpsFieldSyncState,
+  VpsSettingSyncIndicator,
+  VpsStrategySyncSummaryBar,
+} from './settings/VpsSettingSyncIndicator';
 import { VpsSettingsPage } from './VpsSettingsPage';
 import { MetaTraderSettingsPage } from './MetaTraderSettingsPage';
 import { MetaTraderIcon } from './MetaTraderIcon';
@@ -692,6 +697,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [screen, setScreen] = useState<SignalPageScreen>('main');
   const [editingIndicator, setEditingIndicator] = useState<AutoSignalIndicatorKey>('bbma');
   const [isResettingIndicator, setIsResettingIndicator] = useState(false);
+  const [sendingVpsKey, setSendingVpsKey] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<'account_vps' | 'strategy'>('account_vps');
   const [mtReturnScreen, setMtReturnScreen] = useState<
     'main' | 'settings' | 'vps_settings'
@@ -3708,6 +3714,66 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const activeStrategyCount = activeIndicatorCount;
   const totalStrategyCount = SIGNAL_INDICATOR_ORDER.length;
 
+  const isVpsStrategySyncedBase =
+    isVpsConnected &&
+    Boolean(vpsSnapshot.status?.ok) &&
+    Boolean(vpsSnapshot.status?.indicatorConfig);
+
+  const vpsNumEq = (a: number | null | undefined, b: number | null | undefined) => {
+    if (a == null && b == null) return true;
+    if (a == null || b == null) return false;
+    return Math.abs(Number(a) - Number(b)) < 1e-6;
+  };
+
+  const vpsTfsEq = (a?: number[] | null, b?: number[] | null) => {
+    const na = Array.from(new Set(a || [])).sort((x, y) => x - y);
+    const nb = Array.from(new Set(b || [])).sort((x, y) => x - y);
+    return na.length === nb.length && na.every((v, i) => v === nb[i]);
+  };
+
+  const vpsSymEq = (a?: string | null, b?: string | null) =>
+    String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
+  const handleSendSettingToVps = async (fieldKey: string) => {
+    if (!isVpsConnected) {
+      setScreen('vps_settings');
+      return;
+    }
+    const active =
+      typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+    if (active && typeof active.blur === 'function') active.blur();
+    flushSlTpPipsDrafts();
+    flushStrategyBotRuleDrafts();
+    setSendingVpsKey(fieldKey);
+    try {
+      await vpsAutoTradeService.syncToVps({ force: true });
+    } finally {
+      setSendingVpsKey((prev) => (prev === fieldKey ? null : prev));
+    }
+  };
+
+  const resolveVpsFieldState = (isMatch: boolean, fieldKey: string): VpsFieldSyncState => {
+    if (!isVpsConnected) return 'offline';
+    if (sendingVpsKey === fieldKey || sendingVpsKey === '__all__') return 'sending';
+    if (vpsSnapshot.isSyncing && (!isVpsStrategySyncedBase || !isMatch)) return 'sending';
+    if (!isVpsStrategySyncedBase) return 'unsynced';
+    return isMatch ? 'synced' : 'unsynced';
+  };
+
+  const renderVpsFieldBadge = (
+    isMatch: boolean,
+    fieldKey: string,
+    label?: string,
+    compact = false
+  ) => (
+    <VpsSettingSyncIndicator
+      state={resolveVpsFieldState(isMatch, fieldKey)}
+      onSend={() => void handleSendSettingToVps(fieldKey)}
+      label={label}
+      compact={compact}
+    />
+  );
+
   const renderSettingSectionHeader = (
     title: string,
     rightSlot?: React.ReactNode,
@@ -3731,11 +3797,18 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     </div>
   );
 
-  const renderSettingFieldLabel = (label: string, description?: string) => (
+  const renderSettingFieldLabel = (
+    label: string,
+    description?: string,
+    syncSlot?: React.ReactNode
+  ) => (
     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-      <span className="text-[12px] font-sans font-semibold text-[#1e222d] dark:text-[#e5e5e5] leading-snug truncate">
-        {label}
-      </span>
+      <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+        <span className="text-[12px] font-sans font-semibold text-[#1e222d] dark:text-[#e5e5e5] leading-snug">
+          {label}
+        </span>
+        {syncSlot}
+      </div>
       {description && (
         <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
           {description}
@@ -3750,6 +3823,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     description?: string;
     badge?: string;
     badgeTone?: 'neutral' | 'green' | 'red' | 'amber';
+    syncSlot?: React.ReactNode;
     checked: boolean;
     onChange: (checked: boolean) => void;
     withTopBorder?: boolean;
@@ -3764,21 +3838,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             : 'bg-[#f0f0f0]/75 text-[#737373] dark:bg-[#2a2e39] dark:text-[#8a8a8a]';
 
     return (
-      <button
-        type="button"
-        id={opts.id}
-        role="switch"
-        aria-checked={opts.checked}
-        onClick={() => opts.onChange(!opts.checked)}
-        className={`w-full text-left flex items-center justify-between gap-3 min-h-[42px] py-2 cursor-pointer select-none ${
+      <div
+        className={`w-full text-left flex items-center justify-between gap-2.5 min-h-[42px] py-2 select-none ${
           opts.withTopBorder ? 'border-t border-[#f0f0f0] dark:border-[#2a2e39]' : ''
         }`}
       >
         <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-          <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-[12px] font-sans font-semibold text-[#1e222d] dark:text-[#e5e5e5] leading-snug">
+          <div className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <span
+              onClick={() => opts.onChange(!opts.checked)}
+              className="text-[12px] font-sans font-semibold text-[#1e222d] dark:text-[#e5e5e5] leading-snug cursor-pointer"
+            >
               {opts.label}
             </span>
+            {opts.syncSlot}
             {opts.badge && (
               <span
                 className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-bold tabular-nums whitespace-nowrap shrink-0 ${badgeCls}`}
@@ -3788,14 +3861,22 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             )}
           </div>
           {opts.description && (
-            <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
+            <span
+              onClick={() => opts.onChange(!opts.checked)}
+              className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug cursor-pointer"
+            >
               {opts.description}
             </span>
           )}
         </div>
-        <span
-          aria-hidden="true"
-          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+        <button
+          type="button"
+          id={opts.id}
+          role="switch"
+          aria-checked={opts.checked}
+          aria-label={opts.label}
+          onClick={() => opts.onChange(!opts.checked)}
+          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
             opts.checked
               ? 'bg-[#ea580c] border-[#ea580c] dark:bg-[#ea580c] dark:border-[#fb923c]'
               : 'bg-[#e5e5e5] border-[#d4d4d4] dark:bg-[#2a2e39] dark:border-[#363a45]'
@@ -3808,8 +3889,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 : 'translate-x-[2px] bg-[#ffffff] dark:bg-[#8a8a8a]'
             }`}
           />
-        </span>
-      </button>
+        </button>
+      </div>
     );
   };
 
@@ -3846,6 +3927,41 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           ? `${bePct}% ${firstActiveTp || '1:1'}`
           : `+${beFixedPips} pips`;
 
+    const remoteIndCfg = isVpsStrategySyncedBase
+      ? vpsSnapshot.status?.indicatorConfig || null
+      : null;
+    const remoteStratSlTp = remoteIndCfg
+      ? getStrategySlTpConfig(remoteIndCfg, indicatorKey, vpsSnapshot.status?.slTpConfig)
+      : null;
+    const localPairId = getStrategySymbolId(snapshot.indicatorConfig, indicatorKey);
+    const remotePairId = remoteIndCfg ? getStrategySymbolId(remoteIndCfg, indicatorKey) : null;
+    const isPairSynced = Boolean(remoteIndCfg && vpsSymEq(localPairId, remotePairId));
+    const isBeSynced = Boolean(
+      remoteStratSlTp &&
+        (stratSlTp.beEnabled !== false) === (remoteStratSlTp.beEnabled !== false) &&
+        (stratSlTp.beTriggerMode || 'auto') === (remoteStratSlTp.beTriggerMode || 'auto')
+    );
+    const localBeTriggerVal =
+      beMode === 'tp_pct'
+        ? parsePctDraft(bePctDraft)
+        : beMode === 'pips'
+          ? parsePipDraft(beTrigPipsDraft) ?? 25
+          : 0;
+    const remoteBeTriggerVal =
+      beMode === 'tp_pct'
+        ? remoteStratSlTp?.beTriggerPct ?? (DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG.beTriggerPct ?? 20)
+        : beMode === 'pips'
+          ? remoteStratSlTp?.beTriggerPips ?? 25
+          : 0;
+    const isBeTriggerSynced = Boolean(
+      remoteStratSlTp &&
+        (stratSlTp.beTriggerMode || 'auto') === (remoteStratSlTp.beTriggerMode || 'auto') &&
+        vpsNumEq(localBeTriggerVal, remoteBeTriggerVal)
+    );
+    const isBeOffsetSynced = Boolean(
+      remoteStratSlTp && vpsNumEq(parseOffsetDraft(beOffsetDraft), remoteStratSlTp.beOffsetPips ?? 0)
+    );
+
     return (
       <section
         aria-label={`Pair dan Target Risiko ${stratMeta.shortTitle}`}
@@ -3858,24 +3974,27 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         )}
 
         {/* Pair Selector */}
-        <button
-          type="button"
-          id="select_signal_symbol"
-          aria-label={`Pilih Pair untuk ${stratMeta.shortTitle}`}
-          onClick={() => openPicker('symbol')}
-          className="w-full min-w-0 h-11 px-3.5 rounded-xl bg-[#f5f5f5]/85 dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c] flex items-center justify-between gap-2.5 text-left cursor-pointer transition-colors"
-        >
-          <span className="flex items-center gap-2.5 min-w-0">
-            <PairIcon symbol={stratSymbol} size="sm" className="shrink-0" />
-            <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] shrink-0">
-              Pair
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            id="select_signal_symbol"
+            aria-label={`Pilih Pair untuk ${stratMeta.shortTitle}`}
+            onClick={() => openPicker('symbol')}
+            className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#f5f5f5]/85 dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c] flex items-center justify-between gap-2.5 text-left cursor-pointer transition-colors"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <PairIcon symbol={stratSymbol} size="sm" className="shrink-0" />
+              <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a] shrink-0">
+                Pair
+              </span>
+              <span className="text-[12px] font-mono-num font-bold text-[#1e222d] dark:text-[#e5e5e5] truncate">
+                {editingSymbolLabel}
+              </span>
             </span>
-            <span className="text-[12px] font-mono-num font-bold text-[#1e222d] dark:text-[#e5e5e5] truncate">
-              {editingSymbolLabel}
-            </span>
-          </span>
-          <ChevronDown className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] shrink-0" />
-        </button>
+            <ChevronDown className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] shrink-0" />
+          </button>
+          {isVpsConnected && renderVpsFieldBadge(isPairSynced, `${indicatorKey}.symbolId`, 'Pair')}
+        </div>
 
         {/* Target SL / TP Grid */}
         <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex flex-col gap-2.5">
@@ -3897,6 +4016,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             {slTpRowItems.map((item) => {
               const isEnabled = stratSlTp[item.enabledKey];
               const isSl = item.field === 'sl';
+              const pipsKey =
+                item.field === 'sl'
+                  ? 'slPips'
+                  : item.field === 'tp1'
+                    ? 'tp1Pips'
+                    : item.field === 'tp2'
+                      ? 'tp2Pips'
+                      : 'tp3Pips';
+              const localDraftPips = parsePipDraft(item.draft) ?? null;
+              const isItemSynced = Boolean(
+                remoteStratSlTp &&
+                  Boolean(isEnabled) === Boolean(remoteStratSlTp[item.enabledKey]) &&
+                  (!isEnabled || vpsNumEq(localDraftPips, remoteStratSlTp[pipsKey] ?? null))
+              );
               return (
                 <div
                   key={item.field}
@@ -3907,7 +4040,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5 min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center gap-1 min-w-0">
                       <span
                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                           !isEnabled
@@ -3929,6 +4062,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       <span className="text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                         {isEnabled ? item.ratioBadge : 'Off'}
                       </span>
+                      {renderVpsFieldBadge(
+                        isItemSynced,
+                        `${indicatorKey}.slTp.${item.field}`,
+                        item.label,
+                        true
+                      )}
                     </div>
 
                     <button
@@ -4017,10 +4156,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         <div className="pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex flex-col gap-2.5">
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center justify-between gap-3 min-h-[30px] min-w-0">
-              <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
                 <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5] truncate">
                   Break Even (BE)
                 </span>
+                {renderVpsFieldBadge(isBeSynced, `${indicatorKey}.slTp.be`, 'Break Even')}
                 <span
                   className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-bold tabular-nums whitespace-nowrap shrink-0 ${
                     beEnabled
@@ -4103,9 +4243,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <div className="p-2.5 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f5f5f5]/70 dark:bg-[#1e222d] flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-1 min-w-0">
-                    <span className="text-[11px] font-sans font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
-                      Pemicu
-                    </span>
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-[11px] font-sans font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
+                        Pemicu
+                      </span>
+                      {renderVpsFieldBadge(isBeTriggerSynced, `${indicatorKey}.slTp.beTrigger`, 'Pemicu BE', true)}
+                    </div>
                     <span className="text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
                       {beMode === 'auto'
                         ? activeTpCount === 1
@@ -4237,9 +4380,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
                 <div className="p-2.5 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f5f5f5]/70 dark:bg-[#1e222d] flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-1 min-w-0">
-                    <span className="text-[11px] font-sans font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
-                      Kunci Profit
-                    </span>
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-[11px] font-sans font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
+                        Kunci Profit
+                      </span>
+                      {renderVpsFieldBadge(isBeOffsetSynced, `${indicatorKey}.slTp.beOffset`, 'Kunci Profit BE', true)}
+                    </div>
                     <span className="text-[9.5px] font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap tabular-nums">
                       {beOffset > 0 ? `+${beOffset}p` : 'Entry'}
                     </span>
@@ -4417,6 +4563,54 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       stratBotRules.basketTpEnabled ? 'Basket TP' : null,
     ].filter((x): x is string => x !== null);
 
+    const remoteIndCfgBot = isVpsStrategySyncedBase
+      ? vpsSnapshot.status?.indicatorConfig || null
+      : null;
+    const remoteBotRules = remoteIndCfgBot ? getStrategyBotRules(remoteIndCfgBot, indicatorKey) : null;
+    const isBotLotSynced = Boolean(remoteBotRules && vpsNumEq(stratBotRules.lotSize, remoteBotRules.lotSize));
+    const isBotSlSynced = Boolean(remoteBotRules && Boolean(stratBotRules.slEnabled) === Boolean(remoteBotRules.slEnabled));
+    const isBotCloseEndSynced = Boolean(
+      remoteBotRules && Boolean(stratBotRules.autoCloseOnSignalEnd) === Boolean(remoteBotRules.autoCloseOnSignalEnd)
+    );
+    const isBotCloseOppSynced = Boolean(
+      remoteBotRules && Boolean(stratBotRules.autoCloseOnOppositeSignal) === Boolean(remoteBotRules.autoCloseOnOppositeSignal)
+    );
+    const isBotNewsSynced = Boolean(
+      remoteBotRules &&
+        Boolean(stratBotRules.newsFilterEnabled) === Boolean(remoteBotRules.newsFilterEnabled) &&
+        stratBotRules.newsImpactScope === remoteBotRules.newsImpactScope &&
+        stratBotRules.newsBeforeMinutes === remoteBotRules.newsBeforeMinutes &&
+        stratBotRules.newsAfterMinutes === remoteBotRules.newsAfterMinutes
+    );
+    const isBotHmrSynced = Boolean(
+      remoteBotRules &&
+        Boolean(stratBotRules.hmrFilterEnabled) === Boolean(remoteBotRules.hmrFilterEnabled) &&
+        stratBotRules.hmrGuardMode === remoteBotRules.hmrGuardMode
+    );
+    const localSpreadDraftVal = parsePipDraft(maxSpreadDraft);
+    const localSpreadEffective =
+      focusedFieldRef.current.maxSpread
+        ? localSpreadDraftVal && localSpreadDraftVal > 0
+          ? Math.max(0.1, Math.min(500, Math.round(localSpreadDraftVal * 10) / 10))
+          : null
+        : stratBotRules.maxSpreadPips;
+    const isBotSpreadSynced = Boolean(
+      remoteBotRules &&
+        Boolean(stratBotRules.spreadFilterEnabled) === Boolean(remoteBotRules.spreadFilterEnabled) &&
+        vpsNumEq(localSpreadEffective ?? null, remoteBotRules.maxSpreadPips ?? null)
+    );
+    const localBasketDraftVal = parsePipDraft(basketTpDraft);
+    const localBasketEffective =
+      focusedFieldRef.current.basketTp && localBasketDraftVal && localBasketDraftVal > 0
+        ? Math.max(0.1, Math.min(100_000_000, Math.round(localBasketDraftVal * 100) / 100))
+        : stratBotRules.basketTpTarget;
+    const isBotBasketSynced = Boolean(
+      remoteBotRules &&
+        Boolean(stratBotRules.basketTpEnabled) === Boolean(remoteBotRules.basketTpEnabled) &&
+        stratBotRules.basketTpMode === remoteBotRules.basketTpMode &&
+        vpsNumEq(localBasketEffective ?? null, remoteBotRules.basketTpTarget ?? null)
+    );
+
     return (
       <>
         {/* LOT & AUTO-TRADE */}
@@ -4443,9 +4637,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           <div className="rounded-xl border border-[#f0f0f0] dark:border-[#2a2e39] bg-[#f5f5f5]/80 dark:bg-[#1e222d] p-3 flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5]">
-                  Ukuran Lot
-                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[12px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5]">
+                    Ukuran Lot
+                  </span>
+                  {renderVpsFieldBadge(isBotLotSynced, `${indicatorKey}.bot.lotSize`, 'Ukuran Lot')}
+                </div>
                 <span className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
                   Volume per order yang dibuka robot.
                 </span>
@@ -4491,6 +4688,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               id: `chk_strategy_bot_sl_${indicatorKey}`,
               label: 'Auto Stop Loss (SL)',
               description: 'Pasang SL otomatis pada tiap order agar risiko tetap terjaga.',
+              syncSlot: renderVpsFieldBadge(isBotSlSynced, `${indicatorKey}.bot.slEnabled`, 'Auto Stop Loss'),
               checked: stratBotRules.slEnabled,
               onChange: (checked) => updateStrategyBotRules(indicatorKey, { slEnabled: checked }),
             })}
@@ -4498,6 +4696,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               id: `chk_strategy_bot_close_end_${indicatorKey}`,
               label: 'Auto Close saat Selesai',
               description: 'Tutup sisa posisi otomatis saat sinyal mencapai target akhir.',
+              syncSlot: renderVpsFieldBadge(isBotCloseEndSynced, `${indicatorKey}.bot.closeEnd`, 'Auto Close saat Selesai'),
               checked: stratBotRules.autoCloseOnSignalEnd,
               onChange: (checked) =>
                 updateStrategyBotRules(indicatorKey, { autoCloseOnSignalEnd: checked }),
@@ -4507,6 +4706,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
               id: `chk_strategy_bot_close_opp_${indicatorKey}`,
               label: 'Close Posisi Berlawanan',
               description: 'Tutup order lama otomatis jika muncul sinyal baru arah balik.',
+              syncSlot: renderVpsFieldBadge(isBotCloseOppSynced, `${indicatorKey}.bot.closeOpp`, 'Close Posisi Berlawanan'),
               checked: stratBotRules.autoCloseOnOppositeSignal,
               onChange: (checked) =>
                 updateStrategyBotRules(indicatorKey, { autoCloseOnOppositeSignal: checked }),
@@ -4541,6 +4741,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 id: `chk_strategy_news_filter_${indicatorKey}`,
                 label: 'Filter News',
                 description: 'Jeda sinyal & entry robot saat rilis berita ekonomi penting.',
+                syncSlot: renderVpsFieldBadge(isBotNewsSynced, `${indicatorKey}.bot.news`, 'Filter News'),
                 badge: stratBotRules.newsFilterEnabled
                   ? `${stratBotRules.newsImpactScope === 'high' ? 'High' : 'Med+'} · -${stratBotRules.newsBeforeMinutes}/+${stratBotRules.newsAfterMinutes}m`
                   : undefined,
@@ -4639,6 +4840,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 id: `chk_strategy_hmr_filter_${indicatorKey}`,
                 label: 'Filter HMR Broker',
                 description: 'Hindari entry saat broker naikkan syarat margin (High Margin).',
+                syncSlot: renderVpsFieldBadge(isBotHmrSynced, `${indicatorKey}.bot.hmr`, 'Filter HMR Broker'),
                 badge: stratBotRules.hmrFilterEnabled
                   ? stratBotRules.hmrGuardMode === 'active_only'
                     ? 'Aktif'
@@ -4693,6 +4895,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 id: `chk_strategy_spread_filter_${indicatorKey}`,
                 label: 'Filter Spread',
                 description: 'Tahan sinyal & entry jika selisih harga Bid/Ask broker terlalu lebar.',
+                syncSlot: renderVpsFieldBadge(isBotSpreadSynced, `${indicatorKey}.bot.spread`, 'Filter Spread'),
                 badge: stratBotRules.spreadFilterEnabled
                   ? liveSpreadPips !== null
                     ? `Live ${liveSpreadPips.toFixed(1)}p`
@@ -4823,6 +5026,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 label: 'Auto Basket TP',
                 description:
                   'Tutup semua posisi BUY & SELL robot sekaligus saat akumulasi profit mencapai target.',
+                syncSlot: renderVpsFieldBadge(isBotBasketSynced, `${indicatorKey}.bot.basketTp`, 'Auto Basket TP'),
                 badge: stratBotRules.basketTpEnabled
                   ? `Target ${formatBasketTargetLabel(basketMode, activeBasketTarget, brokerCurrency)}`
                   : undefined,
@@ -5922,6 +6126,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     indicatorShortTitle: string
   ) => {
     const selectedSignalTfs = snapshot.indicatorConfig[indicatorKey].signalTimeframes || [];
+    const remoteSignalTfs = isVpsStrategySyncedBase
+      ? vpsSnapshot.status?.indicatorConfig?.[indicatorKey]?.signalTimeframes || []
+      : null;
+    const isTfSynced = Boolean(
+      isVpsStrategySyncedBase && vpsTfsEq(selectedSignalTfs, remoteSignalTfs)
+    );
     const pairScopeLabel = editingStrategySymbol.code;
 
     return (
@@ -5931,7 +6141,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       >
         {renderSettingSectionHeader(
           'TIMEFRAME',
-          undefined,
+          renderVpsFieldBadge(isTfSynced, `${indicatorKey}.signalTimeframes`, 'Timeframe'),
           indicatorKey === 'grid'
             ? `Pilih timeframe eksekusi ${indicatorShortTitle} (${pairScopeLabel}) untuk menghitung rentang harga & mendeteksi lintasan level grid.`
             : `Pilih timeframe indikator ${indicatorShortTitle} (${pairScopeLabel}) untuk mendeteksi & mengeksekusi sinyal (EXT, MHV, CSAK, CSM, Reentry).`
@@ -5996,6 +6206,167 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       editingIndicator,
       activeMeta.shortTitle
     );
+    const remoteIndRoot = isVpsStrategySyncedBase
+      ? vpsSnapshot.status?.indicatorConfig || null
+      : null;
+    const remoteBbma = remoteIndRoot?.bbma || null;
+    const remoteGrid = remoteIndRoot?.grid || null;
+    const remoteSlTpSummary = remoteIndRoot
+      ? getStrategySlTpConfig(remoteIndRoot, editingIndicator, vpsSnapshot.status?.slTpConfig)
+      : null;
+    const remoteBotSummary = remoteIndRoot
+      ? getStrategyBotRules(remoteIndRoot, editingIndicator)
+      : null;
+    const localSlTpSummary = editingStrategySlTp;
+    const localBotSummary = editingStrategyBotRules;
+    const localSymSummary = getStrategySymbolId(cfg, editingIndicator);
+    const remoteSymSummary = remoteIndRoot ? getStrategySymbolId(remoteIndRoot, editingIndicator) : null;
+
+    const riskChecks = [
+      Boolean(remoteIndRoot && vpsSymEq(localSymSummary, remoteSymSummary)),
+      Boolean(
+        remoteSlTpSummary &&
+          localSlTpSummary.slEnabled === remoteSlTpSummary.slEnabled &&
+          vpsNumEq(parsePipDraft(slPipsDraft) ?? null, remoteSlTpSummary.slPips ?? null)
+      ),
+      Boolean(
+        remoteSlTpSummary &&
+          localSlTpSummary.tp1Enabled === remoteSlTpSummary.tp1Enabled &&
+          vpsNumEq(parsePipDraft(tp1PipsDraft) ?? null, remoteSlTpSummary.tp1Pips ?? null)
+      ),
+      Boolean(
+        remoteSlTpSummary &&
+          localSlTpSummary.tp2Enabled === remoteSlTpSummary.tp2Enabled &&
+          vpsNumEq(parsePipDraft(tp2PipsDraft) ?? null, remoteSlTpSummary.tp2Pips ?? null)
+      ),
+      Boolean(
+        remoteSlTpSummary &&
+          localSlTpSummary.tp3Enabled === remoteSlTpSummary.tp3Enabled &&
+          vpsNumEq(parsePipDraft(tp3PipsDraft) ?? null, remoteSlTpSummary.tp3Pips ?? null)
+      ),
+      Boolean(
+        remoteSlTpSummary &&
+          (localSlTpSummary.beEnabled !== false) === (remoteSlTpSummary.beEnabled !== false) &&
+          (localSlTpSummary.beTriggerMode || 'auto') === (remoteSlTpSummary.beTriggerMode || 'auto') &&
+          vpsNumEq(parseOffsetDraft(beOffsetDraft), remoteSlTpSummary.beOffsetPips ?? 0) &&
+          ((localSlTpSummary.beTriggerMode || 'auto') === 'tp_pct'
+            ? vpsNumEq(
+                parsePctDraft(bePctDraft),
+                remoteSlTpSummary.beTriggerPct ?? (DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG.beTriggerPct ?? 20)
+              )
+            : (localSlTpSummary.beTriggerMode || 'auto') === 'pips'
+              ? vpsNumEq(parsePipDraft(beTrigPipsDraft) ?? 25, remoteSlTpSummary.beTriggerPips ?? 25)
+              : true)
+      ),
+    ];
+
+    const execChecks = [
+      Boolean(remoteBotSummary && vpsNumEq(localBotSummary.lotSize, remoteBotSummary.lotSize)),
+      Boolean(remoteBotSummary && Boolean(localBotSummary.slEnabled) === Boolean(remoteBotSummary.slEnabled)),
+      Boolean(
+        remoteBotSummary &&
+          Boolean(localBotSummary.autoCloseOnSignalEnd) === Boolean(remoteBotSummary.autoCloseOnSignalEnd)
+      ),
+      Boolean(
+        remoteBotSummary &&
+          Boolean(localBotSummary.autoCloseOnOppositeSignal) ===
+            Boolean(remoteBotSummary.autoCloseOnOppositeSignal)
+      ),
+      Boolean(
+        remoteBotSummary &&
+          Boolean(localBotSummary.newsFilterEnabled) === Boolean(remoteBotSummary.newsFilterEnabled) &&
+          localBotSummary.newsImpactScope === remoteBotSummary.newsImpactScope &&
+          localBotSummary.newsBeforeMinutes === remoteBotSummary.newsBeforeMinutes &&
+          localBotSummary.newsAfterMinutes === remoteBotSummary.newsAfterMinutes
+      ),
+      Boolean(
+        remoteBotSummary &&
+          Boolean(localBotSummary.hmrFilterEnabled) === Boolean(remoteBotSummary.hmrFilterEnabled) &&
+          localBotSummary.hmrGuardMode === remoteBotSummary.hmrGuardMode
+      ),
+      Boolean(
+        remoteBotSummary &&
+          Boolean(localBotSummary.spreadFilterEnabled) === Boolean(remoteBotSummary.spreadFilterEnabled) &&
+          vpsNumEq(localBotSummary.maxSpreadPips ?? null, remoteBotSummary.maxSpreadPips ?? null)
+      ),
+      Boolean(
+        remoteBotSummary &&
+          Boolean(localBotSummary.basketTpEnabled) === Boolean(remoteBotSummary.basketTpEnabled) &&
+          localBotSummary.basketTpMode === remoteBotSummary.basketTpMode &&
+          vpsNumEq(localBotSummary.basketTpTarget ?? null, remoteBotSummary.basketTpTarget ?? null)
+      ),
+    ];
+
+    const tfChecks = [
+      Boolean(
+        remoteIndRoot &&
+          vpsTfsEq(
+            cfg[editingIndicator].signalTimeframes || [],
+            remoteIndRoot[editingIndicator]?.signalTimeframes || []
+          )
+      ),
+    ];
+
+    const indChecks =
+      editingIndicator === 'bbma'
+        ? [
+            Boolean(remoteBbma && vpsNumEq(cfg.bbma.bbmaBbPeriod, remoteBbma.bbmaBbPeriod)),
+            Boolean(remoteBbma && vpsNumEq(cfg.bbma.bbmaBbDeviation, remoteBbma.bbmaBbDeviation)),
+            Boolean(remoteBbma && vpsNumEq(cfg.bbma.bbmaMaFastPeriod, remoteBbma.bbmaMaFastPeriod)),
+            Boolean(remoteBbma && vpsNumEq(cfg.bbma.bbmaMaSlowPeriod, remoteBbma.bbmaMaSlowPeriod)),
+            Boolean(remoteBbma && vpsNumEq(cfg.bbma.bbmaEmaTrendPeriod, remoteBbma.bbmaEmaTrendPeriod)),
+            Boolean(remoteBbma && Boolean(cfg.bbma.bbmaShowExtreme) === Boolean(remoteBbma.bbmaShowExtreme)),
+            Boolean(remoteBbma && Boolean(cfg.bbma.bbmaShowMhv) === Boolean(remoteBbma.bbmaShowMhv)),
+            Boolean(remoteBbma && Boolean(cfg.bbma.bbmaShowCsak) === Boolean(remoteBbma.bbmaShowCsak)),
+            Boolean(remoteBbma && Boolean(cfg.bbma.bbmaShowMomentum) === Boolean(remoteBbma.bbmaShowMomentum)),
+            Boolean(remoteBbma && Boolean(cfg.bbma.bbmaShowReentry) === Boolean(remoteBbma.bbmaShowReentry)),
+            Boolean(remoteBbma && Boolean(cfg.bbma.bbmaZeroLossOnly) === Boolean(remoteBbma.bbmaZeroLossOnly)),
+            Boolean(remoteBbma && Boolean(cfg.bbma.bbmaRequireMtf ?? true) === Boolean(remoteBbma.bbmaRequireMtf ?? true)),
+          ]
+        : editingIndicator === 'grid'
+          ? [
+              Boolean(remoteGrid && cfg.grid.gridDirection === remoteGrid.gridDirection),
+              Boolean(remoteGrid && cfg.grid.gridSpacing === remoteGrid.gridSpacing),
+              Boolean(remoteGrid && cfg.grid.gridRangeMode === remoteGrid.gridRangeMode),
+              Boolean(remoteGrid && vpsNumEq(cfg.grid.gridCount, remoteGrid.gridCount)),
+              ...(cfg.grid.gridRangeMode === 'auto'
+                ? [
+                    Boolean(remoteGrid && vpsNumEq(cfg.grid.gridLookbackBars, remoteGrid.gridLookbackBars)),
+                    Boolean(remoteGrid && vpsNumEq(cfg.grid.gridRangeAtrMult, remoteGrid.gridRangeAtrMult)),
+                  ]
+                : [
+                    Boolean(remoteGrid && vpsNumEq(cfg.grid.gridManualLower ?? null, remoteGrid.gridManualLower ?? null)),
+                    Boolean(remoteGrid && vpsNumEq(cfg.grid.gridManualUpper ?? null, remoteGrid.gridManualUpper ?? null)),
+                  ]),
+              Boolean(remoteGrid && Boolean(cfg.grid.gridAutoFlipEnabled) === Boolean(remoteGrid.gridAutoFlipEnabled)),
+              Boolean(remoteGrid && Boolean(cfg.grid.gridTrailEnabled) === Boolean(remoteGrid.gridTrailEnabled)),
+              Boolean(remoteGrid && Boolean(cfg.grid.gridStopBelowLower) === Boolean(remoteGrid.gridStopBelowLower)),
+              Boolean(remoteGrid && Boolean(cfg.grid.gridStopAboveUpper) === Boolean(remoteGrid.gridStopAboveUpper)),
+              Boolean(remoteGrid && Boolean(cfg.grid.gridShowPreviewLines) === Boolean(remoteGrid.gridShowPreviewLines)),
+              Boolean(remoteGrid && vpsNumEq(cfg.grid.gridFeePct, remoteGrid.gridFeePct)),
+              Boolean(remoteGrid && vpsNumEq(cfg.grid.gridMinProfitPct, remoteGrid.gridMinProfitPct)),
+              Boolean(remoteGrid && vpsNumEq(cfg.grid.gridCooldownBars, remoteGrid.gridCooldownBars)),
+            ]
+          : [];
+
+    const enabledSynced = Boolean(
+      remoteIndRoot &&
+        Boolean(cfg[editingIndicator].enabled) === Boolean(remoteIndRoot[editingIndicator]?.enabled)
+    );
+    const allChecks = [enabledSynced, ...riskChecks, ...execChecks, ...tfChecks, ...indChecks];
+    const totalSyncCount = allChecks.length;
+    const unsyncedSyncCount = allChecks.filter((ok) => !ok).length;
+
+    const toTabState = (checks: boolean[]): VpsFieldSyncState => {
+      if (!isVpsConnected) return 'offline';
+      const allOk = checks.every(Boolean);
+      if (sendingVpsKey === '__all__' || (vpsSnapshot.isSyncing && (!isVpsStrategySyncedBase || !allOk))) {
+        return 'sending';
+      }
+      if (!isVpsStrategySyncedBase) return 'unsynced';
+      return allOk ? 'synced' : 'unsynced';
+    };
+
     const indicatorContentNode =
       editingIndicator === 'bbma' ? (
         <section
@@ -6017,7 +6388,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
               {renderSettingFieldLabel(
                 'BB Period',
-                'Periode garis tengah & batas atas/bawah Bollinger Bands.'
+                'Periode garis tengah & batas atas/bawah Bollinger Bands.',
+                renderVpsFieldBadge(
+                  Boolean(remoteBbma && vpsNumEq(cfg.bbma.bbmaBbPeriod, remoteBbma.bbmaBbPeriod)),
+                  'bbma.bbmaBbPeriod',
+                  'BB Period'
+                )
               )}
               <NumberStepper
                 min={5}
@@ -6032,7 +6408,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
               {renderSettingFieldLabel(
                 'BB Deviation',
-                'Lebar simpangan pita atas & bawah BB.'
+                'Lebar simpangan pita atas & bawah BB.',
+                renderVpsFieldBadge(
+                  Boolean(remoteBbma && vpsNumEq(cfg.bbma.bbmaBbDeviation, remoteBbma.bbmaBbDeviation)),
+                  'bbma.bbmaBbDeviation',
+                  'BB Deviation'
+                )
               )}
               <NumberStepper
                 min={0.5}
@@ -6047,7 +6428,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
               {renderSettingFieldLabel(
                 'LWMA Cepat (5)',
-                'Garis MA cepat pendeteksi Extreme & titik entry.'
+                'Garis MA cepat pendeteksi Extreme & titik entry.',
+                renderVpsFieldBadge(
+                  Boolean(remoteBbma && vpsNumEq(cfg.bbma.bbmaMaFastPeriod, remoteBbma.bbmaMaFastPeriod)),
+                  'bbma.bbmaMaFastPeriod',
+                  'LWMA Cepat'
+                )
               )}
               <NumberStepper
                 min={2}
@@ -6062,7 +6448,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
               {renderSettingFieldLabel(
                 'LWMA Lambat (10)',
-                'Garis MA lambat batas area Reentry.'
+                'Garis MA lambat batas area Reentry.',
+                renderVpsFieldBadge(
+                  Boolean(remoteBbma && vpsNumEq(cfg.bbma.bbmaMaSlowPeriod, remoteBbma.bbmaMaSlowPeriod)),
+                  'bbma.bbmaMaSlowPeriod',
+                  'LWMA Lambat'
+                )
               )}
               <NumberStepper
                 min={3}
@@ -6077,7 +6468,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
               {renderSettingFieldLabel(
                 'EMA Trend (50)',
-                'Garis penentu arah tren besar (filter Zero Loss).'
+                'Garis penentu arah tren besar (filter Zero Loss).',
+                renderVpsFieldBadge(
+                  Boolean(remoteBbma && vpsNumEq(cfg.bbma.bbmaEmaTrendPeriod, remoteBbma.bbmaEmaTrendPeriod)),
+                  'bbma.bbmaEmaTrendPeriod',
+                  'EMA Trend'
+                )
               )}
               <NumberStepper
                 min={10}
@@ -6099,6 +6495,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             {renderSettingSwitchRow({
               label: 'Extreme (EXT)',
               description: 'Peringatan awal MA 5 keluar BB (bukan entry utama; nonaktif default di Robot).',
+              syncSlot: renderVpsFieldBadge(
+                Boolean(remoteBbma && Boolean(cfg.bbma.bbmaShowExtreme) === Boolean(remoteBbma.bbmaShowExtreme)),
+                'bbma.bbmaShowExtreme',
+                'Extreme (EXT)'
+              ),
               checked: cfg.bbma.bbmaShowExtreme,
               onChange: (checked) => updateBbmaConfig({ bbmaShowExtreme: checked }),
             })}
@@ -6106,6 +6507,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             {renderSettingSwitchRow({
               label: 'MHV',
               description: 'Market Hilang Volume pasca Extreme + TP Wajib (reversal terkonfirmasi).',
+              syncSlot: renderVpsFieldBadge(
+                Boolean(remoteBbma && Boolean(cfg.bbma.bbmaShowMhv) === Boolean(remoteBbma.bbmaShowMhv)),
+                'bbma.bbmaShowMhv',
+                'MHV'
+              ),
               checked: cfg.bbma.bbmaShowMhv,
               onChange: (checked) => updateBbmaConfig({ bbmaShowMhv: checked }),
               withTopBorder: true,
@@ -6114,6 +6520,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             {renderSettingSwitchRow({
               label: 'CSK & CSAK',
               description: 'CSA tembus MA 5/10; CSAK tembus MA 5/10 & Mid BB sebagai arah kukuh.',
+              syncSlot: renderVpsFieldBadge(
+                Boolean(remoteBbma && Boolean(cfg.bbma.bbmaShowCsak) === Boolean(remoteBbma.bbmaShowCsak)),
+                'bbma.bbmaShowCsak',
+                'CSK & CSAK'
+              ),
               checked: cfg.bbma.bbmaShowCsak,
               onChange: (checked) => updateBbmaConfig({ bbmaShowCsak: checked }),
               withTopBorder: true,
@@ -6122,6 +6533,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             {renderSettingSwitchRow({
               label: 'Momentum (CSM)',
               description: 'Candle tutup luar BB (lanjutan tren — SOP menyarankan tunggu Reentry).',
+              syncSlot: renderVpsFieldBadge(
+                Boolean(remoteBbma && Boolean(cfg.bbma.bbmaShowMomentum) === Boolean(remoteBbma.bbmaShowMomentum)),
+                'bbma.bbmaShowMomentum',
+                'Momentum (CSM)'
+              ),
               checked: cfg.bbma.bbmaShowMomentum,
               onChange: (checked) => updateBbmaConfig({ bbmaShowMomentum: checked }),
               withTopBorder: true,
@@ -6130,6 +6546,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             {renderSettingSwitchRow({
               label: 'Reentry (RE)',
               description: 'Setup utama: koreksi ke MA 5/10 pasca CSAK/CSM tanpa close menembus MA.',
+              syncSlot: renderVpsFieldBadge(
+                Boolean(remoteBbma && Boolean(cfg.bbma.bbmaShowReentry) === Boolean(remoteBbma.bbmaShowReentry)),
+                'bbma.bbmaShowReentry',
+                'Reentry (RE)'
+              ),
               checked: cfg.bbma.bbmaShowReentry,
               onChange: (checked) => updateBbmaConfig({ bbmaShowReentry: checked }),
               withTopBorder: true,
@@ -6138,6 +6559,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             {renderSettingSwitchRow({
               label: 'Filter Zero Loss',
               description: 'Hanya ambil setup yang searah dengan EMA 50.',
+              syncSlot: renderVpsFieldBadge(
+                Boolean(remoteBbma && Boolean(cfg.bbma.bbmaZeroLossOnly) === Boolean(remoteBbma.bbmaZeroLossOnly)),
+                'bbma.bbmaZeroLossOnly',
+                'Filter Zero Loss'
+              ),
               checked: cfg.bbma.bbmaZeroLossOnly,
               onChange: (checked) => updateBbmaConfig({ bbmaZeroLossOnly: checked }),
               withTopBorder: true,
@@ -6146,6 +6572,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             {renderSettingSwitchRow({
               label: 'Konfirmasi Multi-Timeframe (MTF)',
               description: 'Blokir entry yang melawan Momentum (CSM) / CSAK pada timeframe lebih besar.',
+              syncSlot: renderVpsFieldBadge(
+                Boolean(remoteBbma && Boolean(cfg.bbma.bbmaRequireMtf ?? true) === Boolean(remoteBbma.bbmaRequireMtf ?? true)),
+                'bbma.bbmaRequireMtf',
+                'Konfirmasi MTF'
+              ),
               checked: cfg.bbma.bbmaRequireMtf ?? true,
               onChange: (checked) => updateBbmaConfig({ bbmaRequireMtf: checked }),
               withTopBorder: true,
@@ -6206,7 +6637,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <div className="flex flex-col gap-1.5">
                   {renderSettingFieldLabel(
                     'Arah Grid Bot',
-                    'Neutral memasang Buy di bawah & Sell di atas sekaligus (sesuai video). Long/Short hanya bias satu arah.'
+                    'Neutral memasang Buy di bawah & Sell di atas sekaligus (sesuai video). Long/Short hanya bias satu arah.',
+                    renderVpsFieldBadge(
+                      Boolean(remoteGrid && g.gridDirection === remoteGrid.gridDirection),
+                      'grid.gridDirection',
+                      'Arah Grid Bot'
+                    )
                   )}
                   <div className="grid grid-cols-3 gap-1.5">
                     {dirOptions.map((opt) => {
@@ -6233,7 +6669,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <div className="flex flex-col gap-1.5 pt-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                   {renderSettingFieldLabel(
                     'Jarak Grid (Spacing)',
-                    'Arithmetic = selisih harga tetap (ideal FX/Gold intraday). Geometric = rasio % tetap (ideal Crypto/range lebar).'
+                    'Arithmetic = selisih harga tetap (ideal FX/Gold intraday). Geometric = rasio % tetap (ideal Crypto/range lebar).',
+                    renderVpsFieldBadge(
+                      Boolean(remoteGrid && g.gridSpacing === remoteGrid.gridSpacing),
+                      'grid.gridSpacing',
+                      'Jarak Grid'
+                    )
                   )}
                   <div className="grid grid-cols-2 gap-1.5">
                     {spacingOptions.map((opt) => {
@@ -6260,7 +6701,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <div className="flex flex-col gap-1.5 pt-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                   {renderSettingFieldLabel(
                     'Mode Rentang Harga',
-                    'Auto menghitung batas atas/bawah dari lookback candle tertutup secara kausal. Manual memakai harga pilihan Anda.'
+                    'Auto menghitung batas atas/bawah dari lookback candle tertutup secara kausal. Manual memakai harga pilihan Anda.',
+                    renderVpsFieldBadge(
+                      Boolean(remoteGrid && g.gridRangeMode === remoteGrid.gridRangeMode),
+                      'grid.gridRangeMode',
+                      'Mode Rentang Harga'
+                    )
                   )}
                   <div className="grid grid-cols-2 gap-1.5">
                     {rangeOptions.map((opt) => {
@@ -6294,7 +6740,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <div className="flex items-center justify-between gap-3 min-h-[44px] py-2">
                   {renderSettingFieldLabel(
                     'Jumlah Grid',
-                    `Default 8 (${halfLevels} Sell atas + ${halfLevels} Buy bawah pada mode Neutral).`
+                    `Default 8 (${halfLevels} Sell atas + ${halfLevels} Buy bawah pada mode Neutral).`,
+                    renderVpsFieldBadge(
+                      Boolean(remoteGrid && vpsNumEq(g.gridCount, remoteGrid.gridCount)),
+                      'grid.gridCount',
+                      'Jumlah Grid'
+                    )
                   )}
                   <NumberStepper
                     min={4}
@@ -6311,7 +6762,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                       {renderSettingFieldLabel(
                         'Lookback Range (Bar)',
-                        'Jumlah candle tertutup sebelumnya untuk menentukan batas High/Low otomatis.'
+                        'Jumlah candle tertutup sebelumnya untuk menentukan batas High/Low otomatis.',
+                        renderVpsFieldBadge(
+                          Boolean(remoteGrid && vpsNumEq(g.gridLookbackBars, remoteGrid.gridLookbackBars)),
+                          'grid.gridLookbackBars',
+                          'Lookback Range'
+                        )
                       )}
                       <NumberStepper
                         min={12}
@@ -6326,7 +6782,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                     <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                       {renderSettingFieldLabel(
                         'Padding ATR',
-                        'Buffer volatilitas ATR(14) tambahan di luar batas atas & bawah otomatis.'
+                        'Buffer volatilitas ATR(14) tambahan di luar batas atas & bawah otomatis.',
+                        renderVpsFieldBadge(
+                          Boolean(remoteGrid && vpsNumEq(g.gridRangeAtrMult, remoteGrid.gridRangeAtrMult)),
+                          'grid.gridRangeAtrMult',
+                          'Padding ATR'
+                        )
                       )}
                       <NumberStepper
                         min={0}
@@ -6341,8 +6802,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 ) : (
                   <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                     <label className="flex flex-col gap-1 min-w-0">
-                      <span className="text-[10.5px] font-sans font-semibold text-[#525252] dark:text-[#b2b5be]">
-                        Batas Bawah (Lower)
+                      <span className="flex items-center gap-1 text-[10.5px] font-sans font-semibold text-[#525252] dark:text-[#b2b5be]">
+                        <span>Batas Bawah (Lower)</span>
+                        {renderVpsFieldBadge(
+                          Boolean(remoteGrid && vpsNumEq(g.gridManualLower ?? null, remoteGrid.gridManualLower ?? null)),
+                          'grid.gridManualLower',
+                          'Batas Bawah',
+                          true
+                        )}
                       </span>
                       <input
                         type="number"
@@ -6361,8 +6828,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       />
                     </label>
                     <label className="flex flex-col gap-1 min-w-0">
-                      <span className="text-[10.5px] font-sans font-semibold text-[#525252] dark:text-[#b2b5be]">
-                        Batas Atas (Upper)
+                      <span className="flex items-center gap-1 text-[10.5px] font-sans font-semibold text-[#525252] dark:text-[#b2b5be]">
+                        <span>Batas Atas (Upper)</span>
+                        {renderVpsFieldBadge(
+                          Boolean(remoteGrid && vpsNumEq(g.gridManualUpper ?? null, remoteGrid.gridManualUpper ?? null)),
+                          'grid.gridManualUpper',
+                          'Batas Atas',
+                          true
+                        )}
                       </span>
                       <input
                         type="number"
@@ -6429,6 +6902,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 {renderSettingSwitchRow({
                   label: 'Auto Flip Order (Buy ↔ Sell)',
                   description: 'Saat Buy terisi langsung pasang Sell 1 level di atas; saat Sell terisi pasang Buy 1 level di bawah.',
+                  syncSlot: renderVpsFieldBadge(
+                    Boolean(remoteGrid && Boolean(g.gridAutoFlipEnabled) === Boolean(remoteGrid.gridAutoFlipEnabled)),
+                    'grid.gridAutoFlipEnabled',
+                    'Auto Flip Order'
+                  ),
                   checked: g.gridAutoFlipEnabled,
                   onChange: (checked) => updateGridConfig({ gridAutoFlipEnabled: checked }),
                 })}
@@ -6436,6 +6914,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 {renderSettingSwitchRow({
                   label: 'Auto Re-center / Trail Grid',
                   description: 'Susun ulang rentang otomatis bila harga breakout bertahan 2 candle tertutup di mode Auto.',
+                  syncSlot: renderVpsFieldBadge(
+                    Boolean(remoteGrid && Boolean(g.gridTrailEnabled) === Boolean(remoteGrid.gridTrailEnabled)),
+                    'grid.gridTrailEnabled',
+                    'Auto Re-center'
+                  ),
                   checked: g.gridTrailEnabled,
                   onChange: (checked) => updateGridConfig({ gridTrailEnabled: checked }),
                   withTopBorder: true,
@@ -6444,6 +6927,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 {renderSettingSwitchRow({
                   label: 'Jeda Buy di Bawah Range',
                   description: 'Hentikan entry Buy baru ketika harga menembus batas bawah grid.',
+                  syncSlot: renderVpsFieldBadge(
+                    Boolean(remoteGrid && Boolean(g.gridStopBelowLower) === Boolean(remoteGrid.gridStopBelowLower)),
+                    'grid.gridStopBelowLower',
+                    'Jeda Buy di Bawah Range'
+                  ),
                   checked: g.gridStopBelowLower,
                   onChange: (checked) => updateGridConfig({ gridStopBelowLower: checked }),
                   withTopBorder: true,
@@ -6452,6 +6940,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 {renderSettingSwitchRow({
                   label: 'Jeda Sell di Atas Range',
                   description: 'Hentikan entry Sell baru ketika harga menembus batas atas grid.',
+                  syncSlot: renderVpsFieldBadge(
+                    Boolean(remoteGrid && Boolean(g.gridStopAboveUpper) === Boolean(remoteGrid.gridStopAboveUpper)),
+                    'grid.gridStopAboveUpper',
+                    'Jeda Sell di Atas Range'
+                  ),
                   checked: g.gridStopAboveUpper,
                   onChange: (checked) => updateGridConfig({ gridStopAboveUpper: checked }),
                   withTopBorder: true,
@@ -6460,6 +6953,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 {renderSettingSwitchRow({
                   label: 'Tampilkan Tangga Grid di Preview',
                   description: 'Gambar garis putus-putus Buy/Sell dan label level pada pratinjau chart sinyal.',
+                  syncSlot: renderVpsFieldBadge(
+                    Boolean(remoteGrid && Boolean(g.gridShowPreviewLines) === Boolean(remoteGrid.gridShowPreviewLines)),
+                    'grid.gridShowPreviewLines',
+                    'Tampilkan Tangga Grid'
+                  ),
                   checked: g.gridShowPreviewLines,
                   onChange: (checked) => updateGridConfig({ gridShowPreviewLines: checked }),
                   withTopBorder: true,
@@ -6468,7 +6966,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                   {renderSettingFieldLabel(
                     'Estimasi Fee / Sisi (%)',
-                    'Digunakan untuk menghitung profit bersih per grid setelah biaya bolak-balik.'
+                    'Digunakan untuk menghitung profit bersih per grid setelah biaya bolak-balik.',
+                    renderVpsFieldBadge(
+                      Boolean(remoteGrid && vpsNumEq(g.gridFeePct, remoteGrid.gridFeePct)),
+                      'grid.gridFeePct',
+                      'Estimasi Fee'
+                    )
                   )}
                   <NumberStepper
                     min={0}
@@ -6483,7 +6986,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                   {renderSettingFieldLabel(
                     'Min. Profit / Grid (%)',
-                    'Tolak eksekusi grid bila estimasi profit bersih lebih kecil dari batas ini.'
+                    'Tolak eksekusi grid bila estimasi profit bersih lebih kecil dari batas ini.',
+                    renderVpsFieldBadge(
+                      Boolean(remoteGrid && vpsNumEq(g.gridMinProfitPct, remoteGrid.gridMinProfitPct)),
+                      'grid.gridMinProfitPct',
+                      'Min. Profit / Grid'
+                    )
                   )}
                   <NumberStepper
                     min={0}
@@ -6498,7 +7006,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 <div className="flex items-center justify-between gap-3 min-h-[44px] py-2 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                   {renderSettingFieldLabel(
                     'Cooldown Antar Fill (Bar)',
-                    'Jeda bar minimum antara 2 eksekusi level grid berurutan.'
+                    'Jeda bar minimum antara 2 eksekusi level grid berurutan.',
+                    renderVpsFieldBadge(
+                      Boolean(remoteGrid && vpsNumEq(g.gridCooldownBars, remoteGrid.gridCooldownBars)),
+                      'grid.gridCooldownBars',
+                      'Cooldown Antar Fill'
+                    )
                   )}
                   <NumberStepper
                     min={0}
@@ -6516,25 +7029,40 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       ) : null;
 
     const footerContentNode = (
-      <button
-        type="button"
-        id="btn_save_indicator_edit"
-        onClick={() => {
-          flushSlTpPipsDrafts();
-          flushStrategyBotRuleDrafts();
-          const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
-          if (active && typeof active.blur === 'function') active.blur();
-          void vpsAutoTradeService.flushPendingSync({ force: true });
-          if (indicatorNeedsRescanRef.current) {
-            triggerDebouncedIndicatorRescan(true);
+      <div className="flex flex-col gap-2.5">
+        <VpsStrategySyncSummaryBar
+          isVpsConnected={isVpsConnected}
+          isVpsReachable={isVpsStrategySyncedBase}
+          isSending={
+            sendingVpsKey === '__all__' ||
+            (vpsSnapshot.isSyncing && (!isVpsStrategySyncedBase || unsyncedSyncCount > 0))
           }
-          setActivePicker(null);
-          setScreen('settings');
-        }}
-        className={`w-full h-12 rounded-xl ${BTN_PRIMARY_FINTECH} text-[12.5px] font-mono-num font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all`}
-      >
-        Simpan &amp; Terapkan
-      </button>
+          unsyncedCount={unsyncedSyncCount}
+          totalCount={totalSyncCount}
+          error={vpsSnapshot.error}
+          onSendAll={() => void handleSendSettingToVps('__all__')}
+          onOpenVpsSettings={() => setScreen('vps_settings')}
+        />
+        <button
+          type="button"
+          id="btn_save_indicator_edit"
+          onClick={() => {
+            flushSlTpPipsDrafts();
+            flushStrategyBotRuleDrafts();
+            const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+            if (active && typeof active.blur === 'function') active.blur();
+            void vpsAutoTradeService.flushPendingSync({ force: true });
+            if (indicatorNeedsRescanRef.current) {
+              triggerDebouncedIndicatorRescan(true);
+            }
+            setActivePicker(null);
+            setScreen('settings');
+          }}
+          className={`w-full h-12 rounded-xl ${BTN_PRIMARY_FINTECH} text-[12.5px] font-mono-num font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all`}
+        >
+          Simpan &amp; Terapkan
+        </button>
+      </div>
     );
 
     return (
@@ -6546,6 +7074,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         timeframeContent={timeframeContentNode}
         indicatorContent={indicatorContentNode}
         footerContent={footerContentNode}
+        tabSyncStates={{
+          risk: toTabState(riskChecks),
+          execution: toTabState(execChecks),
+          timeframe: toTabState(tfChecks),
+          indicator: toTabState(indChecks),
+        }}
       />
     );
   };
@@ -7225,6 +7759,25 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   >
                     {isCurrentActive && <Check className="w-3 h-3 stroke-[1]" />}
                     <span>{isCurrentActive ? 'AKTIF' : 'NONAKTIF'}</span>
+                    {isVpsConnected && (
+                      <span
+                        aria-hidden="true"
+                        title={
+                          isVpsStrategySyncedBase &&
+                          Boolean(snapshot.indicatorConfig[editingIndicator].enabled) ===
+                            Boolean(vpsSnapshot.status?.indicatorConfig?.[editingIndicator]?.enabled)
+                            ? 'Status aktif terkirim ke VPS'
+                            : 'Belum tersinkron ke VPS'
+                        }
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          isVpsStrategySyncedBase &&
+                          Boolean(snapshot.indicatorConfig[editingIndicator].enabled) ===
+                            Boolean(vpsSnapshot.status?.indicatorConfig?.[editingIndicator]?.enabled)
+                            ? 'bg-[#34d399]'
+                            : 'bg-[#fde047] animate-pulse'
+                        }`}
+                      />
+                    )}
                   </button>
 
                   <button
