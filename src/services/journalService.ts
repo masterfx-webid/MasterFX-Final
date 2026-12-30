@@ -1226,6 +1226,19 @@ class JournalService {
     this.streamLatencyMs = latencyMs;
     this.emitStreamStatus('connected', this.streamLatencyMs);
 
+    if (
+      this.latestSummary &&
+      nextOpenTrades.length > 0 &&
+      this.verifiedOpenTradesAccount === this.activeSession.accountNumber
+    ) {
+      const reconciled = this.reconcileSummaryWithOpenTrades(this.latestSummary, nextOpenTrades);
+      if (reconciled !== this.latestSummary) {
+        this.latestSummary = reconciled;
+        this.saveSummaryToCache(reconciled, this.activeSession.accountNumber, this.activeSession.platform);
+        stateChanged = true;
+      }
+    }
+
     if (stateChanged || isTradeCountChanged || newlyVerified) {
       const summaryToEmit = this.latestSummary || data.summary || null;
       for (const listener of this.liveListeners) {
@@ -1510,6 +1523,38 @@ class JournalService {
       a.accountName === b.accountName &&
       a.tradeMode === b.tradeMode
     );
+  }
+
+  private reconcileSummaryWithOpenTrades(
+    summary: JournalAccountSummary,
+    openTrades: JournalTrade[]
+  ): JournalAccountSummary {
+    if (!openTrades.length || !(summary.balance > 0)) return summary;
+    const sumFloating = openTrades.reduce(
+      (acc, t) => acc + (typeof t.netProfit === 'number' && Number.isFinite(t.netProfit) ? t.netProfit : t.profit || 0),
+      0
+    );
+    const roundedFloating = Number(sumFloating.toFixed(2));
+    const expectedEquity = Number((summary.balance + roundedFloating).toFixed(2));
+    if (
+      Math.abs((summary.profit || 0) - roundedFloating) < 0.01 &&
+      Math.abs((summary.equity || 0) - expectedEquity) < 0.01
+    ) {
+      return summary;
+    }
+    const deltaProfit = roundedFloating - (summary.profit || 0);
+    const nextFreeMargin =
+      typeof summary.margin === 'number' && summary.margin > 0
+        ? Number((expectedEquity - summary.margin).toFixed(2))
+        : typeof summary.freeMargin === 'number'
+          ? Number((summary.freeMargin + deltaProfit).toFixed(2))
+          : expectedEquity;
+    return {
+      ...summary,
+      profit: roundedFloating,
+      equity: expectedEquity,
+      freeMargin: nextFreeMargin,
+    };
   }
 
   private areOpenTradesEqual(a: JournalTrade[], b: JournalTrade[]): boolean {
@@ -2650,6 +2695,19 @@ class JournalService {
           this.streamLatencyMs = Math.max(12, Math.round(Date.now() - ts));
           this.emitStreamStatus('connected', this.streamLatencyMs);
 
+          if (
+            this.latestSummary &&
+            nextOpenTrades.length > 0 &&
+            this.verifiedOpenTradesAccount === this.activeSession.accountNumber
+          ) {
+            const reconciled = this.reconcileSummaryWithOpenTrades(this.latestSummary, nextOpenTrades);
+            if (reconciled !== this.latestSummary) {
+              this.latestSummary = reconciled;
+              this.saveSummaryToCache(reconciled, this.activeSession.accountNumber, this.activeSession.platform);
+              stateChanged = true;
+            }
+          }
+
           // Notify live listeners whenever relevant state/count changed or verification completed
           if (stateChanged || isTradeCountChanged || newlyVerified) {
             const summaryToEmit = this.latestSummary || data.summary || null;
@@ -2662,7 +2720,7 @@ class JournalService {
           }
 
           return {
-            summary: data.summary || undefined,
+            summary: this.latestSummary || data.summary || undefined,
             openTrades: nextOpenTrades,
           };
         }
@@ -2769,10 +2827,26 @@ class JournalService {
           this.latestClosedTradesAccount = this.activeSession.accountNumber;
           this.latestClosedTradesPlatform = this.activeSession.platform;
           this.verifiedOrdersAccount = this.activeSession.accountNumber;
+          let summaryReconciled = false;
           if (canApplyOpenTrades) {
             this.latestOpenTradesAccount = this.activeSession.accountNumber;
             this.latestOpenTradesPlatform = this.activeSession.platform;
             this.verifiedOpenTradesAccount = this.activeSession.accountNumber;
+            if (this.latestSummary && this.latestOpenTrades.length > 0) {
+              const reconciled = this.reconcileSummaryWithOpenTrades(
+                this.latestSummary,
+                this.latestOpenTrades
+              );
+              if (reconciled !== this.latestSummary) {
+                this.latestSummary = reconciled;
+                this.saveSummaryToCache(
+                  reconciled,
+                  this.activeSession.accountNumber,
+                  this.activeSession.platform
+                );
+                summaryReconciled = true;
+              }
+            }
           }
 
           if (closedChanged || openChanged) {
@@ -2783,7 +2857,16 @@ class JournalService {
               this.activeSession.platform
             );
           }
+          if (summaryReconciled || openChanged) {
+            const summaryToEmit = this.latestSummary || null;
+            for (const listener of this.liveListeners) {
+              try {
+                listener(summaryToEmit, this.latestOpenTrades, false);
+              } catch {}
+            }
+          }
           if (
+            summaryReconciled ||
             openChanged ||
             pendingChanged ||
             closedChanged ||

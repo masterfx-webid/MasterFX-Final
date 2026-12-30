@@ -6,6 +6,7 @@ import {
   BacktestOrderType,
   BrokerHmrStatus,
   BrokerSpreadInfo,
+  JournalAccountSummary,
   SymbolInfo,
   TradingAccountMode,
 } from '../types';
@@ -46,6 +47,7 @@ interface BacktestQuickOrderSheetProps {
   onOpenHmrModal?: () => void;
   isDarkTheme?: boolean;
   tradingMode?: TradingAccountMode;
+  journalSummary?: JournalAccountSummary | null;
   isInvestor?: boolean;
   onUpdateDraft: (updates: Partial<QuickOrderChartDraft>) => void;
   onChangeDefaultLots: (lots: number) => void;
@@ -85,6 +87,7 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
   onOpenHmrModal,
   isDarkTheme = false,
   tradingMode = 'backtest',
+  journalSummary = null,
   isInvestor = false,
   onUpdateDraft,
   onChangeDefaultLots,
@@ -164,20 +167,28 @@ export const BacktestQuickOrderSheet: React.FC<BacktestQuickOrderSheetProps> = (
     }
   }, [draft.lots]);
 
-  // Account metrics (identical calculation to BacktestModal)
-  const floatingPnl = useMemo(
+  // Account metrics (identical authoritative MT source as BacktestModal & Jurnal)
+  const calculatedFloatingPnl = useMemo(
     () => calculateTotalFloatingPnl(account, symbolInfo.id, livePrice),
     [account, symbolInfo.id, livePrice]
   );
-  const equity = Math.max(
-    0,
-    roundCurrencyAmount(account.balance + floatingPnl, accountCurrency)
-  );
-  const usedMargin = useMemo(() => calculateUsedMargin(account), [account]);
-  const freeMargin = Math.max(
-    0,
-    roundCurrencyAmount(equity - usedMargin, accountCurrency)
-  );
+  const floatingPnl =
+    isMtMode && journalSummary && typeof journalSummary.profit === 'number'
+      ? roundCurrencyAmount(journalSummary.profit, accountCurrency)
+      : calculatedFloatingPnl;
+  const equity =
+    isMtMode && journalSummary && typeof journalSummary.equity === 'number'
+      ? Math.max(0, roundCurrencyAmount(journalSummary.equity, accountCurrency))
+      : Math.max(0, roundCurrencyAmount(account.balance + floatingPnl, accountCurrency));
+  const calculatedUsedMargin = useMemo(() => calculateUsedMargin(account), [account]);
+  const usedMargin =
+    isMtMode && journalSummary && typeof journalSummary.margin === 'number'
+      ? Math.max(0, roundCurrencyAmount(journalSummary.margin, accountCurrency))
+      : calculatedUsedMargin;
+  const freeMargin =
+    isMtMode && journalSummary && typeof journalSummary.freeMargin === 'number'
+      ? Math.max(0, roundCurrencyAmount(journalSummary.freeMargin, accountCurrency))
+      : Math.max(0, roundCurrencyAmount(equity - usedMargin, accountCurrency));
 
   // Swipe-up / Swipe-down gesture to resize between compact <-> half <-> expanded
   const bodyScrollRef = useRef<HTMLDivElement>(null);

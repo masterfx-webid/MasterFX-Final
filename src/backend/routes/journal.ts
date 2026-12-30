@@ -1654,9 +1654,17 @@ function finalizeAccountSummary(
   }
 
   if (openTrades.length > 0 && cleanSummary.balance > 0 && liveFloating !== null) {
-    if (cleanSummary.profit === 0 && liveFloating !== 0) {
-      cleanSummary.profit = Number(liveFloating.toFixed(2));
-      cleanSummary.equity = Number((cleanSummary.balance + liveFloating).toFixed(2));
+    const roundedFloating = Number(liveFloating.toFixed(2));
+    if (Math.abs(cleanSummary.profit - roundedFloating) >= 0.01) {
+      const prevProfit = cleanSummary.profit;
+      cleanSummary.profit = roundedFloating;
+      cleanSummary.equity = Number((cleanSummary.balance + roundedFloating).toFixed(2));
+      const deltaProfit = roundedFloating - prevProfit;
+      if (typeof cleanSummary.margin === 'number' && cleanSummary.margin > 0) {
+        cleanSummary.freeMargin = Number((cleanSummary.equity - cleanSummary.margin).toFixed(2));
+      } else if (typeof cleanSummary.freeMargin === 'number') {
+        cleanSummary.freeMargin = Number((cleanSummary.freeMargin + deltaProfit).toFixed(2));
+      }
     }
   }
 

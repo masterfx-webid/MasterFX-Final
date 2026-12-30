@@ -10,7 +10,7 @@ import {
 import { journalService } from '../services/journalService';
 import { evaluateBrokerHmrStatus } from '../services/brokerHmrService';
 import { getInitialEconomicEvents } from '../services/economicCalendarService';
-import { DEFAULT_SYMBOL, findSymbolById } from '../constants/symbols';
+import { DEFAULT_SYMBOL, findAnySymbol, findSymbolById } from '../constants/symbols';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_BADGE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import {
   BookOpen,
@@ -252,11 +252,14 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
       const active = journalService.getSession();
 
       if (summaryRes.summary && !summaryRes.fromCache && !summaryRes.error) {
-        setAccountSummary(summaryRes.summary);
+        const latestSum = journalService.getLatestSummary() || summaryRes.summary;
+        setAccountSummary(latestSum);
         setIsSummaryLoading(false);
         setConnectionError(null);
         if (active) setSession({ ...active });
       } else if (active && journalService.hasVerifiedSummary(active.accountNumber)) {
+        const latestSum = journalService.getLatestSummary();
+        if (latestSum) setAccountSummary(latestSum);
         setIsSummaryLoading(false);
       }
 
@@ -268,9 +271,13 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
       }
 
       if (!ordersRes.error && !ordersRes.fromCache && Array.isArray(ordersRes.openTrades)) {
-        setOpenTrades(ordersRes.openTrades);
+        const latestOpen = journalService.hasVerifiedOpenTrades(active?.accountNumber)
+          ? journalService.getLatestOpenTrades()
+          : ordersRes.openTrades;
+        setOpenTrades(latestOpen);
         setIsOpenTradesLoading(false);
       } else if (active && journalService.hasVerifiedOpenTrades(active.accountNumber)) {
+        setOpenTrades(journalService.getLatestOpenTrades());
         setIsOpenTradesLoading(false);
       }
 
@@ -1851,10 +1858,16 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                   {t.lots.toFixed(2)}
                                 </td>
                                 <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
-                                  {t.openPrice.toFixed(4)}
+                                  {(() => {
+                                    const dec = findAnySymbol(t.symbol)?.decimals ?? (/JPY/i.test(t.symbol) ? 3 : /XAU|GOLD/i.test(t.symbol) ? 3 : /BTC|ETH/i.test(t.symbol) ? 2 : 5);
+                                    return t.openPrice.toFixed(dec);
+                                  })()}
                                 </td>
                                 <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
-                                  {t.closePrice.toFixed(4)}
+                                  {(() => {
+                                    const dec = findAnySymbol(t.symbol)?.decimals ?? (/JPY/i.test(t.symbol) ? 3 : /XAU|GOLD/i.test(t.symbol) ? 3 : /BTC|ETH/i.test(t.symbol) ? 2 : 5);
+                                    return t.closePrice.toFixed(dec);
+                                  })()}
                                 </td>
                                 <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
                                   {(() => {
@@ -2131,10 +2144,16 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                                 {t.lots.toFixed(2)}
                               </td>
                               <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
-                                {t.openPrice.toFixed(4)}
+                                {(() => {
+                                  const dec = findAnySymbol(t.symbol)?.decimals ?? (/JPY/i.test(t.symbol) ? 3 : /XAU|GOLD/i.test(t.symbol) ? 3 : /BTC|ETH/i.test(t.symbol) ? 2 : 5);
+                                  return t.openPrice.toFixed(dec);
+                                })()}
                               </td>
                               <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
-                                {t.closePrice.toFixed(4)}
+                                {(() => {
+                                  const dec = findAnySymbol(t.symbol)?.decimals ?? (/JPY/i.test(t.symbol) ? 3 : /XAU|GOLD/i.test(t.symbol) ? 3 : /BTC|ETH/i.test(t.symbol) ? 2 : 5);
+                                  return t.closePrice.toFixed(dec);
+                                })()}
                               </td>
                               <td className="py-2.5 px-2 font-mono-num text-[11px] text-[#525252] dark:text-[#8a8a8a] whitespace-nowrap">
                                 {(() => {
@@ -2293,22 +2312,30 @@ export const JournalTradingView: React.FC<JournalTradingViewProps> = ({
                             <td className="py-2.5 px-2 text-right font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                               {t.lots.toFixed(2)}
                             </td>
-                            <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
-                              {t.openPrice.toFixed(4)}
-                            </td>
-                            <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
-                              {t.stopLoss ? t.stopLoss.toFixed(4) : '-'}
-                            </td>
-                            <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
-                              {t.takeProfit ? t.takeProfit.toFixed(4) : '-'}
-                            </td>
-                            <td
-                              className={`py-2.5 px-2 text-right font-mono-num font-black whitespace-nowrap ${
-                                t.profit >= 0 ? 'text-[#059669] dark:text-[#34d399]' : 'text-[#dc2626] dark:text-[#f87171]'
-                              }`}
-                            >
-                              {fmtMoney(t.profit)}
-                            </td>
+                            {(() => {
+                              const dec = findAnySymbol(t.symbol)?.decimals ?? (/JPY/i.test(t.symbol) ? 3 : /XAU|GOLD/i.test(t.symbol) ? 3 : /BTC|ETH/i.test(t.symbol) ? 2 : 5);
+                              const netPnl = typeof t.netProfit === 'number' && Number.isFinite(t.netProfit) ? t.netProfit : t.profit;
+                              return (
+                                <>
+                                  <td className="py-2.5 px-2 text-right font-mono-num text-[#525252] dark:text-[#e5e5e5] whitespace-nowrap">
+                                    {t.openPrice.toFixed(dec)}
+                                  </td>
+                                  <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
+                                    {t.stopLoss ? t.stopLoss.toFixed(dec) : '-'}
+                                  </td>
+                                  <td className="py-2.5 px-2 text-right font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
+                                    {t.takeProfit ? t.takeProfit.toFixed(dec) : '-'}
+                                  </td>
+                                  <td
+                                    className={`py-2.5 px-2 text-right font-mono-num font-black whitespace-nowrap ${
+                                      netPnl >= 0 ? 'text-[#059669] dark:text-[#34d399]' : 'text-[#dc2626] dark:text-[#f87171]'
+                                    }`}
+                                  >
+                                    {fmtMoney(netPnl)}
+                                  </td>
+                                </>
+                              );
+                            })()}
                           </tr>
                         ))}
                       </tbody>

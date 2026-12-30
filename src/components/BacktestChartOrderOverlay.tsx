@@ -506,7 +506,10 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
             entryPnlTextRef.current.textContent = `${activeOrd.lots.toFixed(2)} lot`;
             entryPnlTextRef.current.style.color = isDarkThemeRef.current ? '#d4d4d4' : '#131722';
           } else {
-            const floatingPnl = calculatePositionPnl(activeOrd, refPrice, cur);
+            const floatingPnl =
+              typeof activeOrd.unrealizedPnl === 'number' && Number.isFinite(activeOrd.unrealizedPnl)
+                ? activeOrd.unrealizedPnl
+                : calculatePositionPnl(activeOrd, refPrice, cur);
             entryPnlTextRef.current.textContent = formatCurrencyCompact(floatingPnl, cur, { signed: true });
             entryPnlTextRef.current.style.color =
               floatingPnl > 0
@@ -806,7 +809,7 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
         }
       }
 
-      const passivePnlSig = `${refPrice}|${cur}|${passiveList.length}|${isDarkThemeRef.current ? 1 : 0}`;
+      const passivePnlSig = `${refPrice}|${cur}|${passiveList.map((o) => `${o.id}:${o.unrealizedPnl ?? ''}`).join(',')}|${isDarkThemeRef.current ? 1 : 0}`;
       if (force || passivePnlSig !== lastPassivePnlSigRef.current) {
         lastPassivePnlSigRef.current = passivePnlSig;
         for (const pOrd of passiveList) {
@@ -815,7 +818,10 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
             if (pOrd.status === 'pending') {
               entryPnlEl.textContent = '';
             } else {
-              const pnl = calculatePositionPnl(pOrd, refPrice, cur);
+              const pnl =
+                typeof pOrd.unrealizedPnl === 'number' && Number.isFinite(pOrd.unrealizedPnl)
+                  ? pOrd.unrealizedPnl
+                  : calculatePositionPnl(pOrd, refPrice, cur);
               entryPnlEl.textContent = formatCurrencyCompact(pnl, cur, { signed: true });
               entryPnlEl.style.color =
                 pnl > 0
@@ -1016,7 +1022,7 @@ export const BacktestChartOrderOverlay: React.FC<BacktestChartOrderOverlayProps>
       if (rafId !== null) cancelAnimationFrame(rafId);
       if (settleRafId !== null) cancelAnimationFrame(settleRafId);
     };
-  }, [ord?.id, ord?.status, ord?.side, ord?.lots, ord?.decimals, draftValues, passiveOrders, livePrice, priceScaleWidth, priceDecimals, bottomOffset, currency, isDarkTheme, orderLineStyle, isDraftEntryDraggable, isNewDraftOrder, syncDomPositions, chartRef, containerRef, seriesRef]);
+  }, [ord?.id, ord?.status, ord?.side, ord?.lots, ord?.decimals, ord?.unrealizedPnl, draftValues, passiveOrders, livePrice, priceScaleWidth, priceDecimals, bottomOffset, currency, isDarkTheme, orderLineStyle, isDraftEntryDraggable, isNewDraftOrder, syncDomPositions, chartRef, containerRef, seriesRef]);
 
   const emitLiveDraftUpdate = useCallback(
     (targetOrd: BacktestPosition, target: DragTarget, nextPrice: number) => {

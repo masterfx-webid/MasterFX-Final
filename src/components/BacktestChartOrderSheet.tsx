@@ -219,7 +219,11 @@ export const BacktestChartOrderSheet: React.FC<BacktestChartOrderSheetProps> = (
   const anchorPrice = isPending ? draft.entryPrice : refPrice;
   const spec = getSymbolSpec(order.symbolCode, draft.entryPrice);
 
-  const floatingPnl = !isPending ? calculatePositionPnl(order, refPrice, currency) : 0;
+  const floatingPnl = !isPending
+    ? typeof order.unrealizedPnl === 'number' && Number.isFinite(order.unrealizedPnl)
+      ? order.unrealizedPnl
+      : calculatePositionPnl(order, refPrice, currency)
+    : 0;
 
   const tpPnl =
     typeof draft.takeProfit === 'number' && draft.takeProfit > 0

@@ -856,9 +856,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 }
               } else {
                 const floatingPnl =
-                  snapRefPrice > 0
-                    ? calculatePositionPnl({ ...ord, entryPrice: effEntry }, snapRefPrice, backtestCurrency)
-                    : 0;
+                  typeof ord.unrealizedPnl === 'number' && Number.isFinite(ord.unrealizedPnl)
+                    ? ord.unrealizedPnl
+                    : snapRefPrice > 0
+                      ? calculatePositionPnl({ ...ord, entryPrice: effEntry }, snapRefPrice, backtestCurrency)
+                      : 0;
                 entryRightText = formatCurrencyCompact(floatingPnl, backtestCurrency, { signed: true });
                 entryRightTone = floatingPnl > 0 ? 'profit' : floatingPnl < 0 ? 'loss' : 'neutral';
               }

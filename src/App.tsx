@@ -8059,6 +8059,7 @@ export default function App() {
                   onOpenHmrModal={() => setIsBrokerHmrModalOpen(true)}
                   isDarkTheme={isDark}
                   tradingMode={tradingMode}
+                  journalSummary={journalSummary}
                   isInvestor={(journalSummary?.isInvestor ?? journalSession?.isInvestor) === true}
                   onUpdateDraft={handleUpdateNewOrderDraft}
                   onChangeDefaultLots={handleChangeBacktestDefaultLots}
