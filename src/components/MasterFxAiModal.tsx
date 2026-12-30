@@ -180,9 +180,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     ) || masterfxCatalog[0];
   const isDeatcodeActive = aiEngineCfg.provider === 'deatcode';
   const isRuncomputerActive = aiEngineCfg.provider === 'runcomputer';
-  const activeDeatcodeModelObj = aiEngineCfg.deatcodeModels?.find(
-    (m) => m.id === aiEngineCfg.deatcodeModel
-  );
+  const activeDeatcodeModelObj = Array.isArray(aiEngineCfg.deatcodeModels)
+    ? aiEngineCfg.deatcodeModels.find((m) => m.id === aiEngineCfg.deatcodeModel)
+    : undefined;
   const activeDeatcodeModelName =
     activeDeatcodeModelObj?.name || aiEngineCfg.deatcodeModel || 'Deatcode AI';
   const deatcodeTokenShort = (() => {
@@ -190,9 +190,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     if (typeof t !== 'number' || !Number.isFinite(t)) return null;
     return `${formatDeatcodeTokens(t)} token`;
   })();
-  const activeRuncomputerModelObj = aiEngineCfg.runcomputerModels?.find(
-    (m) => m.id === aiEngineCfg.runcomputerModel
-  );
+  const activeRuncomputerModelObj = Array.isArray(aiEngineCfg.runcomputerModels)
+    ? aiEngineCfg.runcomputerModels.find((m) => m.id === aiEngineCfg.runcomputerModel)
+    : undefined;
   const activeRuncomputerModelName =
     activeRuncomputerModelObj?.name || aiEngineCfg.runcomputerModel || 'RunComputer AI';
   const runcomputerBalanceShort = (() => {
@@ -202,7 +202,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   })();
   const activeMasterfxModelName = activeMasterfxModelObj?.name || 'Google Gemini';
   const activeModelHealth = activeMasterfxModelObj
-    ? aiEngineCfg.modelHealth[`masterfx:${activeMasterfxModelObj.id}`]
+    ? aiEngineCfg.modelHealth?.[`masterfx:${activeMasterfxModelObj.id}`]
     : undefined;
   const isActiveModelOnline = isDeatcodeActive
     ? aiEngineCfg.deatcodeConnected
@@ -715,7 +715,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           return;
         }
 
-        const fullResponse = response.response;
+        const fullResponse =
+          typeof response?.response === 'string'
+            ? response.response
+            : String(response?.response ?? '');
 
         if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) {
           return;
@@ -2097,7 +2100,7 @@ interface ParsedMarkdownBlock {
 }
 
 function parseMarkdownToBlocks(text: string): ParsedMarkdownBlock[] {
-  if (!text) return [];
+  if (!text || typeof text !== 'string') return [];
   const rawLines = text.split('\n');
   const blocks: ParsedMarkdownBlock[] = [];
 
@@ -2146,7 +2149,7 @@ function parseMarkdownToBlocks(text: string): ParsedMarkdownBlock[] {
 }
 
 function formatMarkdownInline(text: string): string {
-  if (!text) return '';
+  if (!text || typeof text !== 'string') return '';
   let formatted = text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

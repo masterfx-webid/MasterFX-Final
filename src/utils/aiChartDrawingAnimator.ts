@@ -198,7 +198,11 @@ function drawAiCursorPointer(
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.roundRect(bx, by, pillW, pillH, 999);
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(bx, by, pillW, pillH, 999);
+  } else {
+    ctx.rect(bx, by, pillW, pillH);
+  }
   ctx.fill();
   ctx.stroke();
   ctx.restore();

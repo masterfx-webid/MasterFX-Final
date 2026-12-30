@@ -947,9 +947,12 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
       className="relative z-10 w-full max-w-[600px] mx-auto shrink-0 select-none py-1"
     >
       {/* Optional Top Crown Recommendation (appears smoothly from behind the head when 5 or 7 items are active) */}
-      <AnimatePresence mode="popLayout">
+      <AnimatePresence initial={false}>
         {layout.crown && (
-          <div className="relative w-full flex justify-center -mb-1 sm:-mb-2 px-6 pointer-events-none">
+          <div
+            key={layout.crown.id}
+            className="relative w-full flex justify-center -mb-1 sm:-mb-2 px-6 pointer-events-none"
+          >
             <div className="pointer-events-auto max-w-[210px] sm:max-w-[270px]">
               {renderNode(layout.crown, 'crown', 0)}
             </div>
@@ -967,7 +970,7 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
         {/* Left Floating Recommendations */}
         {layout.left.length > 0 && (
           <div className="pointer-events-none absolute left-0 top-1 bottom-[14%] sm:bottom-[16%] flex flex-col justify-center gap-3 sm:gap-4.5 w-[112px] min-[400px]:w-[124px] sm:w-[178px]">
-            <AnimatePresence mode="popLayout">
+            <AnimatePresence initial={false}>
               {layout.left.map((item, idx) =>
                 renderNode(
                   item,
@@ -995,7 +998,7 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
         {/* Right Floating Recommendations */}
         {layout.right.length > 0 && (
           <div className="pointer-events-none absolute right-0 top-1 bottom-[14%] sm:bottom-[16%] flex flex-col justify-center gap-3 sm:gap-4.5 w-[112px] min-[400px]:w-[124px] sm:w-[178px]">
-            <AnimatePresence mode="popLayout">
+            <AnimatePresence initial={false}>
               {layout.right.map((item, idx) =>
                 renderNode(
                   item,

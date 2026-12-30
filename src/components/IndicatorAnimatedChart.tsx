@@ -2450,7 +2450,11 @@ export const IndicatorAnimatedChart: React.FC<IndicatorAnimatedChartProps> = ({
       const livePriceLabel = (3600 + lastBar.c).toFixed(1);
       ctx.fillStyle = liveColor;
       ctx.beginPath();
-      ctx.roundRect(padLeft + plotW + 2, currentY - 7.5, axisWidth - 4, 15, 3.5);
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(padLeft + plotW + 2, currentY - 7.5, axisWidth - 4, 15, 3.5);
+      } else {
+        ctx.rect(padLeft + plotW + 2, currentY - 7.5, axisWidth - 4, 15);
+      }
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.font = '700 8.5px "JetBrains Mono", ui-monospace, monospace';

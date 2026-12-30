@@ -2238,7 +2238,7 @@ ${appMenuGuideSection}`;
         const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
         const data = await resp.json().catch(() => ({}));
 
-        if (!resp.ok || data?.status !== true || !data?.response) {
+        if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
           if (resp.status === 401) {
             void aiConfigService.refreshDeatcodeBalance();
           }

@@ -7487,7 +7487,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
           const isDarkBg = isDarkThemeRef.current;
           ctx.beginPath();
-          ctx.roundRect(cardX, cardY, cardW, cardH, 2);
+          if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(cardX, cardY, cardW, cardH, 2);
+          } else {
+            ctx.rect(cardX, cardY, cardW, cardH);
+          }
           ctx.fillStyle = isDarkBg ? 'rgba(30, 34, 45, 0.94)' : 'rgba(255, 255, 255, 0.95)';
           ctx.fill();
 
@@ -8266,7 +8270,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
                 const isDarkBg = isDarkThemeRef.current;
                 ctx.beginPath();
-                ctx.roundRect(cardX, cardY, cardW, cardH, 2);
+                if (typeof ctx.roundRect === 'function') {
+                  ctx.roundRect(cardX, cardY, cardW, cardH, 2);
+                } else {
+                  ctx.rect(cardX, cardY, cardW, cardH);
+                }
                 ctx.fillStyle = isDarkBg ? 'rgba(30, 34, 45, 0.94)' : 'rgba(255, 255, 255, 0.95)';
                 ctx.fill();
 
@@ -8771,10 +8779,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const progress = getAiAnimStrokeProgress(activeAiAnim, stroke.id, aiNowMs);
           if (progress <= 0.002) return;
           if (progress < 0.998) {
-            const p0 = stroke.points[0] ? resolveStrokePointScreen(stroke.points[0], chart, series, affine) : null;
+            const p0 = stroke.points[0] ? resolveStrokePointScreen(stroke.points[0], series) : null;
             const p1 =
               stroke.points.length > 1
-                ? resolveStrokePointScreen(stroke.points[stroke.points.length - 1], chart, series, affine)
+                ? resolveStrokePointScreen(stroke.points[stroke.points.length - 1], series)
                 : null;
             ctx.save();
             ctx.beginPath();
@@ -8890,7 +8898,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           resolvePointScreen: (stroke, ptIndex) => {
             const pt = stroke.points[ptIndex];
             if (!pt) return null;
-            return resolveStrokePointScreen(pt, chart, series, affine);
+            return resolveStrokePointScreen(pt, series);
           },
           resolvePriceY: (price) => {
             if (!series) return null;
