@@ -1,10 +1,184 @@
 export const MASTERFX_DEFAULT_MODEL = 'gemini';
 export const DEATCODE_CONSOLE_URL = 'https://console.deatcode.com';
 export const DEATCODE_DEFAULT_MODEL = 'claude-sonnet-4.6';
+export const RUNCOMPUTER_DASHBOARD_URL = 'https://runcomputer.id/dashboard';
+export const RUNCOMPUTER_DOCS_URL = 'https://runcomputer.id/docs';
+export const RUNCOMPUTER_API_BASE_URL = 'https://api.runcomputer.id/v1';
+export const RUNCOMPUTER_DEFAULT_MODEL = 'deepseek-v4.1-flash-1214';
+export const RUNCOMPUTER_DEFAULT_RATE_RP = 16_500;
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
-export type AiEngineProvider = 'masterfx' | 'deatcode';
+export type AiEngineProvider = 'masterfx' | 'deatcode' | 'runcomputer';
+
+export interface RuncomputerModelMeta {
+  id: string;
+  name: string;
+  vendor: string;
+  tier: string;
+  billingType: 'token' | 'image' | 'video';
+  priceInput: number; // USD per 1M tokens
+  priceCacheRead: number; // USD per 1M cached input tokens
+  priceOutput: number; // USD per 1M tokens
+  pricePerUnitUsd?: number;
+  priceVerified: boolean;
+  discountPct?: number;
+  maxInput: number;
+  maxOutput: number;
+  free: boolean;
+  blurb: string;
+  capabilities?: string[];
+}
+
+export interface RuncomputerBalanceInfo {
+  balanceUsd: number;
+  mainBalanceUsd: number;
+  bonusUsd: number;
+  balanceIdr: number;
+  rateRp: number;
+  budgetLimitUsd: number | null;
+  budgetUsedUsd: number | null;
+  budgetRemainingUsd: number | null;
+  totalSpentUsd: number | null;
+  totalTokensUsed: number | null;
+  totalRequests: number | null;
+  plan: string;
+  status: string;
+  currency: string;
+  expiresAt: string | null;
+  checkedAt: number;
+}
+
+export interface RuncomputerUsageRow {
+  model: string;
+  resolved: string;
+  requests: number;
+  prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+  cost_usd: number;
+}
+
+export interface RuncomputerUsageReport {
+  source: 'live' | 'session';
+  note: string | null;
+  since: string;
+  until: string;
+  rateRp: number;
+  rows: RuncomputerUsageRow[];
+  totals: {
+    requests: number;
+    prompt_tokens: number;
+    cached_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    cost_usd: number;
+    cost_idr: number;
+  };
+  checkedAt: number;
+}
+
+export interface RuncomputerCostBreakdown {
+  totalTokens: number;
+  inputTokens: number;
+  cachedTokens: number;
+  freshInputTokens: number;
+  outputTokens: number;
+  inputCostUsd: number;
+  cacheCostUsd: number;
+  outputCostUsd: number;
+  totalCostUsd: number;
+  totalCostIdr: number;
+  blendedPer1MUsd: number;
+  blendedPer1MIdr: number;
+}
+
+export function formatRuncomputerTokens(tokens: number): string {
+  const t = Number(tokens) || 0;
+  const sign = t < 0 ? '−' : '';
+  const abs = Math.abs(t);
+  const fmt = (val: number, maxDec: number) =>
+    `${sign}${val.toLocaleString('id-ID', { maximumFractionDigits: maxDec })}`;
+  if (abs >= 999_500_000) return `${fmt(abs / 1_000_000_000, 2)} miliar`;
+  if (abs >= 99_950_000) return `${fmt(abs / 1_000_000, 0)} juta`;
+  if (abs >= 9_995_000) return `${fmt(abs / 1_000_000, 1)} juta`;
+  if (abs >= 999_500) return `${fmt(abs / 1_000_000, 2)} juta`;
+  if (abs >= 99_950) return `${fmt(abs / 1_000, 0)} ribu`;
+  return `${sign}${Math.round(abs).toLocaleString('id-ID')}`;
+}
+
+export function formatUsdSmart(value: number): string {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num === 0) return '$0';
+  const sign = num < 0 ? '-' : '';
+  const abs = Math.abs(num);
+  if (abs >= 1) return `${sign}$${abs.toFixed(2)}`;
+  if (abs >= 0.01) return `${sign}$${abs.toFixed(4)}`;
+  if (abs >= 0.0001) return `${sign}$${abs.toFixed(5)}`;
+  return `${sign}$${abs.toFixed(6)}`;
+}
+
+export function formatIdrSmart(value: number): string {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num === 0) return 'Rp0';
+  const sign = num < 0 ? '-' : '';
+  const abs = Math.abs(num);
+  if (abs >= 100) return `${sign}Rp${Math.round(abs).toLocaleString('id-ID')}`;
+  if (abs >= 1) return `${sign}Rp${abs.toLocaleString('id-ID', { maximumFractionDigits: 2 })}`;
+  return `${sign}Rp${abs.toLocaleString('id-ID', { maximumFractionDigits: 3 })}`;
+}
+
+export function calculateRuncomputerModelCost(params: {
+  priceInput: number;
+  priceCacheRead?: number;
+  priceOutput: number;
+  totalTokens: number;
+  inputSharePct: number;
+  cacheSharePct: number;
+  rateRp?: number;
+}): RuncomputerCostBreakdown {
+  const totalTokens = Math.max(0, Number(params.totalTokens) || 0);
+  const inputShare = Math.min(100, Math.max(0, Number(params.inputSharePct) || 0)) / 100;
+  const cacheShare = Math.min(100, Math.max(0, Number(params.cacheSharePct) || 0)) / 100;
+  const rateRp =
+    Number.isFinite(params.rateRp) && (params.rateRp as number) > 0
+      ? (params.rateRp as number)
+      : RUNCOMPUTER_DEFAULT_RATE_RP;
+  const pIn = Math.max(0, Number(params.priceInput) || 0);
+  const pCache =
+    Number.isFinite(params.priceCacheRead) && (params.priceCacheRead as number) >= 0
+      ? (params.priceCacheRead as number)
+      : pIn;
+  const pOut = Math.max(0, Number(params.priceOutput) || 0);
+
+  const inputTokens = totalTokens * inputShare;
+  const cachedTokens = inputTokens * cacheShare;
+  const freshInputTokens = Math.max(0, inputTokens - cachedTokens);
+  const outputTokens = Math.max(0, totalTokens - inputTokens);
+
+  const inputCostUsd = (freshInputTokens / 1_000_000) * pIn;
+  const cacheCostUsd = (cachedTokens / 1_000_000) * pCache;
+  const outputCostUsd = (outputTokens / 1_000_000) * pOut;
+  const totalCostUsd = inputCostUsd + cacheCostUsd + outputCostUsd;
+  const totalCostIdr = totalCostUsd * rateRp;
+  const blendedPer1MUsd = totalTokens > 0 ? (totalCostUsd / totalTokens) * 1_000_000 : 0;
+  const blendedPer1MIdr = blendedPer1MUsd * rateRp;
+
+  return {
+    totalTokens,
+    inputTokens,
+    cachedTokens,
+    freshInputTokens,
+    outputTokens,
+    inputCostUsd,
+    cacheCostUsd,
+    outputCostUsd,
+    totalCostUsd,
+    totalCostIdr,
+    blendedPer1MUsd,
+    blendedPer1MIdr,
+  };
+}
 
 export interface DeatcodeModelMeta {
   id: string;
@@ -269,6 +443,14 @@ export interface AiConfigState {
   deatcodeConnected: boolean;
   deatcodeMaskedKey: string | null;
   deatcodeBalance: DeatcodeBalanceInfo | null;
+  runcomputerModel: string;
+  runcomputerModels: RuncomputerModelMeta[];
+  runcomputerCatalogSource: 'live' | 'cache' | 'fallback';
+  runcomputerCatalogFetchedAt: number | null;
+  runcomputerRateRp: number;
+  runcomputerConnected: boolean;
+  runcomputerMaskedKey: string | null;
+  runcomputerBalance: RuncomputerBalanceInfo | null;
 }
 
 function sanitizeMasterfxModelDisplay(m: MasterfxPrexzyModel): MasterfxPrexzyModel {
@@ -389,31 +571,52 @@ function persistMasterfxCatalogCache(
   }
 }
 
-function loadAiPrefs(): { provider: AiEngineProvider; masterfxModel: string; deatcodeModel: string } {
+function loadAiPrefs(): {
+  provider: AiEngineProvider;
+  masterfxModel: string;
+  deatcodeModel: string;
+  runcomputerModel: string;
+} {
   const defaults = {
     provider: 'masterfx' as AiEngineProvider,
     masterfxModel: MASTERFX_DEFAULT_MODEL,
     deatcodeModel: DEATCODE_DEFAULT_MODEL,
+    runcomputerModel: RUNCOMPUTER_DEFAULT_MODEL,
   };
   if (typeof window === 'undefined') return defaults;
   try {
     const raw = window.localStorage.getItem(UI_PREF_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
+    const provider: AiEngineProvider =
+      parsed?.provider === 'deatcode'
+        ? 'deatcode'
+        : parsed?.provider === 'runcomputer'
+          ? 'runcomputer'
+          : 'masterfx';
     return {
-      provider: parsed?.provider === 'deatcode' ? 'deatcode' : 'masterfx',
+      provider,
       masterfxModel: normalizeMasterfxModelId(parsed?.masterfxModel),
       deatcodeModel:
         typeof parsed?.deatcodeModel === 'string' && parsed.deatcodeModel.trim()
           ? parsed.deatcodeModel.trim()
           : DEATCODE_DEFAULT_MODEL,
+      runcomputerModel:
+        typeof parsed?.runcomputerModel === 'string' && parsed.runcomputerModel.trim()
+          ? parsed.runcomputerModel.trim()
+          : RUNCOMPUTER_DEFAULT_MODEL,
     };
   } catch {
     return defaults;
   }
 }
 
-function persistAiPrefs(prefs: { provider: AiEngineProvider; masterfxModel: string; deatcodeModel: string }) {
+function persistAiPrefs(prefs: {
+  provider: AiEngineProvider;
+  masterfxModel: string;
+  deatcodeModel: string;
+  runcomputerModel: string;
+}) {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(
@@ -422,6 +625,7 @@ function persistAiPrefs(prefs: { provider: AiEngineProvider; masterfxModel: stri
         provider: prefs.provider,
         masterfxModel: prefs.masterfxModel,
         deatcodeModel: prefs.deatcodeModel,
+        runcomputerModel: prefs.runcomputerModel,
       })
     );
   } catch {
@@ -429,8 +633,13 @@ function persistAiPrefs(prefs: { provider: AiEngineProvider; masterfxModel: stri
   }
 }
 
-function persistMasterfxModelPref(masterfxModel: string, provider: AiEngineProvider = 'masterfx', deatcodeModel = DEATCODE_DEFAULT_MODEL) {
-  persistAiPrefs({ provider, masterfxModel, deatcodeModel });
+function persistMasterfxModelPref(
+  masterfxModel: string,
+  provider: AiEngineProvider = 'masterfx',
+  deatcodeModel = DEATCODE_DEFAULT_MODEL,
+  runcomputerModel = RUNCOMPUTER_DEFAULT_MODEL
+) {
+  persistAiPrefs({ provider, masterfxModel, deatcodeModel, runcomputerModel });
 }
 
 type Listener = () => void;
@@ -445,11 +654,14 @@ class AiConfigService {
   }> | null = null;
   private modelCheckSeqMap = new Map<string, number>();
   private bulkCheckInFlight: Promise<void> | null = null;
-  // Opaque encrypted session token kept strictly in JS memory (never written to localStorage/sessionStorage).
-  // Long-lived persistence across refreshes & Cloudflare Workers isolates uses the server's HttpOnly AES-256-GCM cookie.
+  // Opaque encrypted session tokens kept strictly in JS memory (never written to localStorage/sessionStorage).
+  // Long-lived persistence across refreshes & Workers isolates uses the server's HttpOnly AES-256-GCM cookie.
   private deatcodeSessionToken: string | null = null;
   private deatcodeCatalogPromise: Promise<DeatcodeModelMeta[]> | null = null;
   private deatcodeRestorePromise: Promise<boolean> | null = null;
+  private runcomputerSessionToken: string | null = null;
+  private runcomputerCatalogPromise: Promise<RuncomputerModelMeta[]> | null = null;
+  private runcomputerRestorePromise: Promise<boolean> | null = null;
 
   constructor() {
     const cachedCatalog = loadMasterfxCatalogCache();
@@ -469,11 +681,20 @@ class AiConfigService {
       deatcodeConnected: false,
       deatcodeMaskedKey: null,
       deatcodeBalance: null,
+      runcomputerModel: prefs.runcomputerModel,
+      runcomputerModels: [],
+      runcomputerCatalogSource: 'fallback',
+      runcomputerCatalogFetchedAt: null,
+      runcomputerRateRp: RUNCOMPUTER_DEFAULT_RATE_RP,
+      runcomputerConnected: false,
+      runcomputerMaskedKey: null,
+      runcomputerBalance: null,
     };
 
     if (typeof window !== 'undefined') {
       void this.fetchMasterfxModels(false);
       void this.restoreDeatcodeSession();
+      void this.restoreRuncomputerSession();
     }
   }
 
@@ -506,20 +727,30 @@ class AiConfigService {
       'X-MasterFX-AI-Provider': this.state.provider || 'masterfx',
       'X-MasterFX-Model': this.state.masterfxModel || MASTERFX_DEFAULT_MODEL,
       'X-Deatcode-Model': this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
+      'X-Runcomputer-Model': this.state.runcomputerModel || RUNCOMPUTER_DEFAULT_MODEL,
       ...extra,
     };
     if (this.deatcodeSessionToken) {
       headers['X-Deatcode-Session'] = this.deatcodeSessionToken;
     }
+    if (this.runcomputerSessionToken) {
+      headers['X-Runcomputer-Session'] = this.runcomputerSessionToken;
+    }
     return headers;
   }
 
   public setProvider(provider: AiEngineProvider): AiConfigState {
-    const nextProvider: AiEngineProvider = provider === 'deatcode' ? 'deatcode' : 'masterfx';
+    const nextProvider: AiEngineProvider =
+      provider === 'deatcode'
+        ? 'deatcode'
+        : provider === 'runcomputer'
+          ? 'runcomputer'
+          : 'masterfx';
     persistAiPrefs({
       provider: nextProvider,
       masterfxModel: this.state.masterfxModel,
       deatcodeModel: this.state.deatcodeModel,
+      runcomputerModel: this.state.runcomputerModel,
     });
     this.state = {
       ...this.state,
@@ -531,7 +762,12 @@ class AiConfigService {
 
   public setMasterfxModel(modelId: string): { ok: boolean; state: AiConfigState } {
     const nextModel = normalizeMasterfxModelId(modelId);
-    persistMasterfxModelPref(nextModel, this.state.provider, this.state.deatcodeModel);
+    persistMasterfxModelPref(
+      nextModel,
+      this.state.provider,
+      this.state.deatcodeModel,
+      this.state.runcomputerModel
+    );
     this.state = {
       ...this.state,
       masterfxModel: nextModel,
@@ -546,10 +782,27 @@ class AiConfigService {
       provider: this.state.provider,
       masterfxModel: this.state.masterfxModel,
       deatcodeModel: clean,
+      runcomputerModel: this.state.runcomputerModel,
     });
     this.state = {
       ...this.state,
       deatcodeModel: clean,
+    };
+    this.emit();
+    return { ok: true, state: this.state };
+  }
+
+  public setRuncomputerModel(modelId: string): { ok: boolean; state: AiConfigState } {
+    const clean = (modelId || '').trim() || RUNCOMPUTER_DEFAULT_MODEL;
+    persistAiPrefs({
+      provider: this.state.provider,
+      masterfxModel: this.state.masterfxModel,
+      deatcodeModel: this.state.deatcodeModel,
+      runcomputerModel: clean,
+    });
+    this.state = {
+      ...this.state,
+      runcomputerModel: clean,
     };
     this.emit();
     return { ok: true, state: this.state };
@@ -594,6 +847,7 @@ class AiConfigService {
         provider: this.state.provider,
         masterfxModel: this.state.masterfxModel,
         deatcodeModel: modelId,
+        runcomputerModel: this.state.runcomputerModel,
       });
     }
     this.emit();
@@ -621,6 +875,7 @@ class AiConfigService {
             provider: this.state.provider,
             masterfxModel: this.state.masterfxModel,
             deatcodeModel: nextModel,
+            runcomputerModel: this.state.runcomputerModel,
           });
         }
         this.state = {
@@ -728,6 +983,7 @@ class AiConfigService {
         provider: 'deatcode',
         masterfxModel: this.state.masterfxModel,
         deatcodeModel: this.state.deatcodeModel,
+        runcomputerModel: this.state.runcomputerModel,
       });
       this.state = {
         ...this.state,
@@ -841,6 +1097,7 @@ class AiConfigService {
       provider: 'masterfx',
       masterfxModel: this.state.masterfxModel,
       deatcodeModel: this.state.deatcodeModel,
+      runcomputerModel: this.state.runcomputerModel,
     });
     this.state = {
       ...this.state,
@@ -859,6 +1116,399 @@ class AiConfigService {
         headers['X-Deatcode-Session'] = token;
       }
       await fetch('/api/ai/deatcode/logout', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+      });
+    } catch {
+      // ignore network errors on logout
+    }
+  }
+
+  public applyRuncomputerSessionToken(token: string | null | undefined) {
+    if (typeof token === 'string' && token.startsWith('rc1.')) {
+      this.runcomputerSessionToken = token;
+    }
+  }
+
+  public applyRuncomputerBalance(balance: RuncomputerBalanceInfo | null | undefined) {
+    if (!balance || typeof balance !== 'object') return;
+    this.state = {
+      ...this.state,
+      runcomputerBalance: balance,
+      ...(Number(balance.rateRp) > 0 ? { runcomputerRateRp: Number(balance.rateRp) } : {}),
+    };
+    this.emit();
+  }
+
+  public recordRuncomputerCompletionMetadata(params: {
+    model: string;
+    latencyMs?: number;
+    switchToModel?: boolean;
+  }) {
+    const modelId = (params.model || '').trim();
+    if (!modelId) return;
+    const nextHealth = { ...this.state.modelHealth };
+    nextHealth[`runcomputer:${modelId}`] = {
+      status: 'ok',
+      latencyMs: params.latencyMs,
+      checkedAt: Date.now(),
+      message: AI_MODEL_READY_MESSAGE,
+    };
+    this.state = {
+      ...this.state,
+      modelHealth: nextHealth,
+      ...(params.switchToModel ? { runcomputerModel: modelId } : {}),
+    };
+    if (params.switchToModel) {
+      persistAiPrefs({
+        provider: this.state.provider,
+        masterfxModel: this.state.masterfxModel,
+        deatcodeModel: this.state.deatcodeModel,
+        runcomputerModel: modelId,
+      });
+    }
+    this.emit();
+  }
+
+  public async fetchRuncomputerModels(forceRefresh = false): Promise<RuncomputerModelMeta[]> {
+    if (this.runcomputerCatalogPromise && !forceRefresh) {
+      return this.runcomputerCatalogPromise;
+    }
+    const run = (async () => {
+      try {
+        const res = await fetch(
+          `/api/ai/runcomputer/models${forceRefresh ? '?refresh=true' : ''}`,
+          {
+            method: 'GET',
+            headers: this.getRequestHeaders(),
+            credentials: 'include',
+          }
+        );
+        if (!res.ok) return this.state.runcomputerModels;
+        const data = await res.json();
+        const models: RuncomputerModelMeta[] = Array.isArray(data?.models) ? data.models : [];
+        let nextModel = this.state.runcomputerModel;
+        const currentMatch = models.find((m) => m.id === nextModel);
+        const isCurrentUnpricedAuto =
+          currentMatch &&
+          /^runcomputer\/auto$/i.test(currentMatch.id) &&
+          currentMatch.priceInput === 0 &&
+          currentMatch.priceOutput === 0;
+        if (models.length > 0 && (!currentMatch || isCurrentUnpricedAuto)) {
+          const preferred =
+            models.find((m) => m.id === RUNCOMPUTER_DEFAULT_MODEL) ||
+            models.find(
+              (m) => m.billingType === 'token' && (m.priceInput > 0 || m.priceOutput > 0)
+            ) ||
+            models.find((m) => m.billingType === 'token') ||
+            models[0];
+          nextModel = preferred.id;
+          persistAiPrefs({
+            provider: this.state.provider,
+            masterfxModel: this.state.masterfxModel,
+            deatcodeModel: this.state.deatcodeModel,
+            runcomputerModel: nextModel,
+          });
+        }
+        this.state = {
+          ...this.state,
+          runcomputerModel: nextModel,
+          runcomputerModels: models.length > 0 ? models : this.state.runcomputerModels,
+          runcomputerCatalogSource:
+            data?.source === 'live' ? 'live' : data?.source === 'cache' ? 'cache' : 'fallback',
+          runcomputerCatalogFetchedAt: Number(data?.fetchedAt) || Date.now(),
+          runcomputerRateRp:
+            Number(data?.rateRp) > 0
+              ? Number(data.rateRp)
+              : this.state.runcomputerRateRp || RUNCOMPUTER_DEFAULT_RATE_RP,
+        };
+        this.emit();
+        return this.state.runcomputerModels;
+      } catch {
+        return this.state.runcomputerModels;
+      }
+    })().finally(() => {
+      if (this.runcomputerCatalogPromise === run) {
+        this.runcomputerCatalogPromise = null;
+      }
+    });
+    this.runcomputerCatalogPromise = run;
+    return run;
+  }
+
+  public async fetchRuncomputerModelPrice(modelId: string): Promise<RuncomputerModelMeta | null> {
+    const clean = (modelId || '').trim();
+    if (!clean) return null;
+    try {
+      const res = await fetch(
+        `/api/ai/runcomputer/model-price?model=${encodeURIComponent(clean)}`,
+        {
+          method: 'GET',
+          headers: this.getRequestHeaders(),
+          credentials: 'include',
+        }
+      );
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => ({}));
+      const model: RuncomputerModelMeta | null = data?.model || null;
+      if (!model || !model.id) return null;
+      const updated = this.state.runcomputerModels.map((m) =>
+        m.id === model.id ? { ...m, ...model, priceVerified: Boolean(data?.live || model.priceVerified) } : m
+      );
+      if (!updated.some((m) => m.id === model.id)) {
+        updated.push(model);
+      }
+      this.state = {
+        ...this.state,
+        runcomputerModels: updated,
+      };
+      this.emit();
+      return model;
+    } catch {
+      return null;
+    }
+  }
+
+  public async restoreRuncomputerSession(): Promise<boolean> {
+    if (this.runcomputerRestorePromise) {
+      return this.runcomputerRestorePromise;
+    }
+    const run = (async () => {
+      try {
+        const res = await fetch('/api/ai/runcomputer/status', {
+          method: 'GET',
+          headers: this.getRequestHeaders(),
+          credentials: 'include',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401 || data?.reason === 'invalid_key') {
+          this.runcomputerSessionToken = null;
+          if (this.state.runcomputerConnected) {
+            this.state = {
+              ...this.state,
+              runcomputerConnected: false,
+              runcomputerMaskedKey: null,
+              runcomputerBalance: null,
+            };
+            this.emit();
+          }
+          return false;
+        }
+        if (data?.connected === true) {
+          this.applyRuncomputerSessionToken(data?.sessionToken);
+          const nextBalance: RuncomputerBalanceInfo | null =
+            data?.balance || this.state.runcomputerBalance;
+          this.state = {
+            ...this.state,
+            runcomputerConnected: true,
+            runcomputerMaskedKey: data?.maskedKey || this.state.runcomputerMaskedKey || 'rc_live_••••',
+            runcomputerBalance: nextBalance,
+            ...(nextBalance && Number(nextBalance.rateRp) > 0
+              ? { runcomputerRateRp: Number(nextBalance.rateRp) }
+              : {}),
+          };
+          this.emit();
+          if (this.state.runcomputerModels.length === 0) {
+            void this.fetchRuncomputerModels(false);
+          }
+          return true;
+        }
+        return this.state.runcomputerConnected;
+      } catch {
+        return this.state.runcomputerConnected;
+      }
+    })().finally(() => {
+      if (this.runcomputerRestorePromise === run) {
+        this.runcomputerRestorePromise = null;
+      }
+    });
+    this.runcomputerRestorePromise = run;
+    return run;
+  }
+
+  public async loginRuncomputer(apiKey: string): Promise<{
+    ok: boolean;
+    error?: string;
+    balance?: RuncomputerBalanceInfo | null;
+  }> {
+    const cleanKey = (apiKey || '').trim();
+    if (!cleanKey) {
+      return { ok: false, error: 'Masukkan API key RunComputer terlebih dahulu.' };
+    }
+    try {
+      const res = await fetch('/api/ai/runcomputer/login', {
+        method: 'POST',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({ apiKey: cleanKey }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        return {
+          ok: false,
+          error: data?.error || data?.message || 'API key RunComputer gagal diverifikasi.',
+        };
+      }
+      this.applyRuncomputerSessionToken(data?.sessionToken);
+      const balance: RuncomputerBalanceInfo | null = data?.balance || null;
+      persistAiPrefs({
+        provider: 'runcomputer',
+        masterfxModel: this.state.masterfxModel,
+        deatcodeModel: this.state.deatcodeModel,
+        runcomputerModel: this.state.runcomputerModel,
+      });
+      this.state = {
+        ...this.state,
+        provider: 'runcomputer',
+        runcomputerConnected: true,
+        runcomputerMaskedKey: typeof data?.maskedKey === 'string' ? data.maskedKey : 'rc_live_••••',
+        runcomputerBalance: balance,
+        ...(balance && Number(balance.rateRp) > 0
+          ? { runcomputerRateRp: Number(balance.rateRp) }
+          : {}),
+      };
+      this.emit();
+      void this.fetchRuncomputerModels(true);
+      return { ok: true, balance };
+    } catch {
+      return { ok: false, error: 'Gagal terhubung ke server untuk login RunComputer.' };
+    }
+  }
+
+  public async refreshRuncomputerBalance(): Promise<{
+    ok: boolean;
+    balance?: RuncomputerBalanceInfo | null;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch('/api/ai/runcomputer/status', {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || data?.reason === 'invalid_key') {
+        this.runcomputerSessionToken = null;
+        this.state = {
+          ...this.state,
+          runcomputerConnected: false,
+          runcomputerMaskedKey: null,
+          runcomputerBalance: null,
+        };
+        this.emit();
+        return {
+          ok: false,
+          error:
+            data?.error || data?.message || 'Sesi RunComputer berakhir. Silakan login ulang.',
+        };
+      }
+      if (data?.connected === false) {
+        if (!this.state.runcomputerConnected) {
+          return { ok: false, error: 'Belum login RunComputer.' };
+        }
+        return { ok: false, error: 'Sesi RunComputer tidak ditemukan. Silakan masuk kembali.' };
+      }
+      this.applyRuncomputerSessionToken(data?.sessionToken);
+      const balance: RuncomputerBalanceInfo | null = data?.balance || this.state.runcomputerBalance;
+      this.state = {
+        ...this.state,
+        runcomputerConnected: true,
+        runcomputerMaskedKey: data?.maskedKey || this.state.runcomputerMaskedKey,
+        runcomputerBalance: balance,
+        ...(balance && Number(balance.rateRp) > 0
+          ? { runcomputerRateRp: Number(balance.rateRp) }
+          : {}),
+      };
+      this.emit();
+      return { ok: true, balance };
+    } catch {
+      return { ok: false, error: 'Gagal menyegarkan sisa saldo & token RunComputer sementara.' };
+    }
+  }
+
+  public async fetchRuncomputerUsage(
+    since?: string,
+    until?: string
+  ): Promise<{ ok: boolean; report?: RuncomputerUsageReport; error?: string }> {
+    try {
+      const qs = new URLSearchParams();
+      if (since) qs.set('since', since);
+      if (until) qs.set('until', until);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`/api/ai/runcomputer/usage${suffix}`, {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        return {
+          ok: false,
+          error: data?.error || data?.message || 'Sesi RunComputer berakhir. Silakan login ulang.',
+        };
+      }
+      if (!res.ok || data?.status !== true) {
+        return {
+          ok: false,
+          error: data?.error || data?.message || 'Gagal memuat riwayat pemakaian RunComputer.',
+        };
+      }
+      const rateRp =
+        Number(data.rateRp) > 0
+          ? Number(data.rateRp)
+          : this.state.runcomputerRateRp || RUNCOMPUTER_DEFAULT_RATE_RP;
+      const costUsd = Number(data?.totals?.cost_usd) || 0;
+      const report: RuncomputerUsageReport = {
+        source: data.source === 'live' ? 'live' : 'session',
+        note: typeof data.note === 'string' && data.note.trim() ? data.note.trim() : null,
+        since: String(data.since || since || ''),
+        until: String(data.until || until || ''),
+        rateRp,
+        rows: Array.isArray(data.rows) ? data.rows : [],
+        totals: {
+          requests: Number(data?.totals?.requests) || 0,
+          prompt_tokens: Number(data?.totals?.prompt_tokens) || 0,
+          cached_tokens: Number(data?.totals?.cached_tokens) || 0,
+          completion_tokens: Number(data?.totals?.completion_tokens) || 0,
+          total_tokens: Number(data?.totals?.total_tokens) || 0,
+          cost_usd: costUsd,
+          cost_idr: Number(data?.totals?.cost_idr) || costUsd * rateRp,
+        },
+        checkedAt: Number(data.checkedAt) || Date.now(),
+      };
+      return { ok: true, report };
+    } catch {
+      return { ok: false, error: 'Gagal memuat riwayat pemakaian RunComputer dari server.' };
+    }
+  }
+
+  public async logoutRuncomputer(): Promise<void> {
+    const token = this.runcomputerSessionToken;
+    this.runcomputerSessionToken = null;
+    persistAiPrefs({
+      provider: 'masterfx',
+      masterfxModel: this.state.masterfxModel,
+      deatcodeModel: this.state.deatcodeModel,
+      runcomputerModel: this.state.runcomputerModel,
+    });
+    this.state = {
+      ...this.state,
+      provider: 'masterfx',
+      runcomputerConnected: false,
+      runcomputerMaskedKey: null,
+      runcomputerBalance: null,
+    };
+    this.emit();
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'MasterFX',
+      };
+      if (token) {
+        headers['X-Runcomputer-Session'] = token;
+      }
+      await fetch('/api/ai/runcomputer/logout', {
         method: 'POST',
         headers,
         credentials: 'include',

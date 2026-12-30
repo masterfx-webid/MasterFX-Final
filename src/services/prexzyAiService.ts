@@ -41,6 +41,8 @@ import {
   MASTERFX_DEFAULT_MODEL,
   MASTERFX_PREXZY_MODELS,
   normalizeMasterfxModelId,
+  RUNCOMPUTER_DEFAULT_MODEL,
+  RuncomputerBalanceInfo,
 } from './aiConfigService';
 import {
   buildAiChartDrawPromptInstruction,
@@ -160,7 +162,7 @@ export function humanTf(tfStr?: string, defaultGranularity?: number): string {
 
 export interface PrexzyAiResponse {
   status: boolean;
-  engine?: 'masterfx' | 'deatcode';
+  engine?: 'masterfx' | 'deatcode' | 'runcomputer';
   provider: string;
   service?: string;
   model?: string;
@@ -168,6 +170,8 @@ export interface PrexzyAiResponse {
   timestamp: string;
   error?: string;
   deatcodeBalance?: DeatcodeBalanceInfo | null;
+  runcomputerBalance?: RuncomputerBalanceInfo | null;
+  runcomputerCost?: { usd: number; idr?: number };
   chartDrawings?: RawAiChartDrawingCommand[];
 }
 
@@ -2285,6 +2289,116 @@ ${appMenuGuideSection}`;
         };
         aiResponseCache.set(deatcodeCacheKey, { data: dcSuccess, time: Date.now() });
         return dcSuccess;
+      } catch (err: any) {
+        clearTimeout(timeoutId);
+        throw err;
+      }
+    }
+
+    if (aiCfg.provider === 'runcomputer') {
+      let currentCfg = aiCfg;
+      if (!currentCfg.runcomputerConnected) {
+        const restored = await aiConfigService.restoreRuncomputerSession();
+        currentCfg = aiConfigService.getState();
+        if (!restored || !currentCfg.runcomputerConnected) {
+          throw new Error(
+            'Belum login RunComputer. Buka Pengaturan AI lalu masukkan API key RunComputer Anda.'
+          );
+        }
+      }
+
+      const selectedRcModel =
+        (currentCfg.runcomputerModel || '').trim() || RUNCOMPUTER_DEFAULT_MODEL;
+      const rcCacheKey = `runcomputer:${selectedRcModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
+      const cachedRc = aiResponseCache.get(rcCacheKey);
+      if (cachedRc && Date.now() - cachedRc.time < CACHE_TTL_MS) {
+        if (!isDegenerateAiResponse(cachedRc.data.response)) {
+          return cachedRc.data;
+        }
+        aiResponseCache.delete(rcCacheKey);
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 35000);
+      if (signal) {
+        signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
+
+      try {
+        const resp = await fetch('/api/prexzy/ask', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders(),
+          credentials: 'include',
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: 'runcomputer',
+            aiProvider: 'runcomputer',
+            runcomputerModel: selectedRcModel,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
+        const data = await resp.json().catch(() => ({}));
+
+        if (!resp.ok || data?.status !== true || !data?.response) {
+          if (resp.status === 401) {
+            void aiConfigService.refreshRuncomputerBalance();
+          }
+          throw new Error(
+            data?.error ||
+              data?.message ||
+              (resp.status === 402
+                ? 'Saldo kredit RunComputer habis atau batas budget API key tercapai. Silakan top up di runcomputer.id/dashboard.'
+                : resp.status === 401
+                  ? 'API key atau sesi RunComputer tidak valid. Silakan login ulang di Pengaturan AI.'
+                  : `RunComputer AI gagal merespons (HTTP ${resp.status}).`)
+          );
+        }
+
+        const { cleanText: rcCleanText, commands: rcChartDrawings } =
+          extractAndStripAiChartDrawBlocks(data.response);
+        const finalResponse = ensureMentorPersonaAndTraderName(rcCleanText, targetTraderName);
+        if (isDegenerateAiResponse(finalResponse)) {
+          throw new Error('Respon RunComputer AI tidak valid atau terlalu singkat.');
+        }
+
+        aiConfigService.applyRuncomputerSessionToken(data?.runcomputerSessionToken);
+        const resolvedRcModel = String(data.model || selectedRcModel);
+        aiConfigService.recordRuncomputerCompletionMetadata({
+          model: resolvedRcModel,
+          latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
+          switchToModel: Boolean(data.fallbackFrom && resolvedRcModel !== selectedRcModel),
+        });
+
+        const balance: RuncomputerBalanceInfo | null = data?.runcomputerBalance || null;
+        if (balance) {
+          aiConfigService.applyRuncomputerBalance(balance);
+        } else {
+          void aiConfigService.refreshRuncomputerBalance();
+        }
+
+        const rcSuccess: PrexzyAiResponse = {
+          status: true,
+          engine: 'runcomputer',
+          provider: 'runcomputer',
+          service:
+            data.service || `Mentor Trading MasterFX (${data.modelName || resolvedRcModel})`,
+          model: resolvedRcModel,
+          response: finalResponse,
+          timestamp: data.timestamp || new Date().toISOString(),
+          runcomputerBalance: balance,
+          runcomputerCost:
+            data?.runcomputerCost && typeof data.runcomputerCost.usd === 'number'
+              ? data.runcomputerCost
+              : undefined,
+          chartDrawings: rcChartDrawings.length > 0 ? rcChartDrawings : undefined,
+        };
+        aiResponseCache.set(rcCacheKey, { data: rcSuccess, time: Date.now() });
+        return rcSuccess;
       } catch (err: any) {
         clearTimeout(timeoutId);
         throw err;
