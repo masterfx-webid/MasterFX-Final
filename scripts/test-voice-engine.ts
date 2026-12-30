@@ -227,7 +227,7 @@ assert(
 
 // 6. Mentor Trading MasterFX Persona & Registered Account Name
 console.log('\n--- 6. Mentor Trading MasterFX Persona & Registered Name Greeting ---');
-const { formatTraderCallName, ensureMentorPersonaAndTraderName } = await import('../src/services/prexzyAiService');
+const { formatTraderCallName, ensureMentorPersonaAndTraderName } = await import('../src/services/aiChatService');
 
 assert(
   formatTraderCallName('Master') === 'Kak Master',

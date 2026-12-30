@@ -1,6 +1,6 @@
 import { jsonResponse, errorResponse, getNodeBuiltin, isNodeRuntime } from '../utils';
 import { Env } from '../types';
-import { normalizeMasterfxModelId } from './aiConfig';
+import { generateWithActiveAi } from './aiChat';
 
 export interface TvScheduleItem {
   id: string;
@@ -95,7 +95,7 @@ function formatEtTime(startDate: Date, endDate: Date): string {
   return `${etFormatter.format(startDate)} - ${etFormatter.format(endDate)} ET`;
 }
 
-// Query MasterFX AI with low-latency timeout to search internet sources for official TV schedule
+// Query active configured AI provider (Deatcode / XemaruX) for official TV schedule
 async function callMasterFxAiForSchedule(
   channelName: string,
   country: string,
@@ -103,8 +103,10 @@ async function callMasterFxAiForSchedule(
   dateStr: string,
   weekday: string,
   req?: Request,
-  _env?: Env
+  env?: Env
 ): Promise<string | null> {
+  if (!req) return null;
+
   const isEnglish =
     country.toUpperCase() === 'US' ||
     country.toUpperCase() === 'GB' ||
@@ -123,85 +125,13 @@ Susun jadwal siaran 24 jam dengan nama program asli, presenter, kategori, dan de
 Keluarkan HANYA format baris berikut (satu program per baris, tanpa intro/outro):
 HH:MM - HH:MM | Nama Program Asli | Host/Presenter | Kategori | Deskripsi Singkat`;
 
-  const selectedMasterfxModel = normalizeMasterfxModelId(
-    req?.headers.get('x-masterfx-model') || 'gemini'
-  );
-
-  // Verified fast MasterFX endpoints
-  const baseEndpoints = [
-    {
-      id: 'gemini',
-      url: 'https://prexzyapis.com/ai/gemini',
-      method: 'POST',
-      body: JSON.stringify({ prompt }),
-      timeout: 4500,
-    },
-    {
-      id: 'chatpro',
-      url: 'https://prexzyapis.com/ai/chatpro',
-      method: 'POST',
-      body: JSON.stringify({ prompt }),
-      timeout: 4500,
-    },
-    {
-      id: 'powerbrain',
-      url: 'https://prexzyapis.com/ai/powerbrain',
-      method: 'POST',
-      body: JSON.stringify({ prompt }),
-      timeout: 4500,
-    },
-    {
-      id: 'aiw3',
-      url: 'https://prexzyapis.com/ai/aiw3',
-      method: 'POST',
-      body: JSON.stringify({ prompt }),
-      timeout: 4500,
-    },
-  ];
-  const preferredEp = baseEndpoints.find((e) => e.id === selectedMasterfxModel);
-  const endpoints = preferredEp
-    ? [preferredEp, ...baseEndpoints.filter((e) => e.id !== preferredEp.id)]
-    : baseEndpoints;
-
-  for (const ep of endpoints) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), ep.timeout);
-
-      const res = await fetch(ep.url, {
-        method: ep.method,
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/plain, */*',
-        },
-        body: ep.body,
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const raw = await res.text();
-        try {
-          const parsed = JSON.parse(raw);
-          const txt =
-            parsed.response ||
-            parsed.result ||
-            parsed.reply ||
-            parsed.answer ||
-            (Array.isArray(parsed.chunks) ? parsed.chunks.join('') : '');
-          if (txt && typeof txt === 'string' && txt.includes('|')) {
-            return txt;
-          }
-        } catch {
-          if (raw && raw.includes('|')) {
-            return raw;
-          }
-        }
-      }
-    } catch {
-      // Continue quickly to next endpoint or resilient MasterFX blueprint
+  try {
+    const aiRes = await generateWithActiveAi(req, prompt, { env });
+    if (aiRes.ok && aiRes.text && aiRes.text.includes('|')) {
+      return aiRes.text;
     }
+  } catch {
+    // Gracefully fall back to resilient MasterFX schedule blueprint
   }
 
   return null;

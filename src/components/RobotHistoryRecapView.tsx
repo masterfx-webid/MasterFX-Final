@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AutoSignalItem } from '../types';
 import { BTN_TAB_ACTIVE_FINTECH } from '../utils/buttonStyles';
 import {
@@ -85,6 +85,38 @@ export const RobotHistoryRecapView: React.FC<RobotHistoryRecapViewProps> = ({
 }) => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_STEP);
+  const [todayDayKey, setTodayDayKey] = useState<string>(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  });
+
+  useEffect(() => {
+    let timerId: number | undefined;
+    const getKey = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    };
+    const scheduleNextMidnight = () => {
+      const now = new Date();
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 500);
+      timerId = window.setTimeout(() => {
+        setTodayDayKey(getKey());
+        scheduleNextMidnight();
+      }, Math.max(1000, next.getTime() - now.getTime()));
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        const k = getKey();
+        setTodayDayKey((prev) => (prev === k ? prev : k));
+      }
+    };
+    scheduleNextMidnight();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
 
   const metrics = useMemo(
     () =>
@@ -93,9 +125,10 @@ export const RobotHistoryRecapView: React.FC<RobotHistoryRecapViewProps> = ({
         metaBySignalId,
         period,
         accountBalance,
-        false
+        false,
+        new Date()
       ),
-    [signals, metaBySignalId, period, accountBalance]
+    [signals, metaBySignalId, period, accountBalance, todayDayKey]
   );
 
   const filteredList = useMemo(() => {

@@ -410,6 +410,11 @@ function formatSignedMoney(value: number): string {
   return `${sign}$${formatIndoNumber(Math.abs(value), 2)}`;
 }
 
+function getLocalDayKey(nowMs: number = Date.now()): string {
+  const d = new Date(nowMs);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function getTodayBoundsSec(nowSec: number = Math.floor(Date.now() / 1000)): {
   startSec: number;
   endSec: number;
@@ -429,11 +434,15 @@ function isOrderInPeriodBounds(
   includeActive: boolean = false
 ): boolean {
   if (includeActive && !sig.isClosed) return true;
-  if (sig.isClosed) {
-    const closeRef = sig.closedAtSec && sig.closedAtSec > 0 ? sig.closedAtSec : sig.createdAtSec;
-    return closeRef >= bounds.startSec && closeRef <= bounds.endSec;
-  }
-  return sig.createdAtSec >= bounds.startSec && sig.createdAtSec <= bounds.endSec;
+  // Filter by order entry time (the exact timestamp displayed on every order card)
+  // so yesterday's trades never leak into "ROBOT HARI INI" even if closed after midnight.
+  const entryRef =
+    sig.createdAtSec && sig.createdAtSec > 0
+      ? sig.createdAtSec
+      : sig.closedAtSec && sig.closedAtSec > 0
+        ? sig.closedAtSec
+        : 0;
+  return entryRef >= bounds.startSec && entryRef <= bounds.endSec;
 }
 
 function formatReasonDescription(reason: string): string {
@@ -714,6 +723,40 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const [showRobotRiskConfirm, setShowRobotRiskConfirm] = useState(false);
   const [showPerformanceShareModal, setShowPerformanceShareModal] = useState(false);
   const [historyPeriod, setHistoryPeriod] = useState<PerformanceCardPeriod>('today');
+  const [todayDayKey, setTodayDayKey] = useState<string>(() => getLocalDayKey());
+
+  useEffect(() => {
+    let timerId: number | undefined;
+    const scheduleNextMidnight = () => {
+      const now = new Date();
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        0,
+        500
+      );
+      const delay = Math.max(1000, nextMidnight.getTime() - now.getTime());
+      timerId = window.setTimeout(() => {
+        setTodayDayKey(getLocalDayKey());
+        scheduleNextMidnight();
+      }, delay);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        const currentKey = getLocalDayKey();
+        setTodayDayKey((prev) => (prev === currentKey ? prev : currentKey));
+      }
+    };
+    scheduleNextMidnight();
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
 
   const initialSymbolId =
     availableSymbols && availableSymbols.length > 0
@@ -2498,7 +2541,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       const matchingToday = robotMtHistorySignals.filter(
         (sig) =>
           sig.primaryIndicator === key &&
-          isOrderInPeriodBounds(sig, todayBounds, true)
+          isOrderInPeriodBounds(sig, todayBounds, false)
       );
 
       const stats = autoSignalService.computeStats(matchingToday);
@@ -2557,7 +2600,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
 
     return map;
-  }, [isActive, screen, robotMtHistorySignals, resolveStrategySymbol, snapshot.indicatorConfig]);
+  }, [isActive, screen, robotMtHistorySignals, resolveStrategySymbol, snapshot.indicatorConfig, todayDayKey]);
 
   const sortedIndicatorOrder = useMemo(() => {
     if (!isActive || screen !== 'settings') {
@@ -3050,14 +3093,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     mtQuoteTickSeq,
   ]);
 
-  // Main Screen: "ROBOT HARI INI" uses real MetaTrader robot orders today (+ currently active/pending robot orders)
+  // Main Screen: "ROBOT HARI INI" strictly shows real MetaTrader robot orders opened today (local time)
   const mainTodayFiltered = useMemo(() => {
     if (!isActive || (screen !== 'main' && screen !== 'settings')) {
       return [];
     }
     const todayBounds = getTodayBoundsSec();
-    return robotMtHistorySignals.filter((sig) => isOrderInPeriodBounds(sig, todayBounds, true));
-  }, [isActive, screen, robotMtHistorySignals]);
+    return robotMtHistorySignals.filter((sig) => isOrderInPeriodBounds(sig, todayBounds, false));
+  }, [isActive, screen, robotMtHistorySignals, todayDayKey]);
 
   const todayStats = useMemo(() => {
     if (!isActive || screen !== 'main') {
@@ -3079,8 +3122,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     ) {
       return [];
     }
-    const activeOnes = mainTodayFiltered.filter((s) => !s.isClosed);
-    const closedOnes = mainTodayFiltered.filter((s) => s.isClosed);
+    const activeOnes = mainTodayFiltered
+      .filter((s) => !s.isClosed)
+      .sort((a, b) => b.createdAtSec - a.createdAtSec);
+    const closedOnes = mainTodayFiltered
+      .filter((s) => s.isClosed)
+      .sort((a, b) => b.createdAtSec - a.createdAtSec);
     return [...activeOnes, ...closedOnes];
   }, [isActive, screen, mainTodayFiltered]);
 

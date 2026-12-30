@@ -28,15 +28,12 @@ import {
   DeatcodeModelMeta,
   DeatcodeTokscaleReport,
   formatDeatcodeTokens,
-  MASTERFX_DEFAULT_MODEL,
-  MASTERFX_PREXZY_MODELS,
   XEMARUX_CONSOLE_URL,
   XEMARUX_DEFAULT_MODEL,
   XemaruxModelMeta,
   XemaruxUsageReport,
 } from '../services/aiConfigService';
 import { AiBrandIcon, DeatcodeBrandIcon, XemaruxBrandIcon } from './AiBrandIcon';
-import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 
 function toLocalDateInput(date: Date): string {
   const y = date.getFullYear();
@@ -71,8 +68,6 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isAutoSyncingModels, setIsAutoSyncingModels] = useState<boolean>(false);
-  const [masterfxSearch, setMasterfxSearch] = useState<string>('');
-  const [masterfxCategoryFilter, setMasterfxCategoryFilter] = useState<string>('ALL');
   const [deatcodeKeyInput, setDeatcodeKeyInput] = useState<string>('');
   const [showDeatcodeKey, setShowDeatcodeKey] = useState<boolean>(false);
   const [isDeatcodeLoggingIn, setIsDeatcodeLoggingIn] = useState<boolean>(false);
@@ -96,23 +91,11 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const [xemaruxUsageReport, setXemaruxUsageReport] = useState<XemaruxUsageReport | null>(null);
   const [xemaruxUsageLoading, setXemaruxUsageLoading] = useState<boolean>(false);
   const [xemaruxUsageError, setXemaruxUsageError] = useState<string | null>(null);
-  const activeClickSeqRef = useRef<number>(0);
+  const [modelHealth, setModelHealth] = useState<
+    Record<string, { status: 'checking' | 'ok' | 'error'; latencyMs?: number }>
+  >({});
 
-  const activeProvider =
-    aiState.provider === 'deatcode'
-      ? 'deatcode'
-      : aiState.provider === 'xemarux'
-        ? 'xemarux'
-        : 'masterfx';
-  const modelHealth = aiState.modelHealth || {};
-  const masterfxModels = useMemo(
-    () =>
-      aiState.masterfxModels && aiState.masterfxModels.length > 0
-        ? aiState.masterfxModels
-        : MASTERFX_PREXZY_MODELS,
-    [aiState.masterfxModels]
-  );
-  const masterfxMeta = aiState.masterfxCatalogMeta;
+  const activeProvider = aiState.provider === 'xemarux' ? 'xemarux' : 'deatcode';
   const deatcodeModels = useMemo(
     () => aiState.deatcodeModels || [],
     [aiState.deatcodeModels]
@@ -129,41 +112,18 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     return unsub;
   }, []);
 
-  // Automatically sync catalog & check models whenever opened (and refresh periodically)
+  // Automatically sync Deatcode & XemaruX sessions/catalogs whenever opened
   useEffect(() => {
     if (!isOpen) return;
-    let cancelled = false;
 
-    const runAutoSync = async (force: boolean) => {
-      if (cancelled) return;
-      setIsAutoSyncingModels(true);
-      try {
-        const syncRes = await aiConfigService.fetchMasterfxModels(force);
-        if (cancelled) return;
-        if (syncRes.fallbackFromRemovedModel) {
-          setErrorMsg(
-            `Model "${syncRes.fallbackFromRemovedModel}" tidak lagi tersedia. Dialihkan otomatis ke model aktif.`
-          );
-        }
-        await aiConfigService.checkAllMasterfxModels(force);
-      } finally {
-        if (!cancelled) {
-          setIsAutoSyncingModels(false);
-        }
-      }
-    };
-
-    void runAutoSync(false);
     void aiConfigService.fetchDeatcodeModels(false);
     void aiConfigService.restoreDeatcodeSession();
     void aiConfigService.restoreXemaruxSession();
     const intervalId = window.setInterval(() => {
-      void runAutoSync(true);
       void aiConfigService.fetchDeatcodeModels(false);
     }, 5 * 60_000);
 
     return () => {
-      cancelled = true;
       window.clearInterval(intervalId);
     };
   }, [isOpen]);
@@ -224,196 +184,6 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [isOpen, onClose]);
-
-  const activeMasterfxModelObj = useMemo(
-    () =>
-      masterfxModels.find(
-        (m) => m.id === (aiState.masterfxModel || MASTERFX_DEFAULT_MODEL)
-      ) || masterfxModels[0],
-    [masterfxModels, aiState.masterfxModel]
-  );
-
-  const getMasterfxVendorName = useCallback((m: (typeof masterfxModels)[number]): string | null => {
-    if (m.featured || m.category === 'featured') {
-      return m.id === 'gemini' ? 'Google' : null;
-    }
-    const clean = (m.provider || '').replace(/^(MasterFX|Prexzy)\s*·\s*/i, '').trim();
-    if (!clean) return 'AI Chat';
-    return clean;
-  }, []);
-
-  const masterfxFilterGroups = useMemo(() => {
-    const VENDOR_PRIORITY = [
-      'Google',
-      'OpenAI',
-      'Anthropic',
-      'DeepSeek',
-      'Meta',
-      'xAI',
-      'Mistral',
-      'Qwen',
-      'NVIDIA',
-      'Zhipu GLM',
-      'MiniMax',
-      'OpenBMB',
-      'Xiaomi',
-      'StepFun',
-      'Laguna',
-    ];
-    let featuredCount = 0;
-    let readyCount = 0;
-    let newCount = 0;
-    const vendorCounts = new Map<string, number>();
-
-    for (const m of masterfxModels) {
-      if (m.featured || m.category === 'featured') featuredCount++;
-      if (modelHealth[`masterfx:${m.id}`]?.status === 'ok') readyCount++;
-      if (m.isNew) newCount++;
-      const vendor = getMasterfxVendorName(m);
-      if (vendor) {
-        vendorCounts.set(vendor, (vendorCounts.get(vendor) || 0) + 1);
-      }
-    }
-
-    const sortedVendors = Array.from(vendorCounts.entries())
-      .filter(([v]) => v !== 'AI Chat' && v !== 'AI Pro' && v !== 'LLM')
-      .sort(([a], [b]) => {
-        const ia = VENDOR_PRIORITY.indexOf(a);
-        const ib = VENDOR_PRIORITY.indexOf(b);
-        if (ia >= 0 && ib >= 0) return ia - ib;
-        if (ia >= 0) return -1;
-        if (ib >= 0) return 1;
-        return a.localeCompare(b);
-      });
-
-    const statusTabs: Array<{ id: string; label: string; brand: string }> = [
-      { id: 'ALL', label: `Semua (${masterfxModels.length})`, brand: 'all' },
-    ];
-    if (featuredCount > 0) {
-      statusTabs.push({ id: '__featured__', label: `Utama (${featuredCount})`, brand: 'featured' });
-    }
-    if (readyCount > 0) {
-      statusTabs.push({ id: '__ready__', label: `Online (${readyCount})`, brand: 'ready' });
-    }
-    if (newCount > 0) {
-      statusTabs.push({ id: '__new__', label: `Baru (${newCount})`, brand: 'new' });
-    }
-
-    const providerTabs: Array<{ id: string; label: string; brand: string }> = [];
-    for (const [vendor, count] of sortedVendors) {
-      providerTabs.push({ id: `vendor:${vendor}`, label: `${vendor} (${count})`, brand: vendor });
-    }
-    const otherProCount = (vendorCounts.get('AI Pro') || 0) + (vendorCounts.get('LLM') || 0);
-    if (otherProCount > 0) {
-      providerTabs.push({ id: 'vendor:AI Pro', label: `Lainnya (${otherProCount})`, brand: 'featured' });
-    }
-    const aiChatCount = vendorCounts.get('AI Chat') || 0;
-    if (aiChatCount > 0) {
-      providerTabs.push({ id: 'vendor:AI Chat', label: `AI Chat (${aiChatCount})`, brand: 'chat' });
-    }
-
-    return {
-      statusTabs,
-      providerTabs,
-      allTabs: [...statusTabs, ...providerTabs],
-    };
-  }, [masterfxModels, modelHealth, getMasterfxVendorName]);
-
-  useEffect(() => {
-    if (masterfxCategoryFilter === 'ALL') return;
-    if (!masterfxFilterGroups.allTabs.some((t) => t.id === masterfxCategoryFilter)) {
-      setMasterfxCategoryFilter('ALL');
-    }
-  }, [masterfxCategoryFilter, masterfxFilterGroups]);
-
-  const filteredMasterfxModels = useMemo(() => {
-    const q = masterfxSearch.trim().toLowerCase();
-    return masterfxModels.filter((m) => {
-      if (masterfxCategoryFilter === '__featured__' && !(m.featured || m.category === 'featured')) {
-        return false;
-      }
-      if (masterfxCategoryFilter === '__ready__' && modelHealth[`masterfx:${m.id}`]?.status !== 'ok') {
-        return false;
-      }
-      if (masterfxCategoryFilter === '__new__' && !m.isNew) {
-        return false;
-      }
-      if (masterfxCategoryFilter.startsWith('vendor:')) {
-        const targetVendor = masterfxCategoryFilter.slice('vendor:'.length);
-        const mVendor = getMasterfxVendorName(m);
-        if (targetVendor === 'AI Pro') {
-          if (mVendor !== 'AI Pro' && mVendor !== 'LLM') return false;
-        } else if (mVendor !== targetVendor) {
-          return false;
-        }
-      }
-      if (!q) return true;
-      return (
-        m.name.toLowerCase().includes(q) ||
-        m.id.toLowerCase().includes(q) ||
-        m.provider.toLowerCase().includes(q) ||
-        m.tier.toLowerCase().includes(q) ||
-        m.description.toLowerCase().includes(q)
-      );
-    });
-  }, [masterfxModels, masterfxSearch, masterfxCategoryFilter, modelHealth, getMasterfxVendorName]);
-
-  const masterfxSyncTimeLabel = useMemo(() => {
-    if (!masterfxMeta?.fetchedAt) return null;
-    try {
-      return new Date(masterfxMeta.fetchedAt).toLocaleTimeString('id-ID', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return null;
-    }
-  }, [masterfxMeta?.fetchedAt]);
-
-  const handleSelectMasterfxModel = async (modelId: string) => {
-    const seq = ++activeClickSeqRef.current;
-    setErrorMsg(null);
-    setSuccessMsg(null);
-
-    try {
-      const checkRes = await aiConfigService.checkModelHealth(modelId);
-      if (seq !== activeClickSeqRef.current) return;
-
-      if (checkRes.ok) {
-        setSuccessMsg(AI_MODEL_READY_MESSAGE);
-        aiConfigService.setMasterfxModel(modelId);
-      } else {
-        setErrorMsg(AI_MODEL_UNREACHABLE_MESSAGE);
-      }
-    } catch (err: any) {
-      if (err?.name === 'AbortError' || seq !== activeClickSeqRef.current) return;
-      setErrorMsg(AI_MODEL_UNREACHABLE_MESSAGE);
-    }
-  };
-
-  const handleManualSyncMasterfxModels = async () => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setIsAutoSyncingModels(true);
-    try {
-      const syncRes = await aiConfigService.fetchMasterfxModels(true);
-      const total = syncRes.models.length;
-      const addedCount = syncRes.meta.addedIds.length;
-      const removedCount = syncRes.meta.removedIds.length;
-      const parts: string[] = [`Daftar model disinkronkan: ${total} model AI chat`];
-      if (addedCount > 0) parts.push(`+${addedCount} model baru`);
-      if (removedCount > 0) parts.push(`-${removedCount} model dihapus`);
-      if (syncRes.fallbackFromRemovedModel) {
-        parts.push(`"${syncRes.fallbackFromRemovedModel}" hilang, dialihkan otomatis`);
-      }
-      setSuccessMsg(
-        parts.length > 1 ? `${parts[0]} (${parts.slice(1).join(' · ')}).` : `${parts[0]}.`
-      );
-      await aiConfigService.checkAllMasterfxModels(true);
-    } finally {
-      setIsAutoSyncingModels(false);
-    }
-  };
 
   const handleManualSyncDeatcode = async () => {
     setErrorMsg(null);
@@ -504,7 +274,12 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     setTokscaleReport(null);
     setTokscaleError(null);
     await aiConfigService.logoutDeatcode();
-    setSuccessMsg('Berhasil keluar dari Deatcode AI. Kembali ke MasterFX AI.');
+    const nextState = aiConfigService.getState();
+    setSuccessMsg(
+      nextState.xemaruxConnected
+        ? 'Berhasil keluar dari Deatcode AI. Otomatis beralih ke XemaruX AI.'
+        : 'Berhasil keluar dari Deatcode AI.'
+    );
   };
 
   const handleManualSyncXemarux = async () => {
@@ -595,7 +370,13 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     setErrorMsg(null);
     setSuccessMsg(null);
     aiConfigService.setXemaruxModel(model.id);
+    const key = `xemarux:${model.id}`;
+    setModelHealth((prev) => ({ ...prev, [key]: { status: 'checking' } }));
     const check = await aiConfigService.checkXemaruxModelHealth(model.id);
+    setModelHealth((prev) => ({
+      ...prev,
+      [key]: { status: check.ok ? 'ok' : 'error', latencyMs: check.latencyMs },
+    }));
     if (check.ok) {
       setSuccessMsg(`Model XemaruX aktif: ${model.name} (${AI_MODEL_READY_MESSAGE}).`);
     } else {
@@ -609,7 +390,12 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     setXemaruxUsageReport(null);
     setXemaruxUsageError(null);
     await aiConfigService.logoutXemarux();
-    setSuccessMsg('Berhasil keluar dari XemaruX AI. Kembali ke MasterFX AI.');
+    const nextState = aiConfigService.getState();
+    setSuccessMsg(
+      nextState.deatcodeConnected
+        ? 'Berhasil keluar dari XemaruX AI. Otomatis beralih ke Deatcode AI.'
+        : 'Berhasil keluar dari XemaruX AI.'
+    );
   };
 
   const activeDeatcodeModelObj: DeatcodeModelMeta | undefined = useMemo(
@@ -794,24 +580,6 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     return 'Akun Terhubung';
   }, [aiState.xemaruxAccount]);
 
-  const onlineModelCount = useMemo(() => {
-    let count = 0;
-    for (const m of masterfxModels) {
-      if (modelHealth[`masterfx:${m.id}`]?.status === 'ok') count++;
-    }
-    return count;
-  }, [masterfxModels, modelHealth]);
-
-  const cleanActiveProvider = useMemo(() => {
-    return (activeMasterfxModelObj?.provider || 'MasterFX')
-      .replace(/^Prexzy\s*·/i, 'MasterFX ·')
-      .replace(/^MasterFX\s*·\s*LLM$/i, 'MasterFX · AI Pro');
-  }, [activeMasterfxModelObj?.provider]);
-
-  const showActiveTier = Boolean(
-    activeMasterfxModelObj?.tier && !/^llm$/i.test(activeMasterfxModelObj.tier.trim())
-  );
-
   const renderConnectionStatus = (
     entry?: { status: 'checking' | 'ok' | 'error'; latencyMs?: number },
     size: 'sm' | 'md' = 'sm'
@@ -883,11 +651,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             </button>
             <div className="min-w-0 text-left">
               <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5">
-                {activeProvider === 'deatcode'
-                  ? 'DEATCODE AI'
-                  : activeProvider === 'xemarux'
-                    ? 'XEMARUX AI'
-                    : 'MASTERFX AI'}
+                {activeProvider === 'xemarux' ? 'XEMARUX AI' : 'DEATCODE AI'}
               </span>
               <h1 className="text-[13.5px] sm:text-[15px] font-black font-sans tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight whitespace-nowrap">
                 PENGATURAN AI
@@ -898,14 +662,12 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
           {/* Right Floating Capsule */}
           <button
             type="button"
-            id="btn_sync_masterfx_models"
+            id="btn_sync_ai_models"
             disabled={isAutoSyncingModels}
             onClick={() =>
-              void (activeProvider === 'deatcode'
-                ? handleManualSyncDeatcode()
-                : activeProvider === 'xemarux'
-                  ? handleManualSyncXemarux()
-                  : handleManualSyncMasterfxModels())
+              void (activeProvider === 'xemarux'
+                ? handleManualSyncXemarux()
+                : handleManualSyncDeatcode())
             }
             aria-label={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
             title={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
@@ -920,38 +682,11 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       {/* Scrollable Body */}
       <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-[72px] pb-12">
         <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-3.5">
-          {/* Top Provider Switcher — 3 symmetrical tabs */}
+          {/* Top Provider Switcher — 2 symmetrical tabs (Deatcode | XemaruX) */}
           <nav
             aria-label="Pilih penyedia AI"
-            className="fintech-card rounded-2xl p-1 sm:p-1.5 grid grid-cols-3 gap-1 sm:gap-1.5"
+            className="fintech-card rounded-2xl p-1 sm:p-1.5 grid grid-cols-2 gap-1 sm:gap-1.5"
           >
-            <button
-              type="button"
-              id="tab_ai_provider_masterfx"
-              onClick={() => {
-                setErrorMsg(null);
-                setSuccessMsg(null);
-                aiConfigService.setProvider('masterfx');
-              }}
-              className={`h-10 sm:h-11 px-1 sm:px-3 rounded-xl text-[10.5px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 transition-all active:scale-[0.98] cursor-pointer ${
-                activeProvider === 'masterfx'
-                  ? 'bg-[#ea580c] text-[#ffffff]'
-                  : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
-              }`}
-            >
-              <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-md sm:rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
-                <MasterFxBrandLogo
-                  size="xs"
-                  tight
-                  showBg={false}
-                  primaryColor="#131722"
-                  accentColor="#ea580c"
-                  className="w-3.5 h-3 sm:w-4 sm:h-3 shrink-0"
-                />
-              </span>
-              <span className="truncate">MasterFX</span>
-            </button>
-
             <button
               type="button"
               id="tab_ai_provider_deatcode"
@@ -962,7 +697,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 void aiConfigService.fetchDeatcodeModels(false);
                 void aiConfigService.restoreDeatcodeSession();
               }}
-              className={`h-10 sm:h-11 px-1 sm:px-3 rounded-xl text-[10.5px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'deatcode'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
@@ -983,7 +718,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 aiConfigService.setProvider('xemarux');
                 void aiConfigService.restoreXemaruxSession();
               }}
-              className={`h-10 sm:h-11 px-1 sm:px-3 rounded-xl text-[10.5px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'xemarux'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
@@ -1027,282 +762,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             </div>
           )}
 
-          {activeProvider === 'masterfx' ? (
-          <>
-          {/* Active Model Summary Card — single clean surface, no nested sub-cards */}
-          <section id="section_masterfx_dashboard" className="fintech-card rounded-2xl p-4 sm:p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-xl bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0">
-                  <AiBrandIcon
-                    brand={`${activeMasterfxModelObj.id} ${activeMasterfxModelObj.name} ${activeMasterfxModelObj.provider}`}
-                    className="w-6 h-6"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[11px] font-semibold text-[#ea580c] dark:text-[#fb923c] block leading-none mb-1">
-                    Model Aktif
-                  </span>
-                  <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-snug truncate">
-                    {activeMasterfxModelObj.name}
-                  </h2>
-                </div>
-              </div>
-
-              <div className="pt-0.5 shrink-0">
-                {renderConnectionStatus(modelHealth[`masterfx:${activeMasterfxModelObj.id}`], 'md')}
-              </div>
-            </div>
-
-            <div className="mt-3.5 pt-3.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] space-y-2">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#404040] dark:text-[#8a8a8a]">
-                <span className="font-semibold text-[#131722] dark:text-[#e5e5e5]">{cleanActiveProvider}</span>
-                {showActiveTier && (
-                  <>
-                    <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
-                    <span>{activeMasterfxModelObj.tier}</span>
-                  </>
-                )}
-                <span aria-hidden="true" className="text-[#e5e5e5] dark:text-[#404040]">·</span>
-                <span className="font-mono-num">
-                  {onlineModelCount} dari {masterfxModels.length} model online
-                </span>
-              </div>
-
-              {activeMasterfxModelObj.description && (
-                <p className="text-xs sm:text-[13px] text-[#404040] dark:text-[#8a8a8a] leading-relaxed">
-                  {activeMasterfxModelObj.description}
-                </p>
-              )}
-            </div>
-          </section>
-
-          {/* Model Catalog & Picker */}
-          <section id="section_masterfx_models" className="fintech-card rounded-2xl p-4 sm:p-5">
-            <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
-              <div className="min-w-0">
-                <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
-                  Pilih Model AI
-                </h2>
-                <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
-                  {masterfxModels.length} model tersedia
-                  <span aria-hidden="true"> · </span>
-                  {masterfxMeta?.source === 'fallback'
-                    ? 'Katalog cadangan lokal'
-                    : masterfxSyncTimeLabel
-                      ? `Sinkron ${masterfxSyncTimeLabel}`
-                      : 'Sinkron otomatis'}
-                </p>
-              </div>
-            </div>
-
-            {/* Live Catalog Change Notice (Added / Removed models) */}
-            {((masterfxMeta?.addedIds?.length || 0) > 0 || (masterfxMeta?.removedIds?.length || 0) > 0) && (
-              <div className="mb-4 rounded-xl px-3.5 py-2.5 bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6d4f20] dark:text-[#e6b365]">
-                <span className="font-bold text-[#ea580c] dark:text-[#fb923c]">
-                  Pembaruan Katalog:
-                </span>
-                {masterfxMeta.addedIds.length > 0 && (
-                  <span className="font-semibold">
-                    +{masterfxMeta.addedIds.length} model baru
-                  </span>
-                )}
-                {masterfxMeta.removedIds.length > 0 && (
-                  <span className="font-semibold text-[#b04b36] dark:text-[#eb8c76]">
-                    -{masterfxMeta.removedIds.length} model dihapus
-                    {masterfxMeta.removedNames.length > 0 && masterfxMeta.removedNames.length <= 3
-                      ? ` (${masterfxMeta.removedNames.join(', ')})`
-                      : ''}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Search & Two Separated Wrapped Filter Groups */}
-            <div className="space-y-3.5 mb-4">
-              <div className="relative">
-                <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  id="input_search_masterfx_models"
-                  value={masterfxSearch}
-                  onChange={(e) => setMasterfxSearch(e.target.value)}
-                  placeholder="Cari nama atau penyedia model AI..."
-                  className="w-full h-10 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-9 pr-9 rounded-xl text-[13px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
-                />
-                {masterfxSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setMasterfxSearch('')}
-                    aria-label="Hapus pencarian"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Group 1: Filter & Status */}
-              <div className="space-y-2">
-                <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                  Filter &amp; Status
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {masterfxFilterGroups.statusTabs.map((tab) => {
-                    const active = masterfxCategoryFilter === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setMasterfxCategoryFilter(tab.id)}
-                        className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
-                          active
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
-                            : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
-                        }`}
-                      >
-                        <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5 shrink-0" inverted={active} />
-                        <span className="font-mono-num">{tab.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Group 2: Penyedia Model AI */}
-              <div className="space-y-2 pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
-                <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                  Penyedia Model AI
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                  {masterfxFilterGroups.providerTabs.map((tab) => {
-                    const active = masterfxCategoryFilter === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setMasterfxCategoryFilter(tab.id)}
-                        className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
-                          active
-                            ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
-                            : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
-                        }`}
-                      >
-                        <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5 shrink-0" inverted={active} />
-                        <span className="font-mono-num">{tab.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {filteredMasterfxModels.length === 0 ? (
-              <div className="py-8 px-4 text-center space-y-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
-                <p className="text-xs font-medium text-[#404040] dark:text-[#8a8a8a]">
-                  Tidak ada model AI yang cocok dengan pencarian atau filter ini.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMasterfxSearch('');
-                    setMasterfxCategoryFilter('ALL');
-                  }}
-                  className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 cursor-pointer"
-                >
-                  Tampilkan Semua ({masterfxModels.length})
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {filteredMasterfxModels.map((m) => {
-                  const isSelected = activeMasterfxModelObj.id === m.id;
-                  const checkState = modelHealth[`masterfx:${m.id}`];
-                  const cleanProvider = (m.provider || '')
-                    .replace(/^Prexzy\s*·/i, 'MasterFX ·')
-                    .replace(/^MasterFX\s*·\s*LLM$/i, 'MasterFX · AI Pro');
-                  const showTier = Boolean(m.tier && !/^llm$/i.test(m.tier.trim()));
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => void handleSelectMasterfxModel(m.id)}
-                      className={`w-full rounded-2xl border p-3.5 text-left transition-all active:scale-[0.988] cursor-pointer flex flex-col gap-2.5 ${
-                        isSelected
-                          ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#ea580c]'
-                          : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
-                      }`}
-                    >
-                      {/* Row 1: Brand Symbol, Model Name & Selection Indicator */}
-                      <div className="flex items-center justify-between gap-2.5 w-full">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="w-8 h-8 rounded-lg bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0">
-                            <AiBrandIcon brand={`${m.id} ${m.name} ${cleanProvider}`} className="w-4 h-4" />
-                          </span>
-                          <span className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
-                            {m.name}
-                          </span>
-                        </div>
-                        {isSelected ? (
-                          <span className="w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center shrink-0">
-                            <Check className="w-3 h-3" />
-                          </span>
-                        ) : (
-                          <span className="w-5 h-5 rounded-full border border-[#e5e5e5] dark:border-[#404040] bg-[#ffffff] dark:bg-transparent shrink-0" />
-                        )}
-                      </div>
-
-                      {/* Row 2: Description */}
-                      <p className="text-xs text-[#404040] dark:text-[#8a8a8a] leading-relaxed line-clamp-2">
-                        {m.description}
-                      </p>
-
-                      {/* Row 3: Unboxed Metadata & Inline Live Status */}
-                      <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full">
-                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#737373] dark:text-[#8a8a8a]">
-                          <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] whitespace-nowrap">
-                            {cleanProvider}
-                          </span>
-                          {showTier && (
-                            <>
-                              <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
-                              <span className="whitespace-nowrap">{m.tier}</span>
-                            </>
-                          )}
-                          {m.isNew && (
-                            <>
-                              <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
-                              <span className="font-semibold text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap">Baru</span>
-                            </>
-                          )}
-                        </div>
-                        {renderConnectionStatus(checkState, 'sm')}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          <section className="fintech-card rounded-2xl p-4 sm:p-5">
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[#e9efe2] dark:bg-[#1a241e] border border-[#c6d5be] dark:border-[#2a3b30] flex items-center justify-center shrink-0 mt-0.5">
-                <ShieldCheck className="w-4 h-4 text-[#2f6b43] dark:text-[#6ec089]" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] mb-1">
-                  Pengalihan Otomatis
-                </h2>
-                <p className="text-xs text-[#404040] dark:text-[#8a8a8a] leading-relaxed">
-                  Jika model yang sedang dipilih sedang offline, MasterFX AI otomatis beralih ke
-                  model lain yang tersedia agar analisa pasar dan tanya jawab tetap berjalan lancar.
-                </p>
-              </div>
-            </div>
-          </section>
-          </>
-          ) : activeProvider === 'deatcode' ? (
+          {activeProvider === 'deatcode' ? (
           <>
             {/* Deatcode Login / Account & Token Balance Card */}
             {!aiState.deatcodeConnected ? (

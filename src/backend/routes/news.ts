@@ -551,8 +551,7 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
       return (b.published || 0) - (a.published || 0);
     });
 
-    // Batch translate non-Indonesian headlines via online Prexzy AI with automatic failover
-    const preferredModel = req.headers.get('x-masterfx-model') || undefined;
+    // Batch translate non-Indonesian headlines via active AI provider (with Google GTX fallback)
     const titlesToTranslate = formattedNews
       .slice(0, 40)
       .map((n) => n.title)
@@ -565,7 +564,7 @@ export async function handleNews(req: Request, url: URL, _env?: any): Promise<Re
 
     if (titlesToTranslate.length > 0) {
       try {
-        await translateTexts(titlesToTranslate, 'id', _env, preferredModel);
+        await translateTexts(titlesToTranslate, 'id', _env, req);
       } catch (err) {
         console.warn('[News API] Headline batch translation error:', err);
       }
@@ -983,13 +982,12 @@ export async function handleNewsArticle(req: Request, url: URL, _env?: any): Pro
       const resolvedStoryPath = parsedStory.storyPath || parsedStory.story_path || storyPath;
       const targetUrl = `https://www.tradingview.com${resolvedStoryPath.startsWith('/') ? resolvedStoryPath : `/${resolvedStoryPath}`}`;
 
-      const preferredDetailModel = req.headers.get('x-masterfx-model') || undefined;
       let titleId = getCachedTranslation(title, 'id');
       if (isAlreadyIndonesian(title)) {
         titleId = title;
       } else if (!titleId || titleId.trim().toLowerCase() === title.trim().toLowerCase() || isCorruptTranslation(titleId)) {
         try {
-          const [t] = await translateTexts([title], 'id', _env, preferredDetailModel);
+          const [t] = await translateTexts([title], 'id', _env, req);
           if (t && t.trim() && t.trim().toLowerCase() !== title.trim().toLowerCase() && !isCorruptTranslation(t)) {
             titleId = t.trim();
           }
@@ -1001,7 +999,7 @@ export async function handleNewsArticle(req: Request, url: URL, _env?: any): Pro
 
       let paragraphsId: string[] | undefined = undefined;
       try {
-        paragraphsId = await translateTexts(rawParas, 'id', _env, preferredDetailModel);
+        paragraphsId = await translateTexts(rawParas, 'id', _env, req);
       } catch {
         // Handled silently
       }

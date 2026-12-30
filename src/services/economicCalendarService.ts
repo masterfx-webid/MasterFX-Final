@@ -1029,13 +1029,13 @@ export async function fetchEconomicEvents(options?: {
   }
 }
 
-const CACHE_KEY_PREXZY_EVENT_AI = 'masterfx_prexzy_event_ai_cache_v1';
-const pendingPrexzyEventFetches = new Set<string>();
+const CACHE_KEY_EVENT_AI = 'masterfx_ai_event_cache_v1';
+const pendingEventAiFetches = new Set<string>();
 
-let prexzyEventAiCache: Record<string, string> = {};
+let eventAiCache: Record<string, string> = {};
 try {
   if (typeof window !== 'undefined') {
-    const saved = localStorage.getItem(CACHE_KEY_PREXZY_EVENT_AI);
+    const saved = localStorage.getItem(CACHE_KEY_EVENT_AI);
     if (saved) {
       const parsed = JSON.parse(saved);
       if (parsed && typeof parsed === 'object') {
@@ -1045,8 +1045,8 @@ try {
             cleaned[k] = cleanMacroDescription(v);
           }
         }
-        prexzyEventAiCache = cleaned;
-        localStorage.setItem(CACHE_KEY_PREXZY_EVENT_AI, JSON.stringify(cleaned));
+        eventAiCache = cleaned;
+        localStorage.setItem(CACHE_KEY_EVENT_AI, JSON.stringify(cleaned));
       }
     }
   }
@@ -1054,10 +1054,10 @@ try {
   // ignore
 }
 
-function savePrexzyEventAiCache() {
+function saveEventAiCache() {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(CACHE_KEY_PREXZY_EVENT_AI, JSON.stringify(prexzyEventAiCache));
+      localStorage.setItem(CACHE_KEY_EVENT_AI, JSON.stringify(eventAiCache));
     }
   } catch {
     // ignore
@@ -1171,23 +1171,25 @@ function generateIndonesianMacroAnalysis(
   return `Data resmi ${title} dirilis pada level ${actual}${unit} (Konsensus: ${forecast || '-'}${unit}, Sebelumnya: ${previous || '-'}${unit}). Realisasi ini memberikan gambaran fundamental ekonomi terkini di ${country} yang mempengaruhi volatilitas jangka pendek dan penentuan harga pada ${symbolCode}.`;
 }
 
-async function fetchPrexzyEventAnalysisAsync(
+async function fetchEventAiAnalysisAsync(
   event: { title: string; country: string; currency: string; actual: string | null; forecast: string | null; previous: string | null; unit?: string },
   symbol: SymbolInfo,
   onComplete?: () => void
 ): Promise<void> {
-  const aiCfg = aiConfigService.getState();
-  const engineScope = `mfx_${aiCfg.masterfxModel || 'gemini'}`;
+  const active = aiConfigService.getActiveProviderAndModel();
+  if (!active.connected) return;
+
+  const engineScope = `${active.provider}_${active.model}`;
   const cacheKey = `${engineScope}_${event.title}_${event.actual || 'pending'}_${event.forecast || 'na'}_${event.currency}_${symbol.code}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
 
-  if (prexzyEventAiCache[cacheKey] || pendingPrexzyEventFetches.has(cacheKey)) {
+  if (eventAiCache[cacheKey] || pendingEventAiFetches.has(cacheKey)) {
     return;
   }
 
-  pendingPrexzyEventFetches.add(cacheKey);
+  pendingEventAiFetches.add(cacheKey);
 
   try {
-    const prompt = `Anda adalah Institutional Macro Analyst di MasterFX AI. Berikan analisa makroekonomi ringkas dan tajam dalam Bahasa Indonesia (2-3 kalimat) mengenai rilis data ekonomi resmi ini:
+    const prompt = `Anda adalah Institutional Macro Analyst di MasterFX. Berikan analisa makroekonomi ringkas dan tajam dalam Bahasa Indonesia (2-3 kalimat) mengenai rilis data ekonomi resmi ini:
 Event: ${event.title} (${event.country} - ${event.currency})
 Nilai: Aktual ${event.actual || '-'}${event.unit || ''} (Konsensus: ${event.forecast || '-'}${event.unit || ''}, Sebelumnya: ${event.previous || '-'}${event.unit || ''}).
 Instrumen Terkait: ${symbol.code} (${symbol.name || ''}).
@@ -1196,16 +1198,19 @@ Fokus: Jelaskan apakah data ini di atas atau di bawah ekspektasi, sentimennya te
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 14000);
 
-    const res = await fetch('/api/prexzy/ask', {
+    const res = await fetch('/api/ai/chat', {
       method: 'POST',
       credentials: 'include',
-      headers: aiConfigService.getRequestHeaders(),
+      headers: aiConfigService.getRequestHeaders({ 'X-MasterFX-AI-Provider': active.provider }),
       body: JSON.stringify({
         prompt,
         symbol: symbol.code,
         analysisType: 'macro_catalyst',
         userMessage: `${event.title} ${event.actual || ''}`,
-        masterfxModel: aiCfg.masterfxModel,
+        aiProvider: active.provider,
+        ...(active.provider === 'xemarux'
+          ? { xemaruxModel: active.model }
+          : { deatcodeModel: active.model }),
       }),
       signal: controller.signal,
     }).catch(() => null);
@@ -1215,46 +1220,61 @@ Fokus: Jelaskan apakah data ini di atas atau di bawah ekspektasi, sentimennya te
     if (res && res.ok) {
       const data = await res.json().catch(() => null);
       if (data && data.status && data.response && typeof data.response === 'string') {
-        aiConfigService.recordCompletionMetadata({
-          model: data.model,
-          cached: Boolean(data.cached),
-        });
+        if (data.provider === 'xemarux') {
+          aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
+          aiConfigService.recordXemaruxCompletionMetadata({
+            model: String(data.model || active.model),
+            latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
+          });
+          if (data.xemaruxAccount) {
+            aiConfigService.applyXemaruxAccount(data.xemaruxAccount);
+          }
+        } else if (data.provider === 'deatcode') {
+          aiConfigService.applyDeatcodeSessionToken(data?.deatcodeSessionToken);
+          aiConfigService.recordDeatcodeCompletionMetadata({
+            model: String(data.model || active.model),
+            latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
+          });
+          if (data.deatcodeBalance) {
+            aiConfigService.applyDeatcodeBalance(data.deatcodeBalance);
+          }
+        }
         const cleanText = cleanMacroDescription(data.response);
 
         if (cleanText.length > 20) {
-          prexzyEventAiCache[cacheKey] = cleanText;
-          savePrexzyEventAiCache();
+          eventAiCache[cacheKey] = cleanText;
+          saveEventAiCache();
           if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('masterfx_prexzy_event_update', { detail: { cacheKey } }));
+            window.dispatchEvent(new CustomEvent('masterfx_ai_event_update', { detail: { cacheKey } }));
           }
           if (onComplete) onComplete();
         }
       }
     }
   } catch (err) {
-    console.warn('[Calendar] Prexzy AI event analysis fetch error:', err);
+    console.warn('[Calendar] AI event analysis fetch error:', err);
   } finally {
-    pendingPrexzyEventFetches.delete(cacheKey);
+    pendingEventAiFetches.delete(cacheKey);
   }
 }
 
-export function getPrexzyEventAnalysis(
+export function getAiEventAnalysis(
   event: { title: string; country: string; currency: string; actual: string | null; forecast: string | null; previous: string | null; unit?: string; timeStr?: string },
   symbol: SymbolInfo,
   onUpdate?: () => void
 ): { text: string; isAi: boolean } {
-  const aiCfg = aiConfigService.getState();
-  const engineScope = `mfx_${aiCfg.masterfxModel || 'gemini'}`;
+  const active = aiConfigService.getActiveProviderAndModel();
+  const engineScope = `${active.provider}_${active.model}`;
   const cacheKey = `${engineScope}_${event.title}_${event.actual || 'pending'}_${event.forecast || 'na'}_${event.currency}_${symbol.code}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
 
-  if (prexzyEventAiCache[cacheKey]) {
+  if (eventAiCache[cacheKey]) {
     return {
-      text: cleanMacroDescription(prexzyEventAiCache[cacheKey]),
+      text: cleanMacroDescription(eventAiCache[cacheKey]),
       isAi: true,
     };
   }
 
-  fetchPrexzyEventAnalysisAsync(event, symbol, onUpdate);
+  void fetchEventAiAnalysisAsync(event, symbol, onUpdate);
 
   const fallbackIndonesian = cleanMacroDescription(generateIndonesianMacroAnalysis(
     event.title,

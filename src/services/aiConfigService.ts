@@ -1,4 +1,3 @@
-export const MASTERFX_DEFAULT_MODEL = 'gemini';
 export const DEATCODE_CONSOLE_URL = 'https://console.deatcode.com';
 export const DEATCODE_DEFAULT_MODEL = 'claude-sonnet-4.6';
 export const XEMARUX_CONSOLE_URL = 'https://xemarux.com';
@@ -6,7 +5,7 @@ export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-5.5';
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
-export type AiEngineProvider = 'masterfx' | 'deatcode' | 'xemarux';
+export type AiEngineProvider = 'deatcode' | 'xemarux';
 
 export interface DeatcodeModelMeta {
   id: string;
@@ -149,173 +148,11 @@ export interface ModelHealthEntry {
   checkedAt: number;
 }
 
-export type MasterfxParamName = 'prompt' | 'text' | 'q';
-export type MasterfxModelCategory = 'featured' | 'llm' | 'chat';
-
-export interface MasterfxPrexzyModel {
-  id: string;
-  name: string;
-  endpoint: string;
-  paramName?: MasterfxParamName;
-  supportsGet?: boolean;
-  provider: string;
-  tier: string;
-  description: string;
-  category?: MasterfxModelCategory;
-  featured?: boolean;
-  isNew?: boolean;
-}
-
-export interface MasterfxCatalogMeta {
-  source: 'live' | 'cache' | 'fallback';
-  fetchedAt: number | null;
-  totalRawAiEndpoints: number;
-  excludedNonChatCount: number;
-  addedIds: string[];
-  removedIds: string[];
-  removedNames: string[];
-}
-
-export const MASTERFX_PREXZY_MODELS: MasterfxPrexzyModel[] = [
-  {
-    id: 'gemini',
-    name: 'Google Gemini',
-    endpoint: '/ai/gemini',
-    paramName: 'prompt',
-    supportsGet: true,
-    provider: 'MasterFX · Google',
-    tier: 'Utama',
-    description: 'Model default MasterFX AI. Akurat untuk analisa chart multi-timeframe, SMC, dan makro.',
-    category: 'featured',
-    featured: true,
-  },
-  {
-    id: 'chatpro',
-    name: 'Swift AI Chat',
-    endpoint: '/ai/chatpro',
-    paramName: 'prompt',
-    supportsGet: true,
-    provider: 'MasterFX · Swift',
-    tier: 'Cepat',
-    description: 'Respons sangat cepat dengan penalaran presisi untuk setup entry, SL, dan TP.',
-    category: 'featured',
-    featured: true,
-  },
-  {
-    id: 'powerbrain',
-    name: 'PowerBrain AI',
-    endpoint: '/ai/powerbrain',
-    paramName: 'prompt',
-    supportsGet: true,
-    provider: 'MasterFX · PowerBrain',
-    tier: 'Analitis',
-    description: 'Pembahasan strategi SMC, order block, likuiditas, dan struktur pasar mendalam.',
-    category: 'featured',
-    featured: true,
-  },
-  {
-    id: 'aiw3',
-    name: 'AIW3 Chat',
-    endpoint: '/ai/aiw3',
-    paramName: 'prompt',
-    supportsGet: true,
-    provider: 'MasterFX · AIW3',
-    tier: 'Seimbang',
-    description: 'Penalaran trading multi-konteks dengan format penjelasan terstruktur.',
-    category: 'featured',
-    featured: true,
-  },
-  {
-    id: 'concise',
-    name: 'Concise AI',
-    endpoint: '/ai/concise',
-    paramName: 'prompt',
-    supportsGet: false,
-    provider: 'MasterFX · Concise',
-    tier: 'Ringkas',
-    description: 'Jawaban padat, langsung ke poin setup entry, invalidasi, dan target profit.',
-    category: 'featured',
-    featured: true,
-  },
-  {
-    id: 'openindex',
-    name: 'OpenIndex AI',
-    endpoint: '/ai/openindex',
-    paramName: 'prompt',
-    supportsGet: true,
-    provider: 'MasterFX · OpenIndex',
-    tier: 'Riset',
-    description: 'Ideal untuk rangkuman konteks pasar, berita global, dan indikator teknikal.',
-    category: 'featured',
-    featured: true,
-  },
-  {
-    id: 'ark',
-    name: 'Ark AI',
-    endpoint: '/ai/ark',
-    paramName: 'prompt',
-    supportsGet: true,
-    provider: 'MasterFX · Ark',
-    tier: 'Terstruktur',
-    description: 'Menyusun rencana eksekusi trading dan manajemen risiko secara sistematis.',
-    category: 'featured',
-    featured: true,
-  },
-  {
-    id: 'ai-seek',
-    name: 'AI Seek',
-    endpoint: '/ai/ai-seek',
-    paramName: 'prompt',
-    supportsGet: true,
-    provider: 'MasterFX · Seek',
-    tier: 'Kontekstual',
-    description: 'Analisis korelasi data ekonomi AS, sentimen berita, dan arah instrumen utama.',
-    category: 'featured',
-    featured: true,
-  },
-];
-
-const MASTERFX_MODEL_ALIASES: Record<string, string> = {
-  'jemini-ai': 'jemini',
-  'gemini-flash': 'gemini',
-  'chatbot-ai': 'chatbotai',
-  'ai-chatpro': 'chatpro',
-  'aiw3-chat': 'aiw3',
-  'concise-ai': 'concise',
-  'openindex-ai': 'openindex',
-  'powerbrain-ai': 'powerbrain',
-  'ark-ai': 'ark',
-  aiseek: 'ai-seek',
-};
-
-const VALID_MASTERFX_SLUG_REGEX = /^[a-z0-9][a-z0-9._-]{0,80}$/;
-
-export function normalizeMasterfxModelId(raw?: string | null): string {
-  const key = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (!key) return MASTERFX_DEFAULT_MODEL;
-  if (MASTERFX_MODEL_ALIASES[key]) return MASTERFX_MODEL_ALIASES[key];
-  if (VALID_MASTERFX_SLUG_REGEX.test(key)) return key;
-  return MASTERFX_DEFAULT_MODEL;
-}
-
 const UI_PREF_STORAGE_KEY = 'masterfx_ai_engine_pref_v1';
-const MASTERFX_USAGE_STORAGE_KEY = 'masterfx_ai_masterfx_usage_v1';
-const MASTERFX_CATALOG_STORAGE_KEY = 'masterfx_ai_catalog_v2';
-
-export interface MasterfxUsageStats {
-  requests: number;
-  lastModel?: string;
-  lastUsedAt?: number;
-  byModel: Record<string, number>;
-}
 
 export interface AiConfigState {
   provider: AiEngineProvider;
-  masterfxModel: string;
-  masterfxModels: MasterfxPrexzyModel[];
-  masterfxCatalogMeta: MasterfxCatalogMeta;
   modelHealth: Record<string, ModelHealthEntry>;
-  masterfxUsage: MasterfxUsageStats;
   deatcodeModel: string;
   deatcodeModels: DeatcodeModelMeta[];
   deatcodeCatalogSource: 'live' | 'cache' | 'fallback';
@@ -333,133 +170,13 @@ export interface AiConfigState {
   xemaruxAccount: XemaruxAccountInfo | null;
 }
 
-function sanitizeMasterfxModelDisplay(m: MasterfxPrexzyModel): MasterfxPrexzyModel {
-  const provider =
-    String(m.provider || '')
-      .replace(/^Prexzy\s*·/i, 'MasterFX ·')
-      .replace(/^MasterFX\s*·\s*LLM$/i, 'MasterFX · AI Pro')
-      .trim() || 'MasterFX · AI Chat';
-  const rawTier = String(m.tier || '').trim();
-  const tier = !rawTier || /^llm$/i.test(rawTier) ? '' : rawTier;
-  const description = String(m.description || '')
-    .replace(/\s*Tersinkron otomatis\s*\(param:\s*[^)]+\)\.?/gi, ' Terintegrasi dengan MasterFX AI.')
-    .replace(/\s*dari katalog Prexzy APIs\.?/gi, ' terintegrasi langsung dengan MasterFX AI.')
-    .replace(/\bPrexzy\b/gi, 'MasterFX')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-  return { ...m, provider, tier, description };
-}
-
-function loadMasterfxUsage(): MasterfxUsageStats {
-  const empty: MasterfxUsageStats = { requests: 0, byModel: {} };
-  if (typeof window === 'undefined') return empty;
-  try {
-    const raw = window.localStorage.getItem(MASTERFX_USAGE_STORAGE_KEY);
-    if (!raw) return empty;
-    const parsed = JSON.parse(raw);
-    return {
-      requests: Math.max(0, Number(parsed?.requests) || 0),
-      lastModel: typeof parsed?.lastModel === 'string' ? parsed.lastModel : undefined,
-      lastUsedAt: Number(parsed?.lastUsedAt) || undefined,
-      byModel:
-        parsed?.byModel && typeof parsed.byModel === 'object' ? { ...parsed.byModel } : {},
-    };
-  } catch {
-    return empty;
-  }
-}
-
-function persistMasterfxUsage(usage: MasterfxUsageStats) {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(MASTERFX_USAGE_STORAGE_KEY, JSON.stringify(usage));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function loadMasterfxCatalogCache(): {
-  models: MasterfxPrexzyModel[];
-  meta: MasterfxCatalogMeta;
-} {
-  const defaultMeta: MasterfxCatalogMeta = {
-    source: 'fallback',
-    fetchedAt: null,
-    totalRawAiEndpoints: MASTERFX_PREXZY_MODELS.length,
-    excludedNonChatCount: 0,
-    addedIds: [],
-    removedIds: [],
-    removedNames: [],
-  };
-  if (typeof window === 'undefined') {
-    return { models: MASTERFX_PREXZY_MODELS, meta: defaultMeta };
-  }
-  try {
-    const raw = window.localStorage.getItem(MASTERFX_CATALOG_STORAGE_KEY);
-    if (!raw) return { models: MASTERFX_PREXZY_MODELS, meta: defaultMeta };
-    const parsed = JSON.parse(raw);
-    const list = Array.isArray(parsed?.models)
-      ? parsed.models
-          .filter(
-            (m: any) =>
-              m &&
-              typeof m.id === 'string' &&
-              typeof m.name === 'string' &&
-              typeof m.endpoint === 'string' &&
-              m.endpoint.startsWith('/ai/')
-          )
-          .map(sanitizeMasterfxModelDisplay)
-      : [];
-    if (list.length === 0) {
-      return { models: MASTERFX_PREXZY_MODELS, meta: defaultMeta };
-    }
-    return {
-      models: list,
-      meta: {
-        source: parsed?.source === 'live' ? 'cache' : 'fallback',
-        fetchedAt: Number(parsed?.fetchedAt) || null,
-        totalRawAiEndpoints: Number(parsed?.totalRawAiEndpoints) || list.length,
-        excludedNonChatCount: Number(parsed?.excludedNonChatCount) || 0,
-        addedIds: [],
-        removedIds: [],
-        removedNames: [],
-      },
-    };
-  } catch {
-    return { models: MASTERFX_PREXZY_MODELS, meta: defaultMeta };
-  }
-}
-
-function persistMasterfxCatalogCache(
-  models: MasterfxPrexzyModel[],
-  meta: MasterfxCatalogMeta
-) {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      MASTERFX_CATALOG_STORAGE_KEY,
-      JSON.stringify({
-        models: models.map(({ isNew: _isNew, ...rest }) => rest),
-        source: meta.source === 'fallback' ? 'fallback' : 'live',
-        fetchedAt: meta.fetchedAt || Date.now(),
-        totalRawAiEndpoints: meta.totalRawAiEndpoints,
-        excludedNonChatCount: meta.excludedNonChatCount,
-      })
-    );
-  } catch {
-    // ignore storage errors
-  }
-}
-
 function loadAiPrefs(): {
   provider: AiEngineProvider;
-  masterfxModel: string;
   deatcodeModel: string;
   xemaruxModel: string;
 } {
   const defaults = {
-    provider: 'masterfx' as AiEngineProvider,
-    masterfxModel: MASTERFX_DEFAULT_MODEL,
+    provider: 'deatcode' as AiEngineProvider,
     deatcodeModel: DEATCODE_DEFAULT_MODEL,
     xemaruxModel: XEMARUX_DEFAULT_MODEL,
   };
@@ -469,14 +186,9 @@ function loadAiPrefs(): {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
     const provider: AiEngineProvider =
-      parsed?.provider === 'deatcode'
-        ? 'deatcode'
-        : parsed?.provider === 'xemarux'
-          ? 'xemarux'
-          : 'masterfx';
-    return {
+      parsed?.provider === 'xemarux' ? 'xemarux' : 'deatcode';
+    const loaded = {
       provider,
-      masterfxModel: normalizeMasterfxModelId(parsed?.masterfxModel),
       deatcodeModel:
         typeof parsed?.deatcodeModel === 'string' && parsed.deatcodeModel.trim()
           ? parsed.deatcodeModel.trim()
@@ -486,6 +198,10 @@ function loadAiPrefs(): {
           ? parsed.xemaruxModel.trim()
           : XEMARUX_DEFAULT_MODEL,
     };
+    if (parsed?.provider !== 'deatcode' && parsed?.provider !== 'xemarux') {
+      persistAiPrefs(loaded);
+    }
+    return loaded;
   } catch {
     return defaults;
   }
@@ -493,29 +209,17 @@ function loadAiPrefs(): {
 
 function persistAiPrefs(prefs: {
   provider: AiEngineProvider;
-  masterfxModel: string;
   deatcodeModel: string;
-  xemaruxModel?: string;
+  xemaruxModel: string;
 }) {
   if (typeof window === 'undefined') return;
   try {
-    let prevXemaruxModel = XEMARUX_DEFAULT_MODEL;
-    if (!prefs.xemaruxModel) {
-      const prevRaw = window.localStorage.getItem(UI_PREF_STORAGE_KEY);
-      if (prevRaw) {
-        const prevParsed = JSON.parse(prevRaw);
-        if (typeof prevParsed?.xemaruxModel === 'string' && prevParsed.xemaruxModel.trim()) {
-          prevXemaruxModel = prevParsed.xemaruxModel.trim();
-        }
-      }
-    }
     window.localStorage.setItem(
       UI_PREF_STORAGE_KEY,
       JSON.stringify({
         provider: prefs.provider,
-        masterfxModel: prefs.masterfxModel,
         deatcodeModel: prefs.deatcodeModel,
-        xemaruxModel: prefs.xemaruxModel || prevXemaruxModel,
+        xemaruxModel: prefs.xemaruxModel,
       })
     );
   } catch {
@@ -523,27 +227,11 @@ function persistAiPrefs(prefs: {
   }
 }
 
-function persistMasterfxModelPref(
-  masterfxModel: string,
-  provider: AiEngineProvider = 'masterfx',
-  deatcodeModel = DEATCODE_DEFAULT_MODEL,
-  xemaruxModel?: string
-) {
-  persistAiPrefs({ provider, masterfxModel, deatcodeModel, xemaruxModel });
-}
-
 type Listener = () => void;
 
 class AiConfigService {
   private state: AiConfigState;
   private listeners = new Set<Listener>();
-  private masterfxCatalogPromise: Promise<{
-    models: MasterfxPrexzyModel[];
-    meta: MasterfxCatalogMeta;
-    fallbackFromRemovedModel: string | null;
-  }> | null = null;
-  private modelCheckSeqMap = new Map<string, number>();
-  private bulkCheckInFlight: Promise<void> | null = null;
   // Opaque encrypted session tokens kept strictly in JS memory (never written to localStorage/sessionStorage).
   // Long-lived persistence across refreshes & Workers isolates uses the server's HttpOnly AES-256-GCM cookie.
   private deatcodeSessionToken: string | null = null;
@@ -554,15 +242,10 @@ class AiConfigService {
   private xemaruxRestorePromise: Promise<boolean> | null = null;
 
   constructor() {
-    const cachedCatalog = loadMasterfxCatalogCache();
     const prefs = loadAiPrefs();
     this.state = {
       provider: prefs.provider,
-      masterfxModel: prefs.masterfxModel,
-      masterfxModels: cachedCatalog.models,
-      masterfxCatalogMeta: cachedCatalog.meta,
       modelHealth: {},
-      masterfxUsage: loadMasterfxUsage(),
       deatcodeModel: prefs.deatcodeModel,
       deatcodeModels: [],
       deatcodeCatalogSource: 'fallback',
@@ -581,7 +264,6 @@ class AiConfigService {
     };
 
     if (typeof window !== 'undefined') {
-      void this.fetchMasterfxModels(false);
       void this.restoreDeatcodeSession();
       void this.restoreXemaruxSession();
     }
@@ -589,6 +271,53 @@ class AiConfigService {
 
   public getState(): AiConfigState {
     return this.state;
+  }
+
+  public hasActiveAiSession(): boolean {
+    return Boolean(this.state.deatcodeConnected || this.state.xemaruxConnected);
+  }
+
+  public getActiveProviderAndModel(): {
+    provider: AiEngineProvider;
+    model: string;
+    connected: boolean;
+  } {
+    if (this.state.provider === 'xemarux' && this.state.xemaruxConnected) {
+      return {
+        provider: 'xemarux',
+        model: this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL,
+        connected: true,
+      };
+    }
+    if (this.state.provider === 'deatcode' && this.state.deatcodeConnected) {
+      return {
+        provider: 'deatcode',
+        model: this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
+        connected: true,
+      };
+    }
+    if (this.state.deatcodeConnected) {
+      return {
+        provider: 'deatcode',
+        model: this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
+        connected: true,
+      };
+    }
+    if (this.state.xemaruxConnected) {
+      return {
+        provider: 'xemarux',
+        model: this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL,
+        connected: true,
+      };
+    }
+    return {
+      provider: this.state.provider,
+      model:
+        this.state.provider === 'xemarux'
+          ? this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL
+          : this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
+      connected: false,
+    };
   }
 
   public subscribe(listener: Listener): () => void {
@@ -608,13 +337,25 @@ class AiConfigService {
     }
   }
 
+  private setModelHealthEntry(key: string, entry: ModelHealthEntry) {
+    this.state = {
+      ...this.state,
+      modelHealth: {
+        ...this.state.modelHealth,
+        [key]: entry,
+      },
+    };
+    this.emit();
+  }
+
   public getRequestHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    const provider: AiEngineProvider =
+      this.state.provider === 'xemarux' ? 'xemarux' : 'deatcode';
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'X-Requested-With': 'MasterFX',
-      'X-MasterFX-AI-Provider': this.state.provider || 'masterfx',
-      'X-MasterFX-Model': this.state.masterfxModel || MASTERFX_DEFAULT_MODEL,
+      'X-MasterFX-AI-Provider': provider,
       'X-Deatcode-Model': this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
       'X-Xemarux-Model': this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL,
       ...extra,
@@ -630,14 +371,9 @@ class AiConfigService {
 
   public setProvider(provider: AiEngineProvider): AiConfigState {
     const nextProvider: AiEngineProvider =
-      provider === 'deatcode'
-        ? 'deatcode'
-        : provider === 'xemarux'
-          ? 'xemarux'
-          : 'masterfx';
+      provider === 'xemarux' ? 'xemarux' : 'deatcode';
     persistAiPrefs({
       provider: nextProvider,
-      masterfxModel: this.state.masterfxModel,
       deatcodeModel: this.state.deatcodeModel,
       xemaruxModel: this.state.xemaruxModel,
     });
@@ -649,27 +385,10 @@ class AiConfigService {
     return this.state;
   }
 
-  public setMasterfxModel(modelId: string): { ok: boolean; state: AiConfigState } {
-    const nextModel = normalizeMasterfxModelId(modelId);
-    persistMasterfxModelPref(
-      nextModel,
-      this.state.provider,
-      this.state.deatcodeModel,
-      this.state.xemaruxModel
-    );
-    this.state = {
-      ...this.state,
-      masterfxModel: nextModel,
-    };
-    this.emit();
-    return { ok: true, state: this.state };
-  }
-
   public setDeatcodeModel(modelId: string): { ok: boolean; state: AiConfigState } {
     const clean = (modelId || '').trim() || DEATCODE_DEFAULT_MODEL;
     persistAiPrefs({
       provider: this.state.provider,
-      masterfxModel: this.state.masterfxModel,
       deatcodeModel: clean,
       xemaruxModel: this.state.xemaruxModel,
     });
@@ -685,7 +404,6 @@ class AiConfigService {
     const clean = (modelId || '').trim() || XEMARUX_DEFAULT_MODEL;
     persistAiPrefs({
       provider: this.state.provider,
-      masterfxModel: this.state.masterfxModel,
       deatcodeModel: this.state.deatcodeModel,
       xemaruxModel: clean,
     });
@@ -734,8 +452,8 @@ class AiConfigService {
     if (params.switchToModel) {
       persistAiPrefs({
         provider: this.state.provider,
-        masterfxModel: this.state.masterfxModel,
         deatcodeModel: modelId,
+        xemaruxModel: this.state.xemaruxModel,
       });
     }
     this.emit();
@@ -761,8 +479,8 @@ class AiConfigService {
           nextModel = (balanced || models[0]).id;
           persistAiPrefs({
             provider: this.state.provider,
-            masterfxModel: this.state.masterfxModel,
             deatcodeModel: nextModel,
+            xemaruxModel: this.state.xemaruxModel,
           });
         }
         this.state = {
@@ -815,8 +533,21 @@ class AiConfigService {
         }
         if (data?.connected === true) {
           this.applyDeatcodeSessionToken(data?.sessionToken);
+          const shouldSwitchProvider =
+            this.state.provider === 'xemarux' && !this.state.xemaruxConnected;
+          const nextProvider: AiEngineProvider = shouldSwitchProvider
+            ? 'deatcode'
+            : this.state.provider;
+          if (shouldSwitchProvider) {
+            persistAiPrefs({
+              provider: nextProvider,
+              deatcodeModel: this.state.deatcodeModel,
+              xemaruxModel: this.state.xemaruxModel,
+            });
+          }
           this.state = {
             ...this.state,
+            provider: nextProvider,
             deatcodeConnected: true,
             deatcodeMaskedKey: data?.maskedKey || this.state.deatcodeMaskedKey || 'dc_live_••••',
             deatcodeBalance: data?.balance || this.state.deatcodeBalance,
@@ -829,7 +560,6 @@ class AiConfigService {
         }
         return this.state.deatcodeConnected;
       } catch {
-        // Keep current connected state intact across transient network errors
         return this.state.deatcodeConnected;
       }
     })().finally(() => {
@@ -868,8 +598,8 @@ class AiConfigService {
       const balance: DeatcodeBalanceInfo | null = data?.balance || null;
       persistAiPrefs({
         provider: 'deatcode',
-        masterfxModel: this.state.masterfxModel,
         deatcodeModel: this.state.deatcodeModel,
+        xemaruxModel: this.state.xemaruxModel,
       });
       this.state = {
         ...this.state,
@@ -898,7 +628,6 @@ class AiConfigService {
         credentials: 'include',
       });
       const data = await res.json().catch(() => ({}));
-      // Only log out when server confirms explicit invalid/revoked key or missing session without warning
       if (res.status === 401 || data?.reason === 'invalid_key') {
         this.deatcodeSessionToken = null;
         this.state = {
@@ -979,14 +708,17 @@ class AiConfigService {
   public async logoutDeatcode(): Promise<void> {
     const token = this.deatcodeSessionToken;
     this.deatcodeSessionToken = null;
+    const nextProvider: AiEngineProvider = this.state.xemaruxConnected
+      ? 'xemarux'
+      : this.state.provider;
     persistAiPrefs({
-      provider: 'masterfx',
-      masterfxModel: this.state.masterfxModel,
+      provider: nextProvider,
       deatcodeModel: this.state.deatcodeModel,
+      xemaruxModel: this.state.xemaruxModel,
     });
     this.state = {
       ...this.state,
-      provider: 'masterfx',
+      provider: nextProvider,
       deatcodeConnected: false,
       deatcodeMaskedKey: null,
       deatcodeBalance: null,
@@ -1047,7 +779,6 @@ class AiConfigService {
     if (params.switchToModel) {
       persistAiPrefs({
         provider: this.state.provider,
-        masterfxModel: this.state.masterfxModel,
         deatcodeModel: this.state.deatcodeModel,
         xemaruxModel: modelId,
       });
@@ -1091,7 +822,6 @@ class AiConfigService {
         if (models.length > 0 && nextModel !== this.state.xemaruxModel) {
           persistAiPrefs({
             provider: this.state.provider,
-            masterfxModel: this.state.masterfxModel,
             deatcodeModel: this.state.deatcodeModel,
             xemaruxModel: nextModel,
           });
@@ -1149,8 +879,21 @@ class AiConfigService {
             ? data.models
             : this.state.xemaruxModels;
           const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
+          const shouldSwitchProvider =
+            this.state.provider === 'deatcode' && !this.state.deatcodeConnected;
+          const nextProvider: AiEngineProvider = shouldSwitchProvider
+            ? 'xemarux'
+            : this.state.provider;
+          if (shouldSwitchProvider) {
+            persistAiPrefs({
+              provider: nextProvider,
+              deatcodeModel: this.state.deatcodeModel,
+              xemaruxModel: nextModel,
+            });
+          }
           this.state = {
             ...this.state,
+            provider: nextProvider,
             xemaruxConnected: true,
             xemaruxMaskedKey: data?.maskedKey || this.state.xemaruxMaskedKey || 'sk-xrx-••••',
             xemaruxAccount: data?.account || this.state.xemaruxAccount,
@@ -1217,7 +960,6 @@ class AiConfigService {
       const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
       persistAiPrefs({
         provider: 'xemarux',
-        masterfxModel: this.state.masterfxModel,
         deatcodeModel: this.state.deatcodeModel,
         xemaruxModel: nextModel,
       });
@@ -1378,15 +1120,17 @@ class AiConfigService {
   public async logoutXemarux(): Promise<void> {
     const token = this.xemaruxSessionToken;
     this.xemaruxSessionToken = null;
+    const nextProvider: AiEngineProvider = this.state.deatcodeConnected
+      ? 'deatcode'
+      : this.state.provider;
     persistAiPrefs({
-      provider: 'masterfx',
-      masterfxModel: this.state.masterfxModel,
+      provider: nextProvider,
       deatcodeModel: this.state.deatcodeModel,
       xemaruxModel: this.state.xemaruxModel,
     });
     this.state = {
       ...this.state,
-      provider: 'masterfx',
+      provider: nextProvider,
       xemaruxConnected: false,
       xemaruxMaskedKey: null,
       xemaruxAccount: null,
@@ -1409,435 +1153,6 @@ class AiConfigService {
     } catch {
       // ignore network errors on logout
     }
-  }
-
-  private pickBestOnlineModel(excludeId?: string): MasterfxPrexzyModel | null {
-    const catalog =
-      this.state.masterfxModels && this.state.masterfxModels.length > 0
-        ? this.state.masterfxModels
-        : MASTERFX_PREXZY_MODELS;
-    const onlineCandidates = catalog.filter((m) => {
-      if (excludeId && m.id === excludeId) return false;
-      return this.state.modelHealth[`masterfx:${m.id}`]?.status === 'ok';
-    });
-    if (onlineCandidates.length === 0) return null;
-
-    onlineCandidates.sort((a, b) => {
-      const latA = this.state.modelHealth[`masterfx:${a.id}`]?.latencyMs ?? Number.POSITIVE_INFINITY;
-      const latB = this.state.modelHealth[`masterfx:${b.id}`]?.latencyMs ?? Number.POSITIVE_INFINITY;
-      const finiteA = Number.isFinite(latA);
-      const finiteB = Number.isFinite(latB);
-      if (finiteA && finiteB && Math.abs(latA - latB) > 500) {
-        return latA - latB;
-      }
-      if (Boolean(a.featured) !== Boolean(b.featured)) {
-        return a.featured ? -1 : 1;
-      }
-      if (finiteA !== finiteB) {
-        return finiteA ? -1 : 1;
-      }
-      return latA - latB;
-    });
-
-    return onlineCandidates[0];
-  }
-
-  public autoSwitchToOnlineModel(offlineModelId?: string): MasterfxPrexzyModel | null {
-    const activeId = normalizeMasterfxModelId(this.state.masterfxModel);
-    const normalizedOffline = offlineModelId ? normalizeMasterfxModelId(offlineModelId) : undefined;
-    if (normalizedOffline && activeId !== normalizedOffline) {
-      return null;
-    }
-
-    const activeHealth = this.state.modelHealth[`masterfx:${activeId}`];
-    if (activeHealth?.status === 'ok' && !normalizedOffline) {
-      return null;
-    }
-
-    const best = this.pickBestOnlineModel(activeId);
-    if (!best) return null;
-
-    this.setMasterfxModel(best.id);
-    return best;
-  }
-
-  public recordCompletionMetadata(payload: {
-    model?: string;
-    cached?: boolean;
-    switchToModel?: boolean;
-  }) {
-    const mName = normalizeMasterfxModelId(payload.model || this.state.masterfxModel);
-    const shouldSwitch =
-      Boolean(payload.switchToModel) &&
-      mName !== normalizeMasterfxModelId(this.state.masterfxModel);
-
-    if (shouldSwitch) {
-      persistMasterfxModelPref(mName);
-    }
-
-    if (payload.cached) {
-      if (shouldSwitch) {
-        this.state = {
-          ...this.state,
-          masterfxModel: mName,
-        };
-        this.emit();
-      }
-      return;
-    }
-
-    const nextMasterfxUsage: MasterfxUsageStats = {
-      requests: this.state.masterfxUsage.requests + 1,
-      lastModel: mName,
-      lastUsedAt: Date.now(),
-      byModel: {
-        ...this.state.masterfxUsage.byModel,
-        [mName]: (this.state.masterfxUsage.byModel[mName] || 0) + 1,
-      },
-    };
-    persistMasterfxUsage(nextMasterfxUsage);
-    this.state = {
-      ...this.state,
-      masterfxModel: shouldSwitch ? mName : this.state.masterfxModel,
-      masterfxUsage: nextMasterfxUsage,
-      modelHealth: {
-        ...this.state.modelHealth,
-        [`masterfx:${mName}`]: {
-          status: 'ok',
-          message: AI_MODEL_READY_MESSAGE,
-          latencyMs: this.state.modelHealth[`masterfx:${mName}`]?.latencyMs,
-          checkedAt: Date.now(),
-        },
-      },
-    };
-    this.emit();
-  }
-
-  public async fetchMasterfxModels(forceRefresh = false): Promise<{
-    models: MasterfxPrexzyModel[];
-    meta: MasterfxCatalogMeta;
-    fallbackFromRemovedModel: string | null;
-  }> {
-    if (this.masterfxCatalogPromise && !forceRefresh) {
-      return this.masterfxCatalogPromise;
-    }
-
-    const prevModels = this.state.masterfxModels || MASTERFX_PREXZY_MODELS;
-    const prevNameById = new Map(prevModels.map((m) => [m.id, m.name]));
-    const hadPreviousLiveList =
-      this.state.masterfxCatalogMeta.source !== 'fallback' && prevModels.length > 0;
-
-    const run = (async () => {
-      try {
-        const qs = new URLSearchParams();
-        if (forceRefresh) qs.set('refresh', 'true');
-        if (hadPreviousLiveList) {
-          qs.set('knownIds', prevModels.map((m) => m.id).join(','));
-        }
-        const suffix = qs.toString() ? `?${qs.toString()}` : '';
-        const res = await fetch(`/api/ai/masterfx-models${suffix}`, {
-          method: 'GET',
-          headers: this.getRequestHeaders(),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          const rawModels: MasterfxPrexzyModel[] = Array.isArray(data?.models)
-            ? data.models
-                .filter(
-                  (m: any) =>
-                    m &&
-                    typeof m.id === 'string' &&
-                    typeof m.name === 'string' &&
-                    typeof m.endpoint === 'string' &&
-                    m.endpoint.startsWith('/ai/')
-                )
-                .map(sanitizeMasterfxModelDisplay)
-            : [];
-
-          if (rawModels.length > 0) {
-            const source: MasterfxCatalogMeta['source'] =
-              data?.source === 'live'
-                ? 'live'
-                : data?.source === 'cache'
-                  ? 'cache'
-                  : 'fallback';
-
-            // Never wipe a previously synced live/cached Prexzy catalog with the 8-model fallback list
-            if (source === 'fallback' && hadPreviousLiveList) {
-              return {
-                models: this.state.masterfxModels,
-                meta: this.state.masterfxCatalogMeta,
-                fallbackFromRemovedModel: null,
-              };
-            }
-
-            const currentIds = new Set(rawModels.map((m) => m.id));
-            const addedIds: string[] =
-              hadPreviousLiveList && source !== 'fallback'
-                ? rawModels.filter((m) => !prevNameById.has(m.id)).map((m) => m.id)
-                : Array.isArray(data?.addedIds)
-                  ? data.addedIds.filter((id: unknown) => typeof id === 'string')
-                  : [];
-
-            const removedIds: string[] =
-              hadPreviousLiveList && source !== 'fallback'
-                ? prevModels.filter((m) => !currentIds.has(m.id)).map((m) => m.id)
-                : Array.isArray(data?.removedIds)
-                  ? data.removedIds.filter((id: unknown) => typeof id === 'string')
-                  : [];
-
-            const removedNames: string[] = removedIds.map(
-              (id) => prevNameById.get(id) || id
-            );
-
-            const addedSet = new Set(addedIds);
-            const modelsWithFlags = rawModels.map((m) => ({
-              ...m,
-              isNew: Boolean(m.isNew || addedSet.has(m.id)) || undefined,
-            }));
-
-            const meta: MasterfxCatalogMeta = {
-              source,
-              fetchedAt: Number(data?.fetchedAt) || Date.now(),
-              totalRawAiEndpoints: Number(data?.totalRawAiEndpoints) || modelsWithFlags.length,
-              excludedNonChatCount: Number(data?.excludedNonChatCount) || 0,
-              addedIds,
-              removedIds,
-              removedNames,
-            };
-
-            const nextHealth = { ...this.state.modelHealth };
-            for (const removedId of removedIds) {
-              delete nextHealth[`masterfx:${removedId}`];
-            }
-
-            let nextMasterfxModel = this.state.masterfxModel || MASTERFX_DEFAULT_MODEL;
-            let fallbackFromRemovedModel: string | null = null;
-            if (source !== 'fallback' && !currentIds.has(nextMasterfxModel)) {
-              fallbackFromRemovedModel = prevNameById.get(nextMasterfxModel) || nextMasterfxModel;
-              const onlineCandidate = modelsWithFlags.find(
-                (m) => nextHealth[`masterfx:${m.id}`]?.status === 'ok'
-              );
-              nextMasterfxModel = onlineCandidate
-                ? onlineCandidate.id
-                : currentIds.has(MASTERFX_DEFAULT_MODEL)
-                  ? MASTERFX_DEFAULT_MODEL
-                  : modelsWithFlags[0].id;
-              persistMasterfxModelPref(nextMasterfxModel);
-            }
-
-            this.state = {
-              ...this.state,
-              masterfxModel: nextMasterfxModel,
-              masterfxModels: modelsWithFlags,
-              masterfxCatalogMeta: meta,
-              modelHealth: nextHealth,
-            };
-            if (source !== 'fallback') {
-              persistMasterfxCatalogCache(modelsWithFlags, meta);
-            }
-            this.emit();
-
-            return {
-              models: modelsWithFlags,
-              meta,
-              fallbackFromRemovedModel,
-            };
-          }
-        }
-      } catch {
-        // Keep current cached/fallback list
-      }
-      return {
-        models: this.state.masterfxModels,
-        meta: this.state.masterfxCatalogMeta,
-        fallbackFromRemovedModel: null,
-      };
-    })().finally(() => {
-      if (this.masterfxCatalogPromise === run) {
-        this.masterfxCatalogPromise = null;
-      }
-    });
-
-    this.masterfxCatalogPromise = run;
-    return run;
-  }
-
-  private setModelHealthEntry(key: string, entry: ModelHealthEntry) {
-    this.state = {
-      ...this.state,
-      modelHealth: {
-        ...this.state.modelHealth,
-        [key]: entry,
-      },
-    };
-    this.emit();
-  }
-
-  public async checkModelHealth(
-    modelId: string,
-    signal?: AbortSignal
-  ): Promise<{
-    ok: boolean;
-    model: string;
-    latencyMs?: number;
-    message: string;
-  }> {
-    const key = `masterfx:${modelId}`;
-    const seq = (this.modelCheckSeqMap.get(key) || 0) + 1;
-    this.modelCheckSeqMap.set(key, seq);
-
-    this.setModelHealthEntry(key, {
-      status: 'checking',
-      message: 'Mengecek...',
-      latencyMs: this.state.modelHealth[key]?.latencyMs,
-      checkedAt: Date.now(),
-    });
-
-    try {
-      const res = await fetch('/api/ai/check-model', {
-        method: 'POST',
-        headers: this.getRequestHeaders(),
-        body: JSON.stringify({ model: modelId }),
-        signal,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (data?.removed) {
-        void this.fetchMasterfxModels(true);
-      }
-      const ok = res.ok && Boolean(data?.ok);
-      const latencyMs = Number(data?.latencyMs) || undefined;
-      const message = ok ? AI_MODEL_READY_MESSAGE : AI_MODEL_UNREACHABLE_MESSAGE;
-
-      if (this.modelCheckSeqMap.get(key) === seq) {
-        this.setModelHealthEntry(key, {
-          status: ok ? 'ok' : 'error',
-          message,
-          latencyMs,
-          checkedAt: Date.now(),
-        });
-        if (!ok) {
-          this.autoSwitchToOnlineModel(modelId);
-        }
-      }
-
-      return {
-        ok,
-        model: String(data?.model || modelId),
-        latencyMs,
-        message,
-      };
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        throw err;
-      }
-      if (this.modelCheckSeqMap.get(key) === seq) {
-        this.setModelHealthEntry(key, {
-          status: 'error',
-          message: AI_MODEL_UNREACHABLE_MESSAGE,
-          checkedAt: Date.now(),
-        });
-        this.autoSwitchToOnlineModel(modelId);
-      }
-      return {
-        ok: false,
-        model: modelId,
-        message: AI_MODEL_UNREACHABLE_MESSAGE,
-      };
-    }
-  }
-
-  public async checkAllMasterfxModels(force = false, targetIds?: string[]): Promise<void> {
-    if (this.bulkCheckInFlight) {
-      await this.bulkCheckInFlight;
-      return;
-    }
-
-    const catalog =
-      this.state.masterfxModels && this.state.masterfxModels.length > 0
-        ? this.state.masterfxModels
-        : MASTERFX_PREXZY_MODELS;
-    const allowedSet = targetIds && targetIds.length > 0 ? new Set(targetIds) : null;
-
-    const now = Date.now();
-    const STALE_MS = 60 * 1000;
-    const targets = catalog.filter((m) => {
-      if (allowedSet && !allowedSet.has(m.id)) return false;
-      if (force) return true;
-      const entry = this.state.modelHealth[`masterfx:${m.id}`];
-      if (!entry) return true;
-      if (entry.status === 'checking') return false;
-      return now - entry.checkedAt > STALE_MS;
-    });
-
-    if (targets.length === 0) return;
-
-    const CONCURRENCY = 6;
-    const queue = [...targets];
-
-    const run = (async () => {
-      let sawRemovedModel = false;
-      const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
-        while (queue.length > 0) {
-          const item = queue.shift();
-          if (!item) break;
-          const healthKey = `masterfx:${item.id}`;
-          this.setModelHealthEntry(healthKey, {
-            status: 'checking',
-            message: 'Mengecek...',
-            latencyMs: this.state.modelHealth[healthKey]?.latencyMs,
-            checkedAt: Date.now(),
-          });
-          try {
-            const res = await fetch('/api/ai/check-model', {
-              method: 'POST',
-              headers: this.getRequestHeaders(),
-              body: JSON.stringify({ model: item.id }),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (data?.removed) {
-              sawRemovedModel = true;
-            }
-            const ok = res.ok && Boolean(data?.ok);
-            const latencyMs = Number(data?.latencyMs) || undefined;
-            this.setModelHealthEntry(healthKey, {
-              status: ok ? 'ok' : 'error',
-              message: ok ? AI_MODEL_READY_MESSAGE : AI_MODEL_UNREACHABLE_MESSAGE,
-              latencyMs,
-              checkedAt: Date.now(),
-            });
-            const activeId = normalizeMasterfxModelId(this.state.masterfxModel);
-            if (this.state.modelHealth[`masterfx:${activeId}`]?.status === 'error') {
-              this.autoSwitchToOnlineModel(activeId);
-            }
-          } catch {
-            this.setModelHealthEntry(healthKey, {
-              status: 'error',
-              message: AI_MODEL_UNREACHABLE_MESSAGE,
-              checkedAt: Date.now(),
-            });
-            const activeId = normalizeMasterfxModelId(this.state.masterfxModel);
-            if (this.state.modelHealth[`masterfx:${activeId}`]?.status === 'error') {
-              this.autoSwitchToOnlineModel(activeId);
-            }
-          }
-        }
-      });
-      await Promise.allSettled(workers);
-      const finalActiveId = normalizeMasterfxModelId(this.state.masterfxModel);
-      if (this.state.modelHealth[`masterfx:${finalActiveId}`]?.status === 'error') {
-        this.autoSwitchToOnlineModel(finalActiveId);
-      }
-      if (sawRemovedModel) {
-        void this.fetchMasterfxModels(true);
-      }
-    })().finally(() => {
-      this.bulkCheckInFlight = null;
-    });
-
-    this.bulkCheckInFlight = run;
-    await run;
   }
 }
 

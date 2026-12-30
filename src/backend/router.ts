@@ -28,11 +28,7 @@ import {
   handleTvHealthCheckBatch,
   handleTvHealthReportFailure,
 } from './routes/tvHealth';
-import { handlePrexzyAi } from './routes/prexzy';
-import {
-  handleMasterfxModels,
-  handleAiCheckModel,
-} from './routes/aiConfig';
+import { handleAiChat } from './routes/aiChat';
 import {
   handleDeatcodeModels,
   handleDeatcodeLogin,
@@ -132,7 +128,6 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     if (
       pathname.startsWith('/api/ai/deatcode/') ||
       pathname.startsWith('/api/ai/xemarux/') ||
-      pathname.startsWith('/api/prexzy') ||
       pathname === '/api/ai/chat'
     ) {
       return new Response(null, {
@@ -372,14 +367,6 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     return handleEvents(req, url);
   }
 
-  // MasterFX AI Engine Models & Health Probe
-  if (pathname === '/api/ai/masterfx-models') {
-    return handleMasterfxModels(req, url);
-  }
-  if (pathname === '/api/ai/check-model' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleAiCheckModel(req, url);
-  }
-
   // Deatcode AI Proxy & Session Routes
   if (pathname === '/api/ai/deatcode/models') {
     return handleDeatcodeModels(req, url);
@@ -420,9 +407,9 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     return handleXemaruxUsage(req, url, env);
   }
 
-  // MasterFX AI Chat Endpoint
-  if (pathname === '/api/prexzy/ask' || pathname === '/api/prexzy' || pathname === '/api/prexzy/chat' || pathname === '/api/ai/chat') {
-    return handlePrexzyAi(req, url, env);
+  // Unified Active AI Chat Endpoint (Deatcode / XemaruX)
+  if (pathname === '/api/ai/chat') {
+    return handleAiChat(req, url, env);
   }
 
   // News & Articles

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ChatMessage } from '../services/prexzyAiService';
+import { ChatMessage } from '../services/aiChatService';
 import { aiConfigService } from '../services/aiConfigService';
 
 const MINDMAP_STORAGE_KEY = 'masterfx_ai_mindmap_topics_v2';
@@ -780,15 +780,23 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
           recentTranscript,
         ].join('\n');
 
+        const active = aiConfigService.getActiveProviderAndModel();
+        if (!active.connected) return;
+
         const timeoutId = window.setTimeout(() => controller.abort(), AI_FETCH_TIMEOUT_MS);
-        const resp = await fetch('/api/prexzy/ask', {
+        const resp = await fetch('/api/ai/chat', {
           method: 'POST',
-          headers: aiConfigService.getRequestHeaders(),
+          credentials: 'include',
+          headers: aiConfigService.getRequestHeaders({ 'X-MasterFX-AI-Provider': active.provider }),
           body: JSON.stringify({
             prompt,
             symbol: symbolDisplay,
             userMessage: `mindmap_recs_${completedMessages.length}`,
             analysisType: 'mindmap',
+            aiProvider: active.provider,
+            ...(active.provider === 'xemarux'
+              ? { xemaruxModel: active.model }
+              : { deatcodeModel: active.model }),
           }),
           signal: controller.signal,
         });

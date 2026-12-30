@@ -1456,7 +1456,7 @@ export const LiveTvView: React.FC<LiveTvViewProps> = ({
                         </span>
                       </div>
                       <p className="text-xs font-semibold text-[#131722] dark:text-[#e5e5e5] leading-relaxed">
-                        {scheduleError.toLowerCase().includes('prexzy') || scheduleError.toLowerCase().includes('error:')
+                        {scheduleError.toLowerCase().includes('error:')
                           ? `Sistem Jadwal MasterFX sedang menyinkronkan data siaran resmi ${currentChannel.name}.`
                           : scheduleError}
                       </p>

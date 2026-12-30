@@ -31,7 +31,7 @@ import {
   isEventPast,
   isEventThisWeek,
   groupEventsByDate,
-  getPrexzyEventAnalysis,
+  getAiEventAnalysis,
 } from '../services/economicCalendarService';
 import { PairIcon } from './PairIcon';
 import { CountryFlagIcon } from './CountryFlagIcon';
@@ -136,13 +136,13 @@ export const EconomicEventCard: React.FC<EconomicEventCardProps> = React.memo(
       const handleUpdate = () => {
         setAiTrigger((prev) => prev + 1);
       };
-      window.addEventListener('masterfx_prexzy_event_update', handleUpdate);
-      return () => window.removeEventListener('masterfx_prexzy_event_update', handleUpdate);
+      window.addEventListener('masterfx_ai_event_update', handleUpdate);
+      return () => window.removeEventListener('masterfx_ai_event_update', handleUpdate);
     }, [isExpanded]);
 
     const aiAnalysis = useMemo(() => {
       if (!isExpanded) return null;
-      return getPrexzyEventAnalysis(
+      return getAiEventAnalysis(
         {
           title: ev.title,
           country: ev.country,

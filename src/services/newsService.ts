@@ -391,6 +391,7 @@ export async function translateTextsViaApi(texts: string[], targetLang: 'id' | '
   try {
     const res = await fetch('/api/translate', {
       method: 'POST',
+      credentials: 'include',
       headers: aiConfigService.getRequestHeaders(),
       body: JSON.stringify({ texts, targetLang }),
     });

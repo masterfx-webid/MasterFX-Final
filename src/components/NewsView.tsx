@@ -285,7 +285,7 @@ export const NewsView: React.FC<NewsViewProps> = React.memo(({
     return false;
   }, []);
 
-  // Auto-translate ALL English headlines (including US/Global region) to Indonesian via online Prexzy AI
+  // Auto-translate ALL English headlines (including US/Global region) to Indonesian via active AI provider
   useEffect(() => {
     if (language !== 'id' || newsList.length === 0) return;
 

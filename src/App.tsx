@@ -121,7 +121,7 @@ import { speechService } from './services/speechService';
 import { idleScheduler, TaskPriority } from './utils/idleScheduler';
 const MasterFxAiModal = lazy(() => import('./components/MasterFxAiModal').then((m) => ({ default: m.MasterFxAiModal })));
 const AiSettingsPage = lazy(() => import('./components/AiSettingsPage').then((m) => ({ default: m.AiSettingsPage })));
-import { ChatMessage } from './services/prexzyAiService';
+import { ChatMessage } from './services/aiChatService';
 import { AI_PLAN_STROKE_ID_PREFIX } from './utils/aiChartDrawingEngine';
 const OnboardingLandingPage = lazy(() => import('./components/OnboardingLandingPage').then((m) => ({ default: m.OnboardingLandingPage })));
 import { AlertCircle, ChevronLeft, Megaphone, RefreshCw, Users, X } from 'lucide-react';

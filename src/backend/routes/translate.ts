@@ -4,7 +4,7 @@ import {
   cleanFinancialText,
   isAlreadyIndonesian,
 } from '../../services/newsTranslator';
-import { generateWithPrexzyOnline, cleanPrexzyPlainText } from './prexzy';
+import { generateWithActiveAi, cleanPlainText } from './aiChat';
 
 export {
   cleanFinancialText,
@@ -82,7 +82,7 @@ export function setCachedTranslation(text: string, targetLang: string, translate
 }
 
 function parseJsonArrayFromAiOutput(raw: string, expectedCount: number): string[] | null {
-  const cleaned = cleanPrexzyPlainText(raw)
+  const cleaned = cleanPlainText(raw)
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
@@ -143,12 +143,13 @@ interface AiBatchResult {
   modelName?: string;
 }
 
-async function translateBatchWithPrexzyAi(
+async function translateBatchWithActiveAi(
   chunk: string[],
   targetLang: 'id' | 'en',
-  preferredModel?: string
+  req?: Request,
+  env?: Env
 ): Promise<AiBatchResult> {
-  if (chunk.length === 0) return { items: [] };
+  if (chunk.length === 0 || !req) return { items: null };
 
   const targetName = targetLang === 'id' ? 'Bahasa Indonesia' : 'English';
   const prompt =
@@ -162,14 +163,9 @@ async function translateBatchWithPrexzyAi(
           JSON.stringify(chunk),
         ].join('\n');
 
-  const aiRes = await generateWithPrexzyOnline(prompt, {
-    preferredModel,
-    maxTotalMs: 11000,
-    waveTimeoutMs: 8500,
-    preferFastBatch: true,
-  });
+  const aiRes = await generateWithActiveAi(req, prompt, { env });
 
-  if (!aiRes || !aiRes.text) {
+  if (!aiRes.ok || !aiRes.text) {
     return { items: null };
   }
 
@@ -182,7 +178,7 @@ async function translateBatchWithPrexzyAi(
     };
   }
 
-  // Fallback retry: try numbered prompt with another fast call if batch JSON was malformed
+  // Fallback retry: try numbered prompt with the active AI if batch JSON was malformed
   if (chunk.length > 1) {
     const numberedInput = chunk.map((txt, idx) => `${idx + 1}. ${txt.replace(/\s+/g, ' ').trim()}`).join('\n');
     const retryPrompt = [
@@ -192,14 +188,12 @@ async function translateBatchWithPrexzyAi(
       numberedInput,
     ].join('\n');
 
-    const retryRes = await generateWithPrexzyOnline(retryPrompt, {
-      preferredModel: aiRes.model,
-      maxTotalMs: 9500,
-      waveTimeoutMs: 7500,
-      preferFastBatch: true,
+    const retryRes = await generateWithActiveAi(req, retryPrompt, {
+      env,
+      preferredProvider: aiRes.provider,
     });
 
-    if (retryRes && retryRes.text) {
+    if (retryRes.ok && retryRes.text) {
       const retryParsed = parseJsonArrayFromAiOutput(retryRes.text, chunk.length);
       if (retryParsed) {
         return {
@@ -262,16 +256,16 @@ export interface TranslateBatchMeta {
 }
 
 /**
- * Translate multiple texts to Indonesian using online Prexzy AI models with automatic failover:
+ * Translate multiple texts using the active AI provider configured in AI Settings:
  * 1. Checks in-memory cache and authentic Indonesian detection
- * 2. Batches missing texts through live online Prexzy AI models (auto-switches if preferred is offline)
- * 3. Uses Google Translate GTX only as a last-resort safety net if all AI models fail
+ * 2. Batches missing texts through the active AI provider (Deatcode or XemaruX) when connected
+ * 3. Uses Google Translate GTX as a safety net when no AI session is connected or AI translation fails
  */
 export async function translateTextsWithMeta(
   texts: string[],
   targetLang: 'id' | 'en' = 'id',
-  _env?: Env,
-  preferredModel?: string
+  env?: Env,
+  req?: Request
 ): Promise<TranslateBatchMeta> {
   if (!texts || texts.length === 0) {
     return { translations: [], engine: 'cache' };
@@ -306,7 +300,7 @@ export async function translateTextsWithMeta(
     return { translations: results, engine: 'cache' };
   }
 
-  // Group missing items into smart character-bounded batches for online Prexzy AI
+  // Group missing items into smart character-bounded batches for the active AI provider
   const batches: Array<{ indices: number[]; texts: string[] }> = [];
   let curIndices: number[] = [];
   let curTexts: string[] = [];
@@ -345,7 +339,7 @@ export async function translateTextsWithMeta(
     const slice = batches.slice(b, b + BATCH_CONCURRENCY);
     await Promise.allSettled(
       slice.map(async (batch) => {
-        const aiOut = await translateBatchWithPrexzyAi(batch.texts, targetLang, preferredModel);
+        const aiOut = await translateBatchWithActiveAi(batch.texts, targetLang, req, env);
         if (aiOut.items && aiOut.items.length === batch.texts.length) {
           usedAi = true;
           usedAiModel = aiOut.model || usedAiModel;
@@ -393,15 +387,15 @@ export async function translateTexts(
   texts: string[],
   targetLang: 'id' | 'en' = 'id',
   env?: Env,
-  preferredModel?: string
+  req?: Request
 ): Promise<string[]> {
-  const res = await translateTextsWithMeta(texts, targetLang, env, preferredModel);
+  const res = await translateTextsWithMeta(texts, targetLang, env, req);
   return res.translations;
 }
 
 /**
  * Handle POST /api/translate
- * Translates texts to Indonesian using online Prexzy AI models with automatic failover
+ * Translates texts using the active AI provider configured in AI Settings (fallback: Google GTX)
  */
 export async function handleTranslate(req: Request, _url: URL, env?: Env): Promise<Response> {
   if (req.method !== 'POST') {
@@ -416,17 +410,13 @@ export async function handleTranslate(req: Request, _url: URL, env?: Env): Promi
       ? [body.text]
       : [];
     const targetLang: 'id' | 'en' = body?.targetLang === 'en' ? 'en' : 'id';
-    const preferredModel =
-      (typeof body?.masterfxModel === 'string' ? body.masterfxModel.trim() : '') ||
-      req.headers.get('x-masterfx-model') ||
-      undefined;
 
     if (texts.length === 0) {
       return jsonResponse({ translations: [], engine: 'cache' });
     }
 
     const limitedTexts = texts.slice(0, 50);
-    const meta = await translateTextsWithMeta(limitedTexts, targetLang, env, preferredModel);
+    const meta = await translateTextsWithMeta(limitedTexts, targetLang, env, req);
 
     return jsonResponse({
       targetLang,

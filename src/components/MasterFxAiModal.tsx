@@ -21,12 +21,10 @@ import {
   PenTool,
 } from 'lucide-react';
 import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings } from '../types';
-import { prexzyAiService, ChatMessage, AppMarketContext } from '../services/prexzyAiService';
+import { aiChatService, ChatMessage, AppMarketContext } from '../services/aiChatService';
 import {
   aiConfigService,
   formatDeatcodeTokens,
-  MASTERFX_PREXZY_MODELS,
-  normalizeMasterfxModelId,
 } from '../services/aiConfigService';
 import { speechService } from '../services/speechService';
 import { voiceRecognitionService, VoiceState } from '../services/voiceRecognitionService';
@@ -167,16 +165,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       setAiEngineCfg({ ...aiConfigService.getState() });
     });
   }, []);
-  const masterfxCatalog =
-    aiEngineCfg.masterfxModels && aiEngineCfg.masterfxModels.length > 0
-      ? aiEngineCfg.masterfxModels
-      : MASTERFX_PREXZY_MODELS;
-  const activeMasterfxModelObj =
-    masterfxCatalog.find(
-      (m) => m.id === normalizeMasterfxModelId(aiEngineCfg.masterfxModel)
-    ) || masterfxCatalog[0];
-  const isDeatcodeActive = aiEngineCfg.provider === 'deatcode';
   const isXemaruxActive = aiEngineCfg.provider === 'xemarux';
+  const isDeatcodeActive = !isXemaruxActive;
   const activeDeatcodeModelObj = Array.isArray(aiEngineCfg.deatcodeModels)
     ? aiEngineCfg.deatcodeModels.find((m) => m.id === aiEngineCfg.deatcodeModel)
     : undefined;
@@ -223,20 +213,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     }
     return xemaruxBalanceShort;
   })();
-  const activeMasterfxModelName = activeMasterfxModelObj?.name || 'Google Gemini';
-  const activeModelHealth = activeMasterfxModelObj
-    ? aiEngineCfg.modelHealth?.[`masterfx:${activeMasterfxModelObj.id}`]
-    : undefined;
-  const isActiveModelOnline = isDeatcodeActive
-    ? aiEngineCfg.deatcodeConnected
-    : isXemaruxActive
-      ? aiEngineCfg.xemaruxConnected
-      : activeModelHealth?.status === 'ok';
-  const isActiveModelOffline = isDeatcodeActive
-    ? !aiEngineCfg.deatcodeConnected
-    : isXemaruxActive
-      ? !aiEngineCfg.xemaruxConnected
-      : activeModelHealth?.status === 'error';
+  const isActiveModelOnline = isXemaruxActive
+    ? aiEngineCfg.xemaruxConnected
+    : aiEngineCfg.deatcodeConnected;
+  const isActiveModelOffline = !isActiveModelOnline;
 
   // Track active symbol ID to detect pair switches immediately
   const lastSymbolIdRef = useRef<string>(currentSymbol.id);
@@ -684,11 +664,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         isTyping: true,
         timestamp: new Date(),
         service: `Mentor Trading MasterFX (${
-          isXemaruxActive
-            ? activeXemaruxModelName
-            : isDeatcodeActive
-              ? activeDeatcodeModelName
-              : activeMasterfxModelName
+          isXemaruxActive ? activeXemaruxModelName : activeDeatcodeModelName
         })`,
       };
 
@@ -746,7 +722,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       const reqSignal = activeAbortCtrl.current.signal;
 
       try {
-        const response = await prexzyAiService.sendChatMessage(
+        const response = await aiChatService.sendChatMessage(
           query,
           context,
           messages,
@@ -925,7 +901,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       upcomingEvents,
       activeTab,
       messages,
-      activeMasterfxModelName,
+      activeDeatcodeModelName,
+      activeXemaruxModelName,
+      isXemaruxActive,
       setMessages,
       traderName,
       onApplyAiChartDrawings,
@@ -1061,13 +1039,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
     const ensureOnlineModel = async () => {
       const state = aiConfigService.getState();
-      if (state.provider === 'deatcode' && state.deatcodeConnected) {
-        const lastCheck = state.deatcodeBalance?.checkedAt || 0;
-        if (!lastCheck || Date.now() - lastCheck > 30 * 1000) {
-          void aiConfigService.refreshDeatcodeBalance();
-        }
-        return;
-      }
       if (state.provider === 'xemarux' && state.xemaruxConnected) {
         const lastCheck = state.xemaruxAccount?.checkedAt || 0;
         if (!lastCheck || Date.now() - lastCheck > 30 * 1000) {
@@ -1075,32 +1046,16 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         }
         return;
       }
-      const activeId = normalizeMasterfxModelId(state.masterfxModel);
-      const entry = state.modelHealth[`masterfx:${activeId}`];
-      const isStale = !entry || Date.now() - entry.checkedAt > 60 * 1000;
-
-      if (entry?.status === 'error') {
-        const switched = aiConfigService.autoSwitchToOnlineModel(activeId);
-        if (!switched) {
-          void aiConfigService.checkAllMasterfxModels(false);
+      if (state.provider === 'deatcode' && state.deatcodeConnected) {
+        const lastCheck = state.deatcodeBalance?.checkedAt || 0;
+        if (!lastCheck || Date.now() - lastCheck > 30 * 1000) {
+          void aiConfigService.refreshDeatcodeBalance();
         }
         return;
       }
-
-      if (!isStale) return;
-
-      try {
-        const res = await aiConfigService.checkModelHealth(activeId);
-        if (cancelled || res.ok) return;
-        const latest = aiConfigService.getState();
-        const hasOnline = Object.values(latest.modelHealth).some((h) => h.status === 'ok');
-        if (hasOnline) {
-          aiConfigService.autoSwitchToOnlineModel(activeId);
-        } else {
-          void aiConfigService.checkAllMasterfxModels(false);
-        }
-      } catch {
-        // ignore transient errors; backend failover handles live requests
+      if (!cancelled) {
+        void aiConfigService.restoreDeatcodeSession();
+        void aiConfigService.restoreXemaruxSession();
       }
     };
 
@@ -1365,21 +1320,17 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     onClick={() => onOpenAiSettings?.()}
                     disabled={!onOpenAiSettings}
                     title={
-                      isDeatcodeActive
-                        ? `${activeDeatcodeModelName} • ${
+                      isXemaruxActive
+                        ? `${activeXemaruxModelName} • ${
+                            aiEngineCfg.xemaruxConnected
+                              ? xemaruxBalanceShort || 'Terhubung'
+                              : 'Belum login XemaruX'
+                          }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
+                        : `${activeDeatcodeModelName} • ${
                             aiEngineCfg.deatcodeConnected
                               ? deatcodeTokenShort || 'Terhubung'
                               : 'Belum login Deatcode'
                           }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
-                        : isXemaruxActive
-                          ? `${activeXemaruxModelName} • ${
-                              aiEngineCfg.xemaruxConnected
-                                ? xemaruxBalanceShort || 'Terhubung'
-                                : 'Belum login XemaruX'
-                            }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
-                          : `${activeMasterfxModelName} • ${
-                              isActiveModelOnline ? 'Online' : isActiveModelOffline ? 'Offline' : 'Mengecek'
-                            }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
                     }
                     className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[74%] transition-colors ${
                       onOpenAiSettings ? 'cursor-pointer hover:border-[#ea580c]/50 active:scale-[0.98]' : 'cursor-default'
@@ -1400,24 +1351,20 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     />
                     <AiBrandIcon
                       brand={
-                        isDeatcodeActive
-                          ? `${activeDeatcodeModelObj?.id || ''} ${activeDeatcodeModelName} ${activeDeatcodeModelObj?.vendor || ''}`
-                          : isXemaruxActive
-                            ? `${activeXemaruxModelObj?.id || 'xemarux'} ${activeXemaruxModelName} ${activeXemaruxModelObj?.vendor || ''}`
-                            : `${activeMasterfxModelObj?.id || ''} ${activeMasterfxModelObj?.name || ''} ${activeMasterfxModelObj?.provider || ''}`
+                        isXemaruxActive
+                          ? `${activeXemaruxModelObj?.id || 'xemarux'} ${activeXemaruxModelName} ${activeXemaruxModelObj?.vendor || ''}`
+                          : `${activeDeatcodeModelObj?.id || ''} ${activeDeatcodeModelName} ${activeDeatcodeModelObj?.vendor || ''}`
                       }
                       className="w-3.5 h-3.5 shrink-0"
                     />
                     <span className="truncate min-w-0">
-                      {isDeatcodeActive
-                        ? aiEngineCfg.deatcodeConnected
+                      {isXemaruxActive
+                        ? aiEngineCfg.xemaruxConnected
+                          ? activeXemaruxModelName
+                          : 'XemaruX · Login'
+                        : aiEngineCfg.deatcodeConnected
                           ? activeDeatcodeModelName
-                          : 'Deatcode · Login'
-                        : isXemaruxActive
-                          ? aiEngineCfg.xemaruxConnected
-                            ? activeXemaruxModelName
-                            : 'XemaruX · Login'
-                          : activeMasterfxModelName}
+                          : 'Deatcode · Login'}
                     </span>
                     {isDeatcodeActive && aiEngineCfg.deatcodeConnected && deatcodeTokenPill && (
                       <>
@@ -1854,30 +1801,20 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     aria-haspopup="listbox"
                     aria-expanded={isModelMenuOpen}
                     title={`Ganti model AI (aktif: ${
-                      isDeatcodeActive
-                        ? activeDeatcodeModelName
-                        : isXemaruxActive
-                          ? activeXemaruxModelName
-                          : activeMasterfxModelName
+                      isXemaruxActive ? activeXemaruxModelName : activeDeatcodeModelName
                     })`}
                     className="h-[36px] px-2.5 -ml-1 rounded-full flex items-center gap-1.5 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[180px] sm:max-w-[220px]"
                   >
                     <AiBrandIcon
                       brand={
-                        isDeatcodeActive
-                          ? `${activeDeatcodeModelObj?.id || ''} ${activeDeatcodeModelName} ${activeDeatcodeModelObj?.vendor || ''}`
-                          : isXemaruxActive
-                            ? `${activeXemaruxModelObj?.id || 'xemarux'} ${activeXemaruxModelName} ${activeXemaruxModelObj?.vendor || ''}`
-                            : `${activeMasterfxModelObj?.id || ''} ${activeMasterfxModelObj?.name || ''} ${activeMasterfxModelObj?.provider || ''}`
+                        isXemaruxActive
+                          ? `${activeXemaruxModelObj?.id || 'xemarux'} ${activeXemaruxModelName} ${activeXemaruxModelObj?.vendor || ''}`
+                          : `${activeDeatcodeModelObj?.id || ''} ${activeDeatcodeModelName} ${activeDeatcodeModelObj?.vendor || ''}`
                       }
                       className="w-3.5 h-3.5 shrink-0"
                     />
                     <span className="truncate">
-                      {isDeatcodeActive
-                        ? activeDeatcodeModelName
-                        : isXemaruxActive
-                          ? activeXemaruxModelName
-                          : activeMasterfxModelName}
+                      {isXemaruxActive ? activeXemaruxModelName : activeDeatcodeModelName}
                     </span>
                     <ChevronDown
                       className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
@@ -1898,167 +1835,119 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         className="absolute bottom-[calc(100%+10px)] left-0 w-[238px] sm:w-[260px] max-h-[260px] overflow-y-auto no-scrollbar rounded-2xl fintech-card border border-[#e5e5e5] dark:border-[#363a45] shadow-xl p-1.5 z-50"
                       >
                         <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                          {isDeatcodeActive
-                            ? 'Model Deatcode AI'
-                            : isXemaruxActive
-                              ? 'Model XemaruX AI'
-                              : 'Pilih Model AI'}
+                          {isXemaruxActive ? 'Model XemaruX AI' : 'Model Deatcode AI'}
                         </div>
-                        {isDeatcodeActive
-                          ? (aiEngineCfg.deatcodeModels || []).map((model) => {
-                              const isSelected = aiEngineCfg.deatcodeModel === model.id;
-                              return (
-                                <button
-                                  key={model.id}
-                                  type="button"
-                                  role="option"
-                                  aria-selected={isSelected}
-                                  onClick={() => {
-                                    aiConfigService.setDeatcodeModel(model.id);
-                                    setIsModelMenuOpen(false);
-                                  }}
-                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
-                                    isSelected
-                                      ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
-                                      : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <div className="relative shrink-0 w-6 h-6 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] flex items-center justify-center">
-                                      <AiBrandIcon
-                                        brand={model.vendor || model.name || model.id}
-                                        className="w-3.5 h-3.5"
-                                      />
-                                      <span
-                                        className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1e222d] ${
-                                          aiEngineCfg.deatcodeConnected
-                                            ? 'bg-[#059669]'
-                                            : 'bg-[#a3a3a3] dark:bg-[#525252]'
-                                        }`}
-                                      />
-                                    </div>
-                                    <div className="min-w-0">
-                                      <div className="text-[12.5px] font-semibold leading-tight truncate">
-                                        {model.name}
+                        {isXemaruxActive
+                          ? (aiEngineCfg.xemaruxModels || []).length > 0
+                            ? (aiEngineCfg.xemaruxModels || []).map((model) => {
+                                const isSelected = aiEngineCfg.xemaruxModel === model.id;
+                                return (
+                                  <button
+                                    key={model.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isSelected}
+                                    onClick={() => {
+                                      aiConfigService.setXemaruxModel(model.id);
+                                      setIsModelMenuOpen(false);
+                                    }}
+                                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                                      isSelected
+                                        ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                                        : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <div className="relative shrink-0 w-6 h-6 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] flex items-center justify-center">
+                                        <AiBrandIcon
+                                          brand={model.vendor || model.name || model.id}
+                                          className="w-3.5 h-3.5"
+                                        />
+                                        <span
+                                          className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1e222d] ${
+                                            aiEngineCfg.xemaruxConnected
+                                              ? 'bg-[#059669]'
+                                              : 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                          }`}
+                                        />
                                       </div>
-                                      {model.vendor && (
-                                        <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
-                                          {model.vendor}
+                                      <div className="min-w-0">
+                                        <div className="text-[12.5px] font-semibold leading-tight truncate">
+                                          {model.name}
                                         </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                  {isSelected && (
-                                    <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
-                                  )}
-                                </button>
-                              );
-                            })
-                          : isXemaruxActive
-                          ? (aiEngineCfg.xemaruxModels || []).map((model) => {
-                              const isSelected = aiEngineCfg.xemaruxModel === model.id;
-                              return (
-                                <button
-                                  key={model.id}
-                                  type="button"
-                                  role="option"
-                                  aria-selected={isSelected}
-                                  onClick={() => {
-                                    aiConfigService.setXemaruxModel(model.id);
-                                    setIsModelMenuOpen(false);
-                                  }}
-                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
-                                    isSelected
-                                      ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
-                                      : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <div className="relative shrink-0 w-6 h-6 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] flex items-center justify-center">
-                                      <AiBrandIcon
-                                        brand={model.vendor || model.name || model.id}
-                                        className="w-3.5 h-3.5"
-                                      />
-                                      <span
-                                        className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1e222d] ${
-                                          aiEngineCfg.xemaruxConnected
-                                            ? 'bg-[#059669]'
-                                            : 'bg-[#a3a3a3] dark:bg-[#525252]'
-                                        }`}
-                                      />
-                                    </div>
-                                    <div className="min-w-0">
-                                      <div className="text-[12.5px] font-semibold leading-tight truncate">
-                                        {model.name}
+                                        {model.vendor && (
+                                          <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
+                                            {model.vendor}
+                                          </div>
+                                        )}
                                       </div>
-                                      {model.vendor && (
-                                        <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
-                                          {model.vendor}
-                                        </div>
-                                      )}
                                     </div>
-                                  </div>
-                                  {isSelected && (
-                                    <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
-                                  )}
-                                </button>
-                              );
-                            })
-                          : masterfxCatalog.map((model) => {
-                              const isSelected =
-                                normalizeMasterfxModelId(aiEngineCfg.masterfxModel) === model.id;
-                              const health = aiEngineCfg.modelHealth[`masterfx:${model.id}`];
-                              const dotClass =
-                                health?.status === 'ok'
-                                  ? 'bg-[#059669]'
-                                  : health?.status === 'error'
-                                  ? 'bg-[#dc2626]'
-                                  : health?.status === 'checking'
-                                  ? 'bg-[#d97706] animate-pulse'
-                                  : 'bg-[#a3a3a3] dark:bg-[#525252]';
-                              return (
-                                <button
-                                  key={model.id}
-                                  type="button"
-                                  role="option"
-                                  aria-selected={isSelected}
-                                  onClick={() => {
-                                    aiConfigService.setMasterfxModel(model.id);
-                                    setIsModelMenuOpen(false);
-                                  }}
-                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
-                                    isSelected
-                                      ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
-                                      : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <div className="relative shrink-0 w-6 h-6 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] flex items-center justify-center">
-                                      <AiBrandIcon
-                                        brand={model.name || model.id}
-                                        className="w-3.5 h-3.5"
-                                      />
-                                      <span
-                                        className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1e222d] ${dotClass}`}
-                                      />
-                                    </div>
-                                    <div className="min-w-0">
-                                      <div className="text-[12.5px] font-semibold leading-tight truncate">
-                                        {model.name}
+                                    {isSelected && (
+                                      <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
+                                    )}
+                                  </button>
+                                );
+                              })
+                            : (
+                              <div className="px-2.5 py-3 text-[11.5px] text-[#737373] dark:text-[#8a8a8a]">
+                                Belum ada model. Login XemaruX di Pengaturan AI.
+                              </div>
+                            )
+                          : (aiEngineCfg.deatcodeModels || []).length > 0
+                            ? (aiEngineCfg.deatcodeModels || []).map((model) => {
+                                const isSelected = aiEngineCfg.deatcodeModel === model.id;
+                                return (
+                                  <button
+                                    key={model.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isSelected}
+                                    onClick={() => {
+                                      aiConfigService.setDeatcodeModel(model.id);
+                                      setIsModelMenuOpen(false);
+                                    }}
+                                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                                      isSelected
+                                        ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                                        : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <div className="relative shrink-0 w-6 h-6 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] flex items-center justify-center">
+                                        <AiBrandIcon
+                                          brand={model.vendor || model.name || model.id}
+                                          className="w-3.5 h-3.5"
+                                        />
+                                        <span
+                                          className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1e222d] ${
+                                            aiEngineCfg.deatcodeConnected
+                                              ? 'bg-[#059669]'
+                                              : 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                          }`}
+                                        />
                                       </div>
-                                      {model.tier && (
-                                        <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
-                                          {model.tier}
+                                      <div className="min-w-0">
+                                        <div className="text-[12.5px] font-semibold leading-tight truncate">
+                                          {model.name}
                                         </div>
-                                      )}
+                                        {model.vendor && (
+                                          <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
+                                            {model.vendor}
+                                          </div>
+                                        )}
+                                      </div>
                                     </div>
-                                  </div>
-                                  {isSelected && (
-                                    <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
-                                  )}
-                                </button>
-                              );
-                            })}
+                                    {isSelected && (
+                                      <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
+                                    )}
+                                  </button>
+                                );
+                              })
+                            : (
+                              <div className="px-2.5 py-3 text-[11.5px] text-[#737373] dark:text-[#8a8a8a]">
+                                Belum ada model. Login Deatcode di Pengaturan AI.
+                              </div>
+                            )}
                       </motion.div>
                     )}
                   </AnimatePresence>

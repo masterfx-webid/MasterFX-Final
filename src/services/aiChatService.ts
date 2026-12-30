@@ -39,9 +39,6 @@ import {
   aiConfigService,
   DeatcodeBalanceInfo,
   XemaruxAccountInfo,
-  MASTERFX_DEFAULT_MODEL,
-  MASTERFX_PREXZY_MODELS,
-  normalizeMasterfxModelId,
 } from './aiConfigService';
 import {
   buildAiChartDrawPromptInstruction,
@@ -159,9 +156,9 @@ export function humanTf(tfStr?: string, defaultGranularity?: number): string {
   return tfStr;
 }
 
-export interface PrexzyAiResponse {
+export interface AiChatResponse {
   status: boolean;
-  engine?: 'masterfx' | 'deatcode' | 'xemarux';
+  engine?: 'deatcode' | 'xemarux';
   provider: string;
   service?: string;
   model?: string;
@@ -219,7 +216,7 @@ export interface AppMarketContext {
   selectedDrawingId?: string | null;
 }
 
-const aiResponseCache = new Map<string, { data: PrexzyAiResponse; time: number }>();
+const aiResponseCache = new Map<string, { data: AiChatResponse; time: number }>();
 const CACHE_TTL_MS = 15 * 1000; // 15 seconds short debounce
 
 interface ActiveIndicatorInventory {
@@ -1319,7 +1316,7 @@ function analyzeFullCandleHistory(
   };
 }
 
-export class PrexzyAiService {
+export class AiChatService {
   /**
    * Helper to format timeframe value to human-readable label
    */
@@ -2535,33 +2532,64 @@ ${appMenuGuideSection}`;
   }
 
   /**
-   * Send a chat message with high-speed server-side Gemini AI & Prexzy APIs fallback
+   * Send a chat message using the active AI provider configured in AI Settings (Deatcode or XemaruX)
    */
   public async sendChatMessage(
     userMessage: string,
     context: AppMarketContext,
     history: ChatMessage[] = [],
     signal?: AbortSignal
-  ): Promise<PrexzyAiResponse> {
+  ): Promise<AiChatResponse> {
     const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
     const symCode = context.currentSymbol.code;
     const inv = getActiveIndicatorsInventory(context.smcSettings || DEFAULT_SMC_MTF_SETTINGS, context.granularity);
+    const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
 
-    const aiCfg = aiConfigService.getState();
+    let currentCfg = aiConfigService.getState();
+    let activeProvider = currentCfg.provider;
 
-    // Explicit Deatcode AI provider — mirrors MasterFX AI workflow & auto-fallback inside Deatcode
-    if (aiCfg.provider === 'deatcode') {
-      let currentCfg = aiCfg;
+    // Ensure session state is restored before failing
+    if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
+      await aiConfigService.restoreXemaruxSession();
+      currentCfg = aiConfigService.getState();
+    } else if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
+      await aiConfigService.restoreDeatcodeSession();
+      currentCfg = aiConfigService.getState();
+    }
+
+    // If preferred provider is disconnected, try restoring & switching to the other provider
+    if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
       if (!currentCfg.deatcodeConnected) {
-        const restored = await aiConfigService.restoreDeatcodeSession();
+        await aiConfigService.restoreDeatcodeSession();
         currentCfg = aiConfigService.getState();
-        if (!restored || !currentCfg.deatcodeConnected) {
-          throw new Error(
-            'Belum login Deatcode. Buka Pengaturan AI lalu masukkan API key Deatcode Anda.'
-          );
-        }
       }
+      if (currentCfg.deatcodeConnected) {
+        activeProvider = 'deatcode';
+        aiConfigService.setProvider('deatcode');
+      }
+    } else if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
+      if (!currentCfg.xemaruxConnected) {
+        await aiConfigService.restoreXemaruxSession();
+        currentCfg = aiConfigService.getState();
+      }
+      if (currentCfg.xemaruxConnected) {
+        activeProvider = 'xemarux';
+        aiConfigService.setProvider('xemarux');
+      }
+    }
 
+    if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
+      throw new Error(
+        'Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key Deatcode atau XemaruX Anda.'
+      );
+    }
+    if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
+      throw new Error(
+        'Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key Deatcode atau XemaruX Anda.'
+      );
+    }
+
+    if (activeProvider === 'deatcode') {
       const selectedDeatcodeModel = (currentCfg.deatcodeModel || '').trim() || 'claude-sonnet-4.6';
       const deatcodeCacheKey = `deatcode:${selectedDeatcodeModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
       const cachedDc = aiResponseCache.get(deatcodeCacheKey);
@@ -2579,9 +2607,9 @@ ${appMenuGuideSection}`;
       }
 
       try {
-        const resp = await fetch('/api/prexzy/ask', {
+        const resp = await fetch('/api/ai/chat', {
           method: 'POST',
-          headers: aiConfigService.getRequestHeaders(),
+          headers: aiConfigService.getRequestHeaders({ 'X-MasterFX-AI-Provider': 'deatcode' }),
           credentials: 'include',
           body: JSON.stringify({
             prompt,
@@ -2595,7 +2623,6 @@ ${appMenuGuideSection}`;
         });
         clearTimeout(timeoutId);
 
-        const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
         const data = await resp.json().catch(() => ({}));
 
         if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
@@ -2635,7 +2662,7 @@ ${appMenuGuideSection}`;
           void aiConfigService.refreshDeatcodeBalance();
         }
 
-        const dcSuccess: PrexzyAiResponse = {
+        const dcSuccess: AiChatResponse = {
           status: true,
           engine: 'deatcode',
           provider: 'deatcode',
@@ -2655,453 +2682,96 @@ ${appMenuGuideSection}`;
       }
     }
 
-    // Explicit XemaruX AI provider — mirrors Deatcode workflow & auto-fallback inside XemaruX
-    if (aiCfg.provider === 'xemarux') {
-      let currentCfg = aiCfg;
-      if (!currentCfg.xemaruxConnected) {
-        const restored = await aiConfigService.restoreXemaruxSession();
-        currentCfg = aiConfigService.getState();
-        if (!restored || !currentCfg.xemaruxConnected) {
-          throw new Error(
-            'Belum login XemaruX. Buka Pengaturan AI lalu masukkan API key XemaruX Anda.'
-          );
-        }
+    const selectedXemaruxModel = (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-5.5';
+    const xemaruxCacheKey = `xemarux:${selectedXemaruxModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
+    const cachedXrx = aiResponseCache.get(xemaruxCacheKey);
+    if (cachedXrx && Date.now() - cachedXrx.time < CACHE_TTL_MS) {
+      if (!isDegenerateAiResponse(cachedXrx.data.response)) {
+        return cachedXrx.data;
       }
-
-      const selectedXemaruxModel = (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-5.5';
-      const xemaruxCacheKey = `xemarux:${selectedXemaruxModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
-      const cachedXrx = aiResponseCache.get(xemaruxCacheKey);
-      if (cachedXrx && Date.now() - cachedXrx.time < CACHE_TTL_MS) {
-        if (!isDegenerateAiResponse(cachedXrx.data.response)) {
-          return cachedXrx.data;
-        }
-        aiResponseCache.delete(xemaruxCacheKey);
-      }
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 55000);
-      if (signal) {
-        signal.addEventListener('abort', () => controller.abort(), { once: true });
-      }
-
-      try {
-        const resp = await fetch('/api/prexzy/ask', {
-          method: 'POST',
-          headers: aiConfigService.getRequestHeaders(),
-          credentials: 'include',
-          body: JSON.stringify({
-            prompt,
-            symbol: symCode,
-            userMessage: userMessage.trim(),
-            analysisType: 'xemarux',
-            aiProvider: 'xemarux',
-            xemaruxModel: selectedXemaruxModel,
-          }),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-
-        const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
-        const data = await resp.json().catch(() => ({}));
-
-        if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
-          if (resp.status === 401) {
-            void aiConfigService.refreshXemaruxStatus();
-          }
-          throw new Error(
-            data?.error ||
-              data?.message ||
-              (resp.status === 402
-                ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
-                : resp.status === 401
-                  ? 'API key atau sesi XemaruX tidak valid. Silakan login ulang di Pengaturan AI.'
-                  : `XemaruX AI gagal merespons (HTTP ${resp.status}).`)
-          );
-        }
-
-        const { cleanText: xrxCleanText, commands: xrxChartDrawings } =
-          extractAndStripAiChartDrawBlocks(data.response);
-        const finalResponse = ensureMentorPersonaAndTraderName(xrxCleanText, targetTraderName);
-        if (isDegenerateAiResponse(finalResponse)) {
-          throw new Error('Respon XemaruX AI tidak valid atau terlalu singkat.');
-        }
-
-        aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
-        const resolvedXemaruxModel = String(data.model || selectedXemaruxModel);
-        aiConfigService.recordXemaruxCompletionMetadata({
-          model: resolvedXemaruxModel,
-          latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
-          switchToModel: Boolean(data.fallbackFrom && resolvedXemaruxModel !== selectedXemaruxModel),
-        });
-
-        const account: XemaruxAccountInfo | null = data?.xemaruxAccount || null;
-        if (account) {
-          aiConfigService.applyXemaruxAccount(account);
-        } else {
-          void aiConfigService.refreshXemaruxStatus();
-        }
-
-        const xrxSuccess: PrexzyAiResponse = {
-          status: true,
-          engine: 'xemarux',
-          provider: 'xemarux',
-          service:
-            data.service || `Mentor Trading MasterFX (${data.modelName || resolvedXemaruxModel})`,
-          model: resolvedXemaruxModel,
-          response: finalResponse,
-          timestamp: data.timestamp || new Date().toISOString(),
-          xemaruxAccount: account,
-          chartDrawings: xrxChartDrawings.length > 0 ? xrxChartDrawings : undefined,
-        };
-        aiResponseCache.set(xemaruxCacheKey, { data: xrxSuccess, time: Date.now() });
-        return xrxSuccess;
-      } catch (err: any) {
-        clearTimeout(timeoutId);
-        throw err;
-      }
+      aiResponseCache.delete(xemaruxCacheKey);
     }
 
-    const masterfxList =
-      aiCfg.masterfxModels && aiCfg.masterfxModels.length > 0
-        ? aiCfg.masterfxModels
-        : MASTERFX_PREXZY_MODELS;
-    const initialMasterfxModel = normalizeMasterfxModelId(aiCfg.masterfxModel || MASTERFX_DEFAULT_MODEL);
-    if (aiCfg.modelHealth[`masterfx:${initialMasterfxModel}`]?.status === 'error') {
-      aiConfigService.autoSwitchToOnlineModel(initialMasterfxModel);
-    }
-    const latestAiCfg = aiConfigService.getState();
-    const selectedMasterfxModel = normalizeMasterfxModelId(latestAiCfg.masterfxModel || MASTERFX_DEFAULT_MODEL);
-    const activeMasterfxMeta =
-      masterfxList.find((m) => m.id === selectedMasterfxModel) ||
-      masterfxList.find((m) => m.id === MASTERFX_DEFAULT_MODEL) ||
-      masterfxList[0];
-
-    // Check memory cache (scoped strictly to model, symbol, chart TF, active indicators signature, and query)
-    const cacheKey = `masterfx:${selectedMasterfxModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
-    const cached = aiResponseCache.get(cacheKey);
-    if (cached && Date.now() - cached.time < CACHE_TTL_MS) {
-      if (!isDegenerateAiResponse(cached.data.response)) {
-        return cached.data;
-      }
-      aiResponseCache.delete(cacheKey);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 55000);
+    if (signal) {
+      signal.addEventListener('abort', () => controller.abort(), { once: true });
     }
 
-    let lastError: Error | null = null;
-
-    // Method 1: Internal backend proxy route (/api/prexzy/ask) — MasterFX AI
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
-      if (signal) {
-        signal.addEventListener('abort', () => controller.abort(), { once: true });
-      }
-
-      const resp = await fetch('/api/prexzy/ask', {
+      const resp = await fetch('/api/ai/chat', {
         method: 'POST',
-        headers: aiConfigService.getRequestHeaders(),
+        headers: aiConfigService.getRequestHeaders({ 'X-MasterFX-AI-Provider': 'xemarux' }),
+        credentials: 'include',
         body: JSON.stringify({
           prompt,
           symbol: symCode,
           userMessage: userMessage.trim(),
-          analysisType: 'masterfx',
-          aiProvider: 'masterfx',
-          masterfxModel: selectedMasterfxModel,
+          analysisType: 'xemarux',
+          aiProvider: 'xemarux',
+          xemaruxModel: selectedXemaruxModel,
         }),
         signal: controller.signal,
       });
-
       clearTimeout(timeoutId);
 
-      const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
+      const data = await resp.json().catch(() => ({}));
 
-      if (resp.ok) {
-        const result = await resp.json();
-        if (result && result.status === true && result.response) {
-          const { cleanText: m1CleanText, commands: m1ChartDrawings } =
-            extractAndStripAiChartDrawBlocks(result.response);
-          const finalResponse = ensureMentorPersonaAndTraderName(m1CleanText, targetTraderName);
-          if (isDegenerateAiResponse(finalResponse)) {
-            throw new Error('Respon AI tidak valid atau terlalu singkat.');
-          }
-          const resolvedMasterfxModel = normalizeMasterfxModelId(
-            result.model || selectedMasterfxModel
-          );
-          const resolvedMasterfxMeta =
-            masterfxList.find((m) => m.id === resolvedMasterfxModel) ||
-            (result.modelName
-              ? { ...activeMasterfxMeta, id: resolvedMasterfxModel, name: String(result.modelName) }
-              : activeMasterfxMeta);
-
-          aiConfigService.recordCompletionMetadata({
-            model: resolvedMasterfxModel,
-            cached: Boolean(result.cached),
-            switchToModel: resolvedMasterfxModel !== selectedMasterfxModel,
-          });
-          const successData: PrexzyAiResponse = {
-            status: true,
-            engine: 'masterfx',
-            provider: 'masterfx',
-            service:
-              result.service ||
-              `Mentor Trading MasterFX (${resolvedMasterfxMeta.name})`,
-            model: resolvedMasterfxModel,
-            response: finalResponse,
-            timestamp: result.timestamp || new Date().toISOString(),
-            chartDrawings: m1ChartDrawings.length > 0 ? m1ChartDrawings : undefined,
-          };
-          aiResponseCache.set(cacheKey, { data: successData, time: Date.now() });
-          return successData;
+      if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
+        if (resp.status === 401) {
+          void aiConfigService.refreshXemaruxStatus();
         }
-      } else {
-        const errorData = await resp.json().catch(() => ({}));
-        throw new Error(errorData.message || errorData.error || `Server responded with ${resp.status}`);
+        throw new Error(
+          data?.error ||
+            data?.message ||
+            (resp.status === 402
+              ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
+              : resp.status === 401
+                ? 'API key atau sesi XemaruX tidak valid. Silakan login ulang di Pengaturan AI.'
+                : `XemaruX AI gagal merespons (HTTP ${resp.status}).`)
+        );
       }
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        throw err;
+
+      const { cleanText: xrxCleanText, commands: xrxChartDrawings } =
+        extractAndStripAiChartDrawBlocks(data.response);
+      const finalResponse = ensureMentorPersonaAndTraderName(xrxCleanText, targetTraderName);
+      if (isDegenerateAiResponse(finalResponse)) {
+        throw new Error('Respon XemaruX AI tidak valid atau terlalu singkat.');
       }
-      lastError = err;
-      console.warn('Backend proxy MasterFX AI fallback triggered:', err?.message || err);
-    }
 
-    const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
-    const invalidResponseRegex =
-      /rate\s*limit|too\s*many\s*requests|quota\s*exceeded|ip\s*limit|ip\s*blocked|bad\s*gateway|502\s*bad\s*gateway|daily\s*usage\s*limit|tidak\s*dapat\s*memberikan\s*analisis\s*pasar\s*keuangan|belum\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memiliki\s*data\s*harga\s*real-time|tidak\s*memberikan\s*sinyal\s*entry\s*otomatis|\bAIW3claw\b/i;
-
-    const fitPromptForEndpoint = (rawPrompt: string, epId: string, isGet = false): string => {
-      const maxLen = isGet
-        ? 1750
-        : epId === 'chatpro'
-          ? 7600
-          : epId === 'gemini'
-            ? 24000
-            : 11200;
-      if (rawPrompt.length <= maxLen) return rawPrompt;
-      // Preserve the trailing AI drawing sandbox instructions when trimming long prompts
-      const markerIdx = rawPrompt.lastIndexOf('\n\nINGAT:');
-      if (!isGet && markerIdx > 0 && rawPrompt.length - markerIdx < maxLen - 600) {
-        const tail = rawPrompt.slice(markerIdx);
-        const headBudget = maxLen - tail.length - 4;
-        return `${rawPrompt.slice(0, headBudget).trimEnd()}\n${tail}`;
-      }
-      return `${rawPrompt.slice(0, maxLen - 4).trimEnd()}...`;
-    };
-
-    const extractFallbackText = (data: any, epId: string): string => {
-      const readAny = (v: unknown): string => {
-        if (typeof v === 'string') return v.trim();
-        if (Array.isArray(v)) return v.filter((x) => typeof x === 'string').join('').trim();
-        if (v && typeof v === 'object') {
-          const obj = v as Record<string, unknown>;
-          if (obj.status === false) return '';
-          for (const k of ['response', 'text', 'result', 'reply', 'answer', 'message', 'content', 'output']) {
-            if (k in obj) {
-              const s = readAny(obj[k]);
-              if (s) return s;
-            }
-          }
-        }
-        return '';
-      };
-      const chunksText = Array.isArray(data?.chunks)
-        ? data.chunks.filter((x: unknown) => typeof x === 'string').join('').trim()
-        : '';
-      let text =
-        readAny(data?.response) ||
-        readAny(data?.result) ||
-        readAny(data?.reply) ||
-        readAny(data?.answer) ||
-        readAny(data?.output) ||
-        readAny(data?.content) ||
-        chunksText ||
-        readAny(data?.data);
-      if (epId === 'aiw3' && text.includes('\n---\n')) {
-        text = text.split('\n---\n').slice(1).join('\n').trim();
-      }
-      return text;
-    };
-
-    // Method 2: Fast parallel direct calls (only triggered if backend proxy fails)
-    const knownOnlineCandidates = masterfxList.filter(
-      (m) =>
-        m.id !== activeMasterfxMeta.id &&
-        latestAiCfg.modelHealth[`masterfx:${m.id}`]?.status === 'ok'
-    );
-    const reliableOrder = ['chatpro', 'ark', 'powerbrain', 'ai-seek', 'gemini'];
-    const orderedBackups = reliableOrder
-      .filter((id) => id !== activeMasterfxMeta.id && !knownOnlineCandidates.some((m) => m.id === id))
-      .map((id) => masterfxList.find((m) => m.id === id))
-      .filter((m): m is NonNullable<typeof m> => Boolean(m));
-    const isActiveKnownOffline =
-      latestAiCfg.modelHealth[`masterfx:${activeMasterfxMeta.id}`]?.status === 'error';
-    const directCandidates = (
-      isActiveKnownOffline
-        ? [...knownOnlineCandidates, ...orderedBackups, activeMasterfxMeta]
-        : [activeMasterfxMeta, ...knownOnlineCandidates, ...orderedBackups]
-    ).slice(0, 4);
-
-    const directWinner = await new Promise<PrexzyAiResponse | null>((resolve) => {
-      const raceCtrl = new AbortController();
-      let settled = false;
-      let completed = 0;
-
-      const finish = (res: PrexzyAiResponse | null) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(hardTimer);
-        signal?.removeEventListener('abort', onExternalAbort);
-        raceCtrl.abort();
-        resolve(res);
-      };
-
-      const onExternalAbort = () => finish(null);
-      signal?.addEventListener('abort', onExternalAbort, { once: true });
-      const hardTimer = setTimeout(() => finish(null), 9000);
-
-      for (const epMeta of directCandidates) {
-        void (async () => {
-          const epParam = epMeta.paramName || 'prompt';
-          try {
-            const directResp =
-              epParam === 'prompt'
-                ? await fetch(`https://prexzyapis.com${epMeta.endpoint}`, {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      Accept: 'application/json',
-                    },
-                    body: JSON.stringify({ prompt: fitPromptForEndpoint(prompt, epMeta.id, false) }),
-                    signal: raceCtrl.signal,
-                  })
-                : await fetch(
-                    `https://prexzyapis.com${epMeta.endpoint}?${encodeURIComponent(epParam)}=${encodeURIComponent(fitPromptForEndpoint(prompt, epMeta.id, true))}`,
-                    {
-                      method: 'GET',
-                      headers: { Accept: 'application/json' },
-                      signal: raceCtrl.signal,
-                    }
-                  );
-
-            if (directResp.ok) {
-              const data = await directResp.json();
-              if (data?.status !== false) {
-                const text = extractFallbackText(data, epMeta.id);
-                if (
-                  text &&
-                  !isDegenerateAiResponse(text) &&
-                  !invalidResponseRegex.test(text) &&
-                  !text.includes('<html') &&
-                  !text.includes('<!DOCTYPE')
-                ) {
-                  const { cleanText: m2CleanText, commands: m2ChartDrawings } =
-                    extractAndStripAiChartDrawBlocks(text);
-                  const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(m2CleanText), targetTraderName);
-                  if (!isDegenerateAiResponse(finalResponse)) {
-                    aiConfigService.recordCompletionMetadata({
-                      model: epMeta.id,
-                      switchToModel: epMeta.id !== selectedMasterfxModel,
-                    });
-                    const successData: PrexzyAiResponse = {
-                      status: true,
-                      engine: 'masterfx',
-                      provider: 'masterfx',
-                      service: `Mentor Trading MasterFX (${epMeta.name})`,
-                      model: epMeta.id,
-                      response: finalResponse,
-                      timestamp: new Date().toISOString(),
-                      chartDrawings: m2ChartDrawings.length > 0 ? m2ChartDrawings : undefined,
-                    };
-                    finish(successData);
-                    return;
-                  }
-                }
-              }
-            }
-          } catch (err: any) {
-            lastError = err;
-          } finally {
-            completed += 1;
-            if (!settled && completed >= directCandidates.length) {
-              finish(null);
-            }
-          }
-        })();
-      }
-    });
-
-    if (signal?.aborted) {
-      const abortErr = new Error('Permintaan dibatalkan.');
-      abortErr.name = 'AbortError';
-      throw abortErr;
-    }
-
-    if (directWinner) {
-      aiResponseCache.set(cacheKey, { data: directWinner, time: Date.now() });
-      return directWinner;
-    }
-
-    // Method 3: Direct GET fallback via fast endpoint (top of prompt contains live price/TF/candles)
-    try {
-      const getEndpoint = activeMasterfxMeta.id === 'gemini' || activeMasterfxMeta.id === 'concise'
-        ? masterfxList.find((m) => m.id === 'chatpro') || activeMasterfxMeta
-        : activeMasterfxMeta;
-      const getParam = getEndpoint.paramName || 'prompt';
-      const getUrl = `https://prexzyapis.com${getEndpoint.endpoint}?${encodeURIComponent(getParam)}=${encodeURIComponent(fitPromptForEndpoint(prompt, getEndpoint.id, true))}`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 12000);
-
-      const directResp = await fetch(getUrl, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
+      aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
+      const resolvedXemaruxModel = String(data.model || selectedXemaruxModel);
+      aiConfigService.recordXemaruxCompletionMetadata({
+        model: resolvedXemaruxModel,
+        latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
+        switchToModel: Boolean(data.fallbackFrom && resolvedXemaruxModel !== selectedXemaruxModel),
       });
 
-      clearTimeout(timeoutId);
-
-      if (directResp.ok) {
-        const data = await directResp.json();
-        if (data?.status !== false) {
-          const text = extractFallbackText(data, getEndpoint.id);
-          if (
-            text &&
-            typeof text === 'string' &&
-            !isDegenerateAiResponse(text) &&
-            !invalidResponseRegex.test(text) &&
-            !text.includes('<html') &&
-            !text.includes('<!DOCTYPE')
-          ) {
-            const { cleanText: m3CleanText, commands: m3ChartDrawings } =
-              extractAndStripAiChartDrawBlocks(text);
-            const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(m3CleanText), targetTraderName);
-            if (!isDegenerateAiResponse(finalResponse)) {
-              aiConfigService.recordCompletionMetadata({
-                model: getEndpoint.id,
-                switchToModel: getEndpoint.id !== selectedMasterfxModel,
-              });
-              const successData: PrexzyAiResponse = {
-                status: true,
-                engine: 'masterfx',
-                provider: 'masterfx',
-                service: `Mentor Trading MasterFX (${getEndpoint.name})`,
-                model: getEndpoint.id,
-                response: finalResponse,
-                timestamp: new Date().toISOString(),
-                chartDrawings: m3ChartDrawings.length > 0 ? m3ChartDrawings : undefined,
-              };
-              aiResponseCache.set(cacheKey, { data: successData, time: Date.now() });
-              return successData;
-            }
-          }
-        }
+      const account: XemaruxAccountInfo | null = data?.xemaruxAccount || null;
+      if (account) {
+        aiConfigService.applyXemaruxAccount(account);
+      } else {
+        void aiConfigService.refreshXemaruxStatus();
       }
-    } catch (err: any) {
-      lastError = err;
-    }
 
-    throw new Error(
-      lastError?.message ||
-        'Gagal mendapatkan respon dari server analisis AI. Silakan periksa koneksi internet Anda dan coba lagi.'
-    );
+      const xrxSuccess: AiChatResponse = {
+        status: true,
+        engine: 'xemarux',
+        provider: 'xemarux',
+        service:
+          data.service || `Mentor Trading MasterFX (${data.modelName || resolvedXemaruxModel})`,
+        model: resolvedXemaruxModel,
+        response: finalResponse,
+        timestamp: data.timestamp || new Date().toISOString(),
+        xemaruxAccount: account,
+        chartDrawings: xrxChartDrawings.length > 0 ? xrxChartDrawings : undefined,
+      };
+      aiResponseCache.set(xemaruxCacheKey, { data: xrxSuccess, time: Date.now() });
+      return xrxSuccess;
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      throw err;
+    }
   }
 
   public clearCache() {
@@ -3246,4 +2916,4 @@ export function ensureMentorPersonaAndTraderName(
   return text;
 }
 
-export const prexzyAiService = new PrexzyAiService();
+export const aiChatService = new AiChatService();
