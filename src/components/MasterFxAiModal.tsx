@@ -18,6 +18,7 @@ import {
   Settings,
   ChevronDown,
   Square,
+  PenTool,
 } from 'lucide-react';
 import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings } from '../types';
 import { prexzyAiService, ChatMessage, AppMarketContext } from '../services/prexzyAiService';
@@ -37,6 +38,11 @@ import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
 import { journalService } from '../services/journalService';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { parseAiExecutionPlan, ParsedAiExecutionPlan } from '../utils/aiExecutionPlanParser';
+import {
+  buildAiChartPenStrokes,
+  isExplicitChartDrawRequest,
+} from '../utils/aiChartDrawingEngine';
+import type { PenStroke } from './MasterFxChart';
 
 export interface MasterFxAiModalProps {
   isOpen: boolean;
@@ -54,6 +60,8 @@ export interface MasterFxAiModalProps {
   externalMessages?: ChatMessage[];
   onUpdateExternalMessages?: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   onApplyAiExecutionPlan?: (symbolId: string, plan: ParsedAiExecutionPlan) => void;
+  onApplyAiChartDrawings?: (symbolId: string, strokes: PenStroke[], options?: { animate?: boolean }) => void;
+  onReplayAiChartDrawings?: (symbolId: string) => void;
   onClearAiExecutionPlan?: (symbolId: string) => void;
   onOpenAiSettings?: () => void;
 }
@@ -135,6 +143,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   externalMessages,
   onUpdateExternalMessages,
   onApplyAiExecutionPlan,
+  onApplyAiChartDrawings,
+  onReplayAiChartDrawings,
   onClearAiExecutionPlan,
   onOpenAiSettings,
 }) => {
@@ -693,8 +703,32 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           decimals: targetSymbolDecimals,
           symbolCode: targetSymbolCode,
         });
-        if (parsedPlan && parsedPlan.levels.length > 0) {
+        const isDarkUi =
+          typeof document !== 'undefined' &&
+          document.documentElement.classList.contains('dark');
+        const chartDrawResult = buildAiChartPenStrokes({
+          symbolId: targetSymbolId,
+          symbolCode: targetSymbolCode,
+          decimals: targetSymbolDecimals,
+          granularity,
+          referencePrice: currentPrice,
+          aiText: fullResponse,
+          rawCommands: response.chartDrawings,
+          parsedPlan,
+          candles,
+          smcData,
+          isDarkTheme: isDarkUi,
+        });
+
+        let appliedDrawCount = 0;
+        let appliedDrawLabels: string[] = [];
+        if (chartDrawResult.strokes.length > 0 && onApplyAiChartDrawings) {
+          onApplyAiChartDrawings(targetSymbolId, chartDrawResult.strokes, { animate: true });
+          appliedDrawCount = chartDrawResult.strokes.length;
+          appliedDrawLabels = chartDrawResult.summaryLabels;
+        } else if (parsedPlan && parsedPlan.levels.length > 0) {
           onApplyAiExecutionPlan?.(targetSymbolId, parsedPlan);
+          appliedDrawCount = parsedPlan.levels.length;
         }
 
         const onSpeechFinish = () => {
@@ -719,11 +753,22 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   isTyping: false,
                   service: response.service,
                   model: response.model,
+                  chartDrawCount: appliedDrawCount > 0 ? appliedDrawCount : undefined,
+                  chartDrawLabels: appliedDrawLabels.length > 0 ? appliedDrawLabels : undefined,
                 }
               : m
           )
         );
         setIsLoading(false);
+
+        // If user explicitly asked AI to draw on the chart, smoothly reveal the chart
+        // while keeping Mentor voice playback active in the background.
+        if (appliedDrawCount > 0 && isExplicitChartDrawRequest(query)) {
+          setTimeout(() => {
+            onClose();
+            onReplayAiChartDrawings?.(targetSymbolId);
+          }, 120);
+        }
 
         const spoken = speechService.playPrepared(preparedSpeech, onSpeechFinish);
         if (spoken) {
@@ -779,6 +824,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       setMessages,
       traderName,
       onApplyAiExecutionPlan,
+      onApplyAiChartDrawings,
+      onReplayAiChartDrawings,
+      onClose,
     ]
   );
 
@@ -1476,6 +1524,24 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                               </div>
 
                               <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                                {!msg.isTyping && (msg.chartDrawCount || 0) > 0 && onReplayAiChartDrawings && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onClose();
+                                      onReplayAiChartDrawings(currentSymbol.id);
+                                    }}
+                                    className="flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-mono-num font-bold transition-all cursor-pointer fintech-pill-inactive text-[#0d9488] dark:text-[#2dd4bf] hover:text-[#ea580c] dark:hover:text-[#fb923c]"
+                                    title={
+                                      msg.chartDrawLabels?.length
+                                        ? `Lihat gambar di chart: ${msg.chartDrawLabels.join(', ')}`
+                                        : 'Putar ulang animasi gambar AI di chart'
+                                    }
+                                  >
+                                    <PenTool className="w-3 h-3 shrink-0" />
+                                    <span>Chart ({msg.chartDrawCount})</span>
+                                  </button>
+                                )}
                                 {textToDisplay && textToDisplay.length > 0 && (
                                   <button
                                     type="button"

@@ -593,8 +593,9 @@ export default function App() {
     openSettingsById?: (id: string) => void;
     selectById?: (id: string | null) => void;
     duplicateById?: (id: string) => void;
-    replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[]) => void;
+    replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean }) => void;
     clearAiPlanStrokes?: (targetSymbolId: string) => void;
+    replayAiDrawAnimation?: (targetSymbolId?: string) => void;
     recordSmcHistory?: (
       before: SmcMtfSettings,
       after: SmcMtfSettings,
@@ -643,8 +644,9 @@ export default function App() {
       openSettingsById?: (id: string) => void;
       selectById?: (id: string | null) => void;
       duplicateById?: (id: string) => void;
-      replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[]) => void;
+      replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean }) => void;
       clearAiPlanStrokes?: (targetSymbolId: string) => void;
+      replayAiDrawAnimation?: (targetSymbolId?: string) => void;
       recordSmcHistory?: (
         before: SmcMtfSettings,
         after: SmcMtfSettings,
@@ -719,11 +721,12 @@ export default function App() {
     penHistoryActionsRef.current?.duplicateById?.(id);
   }, []);
 
-  const handleApplyAiExecutionPlan = useCallback(
-    (symbolId: string, plan: ParsedAiExecutionPlan) => {
-      const strokes = buildAiPlanPenStrokes(symbolId, plan);
+  const handleApplyAiChartDrawings = useCallback(
+    (symbolId: string, strokes: PenStroke[], options?: { animate?: boolean }) => {
       if (penHistoryActionsRef.current?.replaceAiPlanStrokes) {
-        penHistoryActionsRef.current.replaceAiPlanStrokes(symbolId, strokes);
+        penHistoryActionsRef.current.replaceAiPlanStrokes(symbolId, strokes, {
+          animate: options?.animate !== false,
+        });
         return;
       }
       try {
@@ -739,6 +742,21 @@ export default function App() {
       } catch {}
     },
     []
+  );
+
+  const handleReplayAiChartDrawings = useCallback((symbolId: string) => {
+    setActiveTab('chart');
+    setTimeout(() => {
+      penHistoryActionsRef.current?.replayAiDrawAnimation?.(symbolId);
+    }, 80);
+  }, []);
+
+  const handleApplyAiExecutionPlan = useCallback(
+    (symbolId: string, plan: ParsedAiExecutionPlan) => {
+      const strokes = buildAiPlanPenStrokes(symbolId, plan);
+      handleApplyAiChartDrawings(symbolId, strokes, { animate: true });
+    },
+    [handleApplyAiChartDrawings]
   );
 
   const handleClearAiExecutionPlan = useCallback((symbolId: string) => {
@@ -8540,6 +8558,8 @@ export default function App() {
             upcomingEvents={economicEvents}
             activeTab={activeTab === 'news' ? newsSubTab : activeTab}
             onApplyAiExecutionPlan={handleApplyAiExecutionPlan}
+            onApplyAiChartDrawings={handleApplyAiChartDrawings}
+            onReplayAiChartDrawings={handleReplayAiChartDrawings}
             onClearAiExecutionPlan={handleClearAiExecutionPlan}
             onOpenAiSettings={() => setIsAiSettingsOpen(true)}
           />

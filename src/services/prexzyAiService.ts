@@ -42,6 +42,12 @@ import {
   MASTERFX_PREXZY_MODELS,
   normalizeMasterfxModelId,
 } from './aiConfigService';
+import {
+  buildAiChartDrawPromptInstruction,
+  extractAndStripAiChartDrawBlocks,
+  stripAiChartDrawBlocks,
+  type RawAiChartDrawingCommand,
+} from '../utils/aiChartDrawingEngine';
 
 /**
  * Robust formatter to convert any timeframe representation into precise human-readable Indonesian label.
@@ -160,6 +166,7 @@ export interface PrexzyAiResponse {
   timestamp: string;
   error?: string;
   deatcodeBalance?: DeatcodeBalanceInfo | null;
+  chartDrawings?: RawAiChartDrawingCommand[];
 }
 
 export interface ChatMessage {
@@ -171,6 +178,8 @@ export interface ChatMessage {
   timestamp: Date;
   service?: string;
   model?: string;
+  chartDrawCount?: number;
+  chartDrawLabels?: string[];
 }
 
 export interface JournalMarketContextData {
@@ -2062,8 +2071,8 @@ ${statsStr}`;
     const closingReminder = isAppHelpRequest
       ? `INGAT: Jawab panduan "${userMessage}" secara runtut, praktis, dan 100% sesuai nama menu asli MasterFX di bagian Panduan Aplikasi (misal tab Robot, BBMA Oma Ally, Lot, Break Even, Filter News/HMR/Spread, VPS, dll.).`
       : isSignalRequest
-        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.`
-        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.`;
+        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.\n${buildAiChartDrawPromptInstruction()}`
+        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.\n${buildAiChartDrawPromptInstruction()}`;
 
     const pipInfo = getSymbolPipInfo(dec, currentSymbol.id || currentSymbol.code, currentSymbol.category, effectiveLivePrice);
     const pipUnit = pipInfo.pipLabel === 'pts' ? 'Pt' : 'Pip';
@@ -2227,7 +2236,9 @@ ${appMenuGuideSection}`;
           );
         }
 
-        const finalResponse = ensureMentorPersonaAndTraderName(data.response, targetTraderName);
+        const { cleanText: dcCleanText, commands: dcChartDrawings } =
+          extractAndStripAiChartDrawBlocks(data.response);
+        const finalResponse = ensureMentorPersonaAndTraderName(dcCleanText, targetTraderName);
         if (isDegenerateAiResponse(finalResponse)) {
           throw new Error('Respon Deatcode AI tidak valid atau terlalu singkat.');
         }
@@ -2257,6 +2268,7 @@ ${appMenuGuideSection}`;
           response: finalResponse,
           timestamp: data.timestamp || new Date().toISOString(),
           deatcodeBalance: balance,
+          chartDrawings: dcChartDrawings.length > 0 ? dcChartDrawings : undefined,
         };
         aiResponseCache.set(deatcodeCacheKey, { data: dcSuccess, time: Date.now() });
         return dcSuccess;
@@ -2322,7 +2334,9 @@ ${appMenuGuideSection}`;
       if (resp.ok) {
         const result = await resp.json();
         if (result && result.status === true && result.response) {
-          const finalResponse = ensureMentorPersonaAndTraderName(result.response, targetTraderName);
+          const { cleanText: m1CleanText, commands: m1ChartDrawings } =
+            extractAndStripAiChartDrawBlocks(result.response);
+          const finalResponse = ensureMentorPersonaAndTraderName(m1CleanText, targetTraderName);
           if (isDegenerateAiResponse(finalResponse)) {
             throw new Error('Respon AI tidak valid atau terlalu singkat.');
           }
@@ -2350,6 +2364,7 @@ ${appMenuGuideSection}`;
             model: resolvedMasterfxModel,
             response: finalResponse,
             timestamp: result.timestamp || new Date().toISOString(),
+            chartDrawings: m1ChartDrawings.length > 0 ? m1ChartDrawings : undefined,
           };
           aiResponseCache.set(cacheKey, { data: successData, time: Date.now() });
           return successData;
@@ -2488,7 +2503,9 @@ ${appMenuGuideSection}`;
                   !text.includes('<html') &&
                   !text.includes('<!DOCTYPE')
                 ) {
-                  const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(text), targetTraderName);
+                  const { cleanText: m2CleanText, commands: m2ChartDrawings } =
+                    extractAndStripAiChartDrawBlocks(text);
+                  const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(m2CleanText), targetTraderName);
                   if (!isDegenerateAiResponse(finalResponse)) {
                     aiConfigService.recordCompletionMetadata({
                       model: epMeta.id,
@@ -2502,6 +2519,7 @@ ${appMenuGuideSection}`;
                       model: epMeta.id,
                       response: finalResponse,
                       timestamp: new Date().toISOString(),
+                      chartDrawings: m2ChartDrawings.length > 0 ? m2ChartDrawings : undefined,
                     };
                     finish(successData);
                     return;
@@ -2562,7 +2580,9 @@ ${appMenuGuideSection}`;
             !text.includes('<html') &&
             !text.includes('<!DOCTYPE')
           ) {
-            const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(text), targetTraderName);
+            const { cleanText: m3CleanText, commands: m3ChartDrawings } =
+              extractAndStripAiChartDrawBlocks(text);
+            const finalResponse = ensureMentorPersonaAndTraderName(cleanAiResponseText(m3CleanText), targetTraderName);
             if (!isDegenerateAiResponse(finalResponse)) {
               aiConfigService.recordCompletionMetadata({
                 model: getEndpoint.id,
@@ -2576,6 +2596,7 @@ ${appMenuGuideSection}`;
                 model: getEndpoint.id,
                 response: finalResponse,
                 timestamp: new Date().toISOString(),
+                chartDrawings: m3ChartDrawings.length > 0 ? m3ChartDrawings : undefined,
               };
               aiResponseCache.set(cacheKey, { data: successData, time: Date.now() });
               return successData;
@@ -2613,7 +2634,7 @@ export function isDegenerateAiResponse(raw: string): boolean {
 
 export function cleanAiResponseText(raw: string): string {
   if (!raw || typeof raw !== 'string') return '';
-  let text = raw;
+  let text = stripAiChartDrawBlocks(raw);
 
   // Strip leaked chain-of-thought prefix separated by --- if present
   if (/^(?:The user is requesting|We need to|Let's analyze|Thinking:)/i.test(text.trim()) && text.includes('\n---\n')) {
