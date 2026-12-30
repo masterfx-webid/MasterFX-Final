@@ -2197,16 +2197,89 @@ function buildCandidateModels(
 
   const backups = [
     'deepseek-v4.1-flash-1214',
-    'deepseek-v4.1-flash',
-    'gemini-3.5-flash',
     'claude-haiku-5-5',
+    'gemini-3.5-flash',
+    'deepseek-v4.1-flash',
   ]
     .filter((id) => id !== primary.id && !isModelCoolingDown(id))
     .map((id) => byId.get(id))
     .filter((x): x is RuncomputerModelMeta => Boolean(x))
-    .slice(0, 1);
+    .slice(0, 2);
 
   return [primary, ...backups];
+}
+
+function parseSseCompletionText(rawBody: string): {
+  text: string;
+  resolvedModel?: string;
+  promptTokens: number;
+  cachedTokens: number;
+  completionTokens: number;
+} {
+  let content = '';
+  let reasoning = '';
+  let resolvedModel: string | undefined;
+  let promptTokens = 0;
+  let cachedTokens = 0;
+  let completionTokens = 0;
+
+  for (const line of rawBody.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    try {
+      const parsed = JSON.parse(payload) as Record<string, any>;
+      if (typeof parsed?.model === 'string' && parsed.model.trim()) {
+        resolvedModel = parsed.model.trim();
+      }
+      const delta = parsed?.choices?.[0]?.delta;
+      if (typeof delta?.content === 'string') content += delta.content;
+      if (typeof delta?.reasoning_content === 'string') reasoning += delta.reasoning_content;
+      if (parsed?.usage) {
+        if (Number(parsed.usage.prompt_tokens) > 0) promptTokens = Number(parsed.usage.prompt_tokens);
+        if (Number(parsed.usage.completion_tokens) > 0) completionTokens = Number(parsed.usage.completion_tokens);
+        const cTok =
+          Number(parsed.usage.prompt_tokens_details?.cached_tokens) ||
+          Number(parsed.usage.cache_read_input_tokens) ||
+          0;
+        if (cTok > 0) cachedTokens = cTok;
+      }
+    } catch {
+      // skip malformed SSE chunk
+    }
+  }
+
+  return {
+    text: (content.trim() || reasoning.trim()),
+    resolvedModel,
+    promptTokens,
+    cachedTokens,
+    completionTokens,
+  };
+}
+
+async function extractSafeUpstreamError(res: Response): Promise<string> {
+  try {
+    const raw = await res.text();
+    if (!raw) return '';
+    try {
+      const json = JSON.parse(raw) as Record<string, any>;
+      const msg =
+        (typeof json?.error?.message === 'string' && json.error.message) ||
+        (typeof json?.error === 'string' && json.error) ||
+        (typeof json?.message === 'string' && json.message) ||
+        '';
+      if (msg) {
+        return msg.replace(/<[^>]+>/g, '').trim().slice(0, 180);
+      }
+    } catch {
+      // ignore non-JSON HTML error bodies
+    }
+  } catch {
+    // ignore read failure
+  }
+  return '';
 }
 
 async function callRuncomputerCompletionOnce(params: {
@@ -2281,6 +2354,17 @@ async function callRuncomputerCompletionOnce(params: {
   if ('res' in out && (out.res.status === 400 || out.res.status === 422) && !isReasoningModel) {
     out = await attempt('minimal');
   }
+  // Per https://runcomputer.id/docs: retry temporary errors (429 / 503) with growing delay (1s)
+  if (
+    'res' in out &&
+    (out.res.status === 429 || out.res.status === 503) &&
+    !parentSignal?.aborted
+  ) {
+    await new Promise((r) => setTimeout(r, 1000));
+    if (!parentSignal?.aborted) {
+      out = await attempt(isReasoningModel ? 'minimal' : 'standard');
+    }
+  }
 
   if ('err' in out) {
     const isAbort = out.err?.name === 'AbortError';
@@ -2325,49 +2409,86 @@ async function callRuncomputerCompletionOnce(params: {
     };
   }
   if (res.status === 404 || res.status === 429 || res.status >= 500) {
+    const upstreamMsg = await extractSafeUpstreamError(res);
     recordModelFailure(model.id, res.status === 429 ? 45_000 : 90_000);
     return {
       ok: false,
       status: res.status >= 500 ? 502 : res.status,
-      error:
-        res.status === 404
+      error: upstreamMsg
+        ? `RunComputer (${model.name}): ${upstreamMsg}`
+        : res.status === 404
           ? `Model RunComputer "${model.id}" tidak tersedia.`
           : res.status === 429
             ? 'Batas permintaan RunComputer tercapai sementara. Coba lagi sebentar.'
-            : `Server RunComputer gagal merespons (HTTP ${res.status}).`,
+            : res.status === 503
+              ? `Model ${model.name} sedang sibuk sementara (503). Coba model lain.`
+              : `Server RunComputer gagal merespons (HTTP ${res.status}).`,
       retryable: true,
     };
   }
   if (!res.ok) {
+    const upstreamMsg = await extractSafeUpstreamError(res);
     return {
       ok: false,
       status: res.status,
-      error: `Server RunComputer gagal merespons (HTTP ${res.status}).`,
+      error: upstreamMsg
+        ? `RunComputer (${model.name}): ${upstreamMsg}`
+        : `Server RunComputer gagal merespons (HTTP ${res.status}).`,
       retryable: false,
     };
   }
 
-  const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-  const choice0 = data?.choices?.[0];
-  const msg = choice0?.message;
-  const rawContent = msg?.content;
-  const text =
-    typeof rawContent === 'string' && rawContent.trim()
-      ? rawContent.trim()
-      : Array.isArray(rawContent)
-        ? rawContent
-            .map((part: any) =>
-              typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : ''
-            )
-            .join('')
-            .trim()
-        : typeof choice0?.text === 'string' && choice0.text.trim()
-          ? choice0.text.trim()
-          : typeof data?.output_text === 'string' && data.output_text.trim()
-            ? data.output_text.trim()
-            : typeof msg?.reasoning_content === 'string'
-              ? msg.reasoning_content.trim()
-              : '';
+  const rawBody = await res.text().catch(() => '');
+  let text = '';
+  let resolvedModel = model.id;
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let cachedTokens = 0;
+
+  if (rawBody.trim().startsWith('data:')) {
+    const sse = parseSseCompletionText(rawBody);
+    text = sse.text;
+    if (sse.resolvedModel) resolvedModel = sse.resolvedModel;
+    promptTokens = sse.promptTokens;
+    cachedTokens = sse.cachedTokens;
+    completionTokens = sse.completionTokens;
+  } else {
+    let data: Record<string, any> = {};
+    try {
+      data = JSON.parse(rawBody || '{}') as Record<string, any>;
+    } catch {
+      data = {};
+    }
+    const choice0 = data?.choices?.[0];
+    const msg = choice0?.message;
+    const rawContent = msg?.content;
+    text =
+      typeof rawContent === 'string' && rawContent.trim()
+        ? rawContent.trim()
+        : Array.isArray(rawContent)
+          ? rawContent
+              .map((part: any) =>
+                typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : ''
+              )
+              .join('')
+              .trim()
+          : typeof choice0?.text === 'string' && choice0.text.trim()
+            ? choice0.text.trim()
+            : typeof data?.output_text === 'string' && data.output_text.trim()
+              ? data.output_text.trim()
+              : typeof msg?.reasoning_content === 'string'
+                ? msg.reasoning_content.trim()
+                : '';
+    if (typeof data?.model === 'string' && data.model.trim()) {
+      resolvedModel = data.model.trim();
+    }
+    promptTokens = Number(data?.usage?.prompt_tokens) || 0;
+    completionTokens = Number(data?.usage?.completion_tokens) || 0;
+    cachedTokens =
+      Number(data?.usage?.prompt_tokens_details?.cached_tokens) ||
+      Number(data?.usage?.cache_read_input_tokens) ||
+      0;
+  }
 
   if (!text || text.length < 3) {
     recordModelFailure(model.id, 45_000);
@@ -2382,18 +2503,10 @@ async function callRuncomputerCompletionOnce(params: {
   const elapsedMs = Math.max(1, Date.now() - startedAt);
   recordModelSuccess(model.id, elapsedMs);
 
-  const promptTokens = Number(data?.usage?.prompt_tokens) || 0;
-  const completionTokens = Number(data?.usage?.completion_tokens) || 0;
-  const cachedTokens =
-    Number(data?.usage?.prompt_tokens_details?.cached_tokens) ||
-    Number(data?.usage?.cache_read_input_tokens) ||
-    0;
-
   return {
     ok: true,
     text,
-    resolvedModel:
-      typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : model.id,
+    resolvedModel,
     promptTokens,
     cachedTokens,
     completionTokens,
@@ -2455,7 +2568,7 @@ export async function generateWithRuncomputer(
 
   for (let i = 0; i < candidateModels.length; i++) {
     if (i > 0 && (lastError.status === 429 || lastError.status === 502 || lastError.status === 503)) {
-      await new Promise((r) => setTimeout(r, 600));
+      await new Promise((r) => setTimeout(r, i === 1 ? 1000 : 1500));
     }
     const candidate = candidateModels[i];
     const result = await callRuncomputerCompletionOnce({
@@ -2464,7 +2577,7 @@ export async function generateWithRuncomputer(
       prompt,
       systemPrompt,
       parentSignal: req.signal,
-      timeoutMs: i === 0 ? 18_000 : 14_000,
+      timeoutMs: i === 0 ? 14_000 : 10_000,
     });
 
     if (result.ok) {

@@ -90,8 +90,8 @@ export interface PreparedSpeechHandle {
 }
 
 const PREFETCH_CONCURRENCY = 2;
-const CHUNK_FETCH_TIMEOUT_MS = 10000;
-const CHUNK_MAX_RETRIES = 3;
+const CHUNK_FETCH_TIMEOUT_MS = 6000;
+const CHUNK_MAX_RETRIES = 1;
 
 class SpeechService {
   private speaking = false;
@@ -495,12 +495,22 @@ class SpeechService {
 
     const preparedChunks: PreparedSpeechChunk[] = new Array(tasks.length);
     let nextIndex = 0;
+    let consecutiveFailures = 0;
 
     const runWorker = async () => {
       while (nextIndex < tasks.length && !internalCtrl.signal.aborted) {
+        if (consecutiveFailures >= 2) {
+          internalCtrl.abort();
+          return;
+        }
         const idx = nextIndex++;
         const task = tasks[idx];
         const blob = await this.fetchChunkBlob(task.speechText, resolvedLang, internalCtrl.signal);
+        if (blob) {
+          consecutiveFailures = 0;
+        } else {
+          consecutiveFailures += 1;
+        }
         preparedChunks[idx] = {
           displayText: task.displayText,
           speechText: task.speechText,

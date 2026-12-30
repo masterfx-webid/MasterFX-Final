@@ -2319,30 +2319,45 @@ ${appMenuGuideSection}`;
       }
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 40000);
+      const timeoutId = setTimeout(() => controller.abort(), 45000);
       if (signal) {
         signal.addEventListener('abort', () => controller.abort(), { once: true });
       }
 
       try {
-        const resp = await fetch('/api/prexzy/ask', {
-          method: 'POST',
-          headers: aiConfigService.getRequestHeaders(),
-          credentials: 'include',
-          body: JSON.stringify({
-            prompt,
-            symbol: symCode,
-            userMessage: userMessage.trim(),
-            analysisType: 'runcomputer',
-            aiProvider: 'runcomputer',
-            runcomputerModel: selectedRcModel,
-          }),
-          signal: controller.signal,
+        const requestBody = JSON.stringify({
+          prompt,
+          symbol: symCode,
+          userMessage: userMessage.trim(),
+          analysisType: 'runcomputer',
+          aiProvider: 'runcomputer',
+          runcomputerModel: selectedRcModel,
         });
+        let resp!: Response;
+        let data: Record<string, any> = {};
+        const maxGatewayAttempts = 3;
+        for (let attempt = 0; attempt < maxGatewayAttempts; attempt++) {
+          if (attempt > 0) {
+            await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+            if (controller.signal.aborted) break;
+          }
+          resp = await fetch('/api/prexzy/ask', {
+            method: 'POST',
+            headers: aiConfigService.getRequestHeaders(),
+            credentials: 'include',
+            body: requestBody,
+            signal: controller.signal,
+          });
+          data = (await resp.json().catch(() => ({}))) as Record<string, any>;
+          const isTransientEmptyGatewayError =
+            (resp.status === 503 || resp.status === 502) && !data?.error && !data?.message;
+          if (!isTransientEmptyGatewayError || attempt === maxGatewayAttempts - 1) {
+            break;
+          }
+        }
         clearTimeout(timeoutId);
 
         const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
-        const data = await resp.json().catch(() => ({}));
 
         if (!resp.ok || data?.status !== true || !data?.response) {
           if (resp.status === 401) {
@@ -2355,7 +2370,9 @@ ${appMenuGuideSection}`;
                 ? 'Saldo kredit RunComputer habis atau batas budget API key tercapai. Silakan top up di runcomputer.id/dashboard.'
                 : resp.status === 401
                   ? 'API key atau sesi RunComputer tidak valid. Silakan login ulang di Pengaturan AI.'
-                  : `RunComputer AI gagal merespons (HTTP ${resp.status}).`)
+                  : resp.status === 503
+                    ? 'Server sedang sibuk sementara (HTTP 503). Silakan kirim ulang atau pilih model lain.'
+                    : `RunComputer AI gagal merespons (HTTP ${resp.status}).`)
           );
         }
 

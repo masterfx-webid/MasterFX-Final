@@ -36,14 +36,20 @@ export function normalizeLanguageCode(_raw?: string): VoiceLanguage {
  * Fetches an audio chunk directly from prexzyapis.com Indonesian TTS endpoint
  * Injects unique public IP headers and retries with a fresh IP on rate limits at 0ms delay
  */
+let ttsOriginDownUntil = 0;
+const TTS_DOWN_COOLDOWN_MS = 60_000;
+
 async function fetchAudioFromPrexzy(chunkText: string): Promise<ArrayBuffer | null> {
-  const maxAttempts = 3;
+  if (Date.now() < ttsOriginDownUntil) {
+    return null;
+  }
+  const maxAttempts = 2;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt > 0) {
-      await new Promise((resolve) => setTimeout(resolve, attempt * 350));
+      await new Promise((resolve) => setTimeout(resolve, 350));
     }
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 9000);
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
     try {
       const targetUrl = `${PREXZY_TTS_ID_ENDPOINT}?text=${encodeURIComponent(chunkText)}`;
       const resp = await fetch(targetUrl, {
@@ -55,6 +61,11 @@ async function fetchAudioFromPrexzy(chunkText: string): Promise<ArrayBuffer | nu
         },
         signal: controller.signal,
       });
+
+      if (resp.status === 521 || resp.status === 522 || resp.status === 523 || resp.status === 502) {
+        ttsOriginDownUntil = Date.now() + TTS_DOWN_COOLDOWN_MS;
+        return null;
+      }
 
       if (resp.status === 429 || resp.status === 403 || resp.status === 503) {
         continue;

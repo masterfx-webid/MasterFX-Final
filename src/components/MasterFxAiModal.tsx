@@ -717,14 +717,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
         const fullResponse = response.response;
 
-        // Pre-download ALL TTS audio chunks while keeping the loading state active,
-        // so playback starts smoothly with zero mid-response pauses.
-        const preparedSpeech = await speechService.prepareSpeech(
-          fullResponse,
-          'auto',
-          reqSignal
-        );
-
         if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) {
           return;
         }
@@ -847,7 +839,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           }, 120);
         }
 
-        const spoken = speechService.playPrepared(preparedSpeech, onSpeechFinish);
+        const spoken = speechService.speak(fullResponse, 'auto', onSpeechFinish);
         if (spoken) {
           setVoiceState('speaking');
         } else {
@@ -856,7 +848,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
         // Immediate subtitle sync for anime assistant at 0ms
         const activeSentence =
-          preparedSpeech?.chunks[0]?.displayText ||
           speechService.getCurrentSentence() ||
           fullResponse.split(/(?<=[.!?\n])\s+/)[0]?.trim() ||
           '';
