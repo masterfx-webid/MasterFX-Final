@@ -85,18 +85,6 @@ export const SignalIndicatorDetailHub: React.FC<SignalIndicatorDetailHubProps> =
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{tab.label}</span>
-              {tabSyncStates?.[tab.id] && tabSyncStates[tab.id] !== 'offline' && (
-                <span
-                  aria-hidden="true"
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    tabSyncStates[tab.id] === 'synced'
-                      ? 'bg-[#059669] dark:bg-[#34d399]'
-                      : tabSyncStates[tab.id] === 'sending'
-                        ? 'bg-[#ea580c] dark:bg-[#fb923c] animate-pulse'
-                        : 'bg-[#ea580c] dark:bg-[#fb923c]'
-                  }`}
-                />
-              )}
             </button>
           );
         })}

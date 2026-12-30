@@ -1014,15 +1014,15 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
   const pendingTargetServer = pendingSwitchServer || (!activeServer ? preloadServer : null);
   const pendingTargetLabel = pendingTargetServer?.label ?? null;
 
-  const statusDotColorClass = activeServer
+  const statusIconColorClass = activeServer
     ? activeStatus?.loadTimedOut
-      ? 'bg-rose-500'
+      ? 'text-rose-500'
       : activeStatus?.isAppReady
-        ? 'bg-emerald-500'
-        : 'bg-[#ea580c]'
+        ? 'text-emerald-500'
+        : 'text-[#ea580c]'
     : pendingTargetServer
-      ? 'bg-[#ea580c]'
-      : 'bg-emerald-500';
+      ? 'text-[#ea580c]'
+      : 'text-emerald-500';
 
   const activeLabel = activeServer ? activeServer.label : 'HOME (UTAMA)';
 
@@ -1060,15 +1060,9 @@ export const ServerIframeOverlay: React.FC<ServerIframeOverlayProps> = ({
         title={`${activeLabel} · Ketuk untuk ganti server`}
         aria-label={`Kontrol ${activeLabel}`}
         aria-expanded={isPanelOpen}
-        className="fixed right-0 z-[10010] h-11 pl-2.5 pr-2 rounded-l-2xl fintech-capsule border-r-0 flex flex-col items-center justify-center gap-1 cursor-pointer opacity-90 hover:opacity-100 hover:border-[#ea580c] active:scale-95 transition-[top,opacity,border-color,transform] duration-200 ease-out"
+        className="fixed right-0 z-[10010] h-11 pl-2.5 pr-2 rounded-l-2xl fintech-capsule border-r-0 flex items-center justify-center cursor-pointer opacity-90 hover:opacity-100 hover:border-[#ea580c] active:scale-95 transition-[top,opacity,border-color,transform] duration-200 ease-out"
       >
-        <span className="relative flex h-2 w-2 items-center justify-center" aria-hidden="true">
-          <span
-            className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${statusDotColorClass}`}
-          />
-          <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${statusDotColorClass}`} />
-        </span>
-        <Server className="w-3.5 h-3.5 text-[#131722] dark:text-[#e5e5e5]" strokeWidth={1.5} />
+        <Server className={`w-4 h-4 ${statusIconColorClass}`} strokeWidth={1.5} />
       </button>
 
       {/* Quick Server Switcher Bottom Sheet — Exact light Design */}

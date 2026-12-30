@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Loader2, Send, WifiOff } from 'lucide-react';
+import { Check, Loader2, RefreshCw, Send, WifiOff } from 'lucide-react';
 
 export type VpsFieldSyncState = 'synced' | 'unsynced' | 'sending' | 'offline';
 
@@ -27,11 +27,10 @@ export const VpsSettingSyncIndicator: React.FC<VpsSettingSyncIndicatorProps> = (
         aria-label={label ? `Mengirim ${label} ke VPS` : 'Mengirim ke VPS'}
         title="Mengirim ke VPS..."
         className={`inline-flex items-center justify-center shrink-0 rounded-full border border-[#ea580c]/30 bg-[#ea580c]/10 text-[#c2410c] dark:border-[#fb923c]/35 dark:bg-[#fb923c]/15 dark:text-[#fb923c] ${
-          compact ? 'w-[18px] h-[18px]' : 'h-[19px] px-1.5 gap-1 text-[9.5px] font-mono-num font-bold'
+          compact ? 'w-[16px] h-[16px]' : 'w-[18px] h-[18px]'
         } ${className}`}
       >
-        <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" />
-        {!compact && <span className="leading-none">Kirim...</span>}
+        <RefreshCw className="w-2.5 h-2.5 animate-spin shrink-0" />
       </span>
     );
   }
@@ -60,13 +59,10 @@ export const VpsSettingSyncIndicator: React.FC<VpsSettingSyncIndicatorProps> = (
       aria-label={label ? `Kirim ${label} ke VPS` : 'Kirim ke VPS'}
       title="Belum terkirim ke VPS — ketuk untuk mengirim"
       className={`inline-flex items-center justify-center shrink-0 rounded-full border border-[#ea580c]/40 bg-[#ea580c]/10 hover:bg-[#ea580c] text-[#c2410c] hover:text-white dark:border-[#fb923c]/40 dark:bg-[#fb923c]/15 dark:text-[#fb923c] dark:hover:bg-[#ea580c] dark:hover:text-white cursor-pointer transition-colors active:scale-95 ${
-        compact
-          ? 'w-[18px] h-[18px]'
-          : 'h-[19px] px-1.5 gap-0.5 text-[9.5px] font-mono-num font-bold leading-none whitespace-nowrap'
+        compact ? 'w-[16px] h-[16px]' : 'w-[18px] h-[18px]'
       } ${className}`}
     >
       <Send className="w-2.5 h-2.5 shrink-0" />
-      {!compact && <span>Kirim</span>}
     </button>
   );
 };

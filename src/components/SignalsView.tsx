@@ -88,7 +88,6 @@ import { NumberStepper } from './settings/SettingsControls';
 import {
   VpsFieldSyncState,
   VpsSettingSyncIndicator,
-  VpsStrategySyncSummaryBar,
 } from './settings/VpsSettingSyncIndicator';
 import { VpsSettingsPage } from './VpsSettingsPage';
 import { MetaTraderSettingsPage } from './MetaTraderSettingsPage';
@@ -5229,18 +5228,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           >
             <Server className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">Akun &amp; VPS</span>
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                settingsTab === 'account_vps'
-                  ? isAccountVpsReady
-                    ? 'bg-white'
-                    : 'bg-white/45'
-                  : isAccountVpsReady
-                    ? 'bg-[#059669] dark:bg-[#34d399]'
-                    : 'bg-[#d4d4d4] dark:bg-[#525252]'
-              }`}
-            />
           </button>
 
           <button
@@ -7029,40 +7016,25 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       ) : null;
 
     const footerContentNode = (
-      <div className="flex flex-col gap-2.5">
-        <VpsStrategySyncSummaryBar
-          isVpsConnected={isVpsConnected}
-          isVpsReachable={isVpsStrategySyncedBase}
-          isSending={
-            sendingVpsKey === '__all__' ||
-            (vpsSnapshot.isSyncing && (!isVpsStrategySyncedBase || unsyncedSyncCount > 0))
+      <button
+        type="button"
+        id="btn_save_indicator_edit"
+        onClick={() => {
+          flushSlTpPipsDrafts();
+          flushStrategyBotRuleDrafts();
+          const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+          if (active && typeof active.blur === 'function') active.blur();
+          void vpsAutoTradeService.flushPendingSync({ force: true });
+          if (indicatorNeedsRescanRef.current) {
+            triggerDebouncedIndicatorRescan(true);
           }
-          unsyncedCount={unsyncedSyncCount}
-          totalCount={totalSyncCount}
-          error={vpsSnapshot.error}
-          onSendAll={() => void handleSendSettingToVps('__all__')}
-          onOpenVpsSettings={() => setScreen('vps_settings')}
-        />
-        <button
-          type="button"
-          id="btn_save_indicator_edit"
-          onClick={() => {
-            flushSlTpPipsDrafts();
-            flushStrategyBotRuleDrafts();
-            const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
-            if (active && typeof active.blur === 'function') active.blur();
-            void vpsAutoTradeService.flushPendingSync({ force: true });
-            if (indicatorNeedsRescanRef.current) {
-              triggerDebouncedIndicatorRescan(true);
-            }
-            setActivePicker(null);
-            setScreen('settings');
-          }}
-          className={`w-full h-12 rounded-xl ${BTN_PRIMARY_FINTECH} text-[12.5px] font-mono-num font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all`}
-        >
-          Simpan &amp; Terapkan
-        </button>
-      </div>
+          setActivePicker(null);
+          setScreen('settings');
+        }}
+        className={`w-full h-12 rounded-xl ${BTN_PRIMARY_FINTECH} text-[12.5px] font-mono-num font-extrabold uppercase tracking-wider cursor-pointer active:scale-[0.99] transition-all`}
+      >
+        Simpan &amp; Terapkan
+      </button>
     );
 
     return (
@@ -7074,12 +7046,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         timeframeContent={timeframeContentNode}
         indicatorContent={indicatorContentNode}
         footerContent={footerContentNode}
-        tabSyncStates={{
-          risk: toTabState(riskChecks),
-          execution: toTabState(execChecks),
-          timeframe: toTabState(tfChecks),
-          indicator: toTabState(indChecks),
-        }}
       />
     );
   };
@@ -7759,25 +7725,6 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   >
                     {isCurrentActive && <Check className="w-3 h-3 stroke-[1]" />}
                     <span>{isCurrentActive ? 'AKTIF' : 'NONAKTIF'}</span>
-                    {isVpsConnected && (
-                      <span
-                        aria-hidden="true"
-                        title={
-                          isVpsStrategySyncedBase &&
-                          Boolean(snapshot.indicatorConfig[editingIndicator].enabled) ===
-                            Boolean(vpsSnapshot.status?.indicatorConfig?.[editingIndicator]?.enabled)
-                            ? 'Status aktif terkirim ke VPS'
-                            : 'Belum tersinkron ke VPS'
-                        }
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          isVpsStrategySyncedBase &&
-                          Boolean(snapshot.indicatorConfig[editingIndicator].enabled) ===
-                            Boolean(vpsSnapshot.status?.indicatorConfig?.[editingIndicator]?.enabled)
-                            ? 'bg-[#34d399]'
-                            : 'bg-[#fde047] animate-pulse'
-                        }`}
-                      />
-                    )}
                   </button>
 
                   <button
