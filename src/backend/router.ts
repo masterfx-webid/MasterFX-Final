@@ -50,7 +50,6 @@ import {
   handleRuncomputerCheckModel,
   handleRuncomputerUsage,
 } from './routes/runcomputer';
-import { handleTts } from './routes/tts';
 import {
   handleGetSocialLinks,
   handleUpdateSocialLinks,
@@ -428,11 +427,6 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   // MasterFX AI Chat Endpoint
   if (pathname === '/api/prexzy/ask' || pathname === '/api/prexzy' || pathname === '/api/prexzy/chat' || pathname === '/api/ai/chat') {
     return handlePrexzyAi(req, url, env);
-  }
-
-  // Text-To-Speech (TTS) Audio Proxy
-  if (pathname === '/api/tts') {
-    return handleTts(req, url, env);
   }
 
   // News & Articles

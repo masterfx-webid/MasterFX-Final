@@ -117,6 +117,7 @@ import {
   AiDrawingAnimationState,
   AiSparkParticle,
   createAiDrawingAnimationState,
+  getAiAnimSandboxShapeProgress,
   getAiAnimStrokeProgress,
   renderAiDrawingAnimationOverlay,
 } from '../utils/aiChartDrawingAnimator';
@@ -2721,7 +2722,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       _cachedAffine?: { i0: number; x0: number; barSpacing: number } | null,
       dpr: number = 1,
       overrideChartDrawWidth?: number,
-      overridePointToCoord?: (time: number, price: number) => { x: number; y: number } | null
+      overridePointToCoord?: (time: number, price: number) => { x: number; y: number } | null,
+      getSandboxShapeProgress?: (shapeIndex: number) => number
     ) => {
       if (!stroke.points || stroke.points.length === 0 || stroke.hidden) return;
       if (!isStrokeVisibleForGranularity(stroke, granularityRef.current)) return;
@@ -2918,8 +2920,13 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         ctx.save();
         ctx.globalAlpha = globalAlpha;
 
-        for (const sh of stroke.sandboxShapes) {
+        for (let shIdx = 0; shIdx < stroke.sandboxShapes.length; shIdx++) {
+          const sh = stroke.sandboxShapes[shIdx];
           if (!sh || !Array.isArray(sh.points) || sh.points.length === 0) continue;
+          const shapeP = getSandboxShapeProgress ? getSandboxShapeProgress(shIdx) : 1;
+          if (shapeP <= 0.002) continue;
+          const labelAlpha = shapeP >= 1 ? 1 : Math.max(0, Math.min(1, (shapeP - 0.6) / 0.4));
+
           const shColor = resolveInk(sh.color || stroke.color);
           const shFill = sh.fillColor || sh.color || stroke.fillColor || stroke.color;
           const shFillAlpha = typeof sh.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, sh.fillOpacity)) : 0;
@@ -2938,6 +2945,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             const hasStartTime = typeof a0.time === 'number' && a0.time > 0;
             const xStart = sh.extendLeft || !hasStartTime ? 0 : Math.max(0, Math.min(chartDrawWidth, p0.x));
             const xEnd = sh.extendRight === false ? Math.min(chartDrawWidth, p0.x + 120) : chartDrawWidth;
+            const curXEnd = xStart + (xEnd - xStart) * shapeP;
 
             ctx.save();
             ctx.strokeStyle = shColor;
@@ -2945,10 +2953,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.setLineDash(shDash);
             ctx.beginPath();
             ctx.moveTo(xStart, crispY);
-            ctx.lineTo(xEnd, crispY);
+            ctx.lineTo(curXEnd, crispY);
             ctx.stroke();
 
-            if (sh.label) {
+            if (sh.label && labelAlpha > 0.01) {
+              ctx.globalAlpha = globalAlpha * labelAlpha;
               ctx.setLineDash([]);
               ctx.font = shFont;
               ctx.fillStyle = shTextCol;
@@ -2964,7 +2973,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ctx.fillText(sh.label, lx, ly);
             }
 
-            if (sh.showPrice && typeof a0.price === 'number') {
+            if (sh.showPrice && typeof a0.price === 'number' && labelAlpha > 0.01) {
+              ctx.globalAlpha = globalAlpha * labelAlpha;
               const pStr = a0.price.toFixed(dec);
               ctx.font = 'bold 9px "JetBrains Mono", monospace';
               const tw = ctx.measureText(pStr).width + 10;
@@ -2988,9 +2998,15 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             const yMax = Math.max(pts[0].y, pts[1].y);
             const w = Math.max(4, xMax - xMin);
             const h = Math.max(4, yMax - yMin);
+            const curW = Math.max(2, w * shapeP);
             const rx = sh.radius ?? (sh.kind === 'zone' ? 2 : 0);
 
             ctx.save();
+            if (shapeP < 0.998) {
+              ctx.beginPath();
+              ctx.rect(xMin - 2, yMin - 2, curW + 4, h + 4);
+              ctx.clip();
+            }
             if (shFillAlpha > 0) {
               ctx.globalAlpha = globalAlpha * shFillAlpha;
               ctx.fillStyle = shFill;
@@ -3013,9 +3029,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ctx.lineTo(xMax, midY);
               ctx.stroke();
             }
+            ctx.restore();
 
-            if (sh.label) {
-              ctx.globalAlpha = globalAlpha;
+            if (sh.label && labelAlpha > 0.01) {
+              ctx.save();
+              ctx.globalAlpha = globalAlpha * labelAlpha;
               ctx.setLineDash([]);
               ctx.font = shFont;
               ctx.fillStyle = shTextCol;
@@ -3027,11 +3045,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ctx.fillText(sh.label, lx, ly);
               if (sh.sublabel) {
                 ctx.font = `500 ${Math.max(8, shFontPx - 1)}px "Plus Jakarta Sans", sans-serif`;
-                ctx.globalAlpha = globalAlpha * 0.82;
+                ctx.globalAlpha = globalAlpha * labelAlpha * 0.82;
                 ctx.fillText(sh.sublabel, lx, ly + shFontPx + 3);
               }
+              ctx.restore();
             }
-            ctx.restore();
             continue;
           }
 
@@ -3057,22 +3075,27 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               }
             }
 
+            const curX1 = x0 + (x1 - x0) * shapeP;
+            const curY1 = y0 + (y1 - y0) * shapeP;
+
             ctx.save();
             ctx.strokeStyle = shColor;
             ctx.lineWidth = shLw.width;
             ctx.setLineDash(shDash);
             ctx.beginPath();
             ctx.moveTo(x0, y0);
-            ctx.lineTo(x1, y1);
+            ctx.lineTo(curX1, curY1);
             ctx.stroke();
 
-            if (sh.arrowEnd || sh.kind === 'arrow') {
-              drawMiniArrowHead(x0, y0, x1, y1, shColor, shLw.width);
+            if ((sh.arrowEnd || sh.kind === 'arrow') && shapeP >= 0.82) {
+              ctx.globalAlpha = globalAlpha * Math.min(1, (shapeP - 0.82) / 0.18);
+              drawMiniArrowHead(x0, y0, curX1, curY1, shColor, shLw.width);
             }
-            if (sh.arrowStart) {
-              drawMiniArrowHead(x1, y1, x0, y0, shColor, shLw.width);
+            if (sh.arrowStart && shapeP >= 0.15) {
+              drawMiniArrowHead(curX1, curY1, x0, y0, shColor, shLw.width);
             }
-            if (sh.label) {
+            if (sh.label && labelAlpha > 0.01) {
+              ctx.globalAlpha = globalAlpha * labelAlpha;
               ctx.setLineDash([]);
               ctx.font = shFont;
               ctx.fillStyle = shTextCol;
@@ -3085,25 +3108,52 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           }
 
           if ((sh.kind === 'polyline' || sh.kind === 'polygon') && pts.length >= 2) {
+            const segCount = pts.length - 1;
+            const scaled = shapeP * segCount;
+            const fullSegs = Math.floor(scaled);
+            const frac = scaled - fullSegs;
+
             ctx.save();
             ctx.beginPath();
             ctx.moveTo(pts[0].x, pts[0].y);
-            if (sh.smooth && pts.length >= 3) {
+            let tipX = pts[0].x;
+            let tipY = pts[0].y;
+            let prevTipX = pts[0].x;
+            let prevTipY = pts[0].y;
+
+            if (shapeP >= 0.998 && sh.smooth && pts.length >= 3) {
               for (let i = 1; i < pts.length - 1; i++) {
                 const xc = (pts[i].x + pts[i + 1].x) / 2;
                 const yc = (pts[i].y + pts[i + 1].y) / 2;
                 ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
               }
               ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+              prevTipX = pts[pts.length - 2].x;
+              prevTipY = pts[pts.length - 2].y;
+              tipX = pts[pts.length - 1].x;
+              tipY = pts[pts.length - 1].y;
             } else {
-              for (let i = 1; i < pts.length; i++) {
+              for (let i = 1; i <= Math.min(fullSegs, segCount); i++) {
                 ctx.lineTo(pts[i].x, pts[i].y);
+                prevTipX = pts[i - 1].x;
+                prevTipY = pts[i - 1].y;
+                tipX = pts[i].x;
+                tipY = pts[i].y;
+              }
+              if (fullSegs < segCount && frac > 0.001) {
+                const a = pts[fullSegs];
+                const b = pts[fullSegs + 1];
+                prevTipX = a.x;
+                prevTipY = a.y;
+                tipX = a.x + (b.x - a.x) * frac;
+                tipY = a.y + (b.y - a.y) * frac;
+                ctx.lineTo(tipX, tipY);
               }
             }
-            if (sh.kind === 'polygon' && pts.length >= 3) {
+            if (sh.kind === 'polygon' && pts.length >= 3 && shapeP >= 0.92) {
               ctx.closePath();
               if (shFillAlpha > 0) {
-                ctx.globalAlpha = globalAlpha * shFillAlpha;
+                ctx.globalAlpha = globalAlpha * shFillAlpha * Math.min(1, (shapeP - 0.92) / 0.08);
                 ctx.fillStyle = shFill;
                 ctx.fill();
                 ctx.globalAlpha = globalAlpha;
@@ -3114,13 +3164,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.setLineDash(shDash);
             ctx.stroke();
 
-            if (sh.arrowEnd && pts.length >= 2) {
-              const a = pts[pts.length - 2];
-              const b = pts[pts.length - 1];
-              drawMiniArrowHead(a.x, a.y, b.x, b.y, shColor, shLw.width);
+            if (sh.arrowEnd && shapeP >= 0.9) {
+              drawMiniArrowHead(prevTipX, prevTipY, tipX, tipY, shColor, shLw.width);
             }
-            if (sh.label) {
+            if (sh.label && labelAlpha > 0.01) {
               const lastP = pts[pts.length - 1];
+              ctx.globalAlpha = globalAlpha * labelAlpha;
               ctx.setLineDash([]);
               ctx.font = shFont;
               ctx.fillStyle = shTextCol;
@@ -3141,9 +3190,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             const cy = sh.kind === 'circle' ? p0.y : (p0.y + p1.y) / 2;
             ctx.save();
             ctx.beginPath();
-            ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-            if (shFillAlpha > 0) {
-              ctx.globalAlpha = globalAlpha * shFillAlpha;
+            ctx.ellipse(cx, cy, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * shapeP);
+            if (shFillAlpha > 0 && shapeP >= 0.65) {
+              const fillFade = Math.min(1, (shapeP - 0.65) / 0.35);
+              ctx.globalAlpha = globalAlpha * shFillAlpha * fillFade;
               ctx.fillStyle = shFill;
               ctx.fill();
               ctx.globalAlpha = globalAlpha;
@@ -3152,7 +3202,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.lineWidth = shLw.width;
             ctx.setLineDash(shDash);
             ctx.stroke();
-            if (sh.label) {
+            if (sh.label && labelAlpha > 0.01) {
+              ctx.globalAlpha = globalAlpha * labelAlpha;
               ctx.setLineDash([]);
               ctx.font = shFont;
               ctx.fillStyle = shTextCol;
@@ -3166,7 +3217,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
           if ((sh.kind === 'badge' || sh.kind === 'callout' || sh.kind === 'text') && sh.label) {
             const p0 = pts[0];
+            const liftY = (1 - shapeP) * 6;
             ctx.save();
+            ctx.globalAlpha = globalAlpha * Math.min(1, shapeP * 1.25);
+            ctx.translate(0, liftY);
             ctx.font = shFont;
             if (sh.kind === 'text') {
               ctx.fillStyle = shTextCol;
@@ -9123,6 +9177,21 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const stroke = strokeById.get(strokeId);
         if (!stroke) return;
         if (activeAiAnim && activeAiAnimIdSet?.has(stroke.id)) {
+          // For ai_sandbox diagrams, animate each individual primitive sequentially step-by-step
+          if (stroke.toolId === 'ai_sandbox' && Array.isArray(stroke.sandboxShapes) && stroke.sandboxShapes.length > 0) {
+            drawPenStroke(
+              ctx,
+              stroke,
+              chart,
+              series,
+              affine,
+              metrics.dpr,
+              undefined,
+              undefined,
+              (shIdx) => getAiAnimSandboxShapeProgress(activeAiAnim, stroke.id, shIdx, aiNowMs)
+            );
+            return;
+          }
           const progress = getAiAnimStrokeProgress(activeAiAnim, stroke.id, aiNowMs);
           if (progress <= 0.002) return;
           if (progress < 0.998) {
@@ -9133,7 +9202,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 : null;
             ctx.save();
             ctx.beginPath();
-            if (stroke.toolId === 'horizontal' || stroke.toolId === 'ai_sandbox') {
+            if (stroke.toolId === 'horizontal') {
               ctx.rect(0, 0, Math.max(24, chartDrawWidth * progress), height);
             } else if (stroke.toolId === 'horizontal_ray' && p0) {
               const startX = Math.max(0, p0.x);
@@ -9255,6 +9324,51 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             } catch {
               return null;
             }
+          },
+          resolveSandboxShapeAnchor: (stroke, shapeIndex) => {
+            const sh = stroke.sandboxShapes?.[shapeIndex];
+            if (!sh || !sh.points || sh.points.length === 0) return null;
+            const resolveAnchorPt = (a: { time?: number | null; price: number }) =>
+              resolveStrokePointScreen(
+                { x: 0, y: 0, time: a.time ?? null, price: a.price, logical: null },
+                series
+              );
+            const a0 = sh.points[0];
+            const p0 = resolveAnchorPt(a0);
+            if (!p0) return null;
+            if (sh.kind === 'level') {
+              const hasStartTime = typeof a0.time === 'number' && a0.time > 0;
+              const xStart = sh.extendLeft || !hasStartTime ? 12 : p0.x;
+              const xEnd = sh.extendRight === false ? Math.min(chartDrawWidth - 12, p0.x + 120) : chartDrawWidth - 18;
+              return { x0: xStart, y0: p0.y, x1: xEnd, y1: p0.y, isBox: false };
+            }
+            if (sh.kind === 'text' || sh.kind === 'badge' || sh.kind === 'callout' || sh.points.length < 2) {
+              return { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y, isBox: false, isPoint: true };
+            }
+            const pLast = resolveAnchorPt(sh.points[sh.points.length - 1]);
+            if (!pLast) {
+              return { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y, isBox: false, isPoint: true };
+            }
+            if (sh.kind === 'zone' || sh.kind === 'rect') {
+              const xMin = Math.min(p0.x, pLast.x);
+              const xMax = Math.max(p0.x, pLast.x);
+              return { x0: xMin, y0: p0.y, x1: xMax, y1: pLast.y, isBox: true };
+            }
+            if (sh.kind === 'ray' || sh.extendRight) {
+              const dx = pLast.x - p0.x;
+              const dy = pLast.y - p0.y;
+              let ex = pLast.x;
+              let ey = pLast.y;
+              if (Math.abs(dx) > 0.5) {
+                const t = dx > 0 ? (chartDrawWidth - p0.x) / dx : (0 - p0.x) / dx;
+                if (t > 1) {
+                  ex = p0.x + dx * t;
+                  ey = p0.y + dy * t;
+                }
+              }
+              return { x0: p0.x, y0: p0.y, x1: ex, y1: ey, isBox: false };
+            }
+            return { x0: p0.x, y0: p0.y, x1: pLast.x, y1: pLast.y, isBox: false };
           },
         });
         if (!stillRunning) {
