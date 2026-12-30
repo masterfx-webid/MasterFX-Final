@@ -2925,7 +2925,7 @@ export function reconcileOppositeSignalsList(
     if (!isOppositeAutoCloseEnabledForIndicator(indKey, options?.indicatorConfig)) {
       continue;
     }
-    const key = `${s.symbolId}_${indKey}`;
+    const key = `${s.symbolId}_${indKey}_${s.timeframeSec}`;
     let group = byGroup.get(key);
     if (!group) {
       group = [];
@@ -3006,7 +3006,7 @@ export function reconcileOppositeSignalsWithCandles(
     if (!isOppositeAutoCloseEnabledForIndicator(indKey, options?.indicatorConfig)) {
       continue;
     }
-    const key = `${s.symbolId}_${indKey}`;
+    const key = `${s.symbolId}_${indKey}_${s.timeframeSec}`;
     let group = byGroup.get(key);
     if (!group) {
       group = [];
@@ -3916,7 +3916,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
   const generatedSignals: AutoSignalItem[] = [];
   const lastBuyBarByInd: Partial<Record<AutoSignalIndicatorKey, number>> = {};
   const lastSellBarByInd: Partial<Record<AutoSignalIndicatorKey, number>> = {};
-  const COOLDOWN_BARS = 5;
+  const COOLDOWN_BARS = 3;
   const activeIndicatorsOnTf: AutoSignalIndicatorKey[] = [];
   if (bbmaActiveOnTf && bbmaSeries.length > 0) activeIndicatorsOnTf.push('bbma');
 
@@ -4188,14 +4188,14 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         if (isBuy) {
           const swingFloor = Math.min(slZoneBottom, touchBar.low, bar.low);
           autoSlPrice = roundPriceToDecimals(swingFloor - atrBuffer, symbol.decimals);
-          if (usesAutoSl && (entryPrice - autoSlPrice < atrVal * 0.35 || entryPrice - autoSlPrice > atrVal * 6.0)) return;
+          if (usesAutoSl && (entryPrice - autoSlPrice < atrVal * 0.35 || entryPrice - autoSlPrice > atrVal * 8.0)) return;
           if (!usesAutoSl && autoSlPrice >= entryPrice) {
             autoSlPrice = roundPriceToDecimals(entryPrice - atrVal, symbol.decimals);
           }
         } else {
           const swingCeil = Math.max(slZoneTop, touchBar.high, bar.high);
           autoSlPrice = roundPriceToDecimals(swingCeil + atrBuffer, symbol.decimals);
-          if (usesAutoSl && (autoSlPrice - entryPrice < atrVal * 0.35 || autoSlPrice - entryPrice > atrVal * 6.0)) return;
+          if (usesAutoSl && (autoSlPrice - entryPrice < atrVal * 0.35 || autoSlPrice - entryPrice > atrVal * 8.0)) return;
           if (!usesAutoSl && autoSlPrice <= entryPrice) {
             autoSlPrice = roundPriceToDecimals(entryPrice + atrVal, symbol.decimals);
           }

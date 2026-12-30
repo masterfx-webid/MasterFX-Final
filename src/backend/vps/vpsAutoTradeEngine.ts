@@ -2622,11 +2622,14 @@ export class VpsAutoTradeEngine extends EventEmitter {
     if (stratBotRules.autoCloseOnOppositeSignal) {
       const allSignals = this.storage.getUserSignals(uid);
       const signalsById = new Map<string, AutoSignalItem>(allSignals.map((s) => [s.id, s]));
+      const targetTf = String(sig.timeframeLabel || '').trim().toUpperCase();
       const oppTrades = rt.mtOpenTrades.filter((t) => {
         if (resolveCanonicalSymbolCode(t.symbol) !== targetCanon) return false;
         if (t.type.toUpperCase() === sig.side) return false;
         const ownership = this.resolveOpenTradeOwnership(t, userState.records, signalsById);
-        return Boolean(ownership && ownership.indicatorKey === sig.primaryIndicator);
+        if (!ownership || ownership.indicatorKey !== sig.primaryIndicator) return false;
+        if (targetTf && ownership.timeframeLabel !== targetTf) return false;
+        return true;
       });
       for (const opp of oppTrades) {
         if (!this.storage.getUserState(uid).autoTradeConfig.enabled) {
@@ -3568,6 +3571,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     indicatorKey: AutoSignalIndicatorKey;
     record: MtAutoTradeRecord | null;
     signal?: AutoSignalItem;
+    timeframeLabel: string;
   } | null {
     const ticketKey = String(openTrade.ticket);
     let matchedRec: MtAutoTradeRecord | null = null;
@@ -3604,10 +3608,20 @@ export class VpsAutoTradeEngine extends EventEmitter {
       parsedComment?.indicatorKey;
     if (!indicatorKey) return null;
 
+    const timeframeLabel = String(
+      matchedSig?.timeframeLabel ||
+        matchedRec?.timeframeLabel ||
+        parsedComment?.timeframeLabel ||
+        ''
+    )
+      .trim()
+      .toUpperCase();
+
     return {
       indicatorKey,
       record: matchedRec,
       signal: matchedSig,
+      timeframeLabel,
     };
   }
 
@@ -3627,6 +3641,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       ticketKey: string;
       canonSym: string;
       indicatorKey: AutoSignalIndicatorKey;
+      timeframeLabel: string;
       record: MtAutoTradeRecord | null;
       signal?: AutoSignalItem;
     }> = [];
@@ -3671,6 +3686,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
         ticketKey,
         canonSym: resolveCanonicalSymbolCode(openTrade.symbol || ''),
         indicatorKey: ownership.indicatorKey,
+        timeframeLabel: ownership.timeframeLabel,
         record: ownership.record,
         signal: ownership.signal,
       });
@@ -3679,7 +3695,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     const bySymStrat = new Map<string, typeof openCandidates>();
     for (const cand of openCandidates) {
       if (closedTickets.has(cand.ticketKey) || !cand.canonSym) continue;
-      const gKey = `${cand.canonSym}::${cand.indicatorKey}`;
+      const gKey = `${cand.canonSym}::${cand.indicatorKey}::${cand.timeframeLabel}`;
       let arr = bySymStrat.get(gKey);
       if (!arr) {
         arr = [];

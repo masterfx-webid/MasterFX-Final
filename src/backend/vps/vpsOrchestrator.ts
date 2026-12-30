@@ -950,6 +950,9 @@ export class VpsOrchestrator {
         const hasScopeOrStrategyChange = Boolean(
           msg.indicatorConfig || msg.slTpConfig || msg.signalScope
         );
+        if (hasScopeOrStrategyChange) {
+          this.signals.invalidateUserScanMeta(uid);
+        }
         const pruned = hasScopeOrStrategyChange
           ? this.storage.pruneStaleAndOutOfScopeOpenSignals(
               uid,
@@ -1680,6 +1683,7 @@ export class VpsOrchestrator {
     );
 
     if (!isStaleStrategySync && (body.signalScope || body.indicatorConfig || body.slTpConfig)) {
+      this.signals.invalidateUserScanMeta(uid);
       const pruned = this.storage.pruneStaleAndOutOfScopeOpenSignals(
         uid,
         (sig) => this.resolveSignalLiveMeta(uid, sig),

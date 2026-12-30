@@ -54,6 +54,7 @@ interface VpsScanSignature {
   candleLen: number;
   configKey: string;
   mtfTipKey: string;
+  emptyCheckedAtMs?: number;
 }
 
 const yieldNodeEventLoop = () =>
@@ -88,6 +89,7 @@ export class VpsSignalEngine extends EventEmitter {
     | null = null;
   private blockedSignalIdsByUser = new Map<string, { configKey: string; ids: Set<string> }>();
   private cachedEconomicEvents: EconomicEvent[] = [];
+  private diagLogCooldown = new Map<string, number>();
 
   constructor(storage: VpsStorage, marketData: VpsMarketDataEngine) {
     super();
@@ -293,6 +295,39 @@ export class VpsSignalEngine extends EventEmitter {
     this.lastScanMeta.set(key, sig);
   }
 
+  public invalidateUserScanMeta(rawUserId: string) {
+    const uid = sanitizeVpsUserId(rawUserId);
+    const prefix = `${uid}::`;
+    for (const key of Array.from(this.lastScanMeta.keys())) {
+      if (key.startsWith(prefix)) this.lastScanMeta.delete(key);
+    }
+    for (const key of Array.from(this.symbolConfigKeyCache.keys())) {
+      if (key.startsWith(prefix)) this.symbolConfigKeyCache.delete(key);
+    }
+    for (const key of Array.from(this.diagLogCooldown.keys())) {
+      if (key.startsWith(prefix)) this.diagLogCooldown.delete(key);
+    }
+  }
+
+  private logDiagThrottled(
+    uid: string,
+    keySuffix: string,
+    message: string,
+    level: 'info' | 'warn' | 'error' = 'warn',
+    cooldownMs = 5 * 60_000
+  ) {
+    const fullKey = `${uid}::${keySuffix}`;
+    const nowMs = Date.now();
+    const last = this.diagLogCooldown.get(fullKey) ?? 0;
+    if (nowMs - last < cooldownMs) return;
+    if (this.diagLogCooldown.size >= 1500) {
+      const oldestKey = this.diagLogCooldown.keys().next().value;
+      if (oldestKey) this.diagLogCooldown.delete(oldestKey);
+    }
+    this.diagLogCooldown.set(fullKey, nowMs);
+    this.storage.addLog(level, message, uid);
+  }
+
   public getIsScanning(): boolean {
     return this.isScanning;
   }
@@ -336,7 +371,7 @@ export class VpsSignalEngine extends EventEmitter {
         const sigSource = normalizeVpsSource(undefined, sig.symbolId);
         if (sigSource !== evt.source) continue;
         const sigCode = normalizeSymbolCodeForSource(sigSource, sig.symbolCode, sig.symbolCode);
-        if (sigCode !== evt.symbolCode) continue;
+        if (sigCode.toLowerCase() !== evt.symbolCode.toLowerCase()) continue;
 
         const tickPx =
           (evt.source === 'broker'
@@ -431,11 +466,16 @@ export class VpsSignalEngine extends EventEmitter {
       }
 
       if (activatedGroups.size > 0) {
-        const reconciledSymbols = new Set<string>();
+        const reconciledKeys = new Set<string>();
         for (const group of activatedGroups.values()) {
-          if (reconciledSymbols.has(group.symbolId)) continue;
-          reconciledSymbols.add(group.symbolId);
-          const oppClosed = this.storage.reconcileUserOppositeSignals(uid, group.symbolId);
+          const rKey = `${group.symbolId}::${group.timeframeSec}`;
+          if (reconciledKeys.has(rKey)) continue;
+          reconciledKeys.add(rKey);
+          const oppClosed = this.storage.reconcileUserOppositeSignals(
+            uid,
+            group.symbolId,
+            group.timeframeSec
+          );
           for (const closedSig of oppClosed) {
             const idx = updatedList.findIndex((item) => item.id === closedSig.id);
             if (idx >= 0) updatedList[idx] = closedSig;
@@ -928,7 +968,38 @@ export class VpsSignalEngine extends EventEmitter {
                 resolvedCandlesMap.set(tfTaskKey, tfCandles);
               }
             }
-            if (tfCandles.length < 30) continue;
+            const tfLabelDiag = formatSignalTimeframeLabel(tfSec);
+            const isBbmaActiveOnTf = isIndicatorActiveOnSymbolAndTimeframe(
+              userState.indicatorConfig,
+              'bbma',
+              item.sym.id,
+              tfSec,
+              item.sym.code
+            );
+            const isGridActiveOnTf = isIndicatorActiveOnSymbolAndTimeframe(
+              userState.indicatorConfig,
+              'grid',
+              item.sym.id,
+              tfSec,
+              item.sym.code
+            );
+            if (tfCandles.length < 30) {
+              if (isBbmaActiveOnTf || isGridActiveOnTf) {
+                this.logDiagThrottled(
+                  uid,
+                  `short:${item.sym.id}:${tfSec}`,
+                  `Data candle ${item.sym.code} ${tfLabelDiag} kurang (${tfCandles.length}/30 bar) — scan BBMA/Grid ditunda sampai riwayat candle cukup`
+                );
+              }
+              continue;
+            }
+            if (isBbmaActiveOnTf && tfCandles.length < 55) {
+              this.logDiagThrottled(
+                uid,
+                `bbma-ema:${item.sym.id}:${tfSec}`,
+                `Data candle ${item.sym.code} ${tfLabelDiag} baru ${tfCandles.length} bar (<55 untuk warmup EMA50 BBMA)`
+              );
+            }
 
             const ltfSec = getPreferredLowerTimeframe(tfSec);
             let lowerTfCandles: Candle[] | undefined;
@@ -1021,16 +1092,37 @@ export class VpsSignalEngine extends EventEmitter {
             const mtfTipKey = mtfTipParts.join(',');
             const prevScanMeta = this.lastScanMeta.get(scanMetaKey);
 
+            const existingAllForUser = this.storage.getUserSignals(uid);
+            const hasStoredForSymTf = existingAllForUser.some(
+              (s) => s.symbolId === item.sym.id && s.timeframeSec === tfSec
+            );
+            const hasAnyActiveStrategyOnTf = AUTO_SIGNAL_INDICATOR_KEYS.some((k) =>
+              isIndicatorActiveOnSymbolAndTimeframe(
+                userState.indicatorConfig,
+                k,
+                item.sym.id,
+                tfSec,
+                item.sym.code
+              )
+            );
+            const nowDiagMs = Date.now();
+            const isEmptyRetryDue =
+              !hasStoredForSymTf &&
+              hasAnyActiveStrategyOnTf &&
+              tfCandles.length >= 35 &&
+              (!prevScanMeta?.emptyCheckedAtMs || nowDiagMs - prevScanMeta.emptyCheckedAtMs > 15_000);
+
             // Fast path: skip heavy causal full-history re-scan if closed candle (incl. OHLC), MTF tips & config are unchanged
             if (
               prevScanMeta &&
+              !isEmptyRetryDue &&
               prevScanMeta.closedTipSec === closedTipSec &&
               prevScanMeta.closedTipOhlc === closedTipOhlc &&
               prevScanMeta.candleLen === tfCandles.length &&
               prevScanMeta.configKey === userConfigKey &&
               prevScanMeta.mtfTipKey === mtfTipKey
             ) {
-              const existingSigs = this.storage.getUserSignals(uid);
+              const existingSigs = existingAllForUser;
               let anyOppCheck = false;
               for (const sig of existingSigs) {
                 if (sig.isClosed || sig.symbolId !== item.sym.id || sig.timeframeSec !== tfSec) {
@@ -1104,7 +1196,11 @@ export class VpsSignalEngine extends EventEmitter {
                 }
               }
               if (anyOppCheck) {
-                const oppClosed = this.storage.reconcileUserOppositeSignals(uid, item.sym.id);
+                const oppClosed = this.storage.reconcileUserOppositeSignals(
+                  uid,
+                  item.sym.id,
+                  tfSec
+                );
                 if (oppClosed.length > 0) {
                   allChanged.push(...oppClosed);
                 }
@@ -1232,20 +1328,51 @@ export class VpsSignalEngine extends EventEmitter {
                 indicatorConfig: userState.indicatorConfig,
               }
             );
+            if (reconciledList.length === 0 && (isBbmaActiveOnTf || isGridActiveOnTf)) {
+              const hints: string[] = [];
+              if (isBbmaActiveOnTf) {
+                const bbmaCfg = userState.indicatorConfig.bbma;
+                const activeFilters: string[] = [];
+                if (bbmaCfg.bbmaZeroLossOnly) activeFilters.push('Filter Zero Loss EMA50');
+                if (bbmaCfg.bbmaRequireMtf ?? true) activeFilters.push('Konfirmasi MTF');
+                hints.push(
+                  `BBMA (${activeFilters.length > 0 ? activeFilters.join(' + ') : 'tanpa filter tambahan'})`
+                );
+              }
+              if (isGridActiveOnTf) {
+                const gCfg = userState.indicatorConfig.grid;
+                hints.push(
+                  `Grid (Fee ${gCfg.gridFeePct ?? 0.02}% / Min Profit ${gCfg.gridMinProfitPct ?? 0.02}% — rentang sempit M1-M5 dapat tersaring)`
+                );
+              }
+              this.logDiagThrottled(
+                uid,
+                `empty:${item.sym.id}:${tfSec}`,
+                `Scan ${item.sym.code} ${tfLabelDiag} menghasilkan 0 sinyal dari ${tfCandles.length} candle [${hints.join('; ')}]`
+              );
+            }
             this.setScanMeta(scanMetaKey, {
               closedTipSec,
               closedTipOhlc,
               candleLen: tfCandles.length,
               configKey: userConfigKey,
               mtfTipKey,
+              emptyCheckedAtMs: reconciledList.length === 0 ? Date.now() : undefined,
             });
             if (changed.length > 0) {
               allChanged.push(...changed);
             }
             totalRemoved += removedIds.length;
             await yieldNodeEventLoop();
-          } catch {
-            // continue remaining timeframes
+          } catch (scanErr: any) {
+            const errMsg = scanErr?.message || String(scanErr);
+            this.logDiagThrottled(
+              uid,
+              `err:${item.sym.id}:${tfSec}`,
+              `Gagal scan ${item.sym.code} ${formatSignalTimeframeLabel(tfSec)}: ${errMsg}`,
+              'warn',
+              60_000
+            );
           }
         }
       }

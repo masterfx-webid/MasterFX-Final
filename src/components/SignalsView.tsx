@@ -50,6 +50,7 @@ import {
   computeGridProfitPerGridStats,
   computePricePips,
   doesSignalMatchIndicatorConfig,
+  doesStrategyTargetSymbol,
   formatSignalTimeframeLabel,
   getDefaultSlTpConfigForSymbol,
   getStrategyBotRules,
@@ -3101,7 +3102,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     if (expectBroker && !isBrokerSymbolsActive) return counts;
     for (let i = 0; i < snapshot.signals.length; i++) {
       const sig = snapshot.signals[i];
-      if (sig.timeframeSec < 60 || sig.symbolId !== stratSymbolId) continue;
+      if (sig.timeframeSec < 60 || !doesStrategyTargetSymbol(stratSymbolId, sig.symbolId, sig.symbolCode)) continue;
       if (sig.symbolId.startsWith('bq_broker_') !== expectBroker) continue;
       const inds =
         Array.isArray(sig.indicators) && sig.indicators.length > 0

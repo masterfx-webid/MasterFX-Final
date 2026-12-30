@@ -3083,8 +3083,8 @@ export class VpsStorage {
       }
     }
 
-    // Reconcile any remaining open opposite signals across all timeframes of this symbol+strategy
-    const oppositeClosed = this.reconcileUserOppositeSignals(uid, symbolId);
+    // Reconcile any remaining open opposite signals within this symbol+timeframe+strategy
+    const oppositeClosed = this.reconcileUserOppositeSignals(uid, symbolId, timeframeSec);
     for (const closedSig of oppositeClosed) {
       if (!changedIds.has(closedSig.id)) {
         changed.push(closedSig);
