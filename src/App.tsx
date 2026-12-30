@@ -112,7 +112,6 @@ import { journalService, buildMetaTraderBacktestAccount, JournalLoadingState } f
 import { historyPreloader } from './services/historyPreloader';
 import { newsPreloader } from './services/newsPreloader';
 import { autoSignalService } from './services/autoSignalService';
-import { isSignalMatchingUserConfig } from './services/autoSignalEngine';
 import { mtAutoTradeService } from './services/mtAutoTradeService';
 import { ChartCanvasSkeleton } from './components/SkeletonLoader';
 import { vpsAutoTradeService } from './services/vpsAutoTradeService';
@@ -1242,15 +1241,10 @@ export default function App() {
           }
           return latest;
         });
-      } else if (snap.hasCompletedInitialHydration) {
-        setFocusedAutoSignal((prev) => {
-          if (!prev || prev.id !== focusedId) return prev;
-          if (!isSignalMatchingUserConfig(prev, null, snap.indicatorConfig, { checkClosedConfig: true })) {
-            return null;
-          }
-          return prev;
-        });
       }
+      // Keep explicitly opened chart signals (including MetaTrader robot orders `mt_robot_*`
+      // and historical entries not present in the scanner snapshot) visible until the user
+      // explicitly closes the chart overlay or opens another signal.
     });
   }, [focusedAutoSignal?.id]);
 
