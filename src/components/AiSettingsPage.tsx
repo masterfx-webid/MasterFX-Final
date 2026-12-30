@@ -30,8 +30,12 @@ import {
   formatDeatcodeTokens,
   MASTERFX_DEFAULT_MODEL,
   MASTERFX_PREXZY_MODELS,
+  XEMARUX_CONSOLE_URL,
+  XEMARUX_DEFAULT_MODEL,
+  XemaruxModelMeta,
+  XemaruxUsageReport,
 } from '../services/aiConfigService';
-import { AiBrandIcon, DeatcodeBrandIcon } from './AiBrandIcon';
+import { AiBrandIcon, DeatcodeBrandIcon, XemaruxBrandIcon } from './AiBrandIcon';
 import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 
 function toLocalDateInput(date: Date): string {
@@ -81,9 +85,25 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const [tokscaleReport, setTokscaleReport] = useState<DeatcodeTokscaleReport | null>(null);
   const [tokscaleLoading, setTokscaleLoading] = useState<boolean>(false);
   const [tokscaleError, setTokscaleError] = useState<string | null>(null);
+  const [xemaruxKeyInput, setXemaruxKeyInput] = useState<string>('');
+  const [showXemaruxKey, setShowXemaruxKey] = useState<boolean>(false);
+  const [isXemaruxLoggingIn, setIsXemaruxLoggingIn] = useState<boolean>(false);
+  const [isRefreshingXemarux, setIsRefreshingXemarux] = useState<boolean>(false);
+  const [xemaruxSearch, setXemaruxSearch] = useState<string>('');
+  const [xemaruxFilter, setXemaruxFilter] = useState<string>('ALL');
+  const [xemaruxSince, setXemaruxSince] = useState<string>(defaultTokRange.since);
+  const [xemaruxUntil, setXemaruxUntil] = useState<string>(defaultTokRange.until);
+  const [xemaruxUsageReport, setXemaruxUsageReport] = useState<XemaruxUsageReport | null>(null);
+  const [xemaruxUsageLoading, setXemaruxUsageLoading] = useState<boolean>(false);
+  const [xemaruxUsageError, setXemaruxUsageError] = useState<string | null>(null);
   const activeClickSeqRef = useRef<number>(0);
 
-  const activeProvider = aiState.provider === 'deatcode' ? 'deatcode' : 'masterfx';
+  const activeProvider =
+    aiState.provider === 'deatcode'
+      ? 'deatcode'
+      : aiState.provider === 'xemarux'
+        ? 'xemarux'
+        : 'masterfx';
   const modelHealth = aiState.modelHealth || {};
   const masterfxModels = useMemo(
     () =>
@@ -96,6 +116,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const deatcodeModels = useMemo(
     () => aiState.deatcodeModels || [],
     [aiState.deatcodeModels]
+  );
+  const xemaruxModels = useMemo(
+    () => aiState.xemaruxModels || [],
+    [aiState.xemaruxModels]
   );
 
   useEffect(() => {
@@ -132,6 +156,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     void runAutoSync(false);
     void aiConfigService.fetchDeatcodeModels(false);
     void aiConfigService.restoreDeatcodeSession();
+    void aiConfigService.restoreXemaruxSession();
     const intervalId = window.setInterval(() => {
       void runAutoSync(true);
       void aiConfigService.fetchDeatcodeModels(false);
@@ -159,11 +184,33 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     }
   }, []);
 
+  const loadXemaruxUsageReport = useCallback(async (since: string, until: string) => {
+    if (!aiConfigService.getState().xemaruxConnected) return;
+    setXemaruxUsageLoading(true);
+    setXemaruxUsageError(null);
+    try {
+      const res = await aiConfigService.fetchXemaruxUsage(since, until);
+      if (!res.ok || !res.report) {
+        setXemaruxUsageError(res.error || 'Gagal memuat data pemakaian XemaruX.');
+        return;
+      }
+      setXemaruxUsageReport(res.report);
+    } finally {
+      setXemaruxUsageLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!isOpen || activeProvider !== 'deatcode' || !aiState.deatcodeConnected) return;
     void loadTokscaleReport(tokscaleSince, tokscaleUntil);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, activeProvider, aiState.deatcodeConnected]);
+
+  useEffect(() => {
+    if (!isOpen || activeProvider !== 'xemarux' || !aiState.xemaruxConnected) return;
+    void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, activeProvider, aiState.xemaruxConnected]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -460,6 +507,111 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     setSuccessMsg('Berhasil keluar dari Deatcode AI. Kembali ke MasterFX AI.');
   };
 
+  const handleManualSyncXemarux = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsAutoSyncingModels(true);
+    try {
+      const models = await aiConfigService.fetchXemaruxModels(true);
+      if (aiConfigService.getState().xemaruxConnected) {
+        const stRes = await aiConfigService.refreshXemaruxStatus();
+        void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil);
+        if (!stRes.ok && stRes.error) {
+          setErrorMsg(stRes.error);
+          return;
+        }
+      }
+      setSuccessMsg(`Katalog XemaruX disinkronkan: ${models.length} model tersedia.`);
+    } finally {
+      setIsAutoSyncingModels(false);
+    }
+  };
+
+  const handleXemaruxLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const key = xemaruxKeyInput.trim();
+    if (!key) {
+      setErrorMsg('Masukkan API key XemaruX (contoh: sk-xrx-...) terlebih dahulu.');
+      return;
+    }
+    setIsXemaruxLoggingIn(true);
+    try {
+      const res = await aiConfigService.loginXemarux(key);
+      if (!res.ok) {
+        setErrorMsg(res.error || 'Login XemaruX gagal.');
+        return;
+      }
+      setXemaruxKeyInput('');
+      setShowXemaruxKey(false);
+      const countText =
+        res.models && res.models.length > 0 ? ` ${res.models.length} model tersedia.` : '';
+      setSuccessMsg(`Berhasil masuk ke XemaruX AI.${countText}`);
+      void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil);
+    } finally {
+      setIsXemaruxLoggingIn(false);
+    }
+  };
+
+  const handleRefreshXemaruxStatus = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsRefreshingXemarux(true);
+    try {
+      const res = await aiConfigService.refreshXemaruxStatus();
+      void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil);
+      if (!res.ok) {
+        setErrorMsg(res.error || 'Gagal menyegarkan status akun XemaruX.');
+        return;
+      }
+      const acc = res.account;
+      const detail =
+        acc?.tokens !== null && acc?.tokens !== undefined
+          ? `${formatDeatcodeTokens(acc.tokens)} token`
+          : acc?.balanceUsd !== null && acc?.balanceUsd !== undefined
+            ? `$${acc.balanceUsd.toFixed(2)}`
+            : acc?.rupiah !== null && acc?.rupiah !== undefined
+              ? `Rp ${Math.round(acc.rupiah).toLocaleString('id-ID')}`
+              : 'Akun aktif';
+      setSuccessMsg(`Status XemaruX diperbarui: ${detail}.`);
+    } finally {
+      setIsRefreshingXemarux(false);
+    }
+  };
+
+  const handleApplyXemaruxUsagePreset = (days: number) => {
+    const end = new Date();
+    const start = new Date(end);
+    start.setDate(start.getDate() - (days - 1));
+    const nextSince = toLocalDateInput(start);
+    const nextUntil = toLocalDateInput(end);
+    setXemaruxSince(nextSince);
+    setXemaruxUntil(nextUntil);
+    void loadXemaruxUsageReport(nextSince, nextUntil);
+  };
+
+  const handleSelectXemaruxModel = async (model: XemaruxModelMeta) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    aiConfigService.setXemaruxModel(model.id);
+    const check = await aiConfigService.checkXemaruxModelHealth(model.id);
+    if (check.ok) {
+      setSuccessMsg(`Model XemaruX aktif: ${model.name} (${AI_MODEL_READY_MESSAGE}).`);
+    } else {
+      setSuccessMsg(`Model XemaruX dipilih: ${model.name}.`);
+    }
+  };
+
+  const handleLogoutXemarux = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setXemaruxUsageReport(null);
+    setXemaruxUsageError(null);
+    await aiConfigService.logoutXemarux();
+    setSuccessMsg('Berhasil keluar dari XemaruX AI. Kembali ke MasterFX AI.');
+  };
+
   const activeDeatcodeModelObj: DeatcodeModelMeta | undefined = useMemo(
     () =>
       deatcodeModels.find((m) => m.id === (aiState.deatcodeModel || DEATCODE_DEFAULT_MODEL)) ||
@@ -545,6 +697,102 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       return null;
     }
   }, [aiState.deatcodeCatalogFetchedAt]);
+
+  const activeXemaruxModelObj: XemaruxModelMeta | undefined = useMemo(
+    () =>
+      xemaruxModels.find((m) => m.id === (aiState.xemaruxModel || XEMARUX_DEFAULT_MODEL)) ||
+      xemaruxModels[0],
+    [xemaruxModels, aiState.xemaruxModel]
+  );
+
+  const xemaruxFilterGroups = useMemo(() => {
+    const vendors = new Map<string, number>();
+    let flagshipCount = 0;
+    let balancedCount = 0;
+    let fastCount = 0;
+    for (const m of xemaruxModels) {
+      const t = String(m.tier || '').toLowerCase();
+      if (t === 'flagship') flagshipCount++;
+      if (t === 'balanced') balancedCount++;
+      if (t === 'fast') fastCount++;
+      const v = (m.vendor || 'XemaruX').trim();
+      vendors.set(v, (vendors.get(v) || 0) + 1);
+    }
+    const tierTabs: Array<{ id: string; label: string; brand: string }> = [
+      { id: 'ALL', label: `Semua (${xemaruxModels.length})`, brand: 'all' },
+    ];
+    if (flagshipCount > 0) {
+      tierTabs.push({ id: 'tier:flagship', label: `Flagship (${flagshipCount})`, brand: 'flagship' });
+    }
+    if (balancedCount > 0) {
+      tierTabs.push({ id: 'tier:balanced', label: `Balanced (${balancedCount})`, brand: 'balanced' });
+    }
+    if (fastCount > 0) {
+      tierTabs.push({ id: 'tier:fast', label: `Fast (${fastCount})`, brand: 'fast' });
+    }
+    const vendorTabs: Array<{ id: string; label: string; brand: string }> = [];
+    Array.from(vendors.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .forEach(([vendor, count]) => {
+        vendorTabs.push({ id: `vendor:${vendor}`, label: `${vendor} (${count})`, brand: vendor });
+      });
+    return { tierTabs, vendorTabs };
+  }, [xemaruxModels]);
+
+  const filteredXemaruxModels = useMemo(() => {
+    const q = xemaruxSearch.trim().toLowerCase();
+    return xemaruxModels.filter((m) => {
+      if (xemaruxFilter === 'tier:flagship' && String(m.tier || '').toLowerCase() !== 'flagship') {
+        return false;
+      }
+      if (xemaruxFilter === 'tier:balanced' && String(m.tier || '').toLowerCase() !== 'balanced') {
+        return false;
+      }
+      if (xemaruxFilter === 'tier:fast' && String(m.tier || '').toLowerCase() !== 'fast') {
+        return false;
+      }
+      if (xemaruxFilter.startsWith('vendor:')) {
+        const target = xemaruxFilter.slice('vendor:'.length);
+        if ((m.vendor || 'XemaruX').trim() !== target) return false;
+      }
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        (m.vendor || '').toLowerCase().includes(q) ||
+        (m.blurb || '').toLowerCase().includes(q)
+      );
+    });
+  }, [xemaruxModels, xemaruxSearch, xemaruxFilter]);
+
+  const xemaruxSyncTimeLabel = useMemo(() => {
+    if (!aiState.xemaruxCatalogFetchedAt) return null;
+    try {
+      return new Date(aiState.xemaruxCatalogFetchedAt).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return null;
+    }
+  }, [aiState.xemaruxCatalogFetchedAt]);
+
+  const xemaruxPrimaryHeadline = useMemo(() => {
+    const acc = aiState.xemaruxAccount;
+    if (!acc) return 'Akun Terhubung';
+    if (typeof acc.tokens === 'number' && Number.isFinite(acc.tokens)) {
+      return `${formatDeatcodeTokens(acc.tokens)} token`;
+    }
+    if (typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd)) {
+      return `$${acc.balanceUsd.toFixed(2)}`;
+    }
+    if (typeof acc.rupiah === 'number' && Number.isFinite(acc.rupiah)) {
+      return `Rp ${Math.round(acc.rupiah).toLocaleString('id-ID')}`;
+    }
+    if (acc.plan) return acc.plan;
+    if (acc.username) return acc.username;
+    return 'Akun Terhubung';
+  }, [aiState.xemaruxAccount]);
 
   const onlineModelCount = useMemo(() => {
     let count = 0;
@@ -635,7 +883,11 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             </button>
             <div className="min-w-0 text-left">
               <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5">
-                {activeProvider === 'deatcode' ? 'DEATCODE AI' : 'MASTERFX AI'}
+                {activeProvider === 'deatcode'
+                  ? 'DEATCODE AI'
+                  : activeProvider === 'xemarux'
+                    ? 'XEMARUX AI'
+                    : 'MASTERFX AI'}
               </span>
               <h1 className="text-[13.5px] sm:text-[15px] font-black font-sans tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight whitespace-nowrap">
                 PENGATURAN AI
@@ -651,7 +903,9 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             onClick={() =>
               void (activeProvider === 'deatcode'
                 ? handleManualSyncDeatcode()
-                : handleManualSyncMasterfxModels())
+                : activeProvider === 'xemarux'
+                  ? handleManualSyncXemarux()
+                  : handleManualSyncMasterfxModels())
             }
             aria-label={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
             title={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
@@ -666,10 +920,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       {/* Scrollable Body */}
       <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-[72px] pb-12">
         <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-3.5">
-          {/* Top Provider Switcher — 2 symmetrical tabs */}
+          {/* Top Provider Switcher — 3 symmetrical tabs */}
           <nav
             aria-label="Pilih penyedia AI"
-            className="fintech-card rounded-2xl p-1 sm:p-1.5 grid grid-cols-2 gap-1 sm:gap-1.5"
+            className="fintech-card rounded-2xl p-1 sm:p-1.5 grid grid-cols-3 gap-1 sm:gap-1.5"
           >
             <button
               type="button"
@@ -679,7 +933,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 setSuccessMsg(null);
                 aiConfigService.setProvider('masterfx');
               }}
-              className={`h-10 sm:h-11 px-1.5 sm:px-3 rounded-xl text-[10.5px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-10 sm:h-11 px-1 sm:px-3 rounded-xl text-[10.5px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'masterfx'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
@@ -695,7 +949,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   className="w-3.5 h-3 sm:w-4 sm:h-3 shrink-0"
                 />
               </span>
-              <span>MasterFX</span>
+              <span className="truncate">MasterFX</span>
             </button>
 
             <button
@@ -708,7 +962,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 void aiConfigService.fetchDeatcodeModels(false);
                 void aiConfigService.restoreDeatcodeSession();
               }}
-              className={`h-10 sm:h-11 px-1.5 sm:px-3 rounded-xl text-[10.5px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
+              className={`h-10 sm:h-11 px-1 sm:px-3 rounded-xl text-[10.5px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 transition-all active:scale-[0.98] cursor-pointer ${
                 activeProvider === 'deatcode'
                   ? 'bg-[#ea580c] text-[#ffffff]'
                   : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
@@ -717,9 +971,29 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-md sm:rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
                 <DeatcodeBrandIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               </span>
-              <span>Deatcode</span>
+              <span className="truncate">Deatcode</span>
             </button>
 
+            <button
+              type="button"
+              id="tab_ai_provider_xemarux"
+              onClick={() => {
+                setErrorMsg(null);
+                setSuccessMsg(null);
+                aiConfigService.setProvider('xemarux');
+                void aiConfigService.restoreXemaruxSession();
+              }}
+              className={`h-10 sm:h-11 px-1 sm:px-3 rounded-xl text-[10.5px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 transition-all active:scale-[0.98] cursor-pointer ${
+                activeProvider === 'xemarux'
+                  ? 'bg-[#ea580c] text-[#ffffff]'
+                  : 'text-[#404040] dark:text-[#a3a3a3] hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39]'
+              }`}
+            >
+              <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-md sm:rounded-lg bg-[#ffffff] border border-black/10 flex items-center justify-center shrink-0 shadow-xs">
+                <XemaruxBrandIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              </span>
+              <span className="truncate">XemaruX</span>
+            </button>
           </nav>
 
           {/* Status Alerts */}
@@ -1028,7 +1302,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             </div>
           </section>
           </>
-          ) : (
+          ) : activeProvider === 'deatcode' ? (
           <>
             {/* Deatcode Login / Account & Token Balance Card */}
             {!aiState.deatcodeConnected ? (
@@ -1602,6 +1876,575 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                               <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
                                 ${m.priceInput} / ${m.priceOutput}
                               </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+          </>
+          ) : (
+          <>
+            {/* XemaruX Login / Account & Balance Card */}
+            {!aiState.xemaruxConnected ? (
+              <section id="section_xemarux_login" className="fintech-card rounded-2xl p-4 sm:p-5">
+                <div className="flex items-start gap-3 mb-4">
+                  <div className="w-10 h-10 rounded-xl bg-[#eef2ff] dark:bg-[#1e1f33] border border-[#6366f1]/25 flex items-center justify-center shrink-0">
+                    <XemaruxBrandIcon className="w-6 h-6" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
+                      Hubungkan Akun XemaruX AI
+                    </h2>
+                    <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-1 leading-relaxed">
+                      Masukkan API key <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">sk-xrx-...</span> untuk mengakses seluruh model XemaruX dan memantau pemakaian Anda secara real-time.
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={(e) => void handleXemaruxLogin(e)} className="space-y-3">
+                  <div className="relative">
+                    <input
+                      id="input_xemarux_api_key"
+                      type={showXemaruxKey ? 'text' : 'password'}
+                      value={xemaruxKeyInput}
+                      onChange={(e) => setXemaruxKeyInput(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="sk-xrx-xxxxxxxxxxxxxxxx"
+                      className="w-full h-11 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-3.5 pr-11 rounded-xl text-[13px] font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowXemaruxKey((prev) => !prev)}
+                      aria-label={showXemaruxKey ? 'Sembunyikan API key' : 'Tampilkan API key'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
+                    >
+                      {showXemaruxKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      id="btn_xemarux_login"
+                      disabled={isXemaruxLoggingIn}
+                      className="flex-1 min-w-0 h-11 px-4 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer disabled:opacity-65"
+                    >
+                      {isXemaruxLoggingIn ? (
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      ) : (
+                        <KeyRound className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{isXemaruxLoggingIn ? 'Memverifikasi...' : 'Masuk & Cek Akun'}</span>
+                    </button>
+
+                    <a
+                      id="link_xemarux_console"
+                      href={XEMARUX_CONSOLE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Buka xemarux.com"
+                      aria-label="Buka xemarux.com"
+                      className="h-11 px-3.5 sm:px-4 rounded-xl border border-[#ea580c]/30 bg-[#fff7ed] dark:bg-[#2a2018] hover:border-[#ea580c]/60 text-[#ea580c] dark:text-[#fb923c] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
+                    >
+                      <XemaruxBrandIcon className="w-4 h-4 shrink-0" />
+                      <span>xemarux.com</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    </a>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex items-start gap-2 text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#2f6b43] dark:text-[#6ec089] shrink-0 mt-0.5" />
+                    <span>
+                      Keamanan terenkripsi AES-256 dengan sesi server HttpOnly. API key Anda tidak pernah disimpan di penyimpanan browser.
+                    </span>
+                  </div>
+                </form>
+              </section>
+            ) : (
+              <>
+                <section id="section_xemarux_account" className="fintech-card rounded-2xl p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-11 h-11 rounded-xl bg-[#eef2ff] dark:bg-[#1e1f33] border border-[#6366f1]/25 flex items-center justify-center shrink-0">
+                        <XemaruxBrandIcon className="w-6 h-6" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#3f8f5a] dark:bg-[#6ec089] shrink-0" />
+                          <span className="text-[11px] font-semibold text-[#2f6b43] dark:text-[#6ec089] whitespace-nowrap">
+                            Terhubung
+                          </span>
+                        </div>
+                        <h2 className="text-base sm:text-xl font-extrabold font-mono-num tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
+                          {xemaruxPrimaryHeadline}
+                        </h2>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        id="btn_refresh_xemarux_status"
+                        disabled={isRefreshingXemarux}
+                        onClick={() => void handleRefreshXemaruxStatus()}
+                        title="Cek Status XemaruX"
+                        aria-label="Cek Status XemaruX"
+                        className="h-9 px-2.5 sm:px-3 rounded-xl fintech-pill-inactive text-xs font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] ${isRefreshingXemarux ? 'animate-spin' : ''}`} />
+                        <span className="hidden sm:inline whitespace-nowrap">Refresh</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn_xemarux_logout"
+                        onClick={() => void handleLogoutXemarux()}
+                        className="h-9 px-3 rounded-xl border border-[#e5e5e5] dark:border-[#363a45] bg-[#f5f5f5] dark:bg-[#2a2e39] hover:border-[#b04b36]/50 text-xs font-bold text-[#b04b36] dark:text-[#f29d89] flex items-center gap-1.5 cursor-pointer active:scale-95"
+                      >
+                        <LogOut className="w-3.5 h-3.5 shrink-0" />
+                        <span className="whitespace-nowrap">Keluar</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Symmetrical 2x2 Account Detail Grid */}
+                  <div className="mt-4 pt-3.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] grid grid-cols-2 gap-2.5">
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 min-w-0">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
+                        API Key
+                      </span>
+                      <span className="block text-xs font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] break-all">
+                        {aiState.xemaruxMaskedKey || 'sk-xrx-••••'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 min-w-0">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
+                        Saldo / Kuota
+                      </span>
+                      <span className="block text-xs font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] truncate">
+                        {aiState.xemaruxAccount?.balanceUsd !== null && aiState.xemaruxAccount?.balanceUsd !== undefined
+                          ? `$${aiState.xemaruxAccount.balanceUsd.toFixed(2)}`
+                          : aiState.xemaruxAccount?.tokens !== null && aiState.xemaruxAccount?.tokens !== undefined
+                            ? `${formatDeatcodeTokens(aiState.xemaruxAccount.tokens)} token`
+                            : aiState.xemaruxAccount?.rupiah !== null && aiState.xemaruxAccount?.rupiah !== undefined
+                              ? `Rp ${Math.round(aiState.xemaruxAccount.rupiah).toLocaleString('id-ID')}`
+                              : 'Aktif'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 min-w-0">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
+                        {aiState.xemaruxAccount?.rupiah !== null && aiState.xemaruxAccount?.rupiah !== undefined
+                          ? 'Estimasi Rupiah'
+                          : 'Akun / Paket'}
+                      </span>
+                      <span className="block text-xs font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] truncate">
+                        {aiState.xemaruxAccount?.rupiah !== null && aiState.xemaruxAccount?.rupiah !== undefined
+                          ? `Rp ${Math.round(aiState.xemaruxAccount.rupiah).toLocaleString('id-ID')}`
+                          : aiState.xemaruxAccount?.plan ||
+                            aiState.xemaruxAccount?.email ||
+                            aiState.xemaruxAccount?.username ||
+                            'XemaruX AI'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 min-w-0">
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
+                        Model Aktif
+                      </span>
+                      <span className="block text-xs font-bold text-[#ea580c] dark:text-[#fb923c] leading-snug truncate">
+                        {activeXemaruxModelObj?.name || aiState.xemaruxModel}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-3 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex items-center justify-between gap-2">
+                    <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed truncate">
+                      Gateway OpenAI-compatible · ai.xemarux.com
+                    </p>
+                    <a
+                      id="link_xemarux_console_account"
+                      href={XEMARUX_CONSOLE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline whitespace-nowrap shrink-0"
+                    >
+                      <XemaruxBrandIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>xemarux.com</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  </div>
+                </section>
+
+                {/* Statistik Pemakaian XemaruX */}
+                <section id="section_xemarux_usage" className="fintech-card rounded-2xl p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-2.5 pb-3 mb-3.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
+                        <Activity className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="text-[13px] sm:text-[14px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight">
+                          Statistik Pemakaian
+                        </h2>
+                        <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-tight mt-0.5 truncate">
+                          {xemaruxUsageReport?.source === 'live'
+                            ? 'Tersinkron langsung dari ai.xemarux.com'
+                            : 'Statistik pemakaian sesi aktif'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="btn_refresh_xemarux_usage"
+                      disabled={xemaruxUsageLoading}
+                      onClick={() => void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil)}
+                      className="h-8 px-2.5 rounded-lg fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1 cursor-pointer active:scale-95 shrink-0 disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3 h-3 text-[#ea580c] dark:text-[#fb923c] ${xemaruxUsageLoading ? 'animate-spin' : ''}`} />
+                      <span className="whitespace-nowrap">{xemaruxUsageLoading ? 'Memuat' : 'Muat'}</span>
+                    </button>
+                  </div>
+
+                  {/* Date Filters & Quick Presets */}
+                  <div className="space-y-2.5 mb-3.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-1">
+                          Dari
+                        </span>
+                        <input
+                          type="date"
+                          value={xemaruxSince}
+                          max={xemaruxUntil}
+                          onChange={(e) => setXemaruxSince(e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-1">
+                          Sampai
+                        </span>
+                        <input
+                          type="date"
+                          value={xemaruxUntil}
+                          min={xemaruxSince}
+                          max={defaultTokRange.maxDate}
+                          onChange={(e) => setXemaruxUntil(e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-2">
+                      <button
+                        type="button"
+                        disabled={xemaruxUsageLoading}
+                        onClick={() => void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil)}
+                        className="h-9 px-2 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-[11px] font-bold cursor-pointer active:scale-[0.97] disabled:opacity-60 whitespace-nowrap flex items-center justify-center"
+                      >
+                        {xemaruxUsageLoading ? 'Memuat...' : 'Tampilkan'}
+                      </button>
+                      {[7, 30, 90].map((days) => (
+                        <button
+                          key={days}
+                          type="button"
+                          disabled={xemaruxUsageLoading}
+                          onClick={() => handleApplyXemaruxUsagePreset(days)}
+                          className="h-9 px-2 rounded-xl bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/50 text-[11px] font-bold text-[#404040] dark:text-[#e5e5e5] cursor-pointer active:scale-[0.97] disabled:opacity-60 whitespace-nowrap flex items-center justify-center"
+                        >
+                          {days} hari
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Summary Totals */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3.5">
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
+                      <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Request</span>
+                      <span className="block text-xs font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                        {(xemaruxUsageReport?.totals.requests || 0).toLocaleString('id-ID')}×
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
+                      <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Input</span>
+                      <span className="block text-xs font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                        {(xemaruxUsageReport?.totals.prompt_tokens || 0).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
+                      <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Output</span>
+                      <span className="block text-xs font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                        {(xemaruxUsageReport?.totals.completion_tokens || 0).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
+                      <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Total Token</span>
+                      <span className="block text-xs font-extrabold font-mono-num text-[#ea580c] dark:text-[#fb923c] mt-0.5">
+                        {(xemaruxUsageReport?.totals.total_tokens || 0).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                  </div>
+
+                  {xemaruxUsageError ? (
+                    <div className="rounded-xl px-3 py-2.5 bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] text-xs font-semibold text-[#b04b36] dark:text-[#f29d89]">
+                      {xemaruxUsageError}
+                    </div>
+                  ) : xemaruxUsageLoading && !xemaruxUsageReport ? (
+                    <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#737373] dark:text-[#8a8a8a]">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" />
+                      <span>Memuat data pemakaian...</span>
+                    </div>
+                  ) : !xemaruxUsageReport || xemaruxUsageReport.rows.length === 0 ? (
+                    <div className="py-5 px-3 text-center rounded-xl border border-dashed border-[#e5e5e5] dark:border-[#363a45]">
+                      <p className="text-xs font-medium text-[#737373] dark:text-[#8a8a8a]">
+                        Tidak ada pemakaian pada rentang tanggal ini.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39]">
+                      <table className="w-full text-[11px] border-collapse">
+                        <thead>
+                          <tr className="bg-[#f8f8f8] dark:bg-[#252936] text-[#737373] dark:text-[#8a8a8a] border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                            <th className="text-left font-bold px-2.5 py-2 whitespace-nowrap">Model</th>
+                            <th className="text-right font-bold px-2.5 py-2 whitespace-nowrap">Req</th>
+                            <th className="text-right font-bold px-2.5 py-2 whitespace-nowrap">Input</th>
+                            <th className="text-right font-bold px-2.5 py-2 whitespace-nowrap">Output</th>
+                            <th className="text-right font-bold px-2.5 py-2 whitespace-nowrap">Total</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#f0f0f0] dark:divide-[#2a2e39]">
+                          {xemaruxUsageReport.rows.map((row, idx) => (
+                            <tr key={`${row.model}-${idx}`} className="text-[#131722] dark:text-[#e5e5e5]">
+                              <td className="px-2.5 py-2 font-semibold whitespace-nowrap">
+                                {row.model}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono-num whitespace-nowrap">
+                                {Number(row.requests || 0).toLocaleString('id-ID')}×
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono-num whitespace-nowrap">
+                                {Number(row.prompt_tokens || 0).toLocaleString('id-ID')}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono-num whitespace-nowrap">
+                                {Number(row.completion_tokens || 0).toLocaleString('id-ID')}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono-num font-semibold text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap">
+                                {(Number(row.prompt_tokens || 0) + Number(row.completion_tokens || 0)).toLocaleString('id-ID')}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {xemaruxUsageReport?.note && (
+                    <p className="mt-2.5 text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
+                      {xemaruxUsageReport.note}
+                    </p>
+                  )}
+                </section>
+
+                {/* XemaruX Model Catalog & Picker — shown ONLY after login */}
+                <section id="section_xemarux_models" className="fintech-card rounded-2xl p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <div className="min-w-0">
+                      <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
+                        Pilih Model XemaruX AI
+                      </h2>
+                      <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5">
+                        {xemaruxModels.length} model tersedia
+                        <span aria-hidden="true"> · </span>
+                        {xemaruxSyncTimeLabel ? `Sinkron ${xemaruxSyncTimeLabel}` : 'Katalog ai.xemarux.com'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3.5 mb-4">
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        id="input_search_xemarux_models"
+                        value={xemaruxSearch}
+                        onChange={(e) => setXemaruxSearch(e.target.value)}
+                        placeholder="Cari model atau vendor XemaruX..."
+                        className="w-full h-10 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-9 pr-9 rounded-xl text-[13px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
+                      />
+                      {xemaruxSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setXemaruxSearch('')}
+                          aria-label="Hapus pencarian"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {xemaruxFilterGroups.tierTabs.length > 1 && (
+                      <div className="space-y-2">
+                        <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                          Filter &amp; Tier
+                        </span>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          {xemaruxFilterGroups.tierTabs.map((tab) => {
+                            const active = xemaruxFilter === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setXemaruxFilter(tab.id)}
+                                className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                                  active
+                                    ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                                    : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
+                                }`}
+                              >
+                                <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5 shrink-0" inverted={active} />
+                                <span className="font-mono-num">{tab.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {xemaruxFilterGroups.vendorTabs.length > 1 && (
+                      <div className="space-y-2 pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                        <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                          Penyedia Model
+                        </span>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                          {xemaruxFilterGroups.vendorTabs.map((tab) => {
+                            const active = xemaruxFilter === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setXemaruxFilter(tab.id)}
+                                className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                                  active
+                                    ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                                    : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
+                                }`}
+                              >
+                                <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5 shrink-0" inverted={active} />
+                                <span className="font-mono-num">{tab.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {xemaruxModels.length === 0 ? (
+                    <div className="py-8 px-4 text-center space-y-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                      <p className="text-xs font-medium text-[#404040] dark:text-[#8a8a8a]">
+                        Belum ada daftar model XemaruX. Tekan Sinkron untuk memuat katalog terbaru.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleManualSyncXemarux()}
+                        className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 cursor-pointer"
+                      >
+                        Muat Katalog XemaruX
+                      </button>
+                    </div>
+                  ) : filteredXemaruxModels.length === 0 ? (
+                    <div className="py-8 px-4 text-center space-y-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                      <p className="text-xs font-medium text-[#404040] dark:text-[#8a8a8a]">
+                        Tidak ada model XemaruX yang cocok dengan pencarian ini.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setXemaruxSearch('');
+                          setXemaruxFilter('ALL');
+                        }}
+                        className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 cursor-pointer"
+                      >
+                        Tampilkan Semua ({xemaruxModels.length})
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {filteredXemaruxModels.map((m) => {
+                        const isSelected = (aiState.xemaruxModel || XEMARUX_DEFAULT_MODEL) === m.id;
+                        const ctxLabel = formatContextLimit(m.maxInput);
+                        const checkState = modelHealth[`xemarux:${m.id}`];
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => void handleSelectXemaruxModel(m)}
+                            className={`w-full rounded-2xl border p-3.5 text-left transition-all active:scale-[0.988] cursor-pointer flex flex-col gap-2.5 ${
+                              isSelected
+                                ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#ea580c]'
+                                : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2.5 w-full">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="w-9 h-9 rounded-xl bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0">
+                                  <AiBrandIcon brand={`${m.id} ${m.name} ${m.vendor}`} className="w-4.5 h-4.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <span className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug block break-words">
+                                    {m.name}
+                                  </span>
+                                  <span className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug block break-all">
+                                    {m.id}
+                                  </span>
+                                </div>
+                              </div>
+                              {isSelected ? (
+                                <span className="w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center shrink-0">
+                                  <Check className="w-3 h-3" />
+                                </span>
+                              ) : (
+                                <span className="w-5 h-5 rounded-full border border-[#e5e5e5] dark:border-[#404040] bg-[#ffffff] dark:bg-transparent shrink-0" />
+                              )}
+                            </div>
+
+                            {m.blurb && (
+                              <p className="text-xs text-[#404040] dark:text-[#8a8a8a] leading-relaxed line-clamp-2">
+                                {m.blurb}
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full text-[11px] text-[#737373] dark:text-[#8a8a8a]">
+                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] whitespace-nowrap">
+                                  {m.vendor || 'XemaruX'}
+                                </span>
+                                {m.tier && (
+                                  <>
+                                    <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                                    <span className="capitalize whitespace-nowrap">{m.tier}</span>
+                                  </>
+                                )}
+                                {ctxLabel && (
+                                  <>
+                                    <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                                    <span className="font-mono-num whitespace-nowrap">{ctxLabel}</span>
+                                  </>
+                                )}
+                              </div>
+                              {checkState ? (
+                                renderConnectionStatus(checkState, 'sm')
+                              ) : m.priceInput > 0 || m.priceOutput > 0 ? (
+                                <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
+                                  ${m.priceInput} / ${m.priceOutput}
+                                </span>
+                              ) : null}
                             </div>
                           </button>
                         );

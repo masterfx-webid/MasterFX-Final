@@ -1,10 +1,12 @@
 export const MASTERFX_DEFAULT_MODEL = 'gemini';
 export const DEATCODE_CONSOLE_URL = 'https://console.deatcode.com';
 export const DEATCODE_DEFAULT_MODEL = 'claude-sonnet-4.6';
+export const XEMARUX_CONSOLE_URL = 'https://xemarux.com';
+export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-5.5';
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
-export type AiEngineProvider = 'masterfx' | 'deatcode';
+export type AiEngineProvider = 'masterfx' | 'deatcode' | 'xemarux';
 
 export interface DeatcodeModelMeta {
   id: string;
@@ -83,6 +85,59 @@ export interface DeatcodeTokscaleReport {
     total_tokens: number;
     cost_usd: number;
     saldo_tokens: number;
+  };
+  checkedAt: number;
+}
+
+export interface XemaruxModelMeta {
+  id: string;
+  name: string;
+  vendor: string;
+  apiType: string;
+  tier: string;
+  priceInput: number;
+  priceOutput: number;
+  maxInput: number;
+  maxOutput: number;
+  free: boolean;
+  blurb: string;
+}
+
+export interface XemaruxAccountInfo {
+  balanceUsd: number | null;
+  rupiah: number | null;
+  tokens: number | null;
+  usedTokens: number | null;
+  limitTokens: number | null;
+  rateRp: number | null;
+  plan: string;
+  email: string;
+  username: string;
+  hasPaid: boolean;
+  checkedAt: number;
+}
+
+export interface XemaruxUsageRow {
+  model: string;
+  resolved: string;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cost_usd: number;
+}
+
+export interface XemaruxUsageReport {
+  source: 'live' | 'session';
+  note: string | null;
+  since: string;
+  until: string;
+  rows: XemaruxUsageRow[];
+  totals: {
+    requests: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    cost_usd: number;
   };
   checkedAt: number;
 }
@@ -269,6 +324,13 @@ export interface AiConfigState {
   deatcodeConnected: boolean;
   deatcodeMaskedKey: string | null;
   deatcodeBalance: DeatcodeBalanceInfo | null;
+  xemaruxModel: string;
+  xemaruxModels: XemaruxModelMeta[];
+  xemaruxCatalogSource: 'live' | 'cache' | 'fallback';
+  xemaruxCatalogFetchedAt: number | null;
+  xemaruxConnected: boolean;
+  xemaruxMaskedKey: string | null;
+  xemaruxAccount: XemaruxAccountInfo | null;
 }
 
 function sanitizeMasterfxModelDisplay(m: MasterfxPrexzyModel): MasterfxPrexzyModel {
@@ -393,11 +455,13 @@ function loadAiPrefs(): {
   provider: AiEngineProvider;
   masterfxModel: string;
   deatcodeModel: string;
+  xemaruxModel: string;
 } {
   const defaults = {
     provider: 'masterfx' as AiEngineProvider,
     masterfxModel: MASTERFX_DEFAULT_MODEL,
     deatcodeModel: DEATCODE_DEFAULT_MODEL,
+    xemaruxModel: XEMARUX_DEFAULT_MODEL,
   };
   if (typeof window === 'undefined') return defaults;
   try {
@@ -405,7 +469,11 @@ function loadAiPrefs(): {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
     const provider: AiEngineProvider =
-      parsed?.provider === 'deatcode' ? 'deatcode' : 'masterfx';
+      parsed?.provider === 'deatcode'
+        ? 'deatcode'
+        : parsed?.provider === 'xemarux'
+          ? 'xemarux'
+          : 'masterfx';
     return {
       provider,
       masterfxModel: normalizeMasterfxModelId(parsed?.masterfxModel),
@@ -413,6 +481,10 @@ function loadAiPrefs(): {
         typeof parsed?.deatcodeModel === 'string' && parsed.deatcodeModel.trim()
           ? parsed.deatcodeModel.trim()
           : DEATCODE_DEFAULT_MODEL,
+      xemaruxModel:
+        typeof parsed?.xemaruxModel === 'string' && parsed.xemaruxModel.trim()
+          ? parsed.xemaruxModel.trim()
+          : XEMARUX_DEFAULT_MODEL,
     };
   } catch {
     return defaults;
@@ -423,15 +495,27 @@ function persistAiPrefs(prefs: {
   provider: AiEngineProvider;
   masterfxModel: string;
   deatcodeModel: string;
+  xemaruxModel?: string;
 }) {
   if (typeof window === 'undefined') return;
   try {
+    let prevXemaruxModel = XEMARUX_DEFAULT_MODEL;
+    if (!prefs.xemaruxModel) {
+      const prevRaw = window.localStorage.getItem(UI_PREF_STORAGE_KEY);
+      if (prevRaw) {
+        const prevParsed = JSON.parse(prevRaw);
+        if (typeof prevParsed?.xemaruxModel === 'string' && prevParsed.xemaruxModel.trim()) {
+          prevXemaruxModel = prevParsed.xemaruxModel.trim();
+        }
+      }
+    }
     window.localStorage.setItem(
       UI_PREF_STORAGE_KEY,
       JSON.stringify({
         provider: prefs.provider,
         masterfxModel: prefs.masterfxModel,
         deatcodeModel: prefs.deatcodeModel,
+        xemaruxModel: prefs.xemaruxModel || prevXemaruxModel,
       })
     );
   } catch {
@@ -442,9 +526,10 @@ function persistAiPrefs(prefs: {
 function persistMasterfxModelPref(
   masterfxModel: string,
   provider: AiEngineProvider = 'masterfx',
-  deatcodeModel = DEATCODE_DEFAULT_MODEL
+  deatcodeModel = DEATCODE_DEFAULT_MODEL,
+  xemaruxModel?: string
 ) {
-  persistAiPrefs({ provider, masterfxModel, deatcodeModel });
+  persistAiPrefs({ provider, masterfxModel, deatcodeModel, xemaruxModel });
 }
 
 type Listener = () => void;
@@ -464,6 +549,9 @@ class AiConfigService {
   private deatcodeSessionToken: string | null = null;
   private deatcodeCatalogPromise: Promise<DeatcodeModelMeta[]> | null = null;
   private deatcodeRestorePromise: Promise<boolean> | null = null;
+  private xemaruxSessionToken: string | null = null;
+  private xemaruxCatalogPromise: Promise<XemaruxModelMeta[]> | null = null;
+  private xemaruxRestorePromise: Promise<boolean> | null = null;
 
   constructor() {
     const cachedCatalog = loadMasterfxCatalogCache();
@@ -483,11 +571,19 @@ class AiConfigService {
       deatcodeConnected: false,
       deatcodeMaskedKey: null,
       deatcodeBalance: null,
+      xemaruxModel: prefs.xemaruxModel,
+      xemaruxModels: [],
+      xemaruxCatalogSource: 'fallback',
+      xemaruxCatalogFetchedAt: null,
+      xemaruxConnected: false,
+      xemaruxMaskedKey: null,
+      xemaruxAccount: null,
     };
 
     if (typeof window !== 'undefined') {
       void this.fetchMasterfxModels(false);
       void this.restoreDeatcodeSession();
+      void this.restoreXemaruxSession();
     }
   }
 
@@ -520,20 +616,30 @@ class AiConfigService {
       'X-MasterFX-AI-Provider': this.state.provider || 'masterfx',
       'X-MasterFX-Model': this.state.masterfxModel || MASTERFX_DEFAULT_MODEL,
       'X-Deatcode-Model': this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
+      'X-Xemarux-Model': this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL,
       ...extra,
     };
     if (this.deatcodeSessionToken) {
       headers['X-Deatcode-Session'] = this.deatcodeSessionToken;
     }
+    if (this.xemaruxSessionToken) {
+      headers['X-Xemarux-Session'] = this.xemaruxSessionToken;
+    }
     return headers;
   }
 
   public setProvider(provider: AiEngineProvider): AiConfigState {
-    const nextProvider: AiEngineProvider = provider === 'deatcode' ? 'deatcode' : 'masterfx';
+    const nextProvider: AiEngineProvider =
+      provider === 'deatcode'
+        ? 'deatcode'
+        : provider === 'xemarux'
+          ? 'xemarux'
+          : 'masterfx';
     persistAiPrefs({
       provider: nextProvider,
       masterfxModel: this.state.masterfxModel,
       deatcodeModel: this.state.deatcodeModel,
+      xemaruxModel: this.state.xemaruxModel,
     });
     this.state = {
       ...this.state,
@@ -545,7 +651,12 @@ class AiConfigService {
 
   public setMasterfxModel(modelId: string): { ok: boolean; state: AiConfigState } {
     const nextModel = normalizeMasterfxModelId(modelId);
-    persistMasterfxModelPref(nextModel, this.state.provider, this.state.deatcodeModel);
+    persistMasterfxModelPref(
+      nextModel,
+      this.state.provider,
+      this.state.deatcodeModel,
+      this.state.xemaruxModel
+    );
     this.state = {
       ...this.state,
       masterfxModel: nextModel,
@@ -560,10 +671,27 @@ class AiConfigService {
       provider: this.state.provider,
       masterfxModel: this.state.masterfxModel,
       deatcodeModel: clean,
+      xemaruxModel: this.state.xemaruxModel,
     });
     this.state = {
       ...this.state,
       deatcodeModel: clean,
+    };
+    this.emit();
+    return { ok: true, state: this.state };
+  }
+
+  public setXemaruxModel(modelId: string): { ok: boolean; state: AiConfigState } {
+    const clean = (modelId || '').trim() || XEMARUX_DEFAULT_MODEL;
+    persistAiPrefs({
+      provider: this.state.provider,
+      masterfxModel: this.state.masterfxModel,
+      deatcodeModel: this.state.deatcodeModel,
+      xemaruxModel: clean,
+    });
+    this.state = {
+      ...this.state,
+      xemaruxModel: clean,
     };
     this.emit();
     return { ok: true, state: this.state };
@@ -873,6 +1001,407 @@ class AiConfigService {
         headers['X-Deatcode-Session'] = token;
       }
       await fetch('/api/ai/deatcode/logout', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+      });
+    } catch {
+      // ignore network errors on logout
+    }
+  }
+
+  public applyXemaruxSessionToken(token: string | null | undefined) {
+    if (typeof token === 'string' && token.startsWith('xrx1.')) {
+      this.xemaruxSessionToken = token;
+    }
+  }
+
+  public applyXemaruxAccount(account: XemaruxAccountInfo | null | undefined) {
+    if (!account || typeof account !== 'object') return;
+    this.state = {
+      ...this.state,
+      xemaruxAccount: account,
+    };
+    this.emit();
+  }
+
+  public recordXemaruxCompletionMetadata(params: {
+    model: string;
+    latencyMs?: number;
+    switchToModel?: boolean;
+  }) {
+    const modelId = (params.model || '').trim();
+    if (!modelId) return;
+    const nextHealth = { ...this.state.modelHealth };
+    nextHealth[`xemarux:${modelId}`] = {
+      status: 'ok',
+      latencyMs: params.latencyMs,
+      checkedAt: Date.now(),
+      message: AI_MODEL_READY_MESSAGE,
+    };
+    this.state = {
+      ...this.state,
+      modelHealth: nextHealth,
+      ...(params.switchToModel ? { xemaruxModel: modelId } : {}),
+    };
+    if (params.switchToModel) {
+      persistAiPrefs({
+        provider: this.state.provider,
+        masterfxModel: this.state.masterfxModel,
+        deatcodeModel: this.state.deatcodeModel,
+        xemaruxModel: modelId,
+      });
+    }
+    this.emit();
+  }
+
+  private pickNextXemaruxModel(models: XemaruxModelMeta[], current: string): string {
+    if (models.length === 0) return current || XEMARUX_DEFAULT_MODEL;
+    if (current && models.some((m) => m.id === current)) return current;
+    const balanced = models.find((m) => m.tier === 'balanced');
+    return (balanced || models[0]).id;
+  }
+
+  public async fetchXemaruxModels(forceRefresh = false): Promise<XemaruxModelMeta[]> {
+    if (this.xemaruxCatalogPromise && !forceRefresh) {
+      return this.xemaruxCatalogPromise;
+    }
+    const run = (async () => {
+      try {
+        const res = await fetch(`/api/ai/xemarux/models${forceRefresh ? '?refresh=true' : ''}`, {
+          method: 'GET',
+          headers: this.getRequestHeaders(),
+          credentials: 'include',
+        });
+        if (res.status === 401) {
+          this.xemaruxSessionToken = null;
+          this.state = {
+            ...this.state,
+            xemaruxConnected: false,
+            xemaruxMaskedKey: null,
+            xemaruxAccount: null,
+          };
+          this.emit();
+          return this.state.xemaruxModels;
+        }
+        if (!res.ok) return this.state.xemaruxModels;
+        const data = await res.json();
+        const models: XemaruxModelMeta[] = Array.isArray(data?.models) ? data.models : [];
+        const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
+        if (models.length > 0 && nextModel !== this.state.xemaruxModel) {
+          persistAiPrefs({
+            provider: this.state.provider,
+            masterfxModel: this.state.masterfxModel,
+            deatcodeModel: this.state.deatcodeModel,
+            xemaruxModel: nextModel,
+          });
+        }
+        this.state = {
+          ...this.state,
+          xemaruxModel: nextModel,
+          xemaruxModels: models.length > 0 ? models : this.state.xemaruxModels,
+          xemaruxCatalogSource:
+            data?.source === 'live' ? 'live' : data?.source === 'cache' ? 'cache' : 'fallback',
+          xemaruxCatalogFetchedAt: Number(data?.fetchedAt) || Date.now(),
+        };
+        this.emit();
+        return this.state.xemaruxModels;
+      } catch {
+        return this.state.xemaruxModels;
+      }
+    })().finally(() => {
+      if (this.xemaruxCatalogPromise === run) {
+        this.xemaruxCatalogPromise = null;
+      }
+    });
+    this.xemaruxCatalogPromise = run;
+    return run;
+  }
+
+  public async restoreXemaruxSession(): Promise<boolean> {
+    if (this.xemaruxRestorePromise) {
+      return this.xemaruxRestorePromise;
+    }
+    const run = (async () => {
+      try {
+        const res = await fetch('/api/ai/xemarux/status', {
+          method: 'GET',
+          headers: this.getRequestHeaders(),
+          credentials: 'include',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401 || data?.reason === 'invalid_key') {
+          this.xemaruxSessionToken = null;
+          if (this.state.xemaruxConnected) {
+            this.state = {
+              ...this.state,
+              xemaruxConnected: false,
+              xemaruxMaskedKey: null,
+              xemaruxAccount: null,
+            };
+            this.emit();
+          }
+          return false;
+        }
+        if (data?.connected === true) {
+          this.applyXemaruxSessionToken(data?.sessionToken);
+          const models: XemaruxModelMeta[] = Array.isArray(data?.models) && data.models.length > 0
+            ? data.models
+            : this.state.xemaruxModels;
+          const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
+          this.state = {
+            ...this.state,
+            xemaruxConnected: true,
+            xemaruxMaskedKey: data?.maskedKey || this.state.xemaruxMaskedKey || 'sk-xrx-••••',
+            xemaruxAccount: data?.account || this.state.xemaruxAccount,
+            xemaruxModel: nextModel,
+            xemaruxModels: models,
+            ...(data?.catalogSource
+              ? {
+                  xemaruxCatalogSource:
+                    data.catalogSource === 'live'
+                      ? 'live'
+                      : data.catalogSource === 'cache'
+                        ? 'cache'
+                        : 'fallback',
+                }
+              : {}),
+            ...(data?.catalogFetchedAt ? { xemaruxCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
+          };
+          this.emit();
+          if (models.length === 0) {
+            void this.fetchXemaruxModels(false);
+          }
+          return true;
+        }
+        return this.state.xemaruxConnected;
+      } catch {
+        return this.state.xemaruxConnected;
+      }
+    })().finally(() => {
+      if (this.xemaruxRestorePromise === run) {
+        this.xemaruxRestorePromise = null;
+      }
+    });
+    this.xemaruxRestorePromise = run;
+    return run;
+  }
+
+  public async loginXemarux(apiKey: string): Promise<{
+    ok: boolean;
+    error?: string;
+    account?: XemaruxAccountInfo | null;
+    models?: XemaruxModelMeta[];
+  }> {
+    const cleanKey = (apiKey || '').trim();
+    if (!cleanKey) {
+      return { ok: false, error: 'Masukkan API key XemaruX terlebih dahulu.' };
+    }
+    try {
+      const res = await fetch('/api/ai/xemarux/login', {
+        method: 'POST',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({ apiKey: cleanKey }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        return {
+          ok: false,
+          error: data?.error || data?.message || 'API key XemaruX gagal diverifikasi.',
+        };
+      }
+      this.applyXemaruxSessionToken(data?.sessionToken);
+      const account: XemaruxAccountInfo | null = data?.account || null;
+      const models: XemaruxModelMeta[] = Array.isArray(data?.models) ? data.models : [];
+      const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
+      persistAiPrefs({
+        provider: 'xemarux',
+        masterfxModel: this.state.masterfxModel,
+        deatcodeModel: this.state.deatcodeModel,
+        xemaruxModel: nextModel,
+      });
+      this.state = {
+        ...this.state,
+        provider: 'xemarux',
+        xemaruxConnected: true,
+        xemaruxMaskedKey: typeof data?.maskedKey === 'string' ? data.maskedKey : 'sk-xrx-••••',
+        xemaruxAccount: account,
+        xemaruxModel: nextModel,
+        xemaruxModels: models.length > 0 ? models : this.state.xemaruxModels,
+        xemaruxCatalogSource:
+          data?.catalogSource === 'live' ? 'live' : data?.catalogSource === 'cache' ? 'cache' : 'fallback',
+        xemaruxCatalogFetchedAt: Number(data?.catalogFetchedAt) || Date.now(),
+      };
+      this.emit();
+      return { ok: true, account, models };
+    } catch {
+      return { ok: false, error: 'Gagal terhubung ke server untuk login XemaruX.' };
+    }
+  }
+
+  public async refreshXemaruxStatus(): Promise<{
+    ok: boolean;
+    account?: XemaruxAccountInfo | null;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch('/api/ai/xemarux/status', {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || data?.reason === 'invalid_key') {
+        this.xemaruxSessionToken = null;
+        this.state = {
+          ...this.state,
+          xemaruxConnected: false,
+          xemaruxMaskedKey: null,
+          xemaruxAccount: null,
+        };
+        this.emit();
+        return {
+          ok: false,
+          error: data?.error || data?.message || 'Sesi XemaruX berakhir. Silakan login ulang.',
+        };
+      }
+      if (data?.connected === false) {
+        return {
+          ok: false,
+          error: this.state.xemaruxConnected
+            ? 'Sesi XemaruX tidak ditemukan. Silakan masuk kembali.'
+            : 'Belum login XemaruX.',
+        };
+      }
+      this.applyXemaruxSessionToken(data?.sessionToken);
+      const account: XemaruxAccountInfo | null = data?.account || this.state.xemaruxAccount;
+      const models: XemaruxModelMeta[] = Array.isArray(data?.models) && data.models.length > 0
+        ? data.models
+        : this.state.xemaruxModels;
+      this.state = {
+        ...this.state,
+        xemaruxConnected: true,
+        xemaruxMaskedKey: data?.maskedKey || this.state.xemaruxMaskedKey,
+        xemaruxAccount: account,
+        xemaruxModels: models,
+        xemaruxModel: this.pickNextXemaruxModel(models, this.state.xemaruxModel),
+        ...(data?.catalogFetchedAt ? { xemaruxCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
+      };
+      this.emit();
+      return { ok: true, account };
+    } catch {
+      return { ok: false, error: 'Gagal menyegarkan status akun XemaruX sementara.' };
+    }
+  }
+
+  public async fetchXemaruxUsage(
+    since?: string,
+    until?: string
+  ): Promise<{ ok: boolean; report?: XemaruxUsageReport; error?: string }> {
+    try {
+      const qs = new URLSearchParams();
+      if (since) qs.set('since', since);
+      if (until) qs.set('until', until);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`/api/ai/xemarux/usage${suffix}`, {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        return { ok: false, error: data?.error || data?.message || 'Sesi XemaruX berakhir. Silakan login ulang.' };
+      }
+      if (!res.ok || data?.status !== true) {
+        return { ok: false, error: data?.error || data?.message || 'Gagal memuat laporan pemakaian XemaruX.' };
+      }
+      const report: XemaruxUsageReport = {
+        source: data.source === 'live' ? 'live' : 'session',
+        note: typeof data.note === 'string' && data.note.trim() ? data.note.trim() : null,
+        since: String(data.since || since || ''),
+        until: String(data.until || until || ''),
+        rows: Array.isArray(data.rows) ? data.rows : [],
+        totals: {
+          requests: Number(data?.totals?.requests) || 0,
+          prompt_tokens: Number(data?.totals?.prompt_tokens) || 0,
+          completion_tokens: Number(data?.totals?.completion_tokens) || 0,
+          total_tokens: Number(data?.totals?.total_tokens) || 0,
+          cost_usd: Number(data?.totals?.cost_usd) || 0,
+        },
+        checkedAt: Number(data.checkedAt) || Date.now(),
+      };
+      return { ok: true, report };
+    } catch {
+      return { ok: false, error: 'Gagal memuat laporan pemakaian XemaruX dari server.' };
+    }
+  }
+
+  public async checkXemaruxModelHealth(
+    modelId: string
+  ): Promise<{ ok: boolean; model: string; latencyMs?: number; message: string }> {
+    const key = `xemarux:${modelId}`;
+    this.setModelHealthEntry(key, {
+      status: 'checking',
+      message: 'Mengecek...',
+      latencyMs: this.state.modelHealth[key]?.latencyMs,
+      checkedAt: Date.now(),
+    });
+    try {
+      const res = await fetch('/api/ai/xemarux/check-model', {
+        method: 'POST',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({ model: modelId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const ok = res.ok && Boolean(data?.ok);
+      const latencyMs = Number(data?.latencyMs) || undefined;
+      const message = ok ? AI_MODEL_READY_MESSAGE : AI_MODEL_UNREACHABLE_MESSAGE;
+      this.setModelHealthEntry(key, {
+        status: ok ? 'ok' : 'error',
+        message,
+        latencyMs,
+        checkedAt: Date.now(),
+      });
+      return { ok, model: String(data?.model || modelId), latencyMs, message };
+    } catch {
+      this.setModelHealthEntry(key, {
+        status: 'error',
+        message: AI_MODEL_UNREACHABLE_MESSAGE,
+        checkedAt: Date.now(),
+      });
+      return { ok: false, model: modelId, message: AI_MODEL_UNREACHABLE_MESSAGE };
+    }
+  }
+
+  public async logoutXemarux(): Promise<void> {
+    const token = this.xemaruxSessionToken;
+    this.xemaruxSessionToken = null;
+    persistAiPrefs({
+      provider: 'masterfx',
+      masterfxModel: this.state.masterfxModel,
+      deatcodeModel: this.state.deatcodeModel,
+      xemaruxModel: this.state.xemaruxModel,
+    });
+    this.state = {
+      ...this.state,
+      provider: 'masterfx',
+      xemaruxConnected: false,
+      xemaruxMaskedKey: null,
+      xemaruxAccount: null,
+      xemaruxModels: [],
+    };
+    this.emit();
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'MasterFX',
+      };
+      if (token) {
+        headers['X-Xemarux-Session'] = token;
+      }
+      await fetch('/api/ai/xemarux/logout', {
         method: 'POST',
         headers,
         credentials: 'include',

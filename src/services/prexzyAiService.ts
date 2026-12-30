@@ -38,6 +38,7 @@ import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
   DeatcodeBalanceInfo,
+  XemaruxAccountInfo,
   MASTERFX_DEFAULT_MODEL,
   MASTERFX_PREXZY_MODELS,
   normalizeMasterfxModelId,
@@ -160,7 +161,7 @@ export function humanTf(tfStr?: string, defaultGranularity?: number): string {
 
 export interface PrexzyAiResponse {
   status: boolean;
-  engine?: 'masterfx' | 'deatcode';
+  engine?: 'masterfx' | 'deatcode' | 'xemarux';
   provider: string;
   service?: string;
   model?: string;
@@ -168,6 +169,7 @@ export interface PrexzyAiResponse {
   timestamp: string;
   error?: string;
   deatcodeBalance?: DeatcodeBalanceInfo | null;
+  xemaruxAccount?: XemaruxAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
 }
 
@@ -2507,7 +2509,7 @@ ${appMenuGuideSection}`;
     // Always reserve closingReminder (which holds the full AI drawing sandbox & tool catalog)
     // so it is NEVER truncated by prompt limits on any provider.
     const activeProvider = aiConfigService.getState().provider;
-    const maxTotalChars = activeProvider === 'deatcode' ? 12000 : 7500;
+    const maxTotalChars = activeProvider === 'deatcode' || activeProvider === 'xemarux' ? 12000 : 7500;
     const tailBlock = `\n\n${closingReminder}`;
     const fullBody = `${corePromptWithGuide}\n${secondaryWithGuide}`;
 
@@ -2647,6 +2649,112 @@ ${appMenuGuideSection}`;
         };
         aiResponseCache.set(deatcodeCacheKey, { data: dcSuccess, time: Date.now() });
         return dcSuccess;
+      } catch (err: any) {
+        clearTimeout(timeoutId);
+        throw err;
+      }
+    }
+
+    // Explicit XemaruX AI provider — mirrors Deatcode workflow & auto-fallback inside XemaruX
+    if (aiCfg.provider === 'xemarux') {
+      let currentCfg = aiCfg;
+      if (!currentCfg.xemaruxConnected) {
+        const restored = await aiConfigService.restoreXemaruxSession();
+        currentCfg = aiConfigService.getState();
+        if (!restored || !currentCfg.xemaruxConnected) {
+          throw new Error(
+            'Belum login XemaruX. Buka Pengaturan AI lalu masukkan API key XemaruX Anda.'
+          );
+        }
+      }
+
+      const selectedXemaruxModel = (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-5.5';
+      const xemaruxCacheKey = `xemarux:${selectedXemaruxModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
+      const cachedXrx = aiResponseCache.get(xemaruxCacheKey);
+      if (cachedXrx && Date.now() - cachedXrx.time < CACHE_TTL_MS) {
+        if (!isDegenerateAiResponse(cachedXrx.data.response)) {
+          return cachedXrx.data;
+        }
+        aiResponseCache.delete(xemaruxCacheKey);
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 35000);
+      if (signal) {
+        signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
+
+      try {
+        const resp = await fetch('/api/prexzy/ask', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders(),
+          credentials: 'include',
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: 'xemarux',
+            aiProvider: 'xemarux',
+            xemaruxModel: selectedXemaruxModel,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
+        const data = await resp.json().catch(() => ({}));
+
+        if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
+          if (resp.status === 401) {
+            void aiConfigService.refreshXemaruxStatus();
+          }
+          throw new Error(
+            data?.error ||
+              data?.message ||
+              (resp.status === 402
+                ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
+                : resp.status === 401
+                  ? 'API key atau sesi XemaruX tidak valid. Silakan login ulang di Pengaturan AI.'
+                  : `XemaruX AI gagal merespons (HTTP ${resp.status}).`)
+          );
+        }
+
+        const { cleanText: xrxCleanText, commands: xrxChartDrawings } =
+          extractAndStripAiChartDrawBlocks(data.response);
+        const finalResponse = ensureMentorPersonaAndTraderName(xrxCleanText, targetTraderName);
+        if (isDegenerateAiResponse(finalResponse)) {
+          throw new Error('Respon XemaruX AI tidak valid atau terlalu singkat.');
+        }
+
+        aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
+        const resolvedXemaruxModel = String(data.model || selectedXemaruxModel);
+        aiConfigService.recordXemaruxCompletionMetadata({
+          model: resolvedXemaruxModel,
+          latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
+          switchToModel: Boolean(data.fallbackFrom && resolvedXemaruxModel !== selectedXemaruxModel),
+        });
+
+        const account: XemaruxAccountInfo | null = data?.xemaruxAccount || null;
+        if (account) {
+          aiConfigService.applyXemaruxAccount(account);
+        } else {
+          void aiConfigService.refreshXemaruxStatus();
+        }
+
+        const xrxSuccess: PrexzyAiResponse = {
+          status: true,
+          engine: 'xemarux',
+          provider: 'xemarux',
+          service:
+            data.service || `Mentor Trading MasterFX (${data.modelName || resolvedXemaruxModel})`,
+          model: resolvedXemaruxModel,
+          response: finalResponse,
+          timestamp: data.timestamp || new Date().toISOString(),
+          xemaruxAccount: account,
+          chartDrawings: xrxChartDrawings.length > 0 ? xrxChartDrawings : undefined,
+        };
+        aiResponseCache.set(xemaruxCacheKey, { data: xrxSuccess, time: Date.now() });
+        return xrxSuccess;
       } catch (err: any) {
         clearTimeout(timeoutId);
         throw err;

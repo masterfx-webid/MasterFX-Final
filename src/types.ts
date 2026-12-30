@@ -3299,7 +3299,7 @@ export interface VpsCacheStats {
   encryptedCredentials: boolean;
 }
 
-export const EXPECTED_VPS_WORKER_BUILD_VERSION = 28;
+export const EXPECTED_VPS_WORKER_BUILD_VERSION = 29;
 
 export interface VpsSyncPayload {
   userId?: string;

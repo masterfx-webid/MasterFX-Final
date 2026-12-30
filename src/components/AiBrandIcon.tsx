@@ -21,6 +21,7 @@ import {
 
 export type AiBrandKey =
   | 'deatcode'
+  | 'xemarux'
   | 'google'
   | 'openai'
   | 'anthropic'
@@ -65,6 +66,7 @@ export function resolveAiBrandKey(input?: string | null): AiBrandKey {
   if (!raw) return 'chat';
 
   if (raw === 'deatcode' || raw.includes('deatcode')) return 'deatcode';
+  if (raw === 'xemarux' || raw.includes('xemarux')) return 'xemarux';
   if (raw === 'all' || raw === 'semua') return 'all';
   if (raw === 'discount' || raw === 'diskon') return 'discount';
   if (raw === 'media' || raw === 'billing:media') return 'media';
@@ -158,6 +160,48 @@ export const DeatcodeBrandIcon: React.FC<{ className?: string; inverted?: boolea
   );
 };
 
+export const XemaruxBrandIcon: React.FC<{ className?: string; inverted?: boolean }> = ({
+  className = 'w-4 h-4',
+  inverted = false,
+}) => {
+  const strokeColor = inverted ? '#FFFFFF' : '#6366f1';
+  const accentColor = inverted ? '#FFFFFF' : '#ea580c';
+  const bgFill = inverted ? 'rgba(255,255,255,0.18)' : 'rgba(99,102,241,0.12)';
+
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={`${className} shrink-0`}
+      aria-hidden="true"
+    >
+      <rect
+        x="2.5"
+        y="2.5"
+        width="19"
+        height="19"
+        rx="5.5"
+        fill={bgFill}
+        stroke={strokeColor}
+        strokeWidth="1.6"
+      />
+      <path
+        d="M7.2 7.2 16.8 16.8"
+        stroke={strokeColor}
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <path
+        d="M16.8 7.2 7.2 16.8"
+        stroke={accentColor}
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <circle cx="12" cy="12" r="1.5" fill={inverted ? '#FFFFFF' : '#131722'} />
+    </svg>
+  );
+};
+
 export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   brand,
   className = 'w-4 h-4',
@@ -169,6 +213,8 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   switch (key) {
     case 'deatcode':
       return <DeatcodeBrandIcon className={className} inverted={inverted} />;
+    case 'xemarux':
+      return <XemaruxBrandIcon className={className} inverted={inverted} />;
     case 'all':
       return <LayoutGrid className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
     case 'featured':

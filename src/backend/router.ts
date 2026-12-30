@@ -42,6 +42,14 @@ import {
   handleDeatcodeTokscale,
 } from './routes/deatcode';
 import {
+  handleXemaruxModels,
+  handleXemaruxLogin,
+  handleXemaruxStatus,
+  handleXemaruxLogout,
+  handleXemaruxCheckModel,
+  handleXemaruxUsage,
+} from './routes/xemarux';
+import {
   handleGetSocialLinks,
   handleUpdateSocialLinks,
   handleCreateSocialLink,
@@ -123,6 +131,7 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   if (method === 'OPTIONS') {
     if (
       pathname.startsWith('/api/ai/deatcode/') ||
+      pathname.startsWith('/api/ai/xemarux/') ||
       pathname.startsWith('/api/prexzy') ||
       pathname === '/api/ai/chat'
     ) {
@@ -389,6 +398,26 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   }
   if (pathname === '/api/ai/deatcode/tokscale' && (method === 'GET' || method === 'OPTIONS')) {
     return handleDeatcodeTokscale(req, url, env);
+  }
+
+  // XemaruX AI Proxy & Session Routes
+  if (pathname === '/api/ai/xemarux/models') {
+    return handleXemaruxModels(req, url, env);
+  }
+  if (pathname === '/api/ai/xemarux/login' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleXemaruxLogin(req, env);
+  }
+  if (pathname === '/api/ai/xemarux/status' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleXemaruxStatus(req, env);
+  }
+  if (pathname === '/api/ai/xemarux/logout' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleXemaruxLogout(req, env);
+  }
+  if (pathname === '/api/ai/xemarux/check-model' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleXemaruxCheckModel(req, env);
+  }
+  if (pathname === '/api/ai/xemarux/usage' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleXemaruxUsage(req, url, env);
   }
 
   // MasterFX AI Chat Endpoint

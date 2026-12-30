@@ -4741,6 +4741,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           Boolean(remoteBotRules.sessionFilterEnabled) &&
         areSessionWindowsEqual(stratBotRules.sessionWindows, remoteBotRules.sessionWindows)
     );
+    const vpsWorkerVer = vpsSnapshot.status?.workerBuildVersion ?? null;
+    const isVpsWorkerOutdated = Boolean(
+      isVpsConnected &&
+        vpsSnapshot.status?.ok &&
+        (!vpsWorkerVer || vpsWorkerVer < EXPECTED_VPS_WORKER_BUILD_VERSION)
+    );
     const updateSessionWindow = (
       sessionKey: TradingSessionKey,
       patch: Partial<{ enabled: boolean; start: string; end: string }>
@@ -5206,6 +5212,28 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                       {sessionEval.blocked ? 'Robot VPS tahan order' : 'Order diizinkan'}
                     </span>
                   </div>
+
+                  {isVpsConnected && !isBotSessionSynced && isVpsWorkerOutdated && (
+                    <div className="rounded-lg border border-[#ea580c]/35 bg-[#ea580c]/10 px-2.5 py-2 flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-sans font-semibold text-[#c2410c] dark:text-[#fb923c] leading-snug">
+                        Worker VPS v{vpsWorkerVer ?? 0} belum mendukung Filter Waktu Eksekusi. Perbarui ke v{EXPECTED_VPS_WORKER_BUILD_VERSION} dengan hubungkan ulang SSH.
+                      </span>
+                      <button
+                        type="button"
+                        id={`btn_update_vps_session_worker_${indicatorKey}`}
+                        onClick={() => setScreen('vps_settings')}
+                        className="shrink-0 h-7 px-2.5 rounded-md bg-[#ea580c] hover:bg-[#c2410c] text-white text-[9.5px] font-mono-num font-bold whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        Perbarui VPS
+                      </button>
+                    </div>
+                  )}
+
+                  {isVpsConnected && !isBotSessionSynced && !isVpsWorkerOutdated && vpsSnapshot.error && (
+                    <div className="rounded-lg border border-[#e11d48]/30 bg-[#fef2f2] dark:bg-[#3f1d1d]/40 px-2.5 py-2 text-[10px] font-sans font-medium text-[#b91c1c] dark:text-[#fca5a5] leading-snug">
+                      {vpsSnapshot.error}
+                    </div>
+                  )}
 
                   <div className="flex flex-col gap-2">
                     {TRADING_SESSION_META.map((meta) => {

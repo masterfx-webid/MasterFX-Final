@@ -13,6 +13,7 @@ import {
   getMasterfxEndpointLatency,
 } from './aiConfig';
 import { generateWithDeatcode } from './deatcode';
+import { generateWithXemarux } from './xemarux';
 
 /**
  * In-memory cache for recent AI responses to prevent duplicate calls and timeouts
@@ -422,6 +423,7 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
     let requestedMasterfxModelParam = '';
     let requestedAiProviderParam = '';
     let requestedDeatcodeModelParam = '';
+    let requestedXemaruxModelParam = '';
 
     if (req.method === 'POST') {
       try {
@@ -436,6 +438,8 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
           typeof body.aiProvider === 'string' ? body.aiProvider.trim().toLowerCase() : '';
         requestedDeatcodeModelParam =
           typeof body.deatcodeModel === 'string' ? body.deatcodeModel.trim() : '';
+        requestedXemaruxModelParam =
+          typeof body.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
       } catch {
         // Fallback to query params
       }
@@ -503,6 +507,64 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
           usage: {
             promptTokens: dcRes.promptTokens,
             completionTokens: dcRes.completionTokens,
+          },
+          symbol,
+          analysisType,
+          timestamp: new Date().toISOString(),
+        }),
+        {
+          status: 200,
+          headers: {
+            ...corsHeadersForRequest(req, 'application/json; charset=utf-8', okHeaders),
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+          },
+        }
+      );
+    }
+
+    if (activeProvider === 'xemarux') {
+      const xrxModel =
+        requestedXemaruxModelParam || (req.headers.get('x-xemarux-model') || '').trim();
+      const xrxRes = await generateWithXemarux(req, prompt.trim(), xrxModel, { env });
+      if (!xrxRes.ok) {
+        const fail = xrxRes as { ok: false; status: number; error: string; setCookieHeader?: string };
+        const errHeaders: Record<string, string> = fail.setCookieHeader
+          ? { 'Set-Cookie': fail.setCookieHeader }
+          : {};
+        return new Response(
+          JSON.stringify({ status: 'error', message: fail.error }),
+          {
+            status: fail.status,
+            headers: {
+              ...corsHeadersForRequest(req, 'application/json; charset=utf-8', errHeaders),
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+            },
+          }
+        );
+      }
+      const cleanedXrx = cleanAiResponseText(xrxRes.text) || xrxRes.text.trim();
+      if (isDegenerateAiResponse(cleanedXrx)) {
+        return errorResponse('Respons XemaruX AI terlalu singkat. Silakan coba lagi.', 502);
+      }
+      const okHeaders: Record<string, string> = xrxRes.setCookieHeader
+        ? { 'Set-Cookie': xrxRes.setCookieHeader }
+        : {};
+      return new Response(
+        JSON.stringify({
+          status: true,
+          engine: 'xemarux',
+          provider: 'xemarux',
+          service: `Mentor Trading MasterFX (${xrxRes.modelName})`,
+          model: xrxRes.model,
+          modelName: xrxRes.modelName,
+          ...(xrxRes.fallbackFrom ? { fallbackFrom: xrxRes.fallbackFrom } : {}),
+          latencyMs: xrxRes.elapsedMs,
+          response: cleanedXrx,
+          xemaruxAccount: xrxRes.account,
+          ...(xrxRes.sessionToken ? { xemaruxSessionToken: xrxRes.sessionToken } : {}),
+          usage: {
+            promptTokens: xrxRes.promptTokens,
+            completionTokens: xrxRes.completionTokens,
           },
           symbol,
           analysisType,
