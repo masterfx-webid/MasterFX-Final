@@ -434,7 +434,9 @@ class AutoSignalService {
       Array.isArray(tfs) && tfs.length > 0 ? [...new Set(tfs)].sort((a, b) => a - b).join(',') : 'all';
     const symPart = getStrategySymbolId(cfg, key);
     const botRules = getStrategyBotRules(cfg, key);
-    const rulesPart = `br:${botRules.newsFilterEnabled ? 1 : 0}:${botRules.newsImpactScope}:${botRules.newsBeforeMinutes}:${botRules.newsAfterMinutes}:${botRules.hmrFilterEnabled ? 1 : 0}:${botRules.hmrGuardMode}:${botRules.spreadFilterEnabled ? 1 : 0}:${botRules.maxSpreadPips ?? 'auto'}:bt:${botRules.basketTpEnabled ? 1 : 0}:${botRules.basketTpMode}:${botRules.basketTpTarget ?? 'auto'}`;
+    const sw = botRules.sessionWindows;
+    const sessionPart = `st:${botRules.sessionFilterEnabled ? 1 : 0}:a${sw.asia.enabled ? 1 : 0}-${sw.asia.start}-${sw.asia.end}:l${sw.london.enabled ? 1 : 0}-${sw.london.start}-${sw.london.end}:n${sw.new_york.enabled ? 1 : 0}-${sw.new_york.start}-${sw.new_york.end}`;
+    const rulesPart = `br:${botRules.newsFilterEnabled ? 1 : 0}:${botRules.newsImpactScope}:${botRules.newsBeforeMinutes}:${botRules.newsAfterMinutes}:${botRules.hmrFilterEnabled ? 1 : 0}:${botRules.hmrGuardMode}:${botRules.spreadFilterEnabled ? 1 : 0}:${botRules.maxSpreadPips ?? 'auto'}:bt:${botRules.basketTpEnabled ? 1 : 0}:${botRules.basketTpMode}:${botRules.basketTpTarget ?? 'auto'}:${sessionPart}`;
     let corePart = '';
     switch (key) {
       case 'bbma': {
@@ -969,7 +971,12 @@ class AutoSignalService {
     const indCfg = this.getIndicatorConfig();
     const rules = getStrategyBotRules(indCfg, sig.primaryIndicator, this.readLegacyBotRulesFallback());
     if (
-      !(rules.newsFilterEnabled || rules.hmrFilterEnabled || rules.spreadFilterEnabled)
+      !(
+        rules.sessionFilterEnabled ||
+        rules.newsFilterEnabled ||
+        rules.hmrFilterEnabled ||
+        rules.spreadFilterEnabled
+      )
     ) {
       return false;
     }

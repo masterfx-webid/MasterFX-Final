@@ -2750,6 +2750,27 @@ export type AutoSignalIndicatorKey = 'bbma' | 'grid';
 export type InstitutionalNewsImpactScope = 'high' | 'medium_high';
 export type InstitutionalHmrGuardMode = 'active_only' | 'active_and_imminent';
 export type BasketTakeProfitMode = 'currency' | 'pips' | 'percent';
+export type TradingSessionKey = 'asia' | 'london' | 'new_york';
+
+export interface TradingSessionWindow {
+  enabled: boolean;
+  /** Jam mulai dalam WIB (UTC+7), format "HH:MM" */
+  start: string;
+  /** Jam selesai dalam WIB (UTC+7), format "HH:MM" (mendukung lintas hari, mis. 19:00-04:00) */
+  end: string;
+}
+
+export interface TradingSessionWindowsConfig {
+  asia: TradingSessionWindow;
+  london: TradingSessionWindow;
+  new_york: TradingSessionWindow;
+}
+
+export const DEFAULT_TRADING_SESSION_WINDOWS: TradingSessionWindowsConfig = {
+  asia: { enabled: true, start: '07:00', end: '15:00' },
+  london: { enabled: true, start: '14:00', end: '22:00' },
+  new_york: { enabled: true, start: '19:00', end: '04:00' },
+};
 
 export interface AutoSignalBotExecutionRules {
   lotSize: number;
@@ -2767,6 +2788,8 @@ export interface AutoSignalBotExecutionRules {
   basketTpEnabled: boolean;
   basketTpMode: BasketTakeProfitMode;
   basketTpTarget: number | null;
+  sessionFilterEnabled: boolean;
+  sessionWindows: TradingSessionWindowsConfig;
 }
 
 export const DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES: AutoSignalBotExecutionRules = {
@@ -2785,6 +2808,12 @@ export const DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES: AutoSignalBotExecutionRule
   basketTpEnabled: false,
   basketTpMode: 'currency',
   basketTpTarget: 50,
+  sessionFilterEnabled: false,
+  sessionWindows: {
+    asia: { ...DEFAULT_TRADING_SESSION_WINDOWS.asia },
+    london: { ...DEFAULT_TRADING_SESSION_WINDOWS.london },
+    new_york: { ...DEFAULT_TRADING_SESSION_WINDOWS.new_york },
+  },
 };
 
 export interface AutoSignalBbmaConfig {

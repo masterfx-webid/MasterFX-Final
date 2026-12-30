@@ -16,6 +16,7 @@ import {
   DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES,
   DEFAULT_AUTO_SIGNAL_INDICATOR_SETTINGS,
   DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG,
+  DEFAULT_TRADING_SESSION_WINDOWS,
   EXPECTED_VPS_WORKER_BUILD_VERSION,
   GridDirectionMode,
   GridRangeMode,
@@ -28,6 +29,7 @@ import {
   MtAutoTradeRecord,
   SymbolInfo,
   TradingAccountMode,
+  TradingSessionKey,
 } from '../types';
 import {
   BIQUOTE_SYMBOLS,
@@ -69,7 +71,13 @@ import {
   parseBotOrderComment,
   parseTradeTimeSec,
 } from '../services/botOrderMatcher';
-import { getInstitutionalSpreadBaseline } from '../services/institutionalRobotGuard';
+import {
+  TRADING_SESSION_META,
+  areSessionWindowsEqual,
+  evaluateInstitutionalSessionTimeFilter,
+  getInstitutionalSpreadBaseline,
+  parseSessionTimeToMinutes,
+} from '../services/institutionalRobotGuard';
 import {
   BasketTradeInput,
   evaluateBasketTakeProfit,
@@ -114,6 +122,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   ExternalLink,
   FileText,
   Play,
@@ -3338,7 +3347,14 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
   const resetStrategyBotRules = (key: AutoSignalIndicatorKey) => {
     autoSignalService.setIndicatorConfig({
       [key]: {
-        botRules: { ...DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES },
+        botRules: {
+          ...DEFAULT_AUTO_SIGNAL_BOT_EXECUTION_RULES,
+          sessionWindows: {
+            asia: { ...DEFAULT_TRADING_SESSION_WINDOWS.asia },
+            london: { ...DEFAULT_TRADING_SESSION_WINDOWS.london },
+            new_york: { ...DEFAULT_TRADING_SESSION_WINDOWS.new_york },
+          },
+        },
       },
     });
   };
@@ -4588,7 +4604,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       stratBotRules.maxSpreadPips !== defRules.maxSpreadPips ||
       stratBotRules.basketTpEnabled !== defRules.basketTpEnabled ||
       stratBotRules.basketTpMode !== defRules.basketTpMode ||
-      stratBotRules.basketTpTarget !== defRules.basketTpTarget;
+      stratBotRules.basketTpTarget !== defRules.basketTpTarget ||
+      stratBotRules.sessionFilterEnabled !== defRules.sessionFilterEnabled ||
+      !areSessionWindowsEqual(stratBotRules.sessionWindows, defRules.sessionWindows);
 
     const newsMinuteOptions = [5, 10, 15, 30, 45, 60, 90, 120];
     const spreadPresets = [2.0, 3.5, 5.0, 8.0];
@@ -4645,10 +4663,28 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       accountBalance: brokerBalance,
       currency: brokerCurrency,
     });
+    const sessionEval = evaluateInstitutionalSessionTimeFilter({
+      rules: stratBotRules,
+      nowSec: Math.floor(Date.now() / 1000),
+    });
+    const isCustomSessionWindows = !areSessionWindowsEqual(
+      stratBotRules.sessionWindows,
+      DEFAULT_TRADING_SESSION_WINDOWS
+    );
+    const activeSessionBadge = (() => {
+      if (!stratBotRules.sessionFilterEnabled) return undefined;
+      if (sessionEval.enabledSessions.length === 0) return '0 Sesi Aktif';
+      if (sessionEval.activeSessions.length === 0) return 'Di Luar Sesi';
+      const labels = sessionEval.activeSessions.map(
+        (k) => TRADING_SESSION_META.find((m) => m.key === k)?.shortLabel || k
+      );
+      return `Buka · ${labels.join('+')}`;
+    })();
     const activeGuardsList = [
       stratBotRules.newsFilterEnabled ? 'News' : null,
       stratBotRules.hmrFilterEnabled ? 'HMR' : null,
       stratBotRules.spreadFilterEnabled ? 'Spread' : null,
+      stratBotRules.sessionFilterEnabled ? 'Sesi' : null,
       stratBotRules.basketTpEnabled ? 'Basket TP' : null,
     ].filter((x): x is string => x !== null);
 
@@ -4699,6 +4735,27 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         stratBotRules.basketTpMode === remoteBotRules.basketTpMode &&
         vpsNumEq(localBasketEffective ?? null, remoteBotRules.basketTpTarget ?? null)
     );
+    const isBotSessionSynced = Boolean(
+      remoteBotRules &&
+        Boolean(stratBotRules.sessionFilterEnabled) ===
+          Boolean(remoteBotRules.sessionFilterEnabled) &&
+        areSessionWindowsEqual(stratBotRules.sessionWindows, remoteBotRules.sessionWindows)
+    );
+    const updateSessionWindow = (
+      sessionKey: TradingSessionKey,
+      patch: Partial<{ enabled: boolean; start: string; end: string }>
+    ) => {
+      const currentWindows = stratBotRules.sessionWindows || DEFAULT_TRADING_SESSION_WINDOWS;
+      updateStrategyBotRules(indicatorKey, {
+        sessionWindows: {
+          ...currentWindows,
+          [sessionKey]: {
+            ...currentWindows[sessionKey],
+            ...patch,
+          },
+        },
+      });
+    };
 
     return (
       <>
@@ -4818,7 +4875,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   : 'bg-[#f0f0f0]/75 text-[#737373] dark:bg-[#2a2e39] dark:text-[#8a8a8a]'
               }`}
             >
-              {activeGuardsList.length > 0 ? `${activeGuardsList.length}/4 Aktif` : 'Nonaktif'}
+              {activeGuardsList.length > 0 ? `${activeGuardsList.length}/5 Aktif` : 'Nonaktif'}
             </span>,
             'Tahan pembuatan sinyal & entry robot saat kondisi pasar sedang berisiko tinggi.'
           )}
@@ -5103,6 +5160,176 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                         </span>
                       )}
                     </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Execution Time Session Filter */}
+            <div className="flex flex-col">
+              {renderSettingSwitchRow({
+                id: `chk_strategy_session_filter_${indicatorKey}`,
+                label: 'Filter Waktu Eksekusi',
+                description: 'Batasi sinyal & entry robot VPS hanya di jam sesi pilihan (WIB).',
+                syncSlot: renderVpsFieldBadge(
+                  isBotSessionSynced,
+                  `${indicatorKey}.bot.session`,
+                  'Filter Waktu Eksekusi'
+                ),
+                badge: activeSessionBadge,
+                badgeTone: !stratBotRules.sessionFilterEnabled
+                  ? 'neutral'
+                  : sessionEval.blocked
+                    ? 'red'
+                    : 'green',
+                checked: stratBotRules.sessionFilterEnabled,
+                onChange: (checked) =>
+                  updateStrategyBotRules(indicatorKey, { sessionFilterEnabled: checked }),
+              })}
+
+              {stratBotRules.sessionFilterEnabled && (
+                <div className="rounded-xl border border-[#f0f0f0] dark:border-[#2a2e39] bg-[#f5f5f5]/80 dark:bg-[#1e222d] p-3 mb-2.5 space-y-2.5">
+                  <div
+                    className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-[10.5px] font-sans font-semibold ${
+                      sessionEval.blocked
+                        ? 'bg-[#fef2f2] border-[#fecaca] text-[#b91c1c] dark:bg-[#3f1d1d]/50 dark:border-[#7f1d1d]/70 dark:text-[#fca5a5]'
+                        : 'bg-[#ecfdf5] border-[#a7f3d0] text-[#047857] dark:bg-[#064e3b]/35 dark:border-[#047857]/60 dark:text-[#6ee7b7]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate font-mono-num tabular-nums">
+                        {sessionEval.currentWibTime} WIB
+                      </span>
+                    </span>
+                    <span className="whitespace-nowrap">
+                      {sessionEval.blocked ? 'Robot VPS tahan order' : 'Order diizinkan'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    {TRADING_SESSION_META.map((meta) => {
+                      const win =
+                        stratBotRules.sessionWindows?.[meta.key] ||
+                        DEFAULT_TRADING_SESSION_WINDOWS[meta.key];
+                      const isSessionOpenNow = sessionEval.activeSessions.includes(meta.key);
+                      const startMin = parseSessionTimeToMinutes(win.start);
+                      const endMin = parseSessionTimeToMinutes(win.end);
+                      const isOvernight =
+                        startMin !== null && endMin !== null && startMin > endMin;
+                      return (
+                        <div
+                          key={meta.key}
+                          className={`rounded-lg border p-2.5 flex flex-col gap-2 transition-colors ${
+                            win.enabled
+                              ? 'bg-white dark:bg-[#131722] border-[#e5e5e5] dark:border-[#2a2e39]'
+                              : 'bg-[#f0f0f0]/55 dark:bg-[#181b25] border-[#e5e5e5]/70 dark:border-[#2a2e39]/60 opacity-75'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  win.enabled && isSessionOpenNow
+                                    ? 'bg-[#059669] dark:bg-[#34d399]'
+                                    : win.enabled
+                                      ? 'bg-[#d97706] dark:bg-[#fbbf24]'
+                                      : 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                }`}
+                              />
+                              <span className="text-[11.5px] font-sans font-bold text-[#1e222d] dark:text-[#e5e5e5]">
+                                {meta.label}
+                              </span>
+                              {win.enabled && isSessionOpenNow && (
+                                <span className="text-[9.5px] font-mono-num font-bold text-[#047857] dark:text-[#34d399]">
+                                  Buka
+                                </span>
+                              )}
+                              {isOvernight && (
+                                <span className="text-[9.5px] font-sans text-[#737373] dark:text-[#8a8a8a]">
+                                  Lintas hari
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              id={`btn_toggle_session_${meta.key}_${indicatorKey}`}
+                              onClick={() =>
+                                updateSessionWindow(meta.key, { enabled: !win.enabled })
+                              }
+                              className={`h-7 px-2.5 rounded-lg border text-[10px] font-mono-num font-bold cursor-pointer transition-colors ${
+                                win.enabled
+                                  ? BTN_ACTIVE_FINTECH
+                                  : 'fintech-pill-inactive text-[#525252] dark:text-[#a3a3a3]'
+                              }`}
+                            >
+                              {win.enabled ? 'Aktif' : 'Off'}
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="flex flex-col gap-1 min-w-0">
+                              <span className="text-[9.5px] font-sans font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                                Mulai (WIB)
+                              </span>
+                              <input
+                                id={`input_session_${meta.key}_start_${indicatorKey}`}
+                                type="time"
+                                value={win.start}
+                                disabled={!win.enabled}
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    updateSessionWindow(meta.key, { start: e.target.value });
+                                  }
+                                }}
+                                className="w-full h-9 px-2.5 rounded-lg fintech-input text-[11.5px] font-mono-num font-bold tabular-nums outline-none text-[#1e222d] dark:text-[#e5e5e5] focus:border-[#ea580c] disabled:opacity-50"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-1 min-w-0">
+                              <span className="text-[9.5px] font-sans font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                                Selesai (WIB)
+                              </span>
+                              <input
+                                id={`input_session_${meta.key}_end_${indicatorKey}`}
+                                type="time"
+                                value={win.end}
+                                disabled={!win.enabled}
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    updateSessionWindow(meta.key, { end: e.target.value });
+                                  }
+                                }}
+                                className="w-full h-9 px-2.5 rounded-lg fintech-input text-[11.5px] font-mono-num font-bold tabular-nums outline-none text-[#1e222d] dark:text-[#e5e5e5] focus:border-[#ea580c] disabled:opacity-50"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] font-sans text-[#737373] dark:text-[#8a8a8a] leading-snug">
+                      Zona waktu WIB (UTC+7). Kosongkan semua sesi untuk jeda total order.
+                    </span>
+                    {isCustomSessionWindows && (
+                      <button
+                        type="button"
+                        id={`btn_reset_session_windows_${indicatorKey}`}
+                        onClick={() =>
+                          updateStrategyBotRules(indicatorKey, {
+                            sessionWindows: {
+                              asia: { ...DEFAULT_TRADING_SESSION_WINDOWS.asia },
+                              london: { ...DEFAULT_TRADING_SESSION_WINDOWS.london },
+                              new_york: { ...DEFAULT_TRADING_SESSION_WINDOWS.new_york },
+                            },
+                          })
+                        }
+                        className="shrink-0 px-2 py-1 rounded-md fintech-pill-inactive text-[9.5px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c] cursor-pointer transition-colors"
+                      >
+                        Reset Jam
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -5424,6 +5651,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                   ? `Spread ≤${stratBotRules.maxSpreadPips}p`
                   : 'Spread'
                 : null,
+              stratBotRules.sessionFilterEnabled ? 'Sesi' : null,
               stratBotRules.basketTpEnabled
                 ? `Basket ${formatBasketTargetLabel(
                     stratBotRules.basketTpMode,
@@ -6371,6 +6599,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           Boolean(localBotSummary.basketTpEnabled) === Boolean(remoteBotSummary.basketTpEnabled) &&
           localBotSummary.basketTpMode === remoteBotSummary.basketTpMode &&
           vpsNumEq(localBotSummary.basketTpTarget ?? null, remoteBotSummary.basketTpTarget ?? null)
+      ),
+      Boolean(
+        remoteBotSummary &&
+          Boolean(localBotSummary.sessionFilterEnabled) ===
+            Boolean(remoteBotSummary.sessionFilterEnabled) &&
+          areSessionWindowsEqual(localBotSummary.sessionWindows, remoteBotSummary.sessionWindows)
       ),
     ];
 

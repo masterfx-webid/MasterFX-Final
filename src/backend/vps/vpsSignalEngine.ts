@@ -162,7 +162,12 @@ export class VpsSignalEngine extends EventEmitter {
       userState.autoTradeConfig
     );
     if (
-      !(rules.newsFilterEnabled || rules.hmrFilterEnabled || rules.spreadFilterEnabled)
+      !(
+        rules.sessionFilterEnabled ||
+        rules.newsFilterEnabled ||
+        rules.hmrFilterEnabled ||
+        rules.spreadFilterEnabled
+      )
     ) {
       return { blocked: false, isTransient: false };
     }

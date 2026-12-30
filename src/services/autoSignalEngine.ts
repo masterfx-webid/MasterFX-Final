@@ -19,6 +19,7 @@ import {
   DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG,
   DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG_AUTO,
   DEFAULT_SMC_MTF_SETTINGS,
+  DEFAULT_TRADING_SESSION_WINDOWS,
   EconomicEvent,
   GridDirectionMode,
   GridRangeMode,
@@ -27,6 +28,7 @@ import {
   JournalAccountSummary,
   JournalTrade,
   SmcMtfSettings,
+  TradingSessionWindowsConfig,
 } from '../types';
 import {
   calculateBbmaEngine,
@@ -42,6 +44,8 @@ import {
   evaluateInstitutionalEntryGuard,
   evaluateInstitutionalHmrGuard,
   evaluateInstitutionalNewsFilter,
+  evaluateInstitutionalSessionTimeFilter,
+  normalizeSessionTimeString,
   resolveSymbolInfoForGuard,
 } from './institutionalRobotGuard';
 
@@ -514,6 +518,32 @@ export function normalizeBotExecutionRules(
       ? normalizeBasketTarget(fallback.basketTpTarget)
       : base.basketTpTarget;
 
+  const normalizeSessionWindows = (
+    inputWin: Partial<Record<keyof TradingSessionWindowsConfig, Partial<TradingSessionWindowsConfig['asia']> | null>> | null | undefined,
+    fbWin: TradingSessionWindowsConfig
+  ): TradingSessionWindowsConfig => {
+    const pick = (k: keyof TradingSessionWindowsConfig) => {
+      const src = inputWin?.[k];
+      const fb = fbWin[k] || DEFAULT_TRADING_SESSION_WINDOWS[k];
+      return {
+        enabled: typeof src?.enabled === 'boolean' ? src.enabled : Boolean(fb.enabled),
+        start: normalizeSessionTimeString(src?.start, fb.start),
+        end: normalizeSessionTimeString(src?.end, fb.end),
+      };
+    };
+    return {
+      asia: pick('asia'),
+      london: pick('london'),
+      new_york: pick('new_york'),
+    };
+  };
+
+  const fbSessionEnabled =
+    typeof fallback?.sessionFilterEnabled === 'boolean'
+      ? fallback.sessionFilterEnabled
+      : base.sessionFilterEnabled;
+  const fbSessionWindows = normalizeSessionWindows(fallback?.sessionWindows, base.sessionWindows);
+
   return {
     lotSize,
     slEnabled: typeof raw?.slEnabled === 'boolean' ? raw.slEnabled : fbSlEnabled,
@@ -554,6 +584,9 @@ export function normalizeBotExecutionRules(
     basketTpMode: isBasketMode(raw?.basketTpMode) ? raw!.basketTpMode : fbBasketMode,
     basketTpTarget:
       raw?.basketTpTarget !== undefined ? normalizeBasketTarget(raw.basketTpTarget) : fbBasketTarget,
+    sessionFilterEnabled:
+      typeof raw?.sessionFilterEnabled === 'boolean' ? raw.sessionFilterEnabled : fbSessionEnabled,
+    sessionWindows: normalizeSessionWindows(raw?.sessionWindows, fbSessionWindows),
   };
 }
 
@@ -4030,6 +4063,18 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
     }
     const rules = getBotRulesForInd(indKey);
 
+    // 0. Causal Execution Session Time Filter (Asia / London / New York in WIB)
+    if (rules.sessionFilterEnabled) {
+      const sessionBlocked = evaluateInstitutionalSessionTimeFilter({
+        rules,
+        nowSec: createdAtSec,
+      }).blocked;
+      if (sessionBlocked) {
+        if (inLiveWindow && input.blockedIdsOut) input.blockedIdsOut.push(candId);
+        return true;
+      }
+    }
+
     // 1. Causal Economic News Filter at candle close timestamp
     if (rules.newsFilterEnabled && economicEventsList.length > 0) {
       const newsKey = `${createdAtSec}:${rules.newsImpactScope}:${rules.newsBeforeMinutes}:${rules.newsAfterMinutes}`;
@@ -4083,7 +4128,10 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
     if (
       inLiveWindow &&
       !isAlreadyPersisted &&
-      (rules.newsFilterEnabled || rules.hmrFilterEnabled || rules.spreadFilterEnabled)
+      (rules.sessionFilterEnabled ||
+        rules.newsFilterEnabled ||
+        rules.hmrFilterEnabled ||
+        rules.spreadFilterEnabled)
     ) {
       const liveGuard = input.liveGuard;
       const guardRes = evaluateInstitutionalEntryGuard({
@@ -4763,6 +4811,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         if (activatedInLiveWindow) {
           const actRules = getBotRulesForInd(indKey);
           if (
+            actRules.sessionFilterEnabled ||
             actRules.newsFilterEnabled ||
             actRules.hmrFilterEnabled ||
             actRules.spreadFilterEnabled
@@ -5155,6 +5204,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       if (activatedInLiveWindow) {
         const actRules = getBotRulesForInd('grid');
         if (
+          actRules.sessionFilterEnabled ||
           actRules.newsFilterEnabled ||
           actRules.hmrFilterEnabled ||
           actRules.spreadFilterEnabled

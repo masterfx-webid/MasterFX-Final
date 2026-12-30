@@ -2,11 +2,14 @@ import {
   AutoSignalBotExecutionRules,
   BrokerHmrStatus,
   BrokerSpreadInfo,
+  DEFAULT_TRADING_SESSION_WINDOWS,
   EconomicEvent,
   JournalAccountSession,
   JournalAccountSummary,
   JournalTrade,
   SymbolInfo,
+  TradingSessionKey,
+  TradingSessionWindowsConfig,
 } from '../types';
 import { findAnySymbol } from '../constants/symbols';
 import { getSymbolPipInfo } from '../utils/formatters';
@@ -16,6 +19,7 @@ import { calculateOrderRequiredMargin, normalizeBacktestCurrency } from '../util
 
 export type InstitutionalGuardBlockCode =
   | 'ok'
+  | 'outside_session'
   | 'news_window'
   | 'hmr_active'
   | 'hmr_imminent'
@@ -53,13 +57,178 @@ export interface InstitutionalHmrCheckResult {
   freeMargin: number | null;
 }
 
+export interface InstitutionalSessionTimeCheckResult {
+  checked: boolean;
+  blocked: boolean;
+  reason?: string;
+  currentWibTime: string;
+  currentWibMinutes: number;
+  activeSessions: TradingSessionKey[];
+  enabledSessions: TradingSessionKey[];
+}
+
 export interface InstitutionalEntryGuardResult {
   allowed: boolean;
   reasonCode: InstitutionalGuardBlockCode;
   reason?: string;
+  sessionTime: InstitutionalSessionTimeCheckResult;
   news: InstitutionalNewsCheckResult;
   hmr: InstitutionalHmrCheckResult;
   spread: InstitutionalSpreadCheckResult;
+}
+
+export const TRADING_SESSION_META: ReadonlyArray<{
+  key: TradingSessionKey;
+  label: string;
+  shortLabel: string;
+}> = [
+  { key: 'asia', label: 'Asia', shortLabel: 'Asia' },
+  { key: 'london', label: 'London', shortLabel: 'LDN' },
+  { key: 'new_york', label: 'New York', shortLabel: 'NY' },
+];
+
+export const WIB_OFFSET_SECONDS = 7 * 3600;
+
+export function parseSessionTimeToMinutes(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return hh * 60 + mm;
+}
+
+export function normalizeSessionTimeString(value: unknown, fallback: string): string {
+  const parsed = parseSessionTimeToMinutes(value);
+  if (parsed === null) return fallback;
+  const hh = Math.floor(parsed / 60);
+  const mm = parsed % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function getWibMinutesOfDay(nowSec: number): number {
+  const shifted = (Math.floor(nowSec) + WIB_OFFSET_SECONDS) % 86400;
+  const wrapped = shifted < 0 ? shifted + 86400 : shifted;
+  return Math.floor(wrapped / 60);
+}
+
+export function formatMinutesAsHHMM(totalMinutes: number): string {
+  const wrapped = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
+  const hh = Math.floor(wrapped / 60);
+  const mm = wrapped % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function isMinuteWithinSessionWindow(
+  currentMin: number,
+  startStr: string,
+  endStr: string
+): boolean {
+  const startMin = parseSessionTimeToMinutes(startStr);
+  const endMin = parseSessionTimeToMinutes(endStr);
+  if (startMin === null || endMin === null) return false;
+  if (startMin === endMin) return true; // 24 jam penuh
+  if (startMin < endMin) {
+    return currentMin >= startMin && currentMin < endMin;
+  }
+  // Lintas hari (overnight wrap), mis. 19:00 - 04:00 WIB
+  return currentMin >= startMin || currentMin < endMin;
+}
+
+export function areSessionWindowsEqual(
+  a?: TradingSessionWindowsConfig | null,
+  b?: TradingSessionWindowsConfig | null
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  for (const key of ['asia', 'london', 'new_york'] as const) {
+    const wa = a[key] || DEFAULT_TRADING_SESSION_WINDOWS[key];
+    const wb = b[key] || DEFAULT_TRADING_SESSION_WINDOWS[key];
+    if (
+      Boolean(wa.enabled) !== Boolean(wb.enabled) ||
+      wa.start !== wb.start ||
+      wa.end !== wb.end
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function evaluateInstitutionalSessionTimeFilter(params: {
+  rules: Pick<AutoSignalBotExecutionRules, 'sessionFilterEnabled' | 'sessionWindows'>;
+  nowSec?: number;
+}): InstitutionalSessionTimeCheckResult {
+  const nowSec = params.nowSec ?? Math.floor(Date.now() / 1000);
+  const currentWibMinutes = getWibMinutesOfDay(nowSec);
+  const currentWibTime = formatMinutesAsHHMM(currentWibMinutes);
+  const windows = params.rules.sessionWindows || DEFAULT_TRADING_SESSION_WINDOWS;
+
+  const enabledSessions: TradingSessionKey[] = [];
+  const activeSessions: TradingSessionKey[] = [];
+  for (const meta of TRADING_SESSION_META) {
+    const win = windows[meta.key] || DEFAULT_TRADING_SESSION_WINDOWS[meta.key];
+    if (!win?.enabled) continue;
+    enabledSessions.push(meta.key);
+    if (isMinuteWithinSessionWindow(currentWibMinutes, win.start, win.end)) {
+      activeSessions.push(meta.key);
+    }
+  }
+
+  if (!params.rules.sessionFilterEnabled) {
+    return {
+      checked: false,
+      blocked: false,
+      currentWibTime,
+      currentWibMinutes,
+      activeSessions,
+      enabledSessions,
+    };
+  }
+
+  if (enabledSessions.length === 0) {
+    return {
+      checked: true,
+      blocked: true,
+      reason: `[Filter Institusi] Tidak ada sesi trading yang aktif (${currentWibTime} WIB) — robot menahan order`,
+      currentWibTime,
+      currentWibMinutes,
+      activeSessions,
+      enabledSessions,
+    };
+  }
+
+  if (activeSessions.length === 0) {
+    const scheduleSummary = enabledSessions
+      .map((k) => {
+        const meta = TRADING_SESSION_META.find((m) => m.key === k);
+        const w = windows[k] || DEFAULT_TRADING_SESSION_WINDOWS[k];
+        return `${meta?.label || k} ${w.start}-${w.end}`;
+      })
+      .join(', ');
+    return {
+      checked: true,
+      blocked: true,
+      reason: `[Filter Institusi] Di luar sesi trading (${currentWibTime} WIB · Sesi aktif: ${scheduleSummary} WIB)`,
+      currentWibTime,
+      currentWibMinutes,
+      activeSessions,
+      enabledSessions,
+    };
+  }
+
+  return {
+    checked: true,
+    blocked: false,
+    currentWibTime,
+    currentWibMinutes,
+    activeSessions,
+    enabledSessions,
+  };
 }
 
 const MAJOR_FOREX_CODES = new Set([
@@ -584,6 +753,11 @@ export function evaluateInstitutionalEntryGuard(params: {
         }
       : null;
 
+  const sessionTime = evaluateInstitutionalSessionTimeFilter({
+    rules: params.rules,
+    nowSec,
+  });
+
   const news = evaluateInstitutionalNewsFilter({
     symbolCode: symbolInfo.code || params.symbolCode,
     economicEvents: params.economicEvents,
@@ -620,11 +794,24 @@ export function evaluateInstitutionalEntryGuard(params: {
     wideSpreadFromHmr: hmr.hmrStatus?.wideSpreadDetected ?? false,
   });
 
+  if (sessionTime.blocked) {
+    return {
+      allowed: false,
+      reasonCode: 'outside_session',
+      reason: sessionTime.reason,
+      sessionTime,
+      news,
+      hmr,
+      spread,
+    };
+  }
+
   if (news.blocked) {
     return {
       allowed: false,
       reasonCode: 'news_window',
       reason: news.reason,
+      sessionTime,
       news,
       hmr,
       spread,
@@ -636,6 +823,7 @@ export function evaluateInstitutionalEntryGuard(params: {
       allowed: false,
       reasonCode: hmr.reasonCode,
       reason: hmr.reason,
+      sessionTime,
       news,
       hmr,
       spread,
@@ -647,6 +835,7 @@ export function evaluateInstitutionalEntryGuard(params: {
       allowed: false,
       reasonCode: spread.reasonCode,
       reason: spread.reason,
+      sessionTime,
       news,
       hmr,
       spread,
@@ -656,6 +845,7 @@ export function evaluateInstitutionalEntryGuard(params: {
   return {
     allowed: true,
     reasonCode: 'ok',
+    sessionTime,
     news,
     hmr,
     spread,

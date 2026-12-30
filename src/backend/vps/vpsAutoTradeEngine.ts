@@ -2403,12 +2403,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
     const invalidTp = takeProfit > 0 && (isBuy ? takeProfit <= livePx : takeProfit >= livePx);
     const comment = buildBotOrderComment(syncedSig, 'vps');
 
-    // Institutional Entry Protection (News Filter, HMR Guard, & Wide Spread / SL-Ratio Guard)
+    // Institutional Entry Protection (Session Time, News Filter, HMR Guard, & Wide Spread / SL-Ratio Guard)
     // Evaluated BEFORE acquiring order intent lock or closing opposite open positions
     if (
       !invalidSl &&
       !invalidTp &&
-      (stratBotRules.newsFilterEnabled ||
+      (stratBotRules.sessionFilterEnabled ||
+        stratBotRules.newsFilterEnabled ||
         stratBotRules.hmrFilterEnabled ||
         stratBotRules.spreadFilterEnabled)
     ) {
