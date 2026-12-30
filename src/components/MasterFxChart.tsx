@@ -340,6 +340,7 @@ interface MasterFxChartProps {
     selectById?: (id: string | null) => void;
     duplicateById?: (id: string) => void;
     replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean }) => void;
+    applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string }) => void;
     clearAiPlanStrokes?: (targetSymbolId: string) => void;
     replayAiDrawAnimation?: (targetSymbolId?: string) => void;
     recordSmcHistory?: (
@@ -8759,10 +8760,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           : null;
       const aiNowMs = activeAiAnim ? performance.now() : 0;
 
+      const activeAiAnimIdSet = activeAiAnim
+        ? new Set(activeAiAnim.items.map((it) => it.stroke.id))
+        : null;
+
       penCanvasStrokeIds.forEach((strokeId) => {
         const stroke = strokeById.get(strokeId);
         if (!stroke) return;
-        if (activeAiAnim && typeof stroke.id === 'string' && stroke.id.startsWith('ai_plan_')) {
+        if (activeAiAnim && activeAiAnimIdSet?.has(stroke.id)) {
           const progress = getAiAnimStrokeProgress(activeAiAnim, stroke.id, aiNowMs);
           if (progress <= 0.002) return;
           if (progress < 0.998) {
@@ -11373,13 +11378,87 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       (targetSymbolId?: string) => {
         const activeId = targetSymbolId || symbolInfoRef.current.id;
         if (activeId !== symbolInfoRef.current.id) return;
-        const aiStrokes = penStrokesRef.current.filter(
-          (s) => typeof s.id === 'string' && s.id.startsWith('ai_plan_')
-        );
+        const lastIds = aiDrawingAnimRef.current?.items?.map((it) => it.stroke.id) || [];
+        const matchedLast = lastIds.length > 0
+          ? penStrokesRef.current.filter((s) => lastIds.includes(s.id))
+          : [];
+        const aiStrokes = matchedLast.length > 0
+          ? matchedLast
+          : penStrokesRef.current.filter(
+              (s) => typeof s.id === 'string' && s.id.startsWith('ai_plan_')
+            );
         if (aiStrokes.length === 0) return;
         startAiDrawAnimation(activeId, aiStrokes);
       },
       [startAiDrawAnimation]
+    );
+
+    const handleApplyAllPenStrokes = useCallback(
+      (
+        targetSymbolId: string,
+        nextStrokes: PenStroke[],
+        options?: { animateIds?: string[]; label?: string }
+      ) => {
+        if (targetSymbolId !== symbolInfoRef.current.id) {
+          try {
+            const storageKey = `masterfx_pen_doodles_${targetSymbolId}`;
+            if (nextStrokes.length === 0) {
+              localStorage.removeItem(storageKey);
+            } else {
+              localStorage.setItem(storageKey, JSON.stringify(nextStrokes));
+            }
+          } catch {}
+          return;
+        }
+        const current = penStrokesRef.current;
+        const isSame = areStrokesEqual(current, nextStrokes);
+        const animateIds = options?.animateIds || [];
+        const strokesToAnimate =
+          animateIds.length > 0
+            ? nextStrokes.filter((s) => animateIds.includes(s.id))
+            : [];
+
+        if (isSame) {
+          if (strokesToAnimate.length > 0) {
+            startAiDrawAnimation(targetSymbolId, strokesToAnimate);
+          }
+          return;
+        }
+
+        const beforeStrokes = cloneStrokes(current);
+        penStrokesRef.current = nextStrokes;
+        setPenStrokes(nextStrokes);
+        if (
+          selectedStrokeIdRef.current &&
+          !nextStrokes.some((s) => s.id === selectedStrokeIdRef.current)
+        ) {
+          setSelectedStrokeId(null);
+        }
+        if (
+          editingStrokeIdRef.current &&
+          !nextStrokes.some((s) => s.id === editingStrokeIdRef.current)
+        ) {
+          editingStartStrokesRef.current = null;
+          prevEditingStrokeIdRef.current = null;
+          setEditingStrokeId(null);
+        }
+        persistPenStrokes(nextStrokes);
+        recordChartHistory({
+          kind: 'strokes',
+          label: options?.label || 'Modifikasi Gambar oleh AI',
+          originalLabel: options?.label || 'AI Modify Chart Drawings',
+          beforeStrokes,
+          afterStrokes: cloneStrokes(nextStrokes),
+        });
+        smcOverlayRenderRef.current?.();
+        if (strokesToAnimate.length > 0) {
+          startAiDrawAnimation(targetSymbolId, strokesToAnimate);
+        } else {
+          aiDrawingAnimRef.current = null;
+          schedulePenCanvasRender();
+        }
+      },
+      [persistPenStrokes, recordChartHistory, schedulePenCanvasRender, startAiDrawAnimation]
     );
 
     const handleReplaceAiPlanStrokes = useCallback(
@@ -11496,6 +11575,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           selectById: handleSelectPenStrokeById,
           duplicateById: handleDuplicatePenStrokeById,
           replaceAiPlanStrokes: handleReplaceAiPlanStrokes,
+          applyAllPenStrokes: handleApplyAllPenStrokes,
           clearAiPlanStrokes: handleClearAiPlanStrokes,
           replayAiDrawAnimation: handleReplayAiDrawAnimation,
           recordSmcHistory: handleRecordSmcHistory,
@@ -11520,6 +11600,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       handleSelectPenStrokeById,
       handleDuplicatePenStrokeById,
       handleReplaceAiPlanStrokes,
+      handleApplyAllPenStrokes,
       handleClearAiPlanStrokes,
       handleReplayAiDrawAnimation,
       handleRecordSmcHistory,

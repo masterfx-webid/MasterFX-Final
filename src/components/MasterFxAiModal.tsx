@@ -39,8 +39,11 @@ import { journalService } from '../services/journalService';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import { parseAiExecutionPlan, ParsedAiExecutionPlan } from '../utils/aiExecutionPlanParser';
 import {
+  applyAiDrawingMutations,
   buildAiChartPenStrokes,
   isExplicitChartDrawRequest,
+  isExplicitChartEditRequest,
+  parseDirectDrawingEditFromUserMessage,
 } from '../utils/aiChartDrawingEngine';
 import type { PenStroke } from './MasterFxChart';
 
@@ -61,7 +64,14 @@ export interface MasterFxAiModalProps {
   onUpdateExternalMessages?: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   onApplyAiExecutionPlan?: (symbolId: string, plan: ParsedAiExecutionPlan) => void;
   onApplyAiChartDrawings?: (symbolId: string, strokes: PenStroke[], options?: { animate?: boolean }) => void;
+  onApplyAllChartDrawings?: (
+    symbolId: string,
+    nextStrokes: PenStroke[],
+    options?: { animateIds?: string[]; label?: string }
+  ) => void;
   onReplayAiChartDrawings?: (symbolId: string) => void;
+  existingPenStrokes?: PenStroke[];
+  selectedPenStrokeId?: string | null;
   onClearAiExecutionPlan?: (symbolId: string) => void;
   onOpenAiSettings?: () => void;
 }
@@ -144,7 +154,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   onUpdateExternalMessages,
   onApplyAiExecutionPlan,
   onApplyAiChartDrawings,
+  onApplyAllChartDrawings,
   onReplayAiChartDrawings,
+  existingPenStrokes = [],
+  selectedPenStrokeId = null,
   onClearAiExecutionPlan,
   onOpenAiSettings,
 }) => {
@@ -664,6 +677,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         activeTab,
         userName: traderName,
         userFullName: traderName,
+        existingDrawings: existingPenStrokes,
+        selectedDrawingId: selectedPenStrokeId,
       };
 
       const targetSymbolId = currentSymbol.id;
@@ -706,29 +721,75 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         const isDarkUi =
           typeof document !== 'undefined' &&
           document.documentElement.classList.contains('dark');
-        const chartDrawResult = buildAiChartPenStrokes({
-          symbolId: targetSymbolId,
-          symbolCode: targetSymbolCode,
-          decimals: targetSymbolDecimals,
-          granularity,
-          referencePrice: currentPrice,
-          aiText: fullResponse,
-          rawCommands: response.chartDrawings,
-          parsedPlan,
-          candles,
-          smcData,
-          isDarkTheme: isDarkUi,
-        });
+        const hasMutationCommands = Boolean(
+          response.chartDrawings?.some(
+            (c) => c.action === 'modify' || c.action === 'delete' || c.action === 'clear_all'
+          )
+        );
+        const directEditCommands =
+          !hasMutationCommands && isExplicitChartEditRequest(query)
+            ? parseDirectDrawingEditFromUserMessage(query, currentPrice)
+            : [];
+        const mutationCommands = hasMutationCommands
+          ? response.chartDrawings || []
+          : directEditCommands;
 
         let appliedDrawCount = 0;
         let appliedDrawLabels: string[] = [];
-        if (chartDrawResult.strokes.length > 0 && onApplyAiChartDrawings) {
-          onApplyAiChartDrawings(targetSymbolId, chartDrawResult.strokes, { animate: true });
-          appliedDrawCount = chartDrawResult.strokes.length;
-          appliedDrawLabels = chartDrawResult.summaryLabels;
-        } else if (parsedPlan && parsedPlan.levels.length > 0) {
-          onApplyAiExecutionPlan?.(targetSymbolId, parsedPlan);
-          appliedDrawCount = parsedPlan.levels.length;
+        let shouldRevealChart = isExplicitChartDrawRequest(query);
+
+        if (
+          mutationCommands.length > 0 &&
+          existingPenStrokes.length > 0 &&
+          onApplyAllChartDrawings
+        ) {
+          const mutResult = applyAiDrawingMutations({
+            existingStrokes: existingPenStrokes,
+            selectedStrokeId: selectedPenStrokeId,
+            symbolId: targetSymbolId,
+            candles,
+            granularity,
+            referencePrice: currentPrice,
+            commands: mutationCommands,
+            isDarkTheme: isDarkUi,
+          });
+          if (mutResult.changed) {
+            const animIds = [...mutResult.modifiedIds, ...mutResult.addedIds];
+            onApplyAllChartDrawings(targetSymbolId, mutResult.nextStrokes, {
+              animateIds: animIds,
+              label:
+                mutResult.summaryLabels.length > 0
+                  ? `AI: ${mutResult.summaryLabels.slice(0, 2).join(', ')}`
+                  : 'Modifikasi Gambar oleh AI',
+            });
+            appliedDrawCount =
+              mutResult.modifiedIds.length + mutResult.addedIds.length + mutResult.deletedCount;
+            appliedDrawLabels = mutResult.summaryLabels;
+            shouldRevealChart = true;
+          }
+        } else {
+          const chartDrawResult = buildAiChartPenStrokes({
+            symbolId: targetSymbolId,
+            symbolCode: targetSymbolCode,
+            decimals: targetSymbolDecimals,
+            granularity,
+            referencePrice: currentPrice,
+            aiText: fullResponse,
+            rawCommands: response.chartDrawings,
+            parsedPlan,
+            candles,
+            smcData,
+            isDarkTheme: isDarkUi,
+          });
+
+          if (chartDrawResult.strokes.length > 0 && onApplyAiChartDrawings) {
+            onApplyAiChartDrawings(targetSymbolId, chartDrawResult.strokes, { animate: true });
+            appliedDrawCount = chartDrawResult.strokes.length;
+            appliedDrawLabels = chartDrawResult.summaryLabels;
+          } else if (parsedPlan && parsedPlan.levels.length > 0) {
+            onApplyAiExecutionPlan?.(targetSymbolId, parsedPlan);
+            appliedDrawCount = parsedPlan.levels.length;
+          }
         }
 
         const onSpeechFinish = () => {
@@ -761,9 +822,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         );
         setIsLoading(false);
 
-        // If user explicitly asked AI to draw on the chart, smoothly reveal the chart
+        // If user explicitly asked AI to draw or modify chart tools, smoothly reveal the chart
         // while keeping Mentor voice playback active in the background.
-        if (appliedDrawCount > 0 && isExplicitChartDrawRequest(query)) {
+        if (appliedDrawCount > 0 && shouldRevealChart) {
           setTimeout(() => {
             onClose();
             onReplayAiChartDrawings?.(targetSymbolId);
@@ -825,7 +886,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       traderName,
       onApplyAiExecutionPlan,
       onApplyAiChartDrawings,
+      onApplyAllChartDrawings,
       onReplayAiChartDrawings,
+      existingPenStrokes,
+      selectedPenStrokeId,
       onClose,
     ]
   );

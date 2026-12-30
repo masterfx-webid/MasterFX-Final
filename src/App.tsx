@@ -594,6 +594,7 @@ export default function App() {
     selectById?: (id: string | null) => void;
     duplicateById?: (id: string) => void;
     replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean }) => void;
+    applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string }) => void;
     clearAiPlanStrokes?: (targetSymbolId: string) => void;
     replayAiDrawAnimation?: (targetSymbolId?: string) => void;
     recordSmcHistory?: (
@@ -645,6 +646,7 @@ export default function App() {
       selectById?: (id: string | null) => void;
       duplicateById?: (id: string) => void;
       replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean }) => void;
+      applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string }) => void;
       clearAiPlanStrokes?: (targetSymbolId: string) => void;
       replayAiDrawAnimation?: (targetSymbolId?: string) => void;
       recordSmcHistory?: (
@@ -739,6 +741,28 @@ export default function App() {
             )
           : [];
         localStorage.setItem(key, JSON.stringify([...preserved, ...strokes]));
+      } catch {}
+    },
+    []
+  );
+
+  const handleApplyAllChartDrawings = useCallback(
+    (
+      symbolId: string,
+      nextStrokes: PenStroke[],
+      options?: { animateIds?: string[]; label?: string }
+    ) => {
+      if (penHistoryActionsRef.current?.applyAllPenStrokes) {
+        penHistoryActionsRef.current.applyAllPenStrokes(symbolId, nextStrokes, options);
+        return;
+      }
+      try {
+        const key = `masterfx_pen_doodles_${symbolId}`;
+        if (nextStrokes.length === 0) {
+          localStorage.removeItem(key);
+        } else {
+          localStorage.setItem(key, JSON.stringify(nextStrokes));
+        }
       } catch {}
     },
     []
@@ -8559,7 +8583,10 @@ export default function App() {
             activeTab={activeTab === 'news' ? newsSubTab : activeTab}
             onApplyAiExecutionPlan={handleApplyAiExecutionPlan}
             onApplyAiChartDrawings={handleApplyAiChartDrawings}
+            onApplyAllChartDrawings={handleApplyAllChartDrawings}
             onReplayAiChartDrawings={handleReplayAiChartDrawings}
+            existingPenStrokes={penHistoryState.strokes}
+            selectedPenStrokeId={penHistoryState.selectedStrokeId ?? null}
             onClearAiExecutionPlan={handleClearAiExecutionPlan}
             onOpenAiSettings={() => setIsAiSettingsOpen(true)}
           />

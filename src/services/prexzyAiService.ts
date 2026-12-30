@@ -44,10 +44,12 @@ import {
 } from './aiConfigService';
 import {
   buildAiChartDrawPromptInstruction,
+  buildExistingDrawingsContextSummary,
   extractAndStripAiChartDrawBlocks,
   stripAiChartDrawBlocks,
   type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
+import type { PenStroke } from '../components/MasterFxChart';
 
 /**
  * Robust formatter to convert any timeframe representation into precise human-readable Indonesian label.
@@ -211,6 +213,8 @@ export interface AppMarketContext {
   activeTab?: string;
   userName?: string;
   userFullName?: string;
+  existingDrawings?: PenStroke[];
+  selectedDrawingId?: string | null;
 }
 
 const aiResponseCache = new Map<string, { data: PrexzyAiResponse; time: number }>();
@@ -2068,11 +2072,20 @@ ${statsStr}`;
               ? `- FOKUS RISIKO & JURNAL: Berikan panduan praktis lot, manajemen risiko, evaluasi statistik/disiplin sesuai data jurnal yang tersedia.`
               : `- FOKUS KONTEKS: Jawab langsung pertanyaan spesifik trader secara relevan, segar, dan ringkas tanpa template berulang.`;
 
+    const existingDrawingsList = Array.isArray(context.existingDrawings) ? context.existingDrawings : [];
+    const hasExistingDrawings = existingDrawingsList.length > 0;
+    const existingDrawingsSummary = hasExistingDrawings
+      ? buildExistingDrawingsContextSummary(existingDrawingsList, context.selectedDrawingId ?? null, dec)
+      : '';
+    const existingDrawingsBlock = existingDrawingsSummary
+      ? `\n• Gambar Aktif di Chart (${existingDrawingsList.length} objek):\n${existingDrawingsSummary}`
+      : '';
+
     const closingReminder = isAppHelpRequest
       ? `INGAT: Jawab panduan "${userMessage}" secara runtut, praktis, dan 100% sesuai nama menu asli MasterFX di bagian Panduan Aplikasi (misal tab Robot, BBMA Oma Ally, Lot, Break Even, Filter News/HMR/Spread, VPS, dll.).`
       : isSignalRequest
-        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.\n${buildAiChartDrawPromptInstruction()}`
-        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.\n${buildAiChartDrawPromptInstruction()}`;
+        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}`
+        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}`;
 
     const pipInfo = getSymbolPipInfo(dec, currentSymbol.id || currentSymbol.code, currentSymbol.category, effectiveLivePrice);
     const pipUnit = pipInfo.pipLabel === 'pts' ? 'Pt' : 'Pip';
@@ -2099,7 +2112,7 @@ ${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa l
 • Day Open: ${refOpen.toFixed(dec)} | ${sessionExtremes} | 1 ${pipUnit} = ${pipInfo.pipSize}
 ${historyDigest.fullHistoryReport}
 • 14 Candlestick Terbaru (DISP = Displacement Kuat):
-${candleSummary}
+${candleSummary}${existingDrawingsBlock}
 
 ==================================================
 2. INDIKATOR AKTIF DI LAYAR (${inv.activeList.length} Aktif)

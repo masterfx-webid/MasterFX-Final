@@ -26,12 +26,46 @@ export type AiAllowedToolId =
 
 export type AiDrawingTone = 'bull' | 'bear' | 'neutral' | 'gold' | 'violet';
 
+export type AiDrawingAction = 'add' | 'modify' | 'delete' | 'clear_all';
+
 export interface RawAiChartDrawingCommand {
-  tool: AiAllowedToolId;
+  action?: AiDrawingAction;
+  /** Target existing drawing: stroke id, label text, tool alias, 'selected', 'last', or 'all' */
+  target?: string;
+  tool?: AiAllowedToolId;
+  /** Optional tool conversion when modifying (e.g. horizontal -> horizontal_ray, trendline -> ray/arrow) */
+  newTool?: AiAllowedToolId;
   label?: string;
   tone?: AiDrawingTone;
   color?: string;
+  fillColor?: string;
+  fillOpacity?: number;
+  fillEnabled?: boolean;
+  showBorder?: boolean;
+  showLabel?: boolean;
+  showPriceLabels?: boolean;
   style?: 'solid' | 'dashed' | 'dotted';
+  width?: number;
+  opacity?: number;
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  hidden?: boolean;
+  locked?: boolean;
+  textColor?: string;
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  hAlign?: 'left' | 'center' | 'right';
+  vAlign?: 'top' | 'middle' | 'bottom';
+  /** Tool-specific modifiers */
+  fibShowBg?: boolean;
+  fibShowPrices?: boolean;
+  fibShowLevels?: boolean;
+  fibReverse?: boolean;
+  fibOneColor?: string;
+  posAlwaysShowStats?: boolean;
+  posTargetColor?: string;
+  posStopColor?: string;
   /** Start/primary price (or zone top/bottom) */
   price?: number;
   price1?: number;
@@ -118,9 +152,12 @@ function getToneFillColor(tone: AiDrawingTone | undefined, isDark: boolean): str
   }
 }
 
-/** Compact instruction appended to AI prompt so models can emit real drawing commands. */
-export function buildAiChartDrawPromptInstruction(): string {
-  return `GAMBAR CHART OTOMATIS (khusus analisa teknikal/setup, bukan sapaan/bantuan menu): di akhir jawaban boleh tambahkan 1 blok JSON tersembunyi \`\`\`chart-draw [{"tool":"trendline|horizontal_ray|rectangle|fib_retracement|long_position|short_position|arrow","label":"singkat","tone":"bull|bear|neutral","price1":0,"price2":0,"bar1":-30,"bar2":0,"entry":0,"sl":0,"tp":0}]\`\`\` maksimal 6 objek dengan harga akurat.`;
+/** Compact instruction appended to AI prompt so models can emit create/modify/delete drawing commands. */
+export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean = false): string {
+  const editHint = hasExistingDrawings
+    ? ` Untuk mengubah/hapus gambar yg ada di chart, gunakan "action":"modify"|"delete"|"clear_all" dan "target":"<id/label/selected/all>" (bisa ubah color,style,width,label,price,price1,price2,entry,sl,tp,extendRight,fillEnabled,fillOpacity,hidden,locked,newTool,fibShowBg,fibReverse).`
+    : '';
+  return `GAMBAR CHART OTOMATIS (khusus analisa teknikal/setup/perintah gambar, bukan sapaan/bantuan menu): di akhir jawaban boleh tambahkan 1 blok JSON tersembunyi \`\`\`chart-draw [{"action":"add|modify|delete","target":"","tool":"trendline|horizontal_ray|horizontal|rectangle|fib_retracement|long_position|short_position|arrow","label":"singkat","tone":"bull|bear|neutral|gold|violet","color":"#hex","style":"solid|dashed|dotted","width":1.5,"price1":0,"price2":0,"bar1":-30,"bar2":0,"entry":0,"sl":0,"tp":0}]\`\`\` maksimal 6 objek dengan harga akurat.${editHint}`;
 }
 
 /** True when user explicitly asks AI to draw/mark/illustrate on the chart. */
@@ -129,6 +166,51 @@ export function isExplicitChartDrawRequest(userMessage: string): boolean {
   return /\b(gambar|gambarkan|menggambar|tandai|tanda\s+di\s+chart|plot|lukis|coret|sketsa|draw|chart\s*draw|tarik\s+garis|pasang\s+garis|bikin\s+garis|tampilkan\s+di\s+chart|tunjuk\w*\s+di\s+chart|area\s+di\s+chart|zona\s+di\s+chart)\b/i.test(
     userMessage
   );
+}
+
+/** True when user asks AI to modify, restyle, move, lock, hide, or delete an existing chart drawing tool. */
+export function isExplicitChartEditRequest(userMessage: string): boolean {
+  if (!userMessage || typeof userMessage !== 'string') return false;
+  const mentionsEditVerb =
+    /\b(ubah|ganti|edit|modif\w*|sesuaikan|perbaiki|perbesar|perkecil|perlebar|perpanjang|pendek\w*|tebal\w*|tipis\w*|geser|pindah\w*|naik\w*|turun\w*|hapus|buang|bersihkan|hilangkan|sembunyi\w*|hide|tampilkan\s+lagi|munculkan|show|kunci|lock|buka\s+kunci|unlock|jadikan|warnai|putus[\s-]*putus|dashed|titik[\s-]*titik|dotted|solid|balik\s+(?:arah\s+)?fib)\b/i.test(
+      userMessage
+    );
+  const mentionsDrawingTarget =
+    /\b(gambar|garis|trend\s*line|tren|horizontal|sinar|ray|kotak|box|persegi|zona|zone|ob\b|order\s*block|fvg|gap|support|resistance|fib\w*|fibonacci|posisi|setup|panah|arrow|label|teks|catatan|callout|selected|yang\s+dipilih|semua\s+gambar|tp\b|sl\b|entry\b|background|warna|fill|opacity|transparansi|border|ekstensi)\b/i.test(
+      userMessage
+    );
+  return mentionsEditVerb && mentionsDrawingTarget;
+}
+
+/** Compact summary of drawings currently on the chart so AI can accurately modify/delete them. */
+export function buildExistingDrawingsContextSummary(
+  strokes: PenStroke[],
+  selectedStrokeId: string | null,
+  decimals: number
+): string {
+  if (!Array.isArray(strokes) || strokes.length === 0) return '';
+  const dec = Math.max(0, Math.min(8, decimals || 2));
+  const items = strokes.slice(-14).map((s) => {
+    const isSel = selectedStrokeId && s.id === selectedStrokeId;
+    const p0 = s.points?.[0]?.price;
+    const p1 = s.points && s.points.length > 1 ? s.points[s.points.length - 1]?.price : undefined;
+    const posStr =
+      s.toolId === 'long_position' || s.toolId === 'short_position'
+        ? `entry=${typeof p0 === 'number' ? p0.toFixed(dec) : '?'} sl=${typeof s.slPrice === 'number' ? s.slPrice.toFixed(dec) : '?'} tp=${typeof s.tpPrice === 'number' ? s.tpPrice.toFixed(dec) : '?'}`
+        : typeof p0 === 'number' && typeof p1 === 'number' && Math.abs(p0 - p1) > 1e-8
+          ? `p1=${p0.toFixed(dec)} p2=${p1.toFixed(dec)}`
+          : typeof p0 === 'number'
+            ? `p=${p0.toFixed(dec)}`
+            : '';
+    const flags: string[] = [];
+    if (isSel) flags.push('DIPILIH');
+    if (s.hidden) flags.push('HIDDEN');
+    if (s.locked) flags.push('LOCKED');
+    const lbl = s.labelText ? `"${s.labelText}"` : '(tanpa label)';
+    return `- id=${s.id} | tool=${s.toolId || s.type || 'line'} | label=${lbl} | ${posStr} | warna=${s.color} | style=${s.lineStyle || 'SOLID'} | w=${s.width}${flags.length ? ` [${flags.join(',')}]` : ''}`;
+  });
+  const text = items.join('\n');
+  return text.length > 900 ? text.slice(0, 900) : text;
 }
 
 /** Remove any ```chart-draw ... ``` JSON blocks from text so chat UI and TTS stay clean. */
@@ -189,8 +271,18 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
   for (const item of arr) {
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
+    const rawAction = typeof obj.action === 'string' ? obj.action.trim().toLowerCase() : undefined;
+    const action: AiDrawingAction =
+      rawAction === 'modify' || rawAction === 'edit' || rawAction === 'update' || rawAction === 'ubah'
+        ? 'modify'
+        : rawAction === 'delete' || rawAction === 'remove' || rawAction === 'hapus'
+          ? 'delete'
+          : rawAction === 'clear_all' || rawAction === 'clear' || rawAction === 'reset'
+            ? 'clear_all'
+            : 'add';
     const tool = normalizeToolAlias(obj.tool ?? obj.toolId ?? obj.type);
-    if (!tool) continue;
+    const newTool = normalizeToolAlias(obj.newTool ?? obj.convertTo);
+    if (action === 'add' && !tool) continue;
 
     const toNum = (v: unknown): number | undefined => {
       if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -200,6 +292,22 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
         if (Number.isFinite(n)) return n;
       }
       return undefined;
+    };
+    const toBool = (v: unknown): boolean | undefined => {
+      if (typeof v === 'boolean') return v;
+      if (typeof v === 'string') {
+        const s = v.trim().toLowerCase();
+        if (s === 'true' || s === 'ya' || s === 'on' || s === '1') return true;
+        if (s === 'false' || s === 'tidak' || s === 'off' || s === '0') return false;
+      }
+      return undefined;
+    };
+
+    const resolveHex = (v: unknown): string | undefined => {
+      if (typeof v !== 'string') return undefined;
+      const s = v.trim();
+      if (/^#[0-9a-f]{3,8}$/i.test(s)) return s;
+      return resolveIndonesianColorName(s);
     };
 
     const rawTone = typeof obj.tone === 'string' ? obj.tone.toLowerCase() : undefined;
@@ -218,20 +326,56 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
 
     const rawStyle = typeof obj.style === 'string' ? obj.style.toLowerCase() : undefined;
     const style: 'solid' | 'dashed' | 'dotted' | undefined =
-      rawStyle === 'dashed' || rawStyle === 'dash'
+      rawStyle === 'dashed' || rawStyle === 'dash' || rawStyle === 'putus' || rawStyle === 'putus-putus'
         ? 'dashed'
-        : rawStyle === 'dotted' || rawStyle === 'dot'
+        : rawStyle === 'dotted' || rawStyle === 'dot' || rawStyle === 'titik' || rawStyle === 'titik-titik'
           ? 'dotted'
-          : rawStyle === 'solid'
+          : rawStyle === 'solid' || rawStyle === 'lurus'
             ? 'solid'
             : undefined;
 
+    const rawHAlign = typeof obj.hAlign === 'string' ? obj.hAlign.toLowerCase() : undefined;
+    const hAlign =
+      rawHAlign === 'left' || rawHAlign === 'center' || rawHAlign === 'right' ? rawHAlign : undefined;
+    const rawVAlign = typeof obj.vAlign === 'string' ? obj.vAlign.toLowerCase() : undefined;
+    const vAlign =
+      rawVAlign === 'top' || rawVAlign === 'middle' || rawVAlign === 'bottom' ? rawVAlign : undefined;
+
     result.push({
-      tool,
-      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 28) : undefined,
+      action,
+      target: typeof obj.target === 'string' ? obj.target.trim().slice(0, 80) : undefined,
+      tool: tool ?? undefined,
+      newTool: newTool ?? undefined,
+      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 32) : undefined,
       tone,
-      color: typeof obj.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(obj.color.trim()) ? obj.color.trim() : undefined,
+      color: resolveHex(obj.color),
+      fillColor: resolveHex(obj.fillColor ?? obj.bgColor),
+      fillOpacity: toNum(obj.fillOpacity ?? obj.bgOpacity),
+      fillEnabled: toBool(obj.fillEnabled ?? obj.showFill ?? obj.showBackground),
+      showBorder: toBool(obj.showBorder),
+      showLabel: toBool(obj.showLabel),
+      showPriceLabels: toBool(obj.showPriceLabels),
       style,
+      width: toNum(obj.width ?? obj.lineWidth ?? obj.thickness),
+      opacity: toNum(obj.opacity ?? obj.lineOpacity),
+      extendLeft: toBool(obj.extendLeft),
+      extendRight: toBool(obj.extendRight),
+      hidden: toBool(obj.hidden),
+      locked: toBool(obj.locked),
+      textColor: resolveHex(obj.textColor),
+      fontSize: toNum(obj.fontSize),
+      bold: toBool(obj.bold ?? obj.textBold),
+      italic: toBool(obj.italic ?? obj.textItalic),
+      hAlign,
+      vAlign,
+      fibShowBg: toBool(obj.fibShowBg ?? obj.fibShowBackground),
+      fibShowPrices: toBool(obj.fibShowPrices),
+      fibShowLevels: toBool(obj.fibShowLevels),
+      fibReverse: toBool(obj.fibReverse),
+      fibOneColor: resolveHex(obj.fibOneColor),
+      posAlwaysShowStats: toBool(obj.posAlwaysShowStats),
+      posTargetColor: resolveHex(obj.posTargetColor),
+      posStopColor: resolveHex(obj.posStopColor),
       price: toNum(obj.price),
       price1: toNum(obj.price1 ?? obj.fromPrice ?? obj.top),
       price2: toNum(obj.price2 ?? obj.toPrice ?? obj.bottom),
@@ -244,7 +388,7 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
       time2: toNum(obj.time2),
     });
 
-    if (result.length >= 9) break;
+    if (result.length >= 10) break;
   }
 
   return result;
@@ -1094,5 +1238,607 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
     side: bias,
     source,
     summaryLabels: summaryLabels.slice(0, 6),
+  };
+}
+
+function resolveIndonesianColorName(input: string): string | undefined {
+  const s = input.toLowerCase();
+  if (/\b(merah|red|rose|crimson)\b/.test(s)) return '#f23645';
+  if (/\b(hijau|green|emerald|teal|toska|tosca|cyan)\b/.test(s)) return '#089981';
+  if (/\b(biru|blue|azure|navy|langit)\b/.test(s)) return '#3b82f6';
+  if (/\b(kuning|yellow|emas|gold|amber)\b/.test(s)) return '#f59e0b';
+  if (/\b(oranye|orange|jingga)\b/.test(s)) return '#ea580c';
+  if (/\b(ungu|purple|violet|lavender)\b/.test(s)) return '#8b5cf6';
+  if (/\b(pink|magenta|merah\s+muda)\b/.test(s)) return '#ec4899';
+  if (/\b(putih|white)\b/.test(s)) return '#e2e8f0';
+  if (/\b(hitam|black|gelap)\b/.test(s)) return '#131722';
+  if (/\b(abu|abu-abu|gray|grey|slate|netral)\b/.test(s)) return '#64748b';
+  return undefined;
+}
+
+function parseFlexibleNumberInText(raw: string, referencePrice: number): number | null {
+  const token = raw.trim().replace(/[^\d.,]/g, '');
+  if (!token || !/\d/.test(token)) return null;
+  let parsed: number;
+  if (token.includes('.') && token.includes(',')) {
+    parsed =
+      token.lastIndexOf('.') > token.lastIndexOf(',')
+        ? Number(token.replace(/,/g, ''))
+        : Number(token.replace(/\./g, '').replace(',', '.'));
+  } else if (token.includes(',')) {
+    parsed = /^\d{1,3}(,\d{3})+$/.test(token)
+      ? Number(token.replace(/,/g, ''))
+      : Number(token.replace(/,/g, '.'));
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(token) && referencePrice > 0) {
+    const asDec = Number(token);
+    const asInt = Number(token.replace(/\./g, ''));
+    parsed =
+      Math.abs(Math.log((asInt || 1e-9) / referencePrice)) <
+      Math.abs(Math.log((asDec || 1e-9) / referencePrice))
+        ? asInt
+        : asDec;
+  } else {
+    parsed = Number(token);
+  }
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  if (referencePrice > 0 && (parsed < referencePrice * 0.45 || parsed > referencePrice * 2.2)) {
+    return null;
+  }
+  return parsed;
+}
+
+/**
+ * Deterministic fallback parser for direct Indonesian drawing modification commands,
+ * ensuring edits always execute even if a fast AI model omits the JSON ```chart-draw``` block.
+ */
+export function parseDirectDrawingEditFromUserMessage(
+  userMessage: string,
+  referencePrice: number
+): RawAiChartDrawingCommand[] {
+  if (!userMessage || !isExplicitChartEditRequest(userMessage)) return [];
+  const lower = userMessage.toLowerCase();
+
+  // Clear all drawings
+  if (/\b(hapus|bersihkan|buang)\s+semua\s+(?:gambar|alat|garis|coretan|drawing|objek)\b/.test(lower)) {
+    return [{ action: 'clear_all', target: 'all' }];
+  }
+
+  let target = 'selected';
+  let toolFilter: AiAllowedToolId | undefined;
+  if (/\b(semua\s+(?:gambar|garis|objek|kotak|zona)|semuanya|seluruh\s+gambar)\b/.test(lower)) {
+    target = 'all';
+  } else if (/\b(yang\s+dipilih|terpilih|selected|aktif)\b/.test(lower)) {
+    target = 'selected';
+  } else if (/\b(trend\s*line|garis\s+tren|garis\s+miring|tren)\b/.test(lower)) {
+    target = 'trendline';
+    toolFilter = 'trendline';
+  } else if (/\b(horizontal\s*ray|sinar\s+horizontal|garis\s+break|bos|choch)\b/.test(lower)) {
+    target = 'horizontal_ray';
+    toolFilter = 'horizontal_ray';
+  } else if (/\b(garis\s+horizontal|horizontal|support|resistance|garis\s+datar)\b/.test(lower)) {
+    target = 'horizontal';
+    toolFilter = 'horizontal';
+  } else if (/\b(kotak|box|persegi|zona|zone|ob\b|order\s*block|fvg|gap|demand|supply|double\s+bottom)\b/.test(lower)) {
+    target = 'rectangle';
+    toolFilter = 'rectangle';
+  } else if (/\b(fib\w*|fibonacci|retracement|ote)\b/.test(lower)) {
+    target = 'fib_retracement';
+    toolFilter = 'fib_retracement';
+  } else if (/\b(posisi\s+buy|long\s+position|setup\s+buy)\b/.test(lower)) {
+    target = 'long_position';
+    toolFilter = 'long_position';
+  } else if (/\b(posisi\s+sell|short\s+position|setup\s+sell)\b/.test(lower)) {
+    target = 'short_position';
+    toolFilter = 'short_position';
+  } else if (/\b(posisi|setup|entry)\b/.test(lower)) {
+    target = 'position';
+  } else if (/\b(panah|arrow|proyeksi)\b/.test(lower)) {
+    target = 'arrow';
+    toolFilter = 'arrow';
+  } else if (/\b(terakhir|barusan|last)\b/.test(lower)) {
+    target = 'last';
+  }
+
+  // Delete command
+  if (/\b(hapus|buang|delete|remove)\b/.test(lower) && !/\b(background|bg|fill|warna|label|teks|border)\b/.test(lower)) {
+    return [{ action: 'delete', target, tool: toolFilter }];
+  }
+
+  const cmd: RawAiChartDrawingCommand = { action: 'modify', target, tool: toolFilter };
+  let hasAnyChange = false;
+
+  // Visibility & Lock
+  if (/\b(sembunyi\w*|hide)\b/.test(lower)) {
+    cmd.hidden = true;
+    hasAnyChange = true;
+  } else if (/\b(tampilkan\s+lagi|munculkan|show|unhide)\b/.test(lower)) {
+    cmd.hidden = false;
+    hasAnyChange = true;
+  }
+  if (/\b(buka\s+kunci|unlock|lepas\s+kunci)\b/.test(lower)) {
+    cmd.locked = false;
+    hasAnyChange = true;
+  } else if (/\b(kunci|lock)\b/.test(lower)) {
+    cmd.locked = true;
+    hasAnyChange = true;
+  }
+
+  // Color
+  const color = resolveIndonesianColorName(lower);
+  if (color) {
+    cmd.color = color;
+    cmd.fillColor = color;
+    cmd.textColor = color;
+    if (toolFilter === 'fib_retracement') cmd.fibOneColor = color;
+    hasAnyChange = true;
+  }
+
+  // Line style
+  if (/\b(putus[\s-]*putus|dashed|dash)\b/.test(lower)) {
+    cmd.style = 'dashed';
+    hasAnyChange = true;
+  } else if (/\b(titik[\s-]*titik|dotted|dot)\b/.test(lower)) {
+    cmd.style = 'dotted';
+    hasAnyChange = true;
+  } else if (/\b(solid|lurus|penuh|utuh)\b/.test(lower)) {
+    cmd.style = 'solid';
+    hasAnyChange = true;
+  }
+
+  // Line width
+  if (/\b(tebal\w*|bold|besar)\b/.test(lower)) {
+    cmd.width = 2.8;
+    hasAnyChange = true;
+  } else if (/\b(tipis\w*|halus|kecil)\b/.test(lower)) {
+    cmd.width = 1;
+    hasAnyChange = true;
+  } else if (/\b(sedang|normal)\b/.test(lower)) {
+    cmd.width = 1.75;
+    hasAnyChange = true;
+  }
+
+  // Background / fill
+  if (/\b(hilangkan|hapus|tanpa|mati\w*|off)\s+(?:background|bg|fill|isi|arsiran)\b/.test(lower)) {
+    cmd.fillEnabled = false;
+    cmd.fibShowBg = false;
+    hasAnyChange = true;
+  } else if (/\b(tampilkan|aktifkan|pakai|nyalakan|on)\s+(?:background|bg|fill|isi|arsiran)\b/.test(lower)) {
+    cmd.fillEnabled = true;
+    cmd.fibShowBg = true;
+    hasAnyChange = true;
+  }
+
+  // Extend
+  if (/\b(perpanjang|extend)\s+(?:ke\s+)?kanan\b/.test(lower)) {
+    cmd.extendRight = true;
+    hasAnyChange = true;
+  } else if (/\b(perpanjang|extend)\s+(?:ke\s+)?kiri\b/.test(lower)) {
+    cmd.extendLeft = true;
+    hasAnyChange = true;
+  } else if (/\b(perpanjang|extend)\b/.test(lower)) {
+    cmd.extendRight = true;
+    hasAnyChange = true;
+  }
+
+  // Fib reverse
+  if (/\b(balik\s+(?:arah\s+)?fib\w*|reverse\s+fib\w*)\b/.test(lower)) {
+    cmd.fibReverse = true;
+    hasAnyChange = true;
+  }
+
+  // Label rename: e.g. ganti label jadi "Demand Kuat" or ubah nama menjadi BOS Valid
+  const labelMatch = userMessage.match(
+    /\b(?:label|teks|nama|tulisan)\s+(?:nya\s+)?(?:jadi|menjadi|ke|=)\s*["“']?([^"”',.\n]{1,30})["”']?/i
+  );
+  if (labelMatch?.[1]?.trim()) {
+    cmd.label = labelMatch[1].trim();
+    cmd.showLabel = true;
+    hasAnyChange = true;
+  }
+
+  // Explicit TP / SL / Entry adjustments (allows optional target phrase like "posisi buy" before jadi/ke/=)
+  const tpMatch = userMessage.match(/\btp\s*[1]?\b(?:(?!\b(?:sl|entry|dan)\b)[^,\d]){0,28}\b(?:jadi|menjadi|ke|=)\s*([\d.,]+)/i);
+  if (tpMatch?.[1]) {
+    const px = parseFlexibleNumberInText(tpMatch[1], referencePrice);
+    if (px !== null) {
+      cmd.tp = px;
+      hasAnyChange = true;
+    }
+  }
+  const slMatch = userMessage.match(/\bsl\b(?:(?!\b(?:tp|entry|dan)\b)[^,\d]){0,28}\b(?:jadi|menjadi|ke|=)\s*([\d.,]+)/i);
+  if (slMatch?.[1]) {
+    const px = parseFlexibleNumberInText(slMatch[1], referencePrice);
+    if (px !== null) {
+      cmd.sl = px;
+      hasAnyChange = true;
+    }
+  }
+  const entryMatch = userMessage.match(/\bentry\b(?:(?!\b(?:tp|sl|dan)\b)[^,\d]){0,28}\b(?:jadi|menjadi|ke|=)\s*([\d.,]+)/i);
+  if (entryMatch?.[1]) {
+    const px = parseFlexibleNumberInText(entryMatch[1], referencePrice);
+    if (px !== null) {
+      cmd.entry = px;
+      hasAnyChange = true;
+    }
+  }
+
+  // Move single horizontal / support / resistance price: e.g. "geser support ke 3548"
+  if (cmd.tp === undefined && cmd.sl === undefined && cmd.entry === undefined) {
+    const moveMatch = userMessage.match(
+      /\b(?:geser|pindah\w*|ubah|ganti)\b[^\d]{0,36}\b(?:ke|jadi|menjadi|=)\s*([\d.,]+)/i
+    );
+    if (moveMatch?.[1]) {
+      const px = parseFlexibleNumberInText(moveMatch[1], referencePrice);
+      if (px !== null) {
+        cmd.price = px;
+        hasAnyChange = true;
+      }
+    }
+  }
+
+  // Tool conversion: e.g. "jadikan sinar horizontal" / "ubah garis jadi panah"
+  if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:sinar\s+horizontal|horizontal\s+ray)\b/.test(lower)) {
+    cmd.newTool = 'horizontal_ray';
+    hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:panah|arrow)\b/.test(lower)) {
+    cmd.newTool = 'arrow';
+    hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:garis\s+tren|trendline)\b/.test(lower)) {
+    cmd.newTool = 'trendline';
+    hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:sinar|ray)\b/.test(lower)) {
+    cmd.newTool = 'ray';
+    hasAnyChange = true;
+  }
+
+  return hasAnyChange ? [cmd] : [];
+}
+
+function matchTargetStrokeIndices(
+  strokes: PenStroke[],
+  selectedStrokeId: string | null,
+  cmd: RawAiChartDrawingCommand
+): number[] {
+  if (strokes.length === 0) return [];
+  const rawTarget = (cmd.target || '').trim().toLowerCase();
+
+  if (rawTarget === 'all' || cmd.action === 'clear_all') {
+    return strokes.map((_, i) => i);
+  }
+
+  // 1. Exact ID match
+  if (rawTarget) {
+    const idIdx = strokes.findIndex((s) => s.id.toLowerCase() === rawTarget);
+    if (idIdx >= 0) return [idIdx];
+  }
+
+  // 2. Selected stroke
+  if (rawTarget === 'selected' && selectedStrokeId) {
+    const selIdx = strokes.findIndex((s) => s.id === selectedStrokeId);
+    if (selIdx >= 0) return [selIdx];
+  }
+
+  // 3. Explicit 'last'
+  if (rawTarget === 'last') {
+    return [strokes.length - 1];
+  }
+
+  // 4. Special 'position' wildcard (matches long_position or short_position)
+  if (rawTarget === 'position') {
+    const posIdx = [...strokes]
+      .map((s, i) => ({ s, i }))
+      .reverse()
+      .find(({ s }) => s.toolId === 'long_position' || s.toolId === 'short_position')?.i;
+    if (posIdx !== undefined) return [posIdx];
+  }
+
+  // 5. Label substring match
+  if (rawTarget && rawTarget !== 'selected') {
+    const labelMatches = strokes
+      .map((s, i) => ({ s, i }))
+      .filter(({ s }) => (s.labelText || '').toLowerCase().includes(rawTarget))
+      .map(({ i }) => i);
+    if (labelMatches.length > 0) return labelMatches;
+  }
+
+  // 6. Tool type match (use target alias or cmd.tool)
+  const toolMatchId = normalizeToolAlias(rawTarget) || cmd.tool;
+  if (toolMatchId) {
+    const toolMatches = strokes
+      .map((s, i) => ({ s, i }))
+      .filter(({ s }) => {
+        if (s.toolId === toolMatchId) return true;
+        if (toolMatchId === 'horizontal' && s.toolId === 'horizontal_ray') return true;
+        if (toolMatchId === 'rectangle' && s.type === 'box' && s.toolId !== 'long_position' && s.toolId !== 'short_position') return true;
+        return false;
+      })
+      .map(({ i }) => i);
+    if (toolMatches.length > 0) {
+      // Return the most recently added matching tool (or all if user asked by tool name on style)
+      return [toolMatches[toolMatches.length - 1]];
+    }
+  }
+
+  // 7. Fallback to selected stroke or latest stroke if user said modify with no specific match
+  if (selectedStrokeId) {
+    const selIdx = strokes.findIndex((s) => s.id === selectedStrokeId);
+    if (selIdx >= 0) return [selIdx];
+  }
+  return [strokes.length - 1];
+}
+
+function applyPatchToStroke(
+  original: PenStroke,
+  cmd: RawAiChartDrawingCommand,
+  candles: Candle[],
+  granularity: number,
+  referencePrice: number,
+  isDark: boolean
+): PenStroke {
+  const next: PenStroke = {
+    ...original,
+    points: original.points.map((pt) => ({ ...pt })),
+    ...(original.fibConfig ? { fibConfig: { ...original.fibConfig } } : {}),
+    ...(original.positionConfig ? { positionConfig: { ...original.positionConfig } } : {}),
+  };
+
+  if (cmd.tone && !cmd.color) {
+    next.color = getToneColor(cmd.tone, isDark);
+    if (!cmd.fillColor && (next.type === 'box' || next.toolId === 'rectangle')) {
+      next.fillColor = getToneFillColor(cmd.tone, isDark);
+    }
+  }
+  if (cmd.color) next.color = cmd.color;
+  if (cmd.fillColor) next.fillColor = cmd.fillColor;
+  if (typeof cmd.fillOpacity === 'number') {
+    next.fillOpacity = Math.max(0, Math.min(1, cmd.fillOpacity));
+  }
+  if (typeof cmd.fillEnabled === 'boolean') next.fillEnabled = cmd.fillEnabled;
+  if (typeof cmd.showBorder === 'boolean') next.showBorder = cmd.showBorder;
+  if (typeof cmd.showLabel === 'boolean') next.showLabel = cmd.showLabel;
+  if (typeof cmd.showPriceLabels === 'boolean') next.showPriceLabels = cmd.showPriceLabels;
+  if (cmd.label !== undefined) {
+    next.labelText = cmd.label;
+    next.showLabel = cmd.label.length > 0;
+  }
+  if (cmd.style) {
+    next.lineStyle = cmd.style === 'dotted' ? 'DOTTED' : cmd.style === 'dashed' ? 'DASHED' : 'SOLID';
+  }
+  if (typeof cmd.width === 'number') {
+    next.width = Math.max(0.5, Math.min(8, cmd.width));
+  }
+  if (typeof cmd.opacity === 'number') {
+    next.lineOpacity = Math.max(0.05, Math.min(1, cmd.opacity));
+  }
+  if (typeof cmd.extendLeft === 'boolean') next.extendLeft = cmd.extendLeft;
+  if (typeof cmd.extendRight === 'boolean') next.extendRight = cmd.extendRight;
+  if (typeof cmd.hidden === 'boolean') next.hidden = cmd.hidden;
+  if (typeof cmd.locked === 'boolean') next.locked = cmd.locked;
+  if (cmd.textColor) next.textColor = cmd.textColor;
+  if (typeof cmd.fontSize === 'number') next.fontSize = Math.max(7, Math.min(24, cmd.fontSize));
+  if (typeof cmd.bold === 'boolean') next.textBold = cmd.bold;
+  if (typeof cmd.italic === 'boolean') next.textItalic = cmd.italic;
+  if (cmd.hAlign) next.textHAlign = cmd.hAlign;
+  if (cmd.vAlign) next.textVAlign = cmd.vAlign;
+
+  // Tool conversion (keeps points/style intact)
+  if (cmd.newTool) {
+    next.toolId = cmd.newTool;
+    if (cmd.newTool === 'horizontal' || cmd.newTool === 'horizontal_ray') {
+      next.type = 'horizontal';
+      next.extendLeft = cmd.newTool === 'horizontal';
+      next.extendRight = true;
+    } else if (cmd.newTool === 'arrow') {
+      next.type = 'arrow';
+      next.arrowHead = true;
+      next.rightArrow = true;
+    } else if (cmd.newTool === 'ray') {
+      next.type = 'line';
+      next.extendRight = true;
+      next.arrowHead = false;
+      next.rightArrow = false;
+    } else if (cmd.newTool === 'trendline') {
+      next.type = 'line';
+      next.extendRight = false;
+      next.arrowHead = false;
+      next.rightArrow = false;
+    }
+  }
+
+  // Price & position adjustments
+  const isPos = next.toolId === 'long_position' || next.toolId === 'short_position';
+  if (isPos) {
+    if (isValidPrice(cmd.entry, referencePrice) && next.points[0]) {
+      next.points[0].price = cmd.entry;
+    }
+    if (isValidPrice(cmd.tp, referencePrice)) {
+      next.tpPrice = cmd.tp;
+      if (next.points[1]) next.points[1].price = cmd.tp;
+    }
+    if (isValidPrice(cmd.sl, referencePrice)) {
+      next.slPrice = cmd.sl;
+    }
+    if (cmd.posAlwaysShowStats !== undefined || cmd.posTargetColor || cmd.posStopColor) {
+      next.positionConfig = {
+        ...(next.positionConfig || buildDefaultAiPositionConfig(isDark)),
+        ...(cmd.posAlwaysShowStats !== undefined ? { alwaysShowStats: cmd.posAlwaysShowStats } : {}),
+        ...(cmd.posTargetColor ? { targetFillColor: cmd.posTargetColor } : {}),
+        ...(cmd.posStopColor ? { stopFillColor: cmd.posStopColor } : {}),
+      };
+    }
+  } else {
+    if (isValidPrice(cmd.price, referencePrice) && next.points[0]) {
+      const oldP0 = typeof next.points[0].price === 'number' ? next.points[0].price : cmd.price;
+      const delta = cmd.price - oldP0;
+      next.points[0].price = cmd.price;
+      if (next.points.length > 1 && cmd.price2 === undefined && typeof next.points[1].price === 'number') {
+        next.points[1].price = next.points[1].price + delta;
+      }
+    }
+    if (isValidPrice(cmd.price1, referencePrice) && next.points[0]) {
+      next.points[0].price = cmd.price1;
+    }
+    if (isValidPrice(cmd.price2, referencePrice)) {
+      if (next.points.length > 1) {
+        next.points[next.points.length - 1].price = cmd.price2;
+      }
+    }
+  }
+
+  // Optional bar/time repositioning
+  if (typeof cmd.bar1 === 'number' && next.points[0]) {
+    next.points[0].time = resolveTimeForOffset(candles, granularity, cmd.bar1);
+  } else if (typeof cmd.time1 === 'number' && next.points[0]) {
+    next.points[0].time = findNearestCandleTime(candles, cmd.time1, -10, granularity);
+  }
+  if (next.points.length > 1) {
+    if (typeof cmd.bar2 === 'number') {
+      next.points[next.points.length - 1].time = resolveTimeForOffset(candles, granularity, cmd.bar2);
+    } else if (typeof cmd.time2 === 'number') {
+      next.points[next.points.length - 1].time = findNearestCandleTime(candles, cmd.time2, 0, granularity);
+    }
+  }
+
+  // Fib-specific modifiers
+  if (
+    next.toolId === 'fib_retracement' ||
+    next.type === 'fib'
+  ) {
+    const baseFib = next.fibConfig || { ...DEFAULT_ENGINE_FIB_CONFIG };
+    next.fibConfig = {
+      ...baseFib,
+      ...(cmd.fibShowBg !== undefined ? { showBackground: cmd.fibShowBg } : {}),
+      ...(cmd.fibShowPrices !== undefined ? { showPrices: cmd.fibShowPrices } : {}),
+      ...(cmd.fibShowLevels !== undefined ? { showLevels: cmd.fibShowLevels } : {}),
+      ...(cmd.fibReverse !== undefined ? { reverse: !baseFib.reverse } : {}),
+      ...(cmd.fibOneColor ? { useOneColor: true, oneColor: cmd.fibOneColor } : {}),
+      ...(cmd.style ? { lineStyle: cmd.style === 'dotted' ? 'DOTTED' : cmd.style === 'dashed' ? 'DASHED' : 'SOLID' } : {}),
+      ...(typeof cmd.width === 'number' ? { lineWidth: Math.max(0.5, Math.min(6, cmd.width)) } : {}),
+    };
+  }
+
+  return next;
+}
+
+export interface ApplyAiDrawingMutationsParams {
+  existingStrokes: PenStroke[];
+  selectedStrokeId: string | null;
+  symbolId: string;
+  candles: Candle[];
+  granularity: number;
+  referencePrice: number;
+  commands: RawAiChartDrawingCommand[];
+  isDarkTheme?: boolean;
+}
+
+export interface AiDrawingMutationResult {
+  nextStrokes: PenStroke[];
+  modifiedIds: string[];
+  addedIds: string[];
+  deletedCount: number;
+  summaryLabels: string[];
+  changed: boolean;
+}
+
+/**
+ * Applies structured add/modify/delete/clear_all commands onto the existing chart drawings
+ * array while keeping every untouched user drawing intact.
+ */
+export function applyAiDrawingMutations(
+  params: ApplyAiDrawingMutationsParams
+): AiDrawingMutationResult {
+  const {
+    existingStrokes,
+    selectedStrokeId,
+    symbolId,
+    candles,
+    granularity,
+    referencePrice,
+    commands,
+    isDarkTheme = true,
+  } = params;
+
+  let nextStrokes = existingStrokes.map((s) => ({
+    ...s,
+    points: s.points.map((pt) => ({ ...pt })),
+  }));
+  const modifiedIds: string[] = [];
+  const addedIds: string[] = [];
+  const summaryLabels: string[] = [];
+  let deletedCount = 0;
+
+  for (const cmd of commands) {
+    const action = cmd.action || 'add';
+
+    if (action === 'clear_all') {
+      deletedCount += nextStrokes.length;
+      nextStrokes = [];
+      summaryLabels.push('Hapus semua');
+      continue;
+    }
+
+    if (action === 'delete') {
+      const indices = matchTargetStrokeIndices(nextStrokes, selectedStrokeId, cmd);
+      if (indices.length > 0) {
+        const idxSet = new Set(indices);
+        for (const i of indices) {
+          const removed = nextStrokes[i];
+          if (removed) summaryLabels.push(`Hapus ${removed.labelText || removed.toolId || 'gambar'}`);
+        }
+        nextStrokes = nextStrokes.filter((_, i) => !idxSet.has(i));
+        deletedCount += indices.length;
+      }
+      continue;
+    }
+
+    if (action === 'modify') {
+      const indices = matchTargetStrokeIndices(nextStrokes, selectedStrokeId, cmd);
+      for (const idx of indices) {
+        const orig = nextStrokes[idx];
+        if (!orig) continue;
+        const patched = applyPatchToStroke(
+          orig,
+          cmd,
+          candles,
+          granularity,
+          referencePrice,
+          isDarkTheme
+        );
+        nextStrokes[idx] = patched;
+        if (!modifiedIds.includes(patched.id)) modifiedIds.push(patched.id);
+        summaryLabels.push(`Ubah ${patched.labelText || patched.toolId || 'gambar'}`);
+      }
+      continue;
+    }
+
+    // action === 'add'
+    if (cmd.tool) {
+      const created = convertCommandToPenStroke(
+        cmd,
+        symbolId,
+        nextStrokes.length,
+        candles,
+        granularity,
+        referencePrice,
+        isDarkTheme
+      );
+      if (created) {
+        // Ensure unique ID even when adding alongside existing strokes
+        const uniqueId = `${created.id}_${Date.now().toString(36).slice(-4)}`;
+        const finalStroke = { ...created, id: uniqueId };
+        nextStrokes.push(finalStroke);
+        addedIds.push(finalStroke.id);
+        summaryLabels.push(finalStroke.labelText || finalStroke.toolId || 'Gambar');
+      }
+    }
+  }
+
+  return {
+    nextStrokes,
+    modifiedIds,
+    addedIds,
+    deletedCount,
+    summaryLabels: summaryLabels.slice(0, 6),
+    changed: modifiedIds.length > 0 || addedIds.length > 0 || deletedCount > 0,
   };
 }
