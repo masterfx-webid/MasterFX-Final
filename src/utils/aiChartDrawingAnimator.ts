@@ -62,6 +62,8 @@ function deriveShortToolLabel(stroke: PenStroke): string {
       return 'SELL';
     case 'arrow':
       return 'Target';
+    case 'ai_sandbox':
+      return 'Diagram';
     default:
       return 'AI';
   }

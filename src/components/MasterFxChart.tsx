@@ -120,6 +120,7 @@ import {
   getAiAnimStrokeProgress,
   renderAiDrawingAnimationOverlay,
 } from '../utils/aiChartDrawingAnimator';
+import type { AiSandboxPrimitive } from '../utils/aiChartDrawingEngine';
 import {
   DrawingSelectionOverlay,
   SelectionOverlayGeometry,
@@ -277,6 +278,7 @@ export interface PenStroke {
   tpPrice?: number | null;
   slPrice?: number | null;
   visibility?: DrawingVisibilityConfig;
+  sandboxShapes?: AiSandboxPrimitive[];
 }
 
 interface MasterFxChartProps {
@@ -2880,6 +2882,351 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         ctx.stroke();
         ctx.restore();
       };
+
+      // 0. Declarative AI Sandbox custom shapes (100% AI-composed, zoom/pan/4K-aware)
+      if (toolId === 'ai_sandbox' && Array.isArray(stroke.sandboxShapes) && stroke.sandboxShapes.length > 0) {
+        const resolveAnchor = (a: { time?: number | null; price: number }) =>
+          resolvePointScreen({ x: 0, y: 0, time: a.time ?? null, price: a.price, logical: null });
+        const drawMiniArrowHead = (x0: number, y0: number, x1: number, y1: number, col: string, lw: number) => {
+          const dist = Math.hypot(x1 - x0, y1 - y0);
+          if (dist < 4) return;
+          const angle = Math.atan2(y1 - y0, x1 - x0);
+          const headLen = Math.max(8, lw * 3.8);
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = lw;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x1 - headLen * Math.cos(angle - Math.PI / 6), y1 - headLen * Math.sin(angle - Math.PI / 6));
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x1 - headLen * Math.cos(angle + Math.PI / 6), y1 - headLen * Math.sin(angle + Math.PI / 6));
+          ctx.stroke();
+          ctx.restore();
+        };
+        const drawRoundedRect = (x: number, y: number, w: number, h: number, r: number) => {
+          const rr = Math.max(0, Math.min(r, Math.min(Math.abs(w), Math.abs(h)) / 2));
+          ctx.beginPath();
+          if (rr > 0 && typeof ctx.roundRect === 'function') {
+            ctx.roundRect(x, y, w, h, rr);
+          } else {
+            ctx.rect(x, y, w, h);
+          }
+        };
+
+        const globalAlpha = typeof stroke.lineOpacity === 'number' ? Math.max(0.05, Math.min(1, stroke.lineOpacity)) : 1;
+        ctx.save();
+        ctx.globalAlpha = globalAlpha;
+
+        for (const sh of stroke.sandboxShapes) {
+          if (!sh || !Array.isArray(sh.points) || sh.points.length === 0) continue;
+          const shColor = resolveInk(sh.color || stroke.color);
+          const shFill = sh.fillColor || sh.color || stroke.fillColor || stroke.color;
+          const shFillAlpha = typeof sh.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, sh.fillOpacity)) : 0;
+          const shWidth = typeof sh.width === 'number' ? Math.max(0.75, Math.min(6, sh.width)) : 1.5;
+          const shLw = shWidth < 1 ? snapHairlineWidth(shWidth, activeDpr) : snapLineWidth(shWidth, activeDpr);
+          const shDash = lineStyleToDash(sh.style || 'SOLID', shWidth);
+          const shFontPx = typeof sh.fontSize === 'number' ? Math.max(8, Math.min(18, sh.fontSize)) : 9.5;
+          const shFont = `${sh.bold !== false ? 'bold ' : ''}${shFontPx}px "Plus Jakarta Sans", "JetBrains Mono", sans-serif`;
+          const shTextCol = sh.textColor ? resolveInk(sh.textColor) : shColor;
+          const pts = sh.points.map(resolveAnchor);
+
+          if (sh.kind === 'level') {
+            const a0 = sh.points[0];
+            const p0 = pts[0];
+            const crispY = snapStrokeCoord(p0.y, activeDpr, shLw.physicalPx);
+            const hasStartTime = typeof a0.time === 'number' && a0.time > 0;
+            const xStart = sh.extendLeft || !hasStartTime ? 0 : Math.max(0, Math.min(chartDrawWidth, p0.x));
+            const xEnd = sh.extendRight === false ? Math.min(chartDrawWidth, p0.x + 120) : chartDrawWidth;
+
+            ctx.save();
+            ctx.strokeStyle = shColor;
+            ctx.lineWidth = shLw.width;
+            ctx.setLineDash(shDash);
+            ctx.beginPath();
+            ctx.moveTo(xStart, crispY);
+            ctx.lineTo(xEnd, crispY);
+            ctx.stroke();
+
+            if (sh.label) {
+              ctx.setLineDash([]);
+              ctx.font = shFont;
+              ctx.fillStyle = shTextCol;
+              ctx.textAlign = sh.labelAlign || 'left';
+              ctx.textBaseline = sh.labelVAlign === 'bottom' ? 'top' : 'bottom';
+              const lx =
+                sh.labelAlign === 'right'
+                  ? xEnd - 6
+                  : sh.labelAlign === 'center'
+                    ? (xStart + xEnd) / 2
+                    : xStart + 6;
+              const ly = sh.labelVAlign === 'bottom' ? crispY + 4 : crispY - 4;
+              ctx.fillText(sh.label, lx, ly);
+            }
+
+            if (sh.showPrice && typeof a0.price === 'number') {
+              const pStr = a0.price.toFixed(dec);
+              ctx.font = 'bold 9px "JetBrains Mono", monospace';
+              const tw = ctx.measureText(pStr).width + 10;
+              const px = Math.max(4, chartDrawWidth - tw - 4);
+              ctx.fillStyle = shColor;
+              drawRoundedRect(px, crispY - 8, tw, 16, 3);
+              ctx.fill();
+              ctx.fillStyle = isColorLight(shColor) ? '#131722' : '#ffffff';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(pStr, px + tw / 2, crispY + 0.5);
+            }
+            ctx.restore();
+            continue;
+          }
+
+          if ((sh.kind === 'zone' || sh.kind === 'rect') && pts.length >= 2) {
+            const xMin = Math.min(pts[0].x, pts[1].x);
+            const xMax = Math.max(pts[0].x, pts[1].x);
+            const yMin = Math.min(pts[0].y, pts[1].y);
+            const yMax = Math.max(pts[0].y, pts[1].y);
+            const w = Math.max(4, xMax - xMin);
+            const h = Math.max(4, yMax - yMin);
+            const rx = sh.radius ?? (sh.kind === 'zone' ? 2 : 0);
+
+            ctx.save();
+            if (shFillAlpha > 0) {
+              ctx.globalAlpha = globalAlpha * shFillAlpha;
+              ctx.fillStyle = shFill;
+              drawRoundedRect(xMin, yMin, w, h, rx);
+              ctx.fill();
+            }
+            ctx.globalAlpha = globalAlpha * 0.92;
+            ctx.strokeStyle = shColor;
+            ctx.lineWidth = shLw.width;
+            ctx.setLineDash(shDash);
+            drawRoundedRect(xMin, yMin, w, h, rx);
+            ctx.stroke();
+
+            if (sh.midline) {
+              const midY = snapStrokeCoord((yMin + yMax) / 2, activeDpr, shLw.physicalPx);
+              ctx.setLineDash([4, 3]);
+              ctx.globalAlpha = globalAlpha * 0.7;
+              ctx.beginPath();
+              ctx.moveTo(xMin, midY);
+              ctx.lineTo(xMax, midY);
+              ctx.stroke();
+            }
+
+            if (sh.label) {
+              ctx.globalAlpha = globalAlpha;
+              ctx.setLineDash([]);
+              ctx.font = shFont;
+              ctx.fillStyle = shTextCol;
+              const align = sh.labelAlign || 'left';
+              ctx.textAlign = align;
+              ctx.textBaseline = sh.labelVAlign || 'top';
+              const lx = align === 'right' ? xMax - 6 : align === 'center' ? (xMin + xMax) / 2 : xMin + 6;
+              const ly = sh.labelVAlign === 'bottom' ? yMax - 4 : sh.labelVAlign === 'middle' ? (yMin + yMax) / 2 : yMin + 4;
+              ctx.fillText(sh.label, lx, ly);
+              if (sh.sublabel) {
+                ctx.font = `500 ${Math.max(8, shFontPx - 1)}px "Plus Jakarta Sans", sans-serif`;
+                ctx.globalAlpha = globalAlpha * 0.82;
+                ctx.fillText(sh.sublabel, lx, ly + shFontPx + 3);
+              }
+            }
+            ctx.restore();
+            continue;
+          }
+
+          if ((sh.kind === 'line' || sh.kind === 'ray' || sh.kind === 'arrow') && pts.length >= 2) {
+            let x0 = pts[0].x;
+            let y0 = pts[0].y;
+            let x1 = pts[1].x;
+            let y1 = pts[1].y;
+            const dx = x1 - x0;
+            const dy = y1 - y0;
+            if ((sh.kind === 'ray' || sh.extendRight) && Math.abs(dx) > 0.5) {
+              const t = dx > 0 ? (chartDrawWidth - x0) / dx : (0 - x0) / dx;
+              if (t > 1) {
+                x1 = x0 + dx * t;
+                y1 = y0 + dy * t;
+              }
+            }
+            if (sh.extendLeft && Math.abs(dx) > 0.5) {
+              const t = dx > 0 ? (0 - x1) / -dx : (chartDrawWidth - x1) / -dx;
+              if (t > 1) {
+                x0 = x1 - dx * t;
+                y0 = y1 - dy * t;
+              }
+            }
+
+            ctx.save();
+            ctx.strokeStyle = shColor;
+            ctx.lineWidth = shLw.width;
+            ctx.setLineDash(shDash);
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+
+            if (sh.arrowEnd || sh.kind === 'arrow') {
+              drawMiniArrowHead(x0, y0, x1, y1, shColor, shLw.width);
+            }
+            if (sh.arrowStart) {
+              drawMiniArrowHead(x1, y1, x0, y0, shColor, shLw.width);
+            }
+            if (sh.label) {
+              ctx.setLineDash([]);
+              ctx.font = shFont;
+              ctx.fillStyle = shTextCol;
+              ctx.textAlign = sh.labelAlign || 'center';
+              ctx.textBaseline = 'bottom';
+              ctx.fillText(sh.label, (pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2 - 5);
+            }
+            ctx.restore();
+            continue;
+          }
+
+          if ((sh.kind === 'polyline' || sh.kind === 'polygon') && pts.length >= 2) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            if (sh.smooth && pts.length >= 3) {
+              for (let i = 1; i < pts.length - 1; i++) {
+                const xc = (pts[i].x + pts[i + 1].x) / 2;
+                const yc = (pts[i].y + pts[i + 1].y) / 2;
+                ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
+              }
+              ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+            } else {
+              for (let i = 1; i < pts.length; i++) {
+                ctx.lineTo(pts[i].x, pts[i].y);
+              }
+            }
+            if (sh.kind === 'polygon' && pts.length >= 3) {
+              ctx.closePath();
+              if (shFillAlpha > 0) {
+                ctx.globalAlpha = globalAlpha * shFillAlpha;
+                ctx.fillStyle = shFill;
+                ctx.fill();
+                ctx.globalAlpha = globalAlpha;
+              }
+            }
+            ctx.strokeStyle = shColor;
+            ctx.lineWidth = shLw.width;
+            ctx.setLineDash(shDash);
+            ctx.stroke();
+
+            if (sh.arrowEnd && pts.length >= 2) {
+              const a = pts[pts.length - 2];
+              const b = pts[pts.length - 1];
+              drawMiniArrowHead(a.x, a.y, b.x, b.y, shColor, shLw.width);
+            }
+            if (sh.label) {
+              const lastP = pts[pts.length - 1];
+              ctx.setLineDash([]);
+              ctx.font = shFont;
+              ctx.fillStyle = shTextCol;
+              ctx.textAlign = sh.labelAlign || 'left';
+              ctx.textBaseline = 'bottom';
+              ctx.fillText(sh.label, lastP.x + 5, lastP.y - 5);
+            }
+            ctx.restore();
+            continue;
+          }
+
+          if ((sh.kind === 'circle' || sh.kind === 'ellipse') && pts.length >= 2) {
+            const p0 = pts[0];
+            const p1 = pts[1];
+            const rx = sh.kind === 'circle' ? Math.max(8, Math.hypot(p1.x - p0.x, p1.y - p0.y)) : Math.max(8, Math.abs(p1.x - p0.x) / 2);
+            const ry = sh.kind === 'circle' ? rx : Math.max(8, Math.abs(p1.y - p0.y) / 2);
+            const cx = sh.kind === 'circle' ? p0.x : (p0.x + p1.x) / 2;
+            const cy = sh.kind === 'circle' ? p0.y : (p0.y + p1.y) / 2;
+            ctx.save();
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+            if (shFillAlpha > 0) {
+              ctx.globalAlpha = globalAlpha * shFillAlpha;
+              ctx.fillStyle = shFill;
+              ctx.fill();
+              ctx.globalAlpha = globalAlpha;
+            }
+            ctx.strokeStyle = shColor;
+            ctx.lineWidth = shLw.width;
+            ctx.setLineDash(shDash);
+            ctx.stroke();
+            if (sh.label) {
+              ctx.setLineDash([]);
+              ctx.font = shFont;
+              ctx.fillStyle = shTextCol;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'bottom';
+              ctx.fillText(sh.label, cx, cy - ry - 4);
+            }
+            ctx.restore();
+            continue;
+          }
+
+          if ((sh.kind === 'badge' || sh.kind === 'callout' || sh.kind === 'text') && sh.label) {
+            const p0 = pts[0];
+            ctx.save();
+            ctx.font = shFont;
+            if (sh.kind === 'text') {
+              ctx.fillStyle = shTextCol;
+              ctx.textAlign = sh.labelAlign || 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(sh.label, p0.x, p0.y - 10);
+              if (sh.sublabel) {
+                ctx.font = `500 ${Math.max(8, shFontPx - 1)}px "Plus Jakarta Sans", sans-serif`;
+                ctx.fillText(sh.sublabel, p0.x, p0.y + 3);
+              }
+            } else {
+              const tw1 = ctx.measureText(sh.label).width;
+              let tw2 = 0;
+              if (sh.sublabel) {
+                ctx.font = `500 ${Math.max(8, shFontPx - 1)}px "Plus Jakarta Sans", sans-serif`;
+                tw2 = ctx.measureText(sh.sublabel).width;
+              }
+              const bw = Math.max(tw1, tw2) + 14;
+              const bh = sh.sublabel ? shFontPx * 2 + 12 : shFontPx + 10;
+              const bx = Math.max(4, Math.min(chartDrawWidth - bw - 4, p0.x - bw / 2));
+              const by = Math.max(4, p0.y - bh - 12);
+
+              if (sh.kind === 'callout') {
+                ctx.strokeStyle = shColor;
+                ctx.lineWidth = 1.1;
+                ctx.beginPath();
+                ctx.moveTo(p0.x, p0.y);
+                ctx.lineTo(bx + bw / 2, by + bh);
+                ctx.stroke();
+                ctx.fillStyle = shColor;
+                ctx.beginPath();
+                ctx.arc(p0.x, p0.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+              }
+
+              ctx.fillStyle = isDarkChart ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.95)';
+              ctx.strokeStyle = shColor;
+              ctx.lineWidth = 1.2;
+              drawRoundedRect(bx, by, bw, bh, 5);
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.font = shFont;
+              ctx.fillStyle = shTextCol;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(sh.label, bx + bw / 2, sh.sublabel ? by + shFontPx * 0.65 + 3 : by + bh / 2 + 0.5);
+              if (sh.sublabel) {
+                ctx.font = `500 ${Math.max(8, shFontPx - 1)}px "Plus Jakarta Sans", sans-serif`;
+                ctx.fillStyle = isDarkChart ? '#cbd5e1' : '#475569';
+                ctx.fillText(sh.sublabel, bx + bw / 2, by + shFontPx * 1.65 + 5);
+              }
+            }
+            ctx.restore();
+          }
+        }
+
+        ctx.restore();
+        return;
+      }
 
       // 0a. Single-point Horizontal / Ray / Vertical / Cross Line
       if (['horizontal', 'horizontal_ray', 'vertical', 'cross_line'].includes(toolId) || (stroke.type === 'horizontal' && !toolId)) {
@@ -8786,7 +9133,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 : null;
             ctx.save();
             ctx.beginPath();
-            if (stroke.toolId === 'horizontal') {
+            if (stroke.toolId === 'horizontal' || stroke.toolId === 'ai_sandbox') {
               ctx.rect(0, 0, Math.max(24, chartDrawWidth * progress), height);
             } else if (stroke.toolId === 'horizontal_ray' && p0) {
               const startX = Math.max(0, p0.x);

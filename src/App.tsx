@@ -122,11 +122,7 @@ import { idleScheduler, TaskPriority } from './utils/idleScheduler';
 const MasterFxAiModal = lazy(() => import('./components/MasterFxAiModal').then((m) => ({ default: m.MasterFxAiModal })));
 const AiSettingsPage = lazy(() => import('./components/AiSettingsPage').then((m) => ({ default: m.AiSettingsPage })));
 import { ChatMessage } from './services/prexzyAiService';
-import {
-  AI_PLAN_STROKE_ID_PREFIX,
-  buildAiPlanPenStrokes,
-  ParsedAiExecutionPlan,
-} from './utils/aiExecutionPlanParser';
+import { AI_PLAN_STROKE_ID_PREFIX } from './utils/aiChartDrawingEngine';
 const OnboardingLandingPage = lazy(() => import('./components/OnboardingLandingPage').then((m) => ({ default: m.OnboardingLandingPage })));
 import { AlertCircle, ChevronLeft, Megaphone, RefreshCw, Users, X } from 'lucide-react';
 import {
@@ -773,14 +769,6 @@ export default function App() {
       penHistoryActionsRef.current?.replayAiDrawAnimation?.(symbolId);
     }, 80);
   }, []);
-
-  const handleApplyAiExecutionPlan = useCallback(
-    (symbolId: string, plan: ParsedAiExecutionPlan) => {
-      const strokes = buildAiPlanPenStrokes(symbolId, plan);
-      handleApplyAiChartDrawings(symbolId, strokes, { animate: true });
-    },
-    [handleApplyAiChartDrawings]
-  );
 
   const handleClearAiExecutionPlan = useCallback((symbolId: string) => {
     if (penHistoryActionsRef.current?.clearAiPlanStrokes) {
@@ -8575,7 +8563,6 @@ export default function App() {
             newsHeadlines={newsHeadlines && newsHeadlines.length > 0 ? newsHeadlines : newsPreloader.getHeadlines(currentSymbol.code)}
             upcomingEvents={economicEvents}
             activeTab={activeTab === 'news' ? newsSubTab : activeTab}
-            onApplyAiExecutionPlan={handleApplyAiExecutionPlan}
             onApplyAiChartDrawings={handleApplyAiChartDrawings}
             onApplyAllChartDrawings={handleApplyAllChartDrawings}
             onReplayAiChartDrawings={handleReplayAiChartDrawings}

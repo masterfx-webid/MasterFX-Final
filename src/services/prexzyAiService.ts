@@ -34,7 +34,7 @@ import {
 } from './economicCalendarService';
 import { calculateSmcMtf, calculateRallySmcOnly } from './smcMtfEngine';
 import { getSymbolPipInfo } from '../utils/formatters';
-import { loadCandlesCache } from '../utils/cache';
+import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
   DeatcodeBalanceInfo,
@@ -632,6 +632,323 @@ interface FullHistoryDigest {
   hasSufficientHistory: boolean;
 }
 
+interface DetectedIfvg {
+  kind: 'Bull IFVG' | 'Bear IFVG'; // Bull IFVG = flipped support (was Bear FVG); Bear IFVG = flipped resistance (was Bull FVG)
+  bottom: number;
+  top: number;
+  formIdx: number;
+  formTime: number;
+  flipIdx: number;
+  flipTime: number;
+  retested: boolean;
+  distance: number;
+}
+
+function scanActiveIfvgs(
+  candles: Candle[],
+  avgRange: number,
+  effectiveLivePrice: number,
+  maxLookback: number = 400
+): DetectedIfvg[] {
+  const n = candles.length;
+  if (n < 6) return [];
+  const localAvgRange = Math.max(1e-9, avgRange);
+  const start = Math.max(2, n - maxLookback);
+  const results: DetectedIfvg[] = [];
+
+  for (let i = start; i < n - 1; i++) {
+    const c0 = candles[i - 2];
+    const c2 = candles[i];
+    const midBar = candles[i - 1];
+    if (!c0 || !c2 || !midBar) continue;
+
+    // 1. Bullish FVG -> closed below bottom => Bearish IFVG (Resistance)
+    if (c2.low > c0.high && c2.low - c0.high >= localAvgRange * 0.2) {
+      const bot = c0.high;
+      const top = c2.low;
+      let flipIdx = -1;
+      for (let j = i + 1; j < n; j++) {
+        if (candles[j].close < bot) {
+          flipIdx = j;
+          break;
+        }
+      }
+      if (flipIdx !== -1) {
+        let invalidated = false;
+        let retested = false;
+        for (let k = flipIdx + 1; k < n; k++) {
+          if (candles[k].close > top) {
+            invalidated = true;
+            break;
+          }
+          if (candles[k].high >= bot) {
+            retested = true;
+          }
+        }
+        if (!invalidated) {
+          results.push({
+            kind: 'Bear IFVG',
+            bottom: bot,
+            top,
+            formIdx: i - 1,
+            formTime: midBar.time,
+            flipIdx,
+            flipTime: candles[flipIdx].time,
+            retested,
+            distance: Math.abs(effectiveLivePrice - (bot + top) / 2),
+          });
+        }
+      }
+    }
+
+    // 2. Bearish FVG -> closed above top => Bullish IFVG (Support)
+    if (c2.high < c0.low && c0.low - c2.high >= localAvgRange * 0.2) {
+      const bot = c2.high;
+      const top = c0.low;
+      let flipIdx = -1;
+      for (let j = i + 1; j < n; j++) {
+        if (candles[j].close > top) {
+          flipIdx = j;
+          break;
+        }
+      }
+      if (flipIdx !== -1) {
+        let invalidated = false;
+        let retested = false;
+        for (let k = flipIdx + 1; k < n; k++) {
+          if (candles[k].close < bot) {
+            invalidated = true;
+            break;
+          }
+          if (candles[k].low <= top) {
+            retested = true;
+          }
+        }
+        if (!invalidated) {
+          results.push({
+            kind: 'Bull IFVG',
+            bottom: bot,
+            top,
+            formIdx: i - 1,
+            formTime: midBar.time,
+            flipIdx,
+            flipTime: candles[flipIdx].time,
+            retested,
+            distance: Math.abs(effectiveLivePrice - (bot + top) / 2),
+          });
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+function calcSimpleEma(values: number[], period: number): number | null {
+  if (values.length < period || period <= 0) return null;
+  const k = 2 / (period + 1);
+  let ema = 0;
+  for (let i = 0; i < period; i++) ema += values[i];
+  ema /= period;
+  for (let i = period; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+  }
+  return ema;
+}
+
+const MTF_CANDIDATES: Array<{ gran: number; label: string }> = [
+  { gran: 60, label: '1m' },
+  { gran: 180, label: '3m' },
+  { gran: 300, label: '5m' },
+  { gran: 900, label: '15m' },
+  { gran: 1800, label: '30m' },
+  { gran: 3600, label: '1h' },
+  { gran: 14400, label: '4h' },
+  { gran: 86400, label: '1d' },
+  { gran: 604800, label: '1w' },
+];
+
+/**
+ * Synchronous 0ms Multi-Timeframe (MTF) analyzer.
+ * Reads cached candles across timeframes and derives missing higher timeframes instantly
+ * via aggregateCandlesToTimeframe — ZERO network requests, ZERO latency overhead.
+ */
+function buildMultiTimeframeDigest(
+  symbolId: string,
+  activeGranularity: number,
+  activeCandles: Candle[],
+  dec: number,
+  effectiveLivePrice: number
+): string {
+  const lastActiveTime = activeCandles.length > 0 ? activeCandles[activeCandles.length - 1].time : 0;
+  const availableBases: Array<{ gran: number; candles: Candle[] }> = [];
+
+  if (activeCandles.length >= 12) {
+    availableBases.push({ gran: activeGranularity, candles: activeCandles });
+  }
+
+  const cachedByGran = new Map<number, Candle[]>();
+  for (const tf of MTF_CANDIDATES) {
+    if (tf.gran === activeGranularity) {
+      if (activeCandles.length > 0) cachedByGran.set(tf.gran, activeCandles);
+      continue;
+    }
+    try {
+      const c = loadCandlesCache(symbolId, tf.gran);
+      if (c && c.length >= 6) {
+        // Guard against leaking future candles when user is in replay mode
+        const lastC = c[c.length - 1]?.time || 0;
+        if (lastActiveTime === 0 || lastC <= lastActiveTime + Math.max(tf.gran, activeGranularity * 2)) {
+          cachedByGran.set(tf.gran, c);
+          availableBases.push({ gran: tf.gran, candles: c });
+        }
+      }
+    } catch {
+      // ignore cache errors
+    }
+  }
+
+  // Prioritize key institutional timeframes (excluding active TF)
+  const priorityOrder = [900, 3600, 14400, 86400, 300, 1800, 60, 604800, 180];
+  const lines: string[] = [];
+
+  for (const gran of priorityOrder) {
+    if (lines.length >= 6) break;
+    if (gran === activeGranularity) continue;
+    const meta = MTF_CANDIDATES.find((t) => t.gran === gran);
+    if (!meta) continue;
+
+    let bars = cachedByGran.get(gran) || null;
+    let sourceTag = 'cache';
+
+    if (!bars || bars.length < 10) {
+      // Attempt instant synchronous aggregation from the finest available lower-TF base
+      const lowerBases = availableBases
+        .filter((b) => b.gran < gran && gran % b.gran === 0 && b.candles.length >= 12)
+        .sort((a, b) => a.gran - b.gran);
+      for (const lb of lowerBases) {
+        const agg = aggregateCandlesToTimeframe(lb.candles, gran);
+        if (agg.length >= 6) {
+          if (!bars || agg.length > bars.length) {
+            bars = agg;
+            sourceTag = `agg`;
+          }
+          break;
+        }
+      }
+    }
+
+    if (!bars || bars.length < 6) continue;
+
+    const bn = bars.length;
+    let sumRange = 0;
+    let gH = -Infinity;
+    let gL = Infinity;
+    const closes: number[] = new Array(bn);
+    for (let i = 0; i < bn; i++) {
+      const bar = bars[i];
+      if (bar.high > gH) gH = bar.high;
+      if (bar.low < gL) gL = bar.low;
+      sumRange += Math.max(0, bar.high - bar.low);
+      closes[i] = bar.close;
+    }
+    const avgR = Math.max(1e-9, sumRange / bn);
+    const lastC = closes[bn - 1];
+    const ema20 = calcSimpleEma(closes, Math.min(20, Math.max(5, Math.floor(bn / 2))));
+    const ema50 = bn >= 30 ? calcSimpleEma(closes, Math.min(50, Math.floor(bn * 0.7))) : null;
+    const bias =
+      ema20 !== null && ema50 !== null
+        ? ema20 > ema50 && lastC >= ema20
+          ? 'BULL'
+          : ema20 < ema50 && lastC <= ema20
+            ? 'BEAR'
+            : lastC >= ema20
+              ? 'BULL-PULL'
+              : 'BEAR-PULL'
+        : ema20 !== null
+          ? lastC >= ema20
+            ? 'BULL'
+            : 'BEAR'
+          : lastC >= bars[0].open
+            ? 'BULL'
+            : 'BEAR';
+
+    // Quick swings
+    const pLen = bn >= 120 ? 4 : bn >= 40 ? 3 : 2;
+    const swH: number[] = [];
+    const swL: number[] = [];
+    for (let i = pLen; i < bn - pLen; i++) {
+      let isH = true;
+      let isL = true;
+      for (let j = i - pLen; j <= i + pLen; j++) {
+        if (j === i) continue;
+        if (bars[j].high >= bars[i].high) isH = false;
+        if (bars[j].low <= bars[i].low) isL = false;
+        if (!isH && !isL) break;
+      }
+      if (isH) swH.push(bars[i].high);
+      else if (isL) swL.push(bars[i].low);
+    }
+    let struct = 'RNG';
+    if (swH.length >= 2 && swL.length >= 2) {
+      const hUp = swH[swH.length - 1] > swH[swH.length - 2];
+      const lUp = swL[swL.length - 1] > swL[swL.length - 2];
+      struct = hUp && lUp ? 'HH/HL' : !hUp && !lUp ? 'LH/LL' : hUp ? 'HH/LL' : 'LH/HL';
+    }
+
+    const latestH = swH.length > 0 ? swH[swH.length - 1] : gH;
+    const latestL = swL.length > 0 ? swL[swL.length - 1] : gL;
+
+    // Quick nearest fresh FVG or active IFVG on this TF
+    let keyZone = '';
+    const tfIfvgs = scanActiveIfvgs(bars, avgR, effectiveLivePrice, 120);
+    if (tfIfvgs.length > 0) {
+      tfIfvgs.sort((a, b) => a.distance - b.distance);
+      const topIfvg = tfIfvgs[0];
+      keyZone = ` | ${topIfvg.kind}[${topIfvg.bottom.toFixed(dec)}-${topIfvg.top.toFixed(dec)}]`;
+    } else {
+      for (let i = bn - 2; i >= Math.max(2, bn - 80); i--) {
+        const c0 = bars[i - 2];
+        const c2 = bars[i];
+        if (c2.low > c0.high && c2.low - c0.high >= avgR * 0.25) {
+          let filled = false;
+          for (let j = i + 1; j < bn; j++) {
+            if (bars[j].low <= c0.high) {
+              filled = true;
+              break;
+            }
+          }
+          if (!filled) {
+            keyZone = ` | BullFVG[${c0.high.toFixed(dec)}-${c2.low.toFixed(dec)}]`;
+            break;
+          }
+        }
+        if (c2.high < c0.low && c0.low - c2.high >= avgR * 0.25) {
+          let filled = false;
+          for (let j = i + 1; j < bn; j++) {
+            if (bars[j].high >= c0.low) {
+              filled = true;
+              break;
+            }
+          }
+          if (!filled) {
+            keyZone = ` | BearFVG[${c2.high.toFixed(dec)}-${c0.low.toFixed(dec)}]`;
+            break;
+          }
+        }
+      }
+    }
+
+    lines.push(
+      `• [${meta.label} · ${bn}b/${sourceTag}] Bias=${bias} Struct=${struct} SwH=${latestH.toFixed(dec)} SwL=${latestL.toFixed(dec)}${keyZone}`
+    );
+  }
+
+  return lines.length > 0
+    ? lines.join('\n')
+    : '• Hanya timeframe aktif yang saat ini tersimpan di cache (analisis penuh dilakukan di TF aktif).';
+}
+
 /**
  * Deterministically scans the ENTIRE loaded candle history (thousands of bars in <2ms)
  * to extract multi-phase trajectory, swing highs/lows, BOS/CHoCH structure, displacement legs,
@@ -771,7 +1088,8 @@ function analyzeFullCandleHistory(
     else structureState = 'KONSOLIDASI / KOMPRESI (LH/HL)';
   }
 
-  // Detect recent BOS / CHoCH break across history
+  // Detect recent BOS / CHoCH break across history (with exact bar offset & unix timestamp)
+  const barOff = (idx: number) => idx - (n - 1); // 0 = live, -N = past
   let lastBreakText = 'Belum ada penembusan swing baru.';
   if (swings.length >= 3) {
     let lastTrend: 'bull' | 'bear' | null = null;
@@ -787,12 +1105,12 @@ function analyzeFullCandleHistory(
       const c = candles[i];
       if (activeSwingH && c.close > activeSwingH.price) {
         const label = lastTrend === 'bear' ? 'CHoCH BULLISH' : 'BOS BULLISH';
-        lastBreakText = `${label} menembus ${activeSwingH.price.toFixed(dec)} pada ${formatShortIdDateTime(c.time)}`;
+        lastBreakText = `${label} menembus ${activeSwingH.price.toFixed(dec)} (bar=${barOff(i)}, t=${c.time}, dari swing bar=${barOff(activeSwingH.idx)})`;
         lastTrend = 'bull';
         activeSwingH = null;
       } else if (activeSwingL && c.close < activeSwingL.price) {
         const label = lastTrend === 'bull' ? 'CHoCH BEARISH' : 'BOS BEARISH';
-        lastBreakText = `${label} menembus ${activeSwingL.price.toFixed(dec)} pada ${formatShortIdDateTime(c.time)}`;
+        lastBreakText = `${label} menembus ${activeSwingL.price.toFixed(dec)} (bar=${barOff(i)}, t=${c.time}, dari swing bar=${barOff(activeSwingL.idx)})`;
         lastTrend = 'bear';
         activeSwingL = null;
       }
@@ -804,6 +1122,7 @@ function analyzeFullCandleHistory(
     type: 'Bull' | 'Bear';
     bottom: number;
     top: number;
+    idx: number;
     time: number;
     displacementRatio: number;
     touched: boolean;
@@ -847,6 +1166,7 @@ function analyzeFullCandleHistory(
           type: 'Bull',
           bottom: bot,
           top,
+          idx: i,
           time: obBar.time,
           displacementRatio: maxBullDisp,
           touched,
@@ -870,6 +1190,7 @@ function analyzeFullCandleHistory(
           type: 'Bear',
           bottom: bot,
           top,
+          idx: i,
           time: obBar.time,
           displacementRatio: maxBearDisp,
           touched,
@@ -899,7 +1220,7 @@ function analyzeFullCandleHistory(
         : effectiveLivePrice < ob.bottom
           ? `${(ob.bottom - effectiveLivePrice).toFixed(dec)} pts di atas harga`
           : 'HARGA DI DALAM ZONA';
-    return `  • ${label}: [${ob.bottom.toFixed(dec)} - ${ob.top.toFixed(dec)}] (${formatShortIdDateTime(ob.time)}, disp ${ob.displacementRatio.toFixed(1)}x ATR, ${rel}) [${status}]`;
+    return `  • ${label}: [${ob.bottom.toFixed(dec)} - ${ob.top.toFixed(dec)}] (bar=${barOff(ob.idx)}, t=${ob.time}, disp ${ob.displacementRatio.toFixed(1)}x ATR, ${rel}) [${status}]`;
   };
 
   const detectedObLines = [
@@ -911,7 +1232,7 @@ function analyzeFullCandleHistory(
       ? `HASIL PINDAI FULL-HISTORY ORDER BLOCK (DARI ${n.toLocaleString('id-ID')} CANDLE, DISPLACEMENT + BELUM TERMITIGASI):\n${detectedObLines.join('\n')}`
       : '';
 
-  // Also scan nearest unmitigated FVG from full history
+  // Scan nearest unmitigated FVG from full history (with exact bar offset & unix timestamp)
   let nearestBullFvg: string | null = null;
   let nearestBearFvg: string | null = null;
   for (let i = n - 2; i >= Math.max(2, n - 500); i--) {
@@ -926,7 +1247,7 @@ function analyzeFullCandleHistory(
         }
       }
       if (!filled) {
-        nearestBullFvg = `Bullish FVG [${c0.high.toFixed(dec)} - ${c2.low.toFixed(dec)}] (${formatShortIdDateTime(candles[i - 1].time)})`;
+        nearestBullFvg = `Bullish FVG [${c0.high.toFixed(dec)} - ${c2.low.toFixed(dec)}] (bar=${barOff(i - 1)}, t=${candles[i - 1].time})`;
       }
     }
     if (!nearestBearFvg && c2.high < c0.low && c0.low - c2.high >= localAvgRange * 0.25) {
@@ -938,14 +1259,29 @@ function analyzeFullCandleHistory(
         }
       }
       if (!filled) {
-        nearestBearFvg = `Bearish FVG [${c2.high.toFixed(dec)} - ${c0.low.toFixed(dec)}] (${formatShortIdDateTime(candles[i - 1].time)})`;
+        nearestBearFvg = `Bearish FVG [${c2.high.toFixed(dec)} - ${c0.low.toFixed(dec)}] (bar=${barOff(i - 1)}, t=${candles[i - 1].time})`;
       }
     }
     if (nearestBullFvg && nearestBearFvg) break;
   }
 
-  const swingHighStr = recentHighs.map((s) => `${s.price.toFixed(dec)} (${formatShortIdDateTime(s.time)})`).join(', ') || '-';
-  const swingLowStr = recentLows.map((s) => `${s.price.toFixed(dec)} (${formatShortIdDateTime(s.time)})`).join(', ') || '-';
+  // Scan active IFVGs (Inverse Fair Value Gaps — FVGs decisively broken & flipped into S/R)
+  const allIfvgs = scanActiveIfvgs(candles, localAvgRange, effectiveLivePrice, 400);
+  const sortIfvg = (a: DetectedIfvg, b: DetectedIfvg) => {
+    if (a.retested !== b.retested) return a.retested ? 1 : -1;
+    return a.distance - b.distance;
+  };
+  const topBullIfvgs = allIfvgs.filter((x) => x.kind === 'Bull IFVG').sort(sortIfvg).slice(0, 2);
+  const topBearIfvgs = allIfvgs.filter((x) => x.kind === 'Bear IFVG').sort(sortIfvg).slice(0, 2);
+  const activeIfvgList = [...topBullIfvgs, ...topBearIfvgs].map(
+    (x) =>
+      `${x.kind} (${x.kind === 'Bull IFVG' ? 'Sup' : 'Res'}) [${x.bottom.toFixed(dec)}-${x.top.toFixed(dec)}] bar=${barOff(x.formIdx)}→flip=${barOff(x.flipIdx)} t=${x.formTime} [${x.retested ? 'RETEST' : 'FRESH'}]`
+  );
+
+  const swingHighStr =
+    recentHighs.map((s) => `${s.price.toFixed(dec)} (bar=${barOff(s.idx)}, t=${s.time})`).join(', ') || '-';
+  const swingLowStr =
+    recentLows.map((s) => `${s.price.toFixed(dec)} (bar=${barOff(s.idx)}, t=${s.time})`).join(', ') || '-';
 
   const reportParts = [
     `• Cakupan Penuh History Chart: ${n.toLocaleString('id-ID')} candle | ${rangeText} | ATR Avg Range=${avgRange.toFixed(dec)}`,
@@ -956,6 +1292,9 @@ function analyzeFullCandleHistory(
     ...(nearestBullFvg || nearestBearFvg
       ? [`• FVG Fresh Terdekat: ${[nearestBullFvg, nearestBearFvg].filter(Boolean).join(' | ')}`]
       : []),
+    ...(activeIfvgList.length > 0
+      ? [`• IFVG Aktif (FVG Flip S/R): ${activeIfvgList.join(' | ')}`]
+      : [`• IFVG Aktif (FVG Flip S/R): Tidak ada FVG yang ter-flip valid saat ini.`]),
     ...(phaseLines.length > 0 ? [`• Alur Kronologis Seluruh History (${phaseLines.length} Fase):\n${phaseLines.join('\n')}`] : []),
   ];
 
@@ -1123,6 +1462,13 @@ export class PrexzyAiService {
 
     // Full-history deterministic analysis covering ALL loaded candles (never just the last 6 bars!)
     const historyDigest = analyzeFullCandleHistory(candles || [], dec, effectiveLivePrice);
+    const mtfDigest = buildMultiTimeframeDigest(
+      currentSymbol.id,
+      granularity,
+      candles || [],
+      dec,
+      effectiveLivePrice
+    );
     const sessionExtremes = historyDigest.sessionExtremes;
     const candleSummary = historyDigest.candleSummary;
 
@@ -2119,6 +2465,11 @@ ${historyDigest.fullHistoryReport}
 ${candleSummary}${existingDrawingsBlock}
 
 ==================================================
+1B. ANALISA MULTI-TIMEFRAME INSTAN (MTF)
+==================================================
+${mtfDigest}
+
+==================================================
 2. INDIKATOR AKTIF DI LAYAR (${inv.activeList.length} Aktif)
 ==================================================
 ${smcInfo}
@@ -2144,8 +2495,7 @@ ${newsSection}
 ==================================================
 ${liveMediaSection}
 ${journalSection}
-${historySection}
-${closingReminder}`;
+${historySection}`;
 
     const appGuideBlock = `
 ==================================================
@@ -2154,24 +2504,36 @@ ${closingReminder}`;
 ${appMenuGuideSection}`;
 
     // When the user asks about app menus/settings (e.g. setting Robot/VPS/MT4/MT5),
-    // place the app guide right inside corePrompt so it never gets trimmed by the 7,500-char limit!
+    // place the app guide right inside corePrompt so it never gets trimmed.
     const corePromptWithGuide = isAppHelpRequest ? `${corePrompt}\n${appGuideBlock}` : corePrompt;
     const secondaryWithGuide = isAppHelpRequest ? secondarySections : `${secondarySections}\n${appGuideBlock}`;
 
-    const combined = `${corePromptWithGuide}\n${secondaryWithGuide}`;
-    // Keep total prompt comfortably under 7,500 chars so every MasterFX model (including 8,000-char endpoints) succeeds cleanly
-    if (combined.length <= 7500) {
-      return combined;
+    // Always reserve closingReminder (which holds the full AI drawing sandbox & tool catalog)
+    // so it is NEVER truncated by prompt limits on any provider.
+    const activeProvider = aiConfigService.getState().provider;
+    const maxTotalChars = activeProvider === 'deatcode' || activeProvider === 'runcomputer' ? 12000 : 7500;
+    const tailBlock = `\n\n${closingReminder}`;
+    const fullBody = `${corePromptWithGuide}\n${secondaryWithGuide}`;
+
+    if (fullBody.length + tailBlock.length <= maxTotalChars) {
+      return `${fullBody}${tailBlock}`;
     }
 
-    const compactCore = corePromptWithGuide.length > 5600 ? `${corePromptWithGuide.slice(0, 5550)}\n` : corePromptWithGuide;
-    const budgetForSecondary = Math.max(700, 7450 - compactCore.length);
+    const bodyBudget = Math.max(2400, maxTotalChars - tailBlock.length);
+    const coreReserve = Math.min(corePromptWithGuide.length, Math.max(2000, Math.floor(bodyBudget * 0.78)));
+    const compactCore =
+      corePromptWithGuide.length > coreReserve
+        ? `${corePromptWithGuide.slice(0, coreReserve - 1).trimEnd()}\n`
+        : corePromptWithGuide;
+    const secondaryBudget = Math.max(0, bodyBudget - compactCore.length - 1);
     const trimmedSecondary =
-      secondaryWithGuide.length > budgetForSecondary
-        ? `${secondaryWithGuide.slice(0, budgetForSecondary - 220)}\n\n${closingReminder}`
-        : secondaryWithGuide;
+      secondaryBudget <= 80
+        ? ''
+        : secondaryWithGuide.length > secondaryBudget
+          ? secondaryWithGuide.slice(0, secondaryBudget).trimEnd()
+          : secondaryWithGuide;
 
-    return `${compactCore}\n${trimmedSecondary}`;
+    return `${compactCore}${trimmedSecondary ? `\n${trimmedSecondary}` : ''}${tailBlock}`;
   }
 
   /**
@@ -2538,6 +2900,13 @@ ${appMenuGuideSection}`;
             ? 24000
             : 11200;
       if (rawPrompt.length <= maxLen) return rawPrompt;
+      // Preserve the trailing AI drawing sandbox instructions when trimming long prompts
+      const markerIdx = rawPrompt.lastIndexOf('\n\nINGAT:');
+      if (!isGet && markerIdx > 0 && rawPrompt.length - markerIdx < maxLen - 600) {
+        const tail = rawPrompt.slice(markerIdx);
+        const headBudget = maxLen - tail.length - 4;
+        return `${rawPrompt.slice(0, headBudget).trimEnd()}\n${tail}`;
+      }
       return `${rawPrompt.slice(0, maxLen - 4).trimEnd()}...`;
     };
 

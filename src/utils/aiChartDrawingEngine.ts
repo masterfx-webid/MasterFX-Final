@@ -1,40 +1,115 @@
-import type { Candle, SmcCalculatedOutput } from '../types';
+import type { Candle } from '../types';
 import type { PenStroke } from '../components/MasterFxChart';
+import {
+  DRAWING_TOOLS_LIST,
+  type PenBaseDrawType,
+} from '../components/DrawingToolsBottomModal';
 import {
   DEFAULT_ENGINE_FIB_CONFIG,
   DEFAULT_STATS_ITEMS_OFF,
   type PositionToolConfig,
 } from './drawingToolsEngine';
-import {
-  AI_PLAN_STROKE_ID_PREFIX,
-  parseAiExecutionPlan,
-  type ParsedAiExecutionPlan,
-} from './aiExecutionPlanParser';
 
-export type AiAllowedToolId =
-  | 'horizontal'
-  | 'horizontal_ray'
-  | 'trendline'
+export const AI_PLAN_STROKE_ID_PREFIX = 'ai_plan_';
+
+/** Safe declarative primitive types the AI Sandbox can render directly on the chart canvas. */
+export type AiSandboxPrimitiveKind =
+  | 'zone'
+  | 'rect'
+  | 'line'
   | 'ray'
-  | 'rectangle'
-  | 'fib_retracement'
-  | 'long_position'
-  | 'short_position'
   | 'arrow'
-  | 'callout'
-  | 'price_note';
+  | 'level'
+  | 'polyline'
+  | 'polygon'
+  | 'circle'
+  | 'ellipse'
+  | 'text'
+  | 'badge'
+  | 'callout';
+
+export interface AiSandboxAnchor {
+  time?: number | null;
+  price: number;
+}
+
+export interface AiSandboxPrimitive {
+  kind: AiSandboxPrimitiveKind;
+  color?: string;
+  fillColor?: string;
+  fillOpacity?: number;
+  width?: number;
+  style?: 'SOLID' | 'DASHED' | 'DOTTED';
+  label?: string;
+  sublabel?: string;
+  textColor?: string;
+  fontSize?: number;
+  bold?: boolean;
+  labelAlign?: 'left' | 'center' | 'right';
+  labelVAlign?: 'top' | 'middle' | 'bottom';
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  arrowStart?: boolean;
+  arrowEnd?: boolean;
+  midline?: boolean;
+  radius?: number;
+  smooth?: boolean;
+  showPrice?: boolean;
+  points: AiSandboxAnchor[];
+}
 
 export type AiDrawingTone = 'bull' | 'bear' | 'neutral' | 'gold' | 'violet';
 
 export type AiDrawingAction = 'add' | 'modify' | 'delete' | 'clear_all';
 
+export interface RawAiChartDrawingPoint {
+  price?: number;
+  bar?: number;
+  time?: number;
+}
+
+export interface RawAiSandboxShapeCommand {
+  kind?: string;
+  color?: string;
+  fillColor?: string;
+  fillOpacity?: number;
+  width?: number;
+  style?: 'solid' | 'dashed' | 'dotted';
+  label?: string;
+  sublabel?: string;
+  textColor?: string;
+  fontSize?: number;
+  bold?: boolean;
+  labelAlign?: 'left' | 'center' | 'right';
+  labelVAlign?: 'top' | 'middle' | 'bottom';
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  arrowStart?: boolean;
+  arrowEnd?: boolean;
+  midline?: boolean;
+  radius?: number;
+  smooth?: boolean;
+  showPrice?: boolean;
+  price?: number;
+  price1?: number;
+  price2?: number;
+  bar?: number;
+  bar1?: number;
+  bar2?: number;
+  time?: number;
+  time1?: number;
+  time2?: number;
+  pts?: RawAiChartDrawingPoint[];
+}
+
 export interface RawAiChartDrawingCommand {
   action?: AiDrawingAction;
   /** Target existing drawing: stroke id, label text, tool alias, 'selected', 'last', or 'all' */
   target?: string;
-  tool?: AiAllowedToolId;
-  /** Optional tool conversion when modifying (e.g. horizontal -> horizontal_ray, trendline -> ray/arrow) */
-  newTool?: AiAllowedToolId;
+  /** Any tool ID from the app's DRAWING_TOOLS_LIST, or 'ai_sandbox' for custom declarative shapes */
+  tool?: string;
+  /** Optional tool conversion when modifying */
+  newTool?: string;
   label?: string;
   tone?: AiDrawingTone;
   color?: string;
@@ -74,50 +149,56 @@ export interface RawAiChartDrawingCommand {
   entry?: number;
   tp?: number;
   sl?: number;
-  /** Optional relative candle offsets from latest bar (negative int, e.g. -25 = 25 bars ago, 0 = latest bar, +8 = future bars) */
+  /** Optional relative candle offsets from latest bar (e.g. -25 = 25 bars ago, 0 = latest bar, +8 = future bars) */
   bar1?: number;
   bar2?: number;
   /** Optional explicit unix timestamps in seconds */
   time1?: number;
   time2?: number;
+  /** Optional arbitrary multi-point anchors (for channels, pitchforks, harmonic/elliott patterns, polylines, curves, etc.) */
+  pts?: RawAiChartDrawingPoint[];
+  /** Optional declarative custom shapes when tool === 'ai_sandbox' */
+  shapes?: RawAiSandboxShapeCommand[];
 }
 
 export interface BuildAiChartDrawingsParams {
   symbolId: string;
-  symbolCode?: string;
-  decimals: number;
   granularity: number;
   referencePrice: number;
-  aiText: string;
   rawCommands?: RawAiChartDrawingCommand[];
-  parsedPlan?: ParsedAiExecutionPlan | null;
   candles: Candle[];
-  smcData?: SmcCalculatedOutput;
   isDarkTheme?: boolean;
 }
 
 export interface AiChartDrawingResult {
   strokes: PenStroke[];
-  side: 'BUY' | 'SELL' | null;
-  source: 'structured' | 'synthesized' | 'plan_only' | 'none';
+  source: 'ai' | 'none';
   summaryLabels: string[];
 }
 
 const CHART_DRAW_BLOCK_REGEX = /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\s*([\s\S]*?)```/gi;
 const CHART_DRAW_UNCLOSED_REGEX = /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\b[\s\S]*$/i;
 
-const ALLOWED_TOOL_SET = new Set<AiAllowedToolId>([
-  'horizontal',
-  'horizontal_ray',
-  'trendline',
+const APP_TOOL_BY_ID = new Map<string, { id: string; label: string; baseType: PenBaseDrawType }>(
+  DRAWING_TOOLS_LIST.map((t) => [t.id, { id: t.id, label: t.label, baseType: t.baseType }])
+);
+
+const SANDBOX_TOOL_ID = 'ai_sandbox';
+
+const SANDBOX_KIND_SET = new Set<AiSandboxPrimitiveKind>([
+  'zone',
+  'rect',
+  'line',
   'ray',
-  'rectangle',
-  'fib_retracement',
-  'long_position',
-  'short_position',
   'arrow',
+  'level',
+  'polyline',
+  'polygon',
+  'circle',
+  'ellipse',
+  'text',
+  'badge',
   'callout',
-  'price_note',
 ]);
 
 function getToneColor(tone: AiDrawingTone | undefined, isDark: boolean): string {
@@ -132,7 +213,7 @@ function getToneColor(tone: AiDrawingTone | undefined, isDark: boolean): string 
       return isDark ? '#a78bfa' : '#7c3aed';
     case 'neutral':
     default:
-      return isDark ? '#60a5fa' : '#475569';
+      return isDark ? '#60a5fa' : '#334155';
   }
 }
 
@@ -152,18 +233,40 @@ function getToneFillColor(tone: AiDrawingTone | undefined, isDark: boolean): str
   }
 }
 
-/** Compact instruction appended to AI prompt so models can emit create/modify/delete drawing commands. */
+/**
+ * Concise, intent-first prompt instruction empowering the AI to choose ANY tool from
+ * the app's drawing menu or build custom declarative diagrams inside `ai_sandbox`.
+ * Zero built-in/preset setups exist in the app — only what the AI emits is drawn.
+ */
 export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean = false): string {
   const editHint = hasExistingDrawings
-    ? ` Untuk mengubah/hapus gambar yg ada di chart, gunakan "action":"modify"|"delete"|"clear_all" dan "target":"<id/label/selected/all>" (bisa ubah color,style,width,label,price,price1,price2,entry,sl,tp,extendRight,fillEnabled,fillOpacity,hidden,locked,newTool,fibShowBg,fibReverse).`
+    ? ` Untuk mengubah/hapus gambar yg ada: "action":"modify"|"delete"|"clear_all","target":"<id|label|selected|last|all>".`
     : '';
-  return `GAMBAR CHART OTOMATIS (khusus analisa teknikal/setup/perintah gambar, bukan sapaan/bantuan menu): di akhir jawaban boleh tambahkan 1 blok JSON tersembunyi \`\`\`chart-draw [{"action":"add|modify|delete","target":"","tool":"trendline|horizontal_ray|horizontal|rectangle|fib_retracement|long_position|short_position|arrow","label":"singkat","tone":"bull|bear|neutral|gold|violet","color":"#hex","style":"solid|dashed|dotted","width":1.5,"price1":0,"price2":0,"bar1":-30,"bar2":0,"entry":0,"sl":0,"tp":0}]\`\`\` maksimal 6 objek dengan harga akurat.${editHint}`;
+  return [
+    `SANDBOX GAMBAR CHART (100% dikendalikan olehmu, TIDAK ada setup bawaan di aplikasi):`,
+    `- Pahami maksud perintah trader dulu. JANGAN menggambar jika trader hanya menyapa, tanya setting/menu, berita, atau tidak butuh visual di chart.`,
+    `- Jika trader meminta gambar/tandai/setup/pola/indikator/konsep chart (mis. "IFVG", "OB", "BOS", "FVG", "setup buy/sell", "trendline", "harmonic", "elliott", "fibo", "channel", "liquidity sweep", dll.), tambahkan 1 blok JSON tersembunyi di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
+    `- WAJIB cocok 100% dengan perintah & harga/penjelasan di jawabanmu. Jangan menambah gambar di luar yang diminta.`,
+    `- Pilih alat dari menu aplikasi lewat "tool":`,
+    `  * Tren: trendline, ray, info_line, extended_line, trend_angle, horizontal, horizontal_ray, vertical, cross_line, parallel_channel, regression_trend, flat_top_bottom, disjoint_channel, pitchfork, schiff_pitchfork, modified_schiff_pitchfork, inside_pitchfork`,
+    `  * Fib/Gann: fib_retracement, fib_extension, fib_channel, fib_timezone, fib_speed_fan, fib_trend_time, fib_circles, fib_spiral, fib_arcs, fib_wedge, pitchfan, gann_box, gann_square_fixed, gann_square, gann_fan`,
+    `  * Motif: xabcd, cypher, head_shoulders, abcd, triangle_pattern, three_drives, elliott_impulse, elliott_correction, elliott_triangle, elliott_double_combo, elliott_triple_combo, cyclic_lines, time_cycles, sine_line`,
+    `  * Proyeksi/Ukur: long_position, short_position, forecast, bars_pattern, ghost_feed, projection, anchored_vwap, fixed_range_vp, anchored_vp, price_range, date_range, date_price_range`,
+    `  * Geometris: brush, highlighter, arrow_marker, arrow, arrow_up, arrow_down, rectangle, rotated_rectangle, path, circle, ellipse, polyline, triangle, arc, curve, double_curve`,
+    `  * Anotasi: text, anchored_text, note, price_note, pin, table, callout, comment, price_label, signpost, flag`,
+    `- Multi-titik (channel/pitchfork/harmonic/elliott/polyline/path/triangle): pakai "pts":[{"price":...,"bar":-20,"time":...},...].`,
+    `- Jika visual yang diminta TIDAK tersedia di menu alat (mis. diagram flip IFVG, skenario multi-langkah berlabel, highlight sweep+reclaim, komparasi zona kustom, dll.), buat sendiri dengan "tool":"ai_sandbox","label":"...","shapes":[{"kind":"zone|rect|line|ray|arrow|level|polyline|polygon|circle|ellipse|badge|text|callout","color":"#hex","fillColor":"#hex","fillOpacity":0.16,"style":"solid|dashed|dotted","width":1.5,"label":"...","sublabel":"...","midline":true,"arrowEnd":true,"showPrice":true,"price":0,"price1":0,"price2":0,"bar1":-20,"bar2":8,"pts":[{"price":0,"bar":-10}]}] (maks 16 shape).`,
+    `- Koordinat memakai harga & "bar" (relatif dari candle live=0, masa lalu=-N, masa depan=+N) atau "time" (unix detik) asli dari data history/MTF di atas.`,
+    editHint,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** True when user explicitly asks AI to draw/mark/illustrate on the chart. */
 export function isExplicitChartDrawRequest(userMessage: string): boolean {
   if (!userMessage || typeof userMessage !== 'string') return false;
-  return /\b(gambar|gambarkan|menggambar|tandai|tanda\s+di\s+chart|plot|lukis|coret|sketsa|draw|chart\s*draw|tarik\s+garis|pasang\s+garis|bikin\s+garis|tampilkan\s+di\s+chart|tunjuk\w*\s+di\s+chart|area\s+di\s+chart|zona\s+di\s+chart)\b/i.test(
+  return /\b(gambar|gambarkan|menggambar|tandai|tanda\s+di\s+chart|plot|lukis|coret|sketsa|draw|chart\s*draw|tarik\s+garis|pasang\s+garis|bikin\s+garis|tampilkan\s+di\s+chart|tunjuk\w*\s+di\s+chart|area\s+di\s+chart|zona\s+di\s+chart|visualisasi\w*)\b/i.test(
     userMessage
   );
 }
@@ -176,7 +279,7 @@ export function isExplicitChartEditRequest(userMessage: string): boolean {
       userMessage
     );
   const mentionsDrawingTarget =
-    /\b(gambar|garis|trend\s*line|tren|horizontal|sinar|ray|kotak|box|persegi|zona|zone|ob\b|order\s*block|fvg|gap|support|resistance|fib\w*|fibonacci|posisi|setup|panah|arrow|label|teks|catatan|callout|selected|yang\s+dipilih|semua\s+gambar|tp\b|sl\b|entry\b|background|warna|fill|opacity|transparansi|border|ekstensi)\b/i.test(
+    /\b(gambar|garis|trend\s*line|tren|horizontal|sinar|ray|kotak|box|persegi|zona|zone|ob\b|order\s*block|ifvg|fvg|gap|support|resistance|fib\w*|fibonacci|posisi|setup|panah|arrow|label|teks|catatan|callout|sandbox|diagram|selected|yang\s+dipilih|semua\s+gambar|tp\b|sl\b|entry\b|background|warna|fill|opacity|transparansi|border|ekstensi)\b/i.test(
       userMessage
     );
   return mentionsEditVerb && mentionsDrawingTarget;
@@ -223,20 +326,206 @@ export function stripAiChartDrawBlocks(rawText: string): string {
     .trim();
 }
 
-function normalizeToolAlias(rawTool: unknown): AiAllowedToolId | null {
+function normalizeToolAlias(rawTool: unknown): string | null {
   if (typeof rawTool !== 'string') return null;
   const s = rawTool.trim().toLowerCase().replace(/[\s-]+/g, '_');
-  if (ALLOWED_TOOL_SET.has(s as AiAllowedToolId)) return s as AiAllowedToolId;
-  if (s === 'hline' || s === 'horizontal_line' || s === 'support' || s === 'resistance') return 'horizontal';
-  if (s === 'hray' || s === 'bos' || s === 'choch' || s === 'break') return 'horizontal_ray';
-  if (s === 'trend' || s === 'trend_line' || s === 'line') return 'trendline';
-  if (s === 'rect' || s === 'box' || s === 'zone' || s === 'ob' || s === 'fvg' || s === 'gap') return 'rectangle';
-  if (s === 'fib' || s === 'fibo' || s === 'fibonacci' || s === 'fib_retracement') return 'fib_retracement';
-  if (s === 'long' || s === 'buy_position' || s === 'buy') return 'long_position';
-  if (s === 'short' || s === 'sell_position' || s === 'sell') return 'short_position';
-  if (s === 'projection' || s === 'arrow_line') return 'arrow';
-  if (s === 'note' || s === 'text' || s === 'label') return 'callout';
-  return null;
+  if (!s) return null;
+  if (s === SANDBOX_TOOL_ID || s === 'sandbox' || s === 'custom' || s === 'custom_sandbox' || s === 'diagram') {
+    return SANDBOX_TOOL_ID;
+  }
+  if (APP_TOOL_BY_ID.has(s)) return s;
+
+  // Common natural aliases mapped strictly to real DRAWING_TOOLS_LIST IDs
+  const aliases: Record<string, string> = {
+    hline: 'horizontal',
+    horizontal_line: 'horizontal',
+    garis_horizontal: 'horizontal',
+    support: 'horizontal',
+    resistance: 'horizontal',
+    hray: 'horizontal_ray',
+    sinar_horizontal: 'horizontal_ray',
+    bos: 'horizontal_ray',
+    choch: 'horizontal_ray',
+    break: 'horizontal_ray',
+    vline: 'vertical',
+    vertical_line: 'vertical',
+    garis_vertikal: 'vertical',
+    cross: 'cross_line',
+    crosshair: 'cross_line',
+    trend: 'trendline',
+    trend_line: 'trendline',
+    garis_tren: 'trendline',
+    line: 'trendline',
+    sinar: 'ray',
+    extended: 'extended_line',
+    channel: 'parallel_channel',
+    kanal_paralel: 'parallel_channel',
+    regression: 'regression_trend',
+    tren_regresi: 'regression_trend',
+    disjoint: 'disjoint_channel',
+    flat_top: 'flat_top_bottom',
+    flat_bottom: 'flat_top_bottom',
+    rect: 'rectangle',
+    box: 'rectangle',
+    persegi: 'rectangle',
+    zone: 'rectangle',
+    ob: 'rectangle',
+    order_block: 'rectangle',
+    fvg: 'rectangle',
+    ifvg: 'rectangle',
+    gap: 'rectangle',
+    fib: 'fib_retracement',
+    fibo: 'fib_retracement',
+    fibonacci: 'fib_retracement',
+    fib_ext: 'fib_extension',
+    trend_based_fib_extension: 'fib_extension',
+    fib_time: 'fib_timezone',
+    fib_fan: 'fib_speed_fan',
+    harmonic: 'xabcd',
+    head_and_shoulders: 'head_shoulders',
+    hns: 'head_shoulders',
+    elliott: 'elliott_impulse',
+    elliott_wave: 'elliott_impulse',
+    long: 'long_position',
+    buy_position: 'long_position',
+    buy: 'long_position',
+    short: 'short_position',
+    sell_position: 'short_position',
+    sell: 'short_position',
+    vp: 'fixed_range_vp',
+    volume_profile: 'fixed_range_vp',
+    vwap: 'anchored_vwap',
+    arrow_line: 'arrow',
+    panah: 'arrow',
+    note_label: 'note',
+    label: 'callout',
+    teks: 'text',
+    lingkaran: 'circle',
+    elips: 'ellipse',
+    segitiga: 'triangle',
+    jalur: 'path',
+    kurva: 'curve',
+    busur: 'arc',
+  };
+  return aliases[s] || null;
+}
+
+function toNum(v: unknown): number | undefined {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string') {
+    const cleaned = v.replace(/,/g, '').trim();
+    const n = Number(cleaned);
+    if (Number.isFinite(n)) return n;
+  }
+  return undefined;
+}
+
+function toBool(v: unknown): boolean | undefined {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    if (s === 'true' || s === 'ya' || s === 'on' || s === '1') return true;
+    if (s === 'false' || s === 'tidak' || s === 'off' || s === '0') return false;
+  }
+  return undefined;
+}
+
+function resolveIndonesianColorName(input: string): string | undefined {
+  const s = input.toLowerCase();
+  if (/\b(merah|red|rose|crimson)\b/.test(s)) return '#f23645';
+  if (/\b(hijau|green|emerald|teal|toska|tosca|cyan)\b/.test(s)) return '#089981';
+  if (/\b(biru|blue|azure|navy|langit)\b/.test(s)) return '#3b82f6';
+  if (/\b(kuning|yellow|emas|gold|amber)\b/.test(s)) return '#f59e0b';
+  if (/\b(oranye|orange|jingga)\b/.test(s)) return '#ea580c';
+  if (/\b(ungu|purple|violet|lavender)\b/.test(s)) return '#8b5cf6';
+  if (/\b(pink|magenta|merah\s+muda)\b/.test(s)) return '#ec4899';
+  if (/\b(putih|white)\b/.test(s)) return '#e2e8f0';
+  if (/\b(hitam|black|gelap)\b/.test(s)) return '#131722';
+  if (/\b(abu|abu-abu|gray|grey|slate|netral)\b/.test(s)) return '#64748b';
+  return undefined;
+}
+
+function resolveHex(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const s = v.trim();
+  if (/^#[0-9a-f]{3,8}$/i.test(s)) return s;
+  return resolveIndonesianColorName(s);
+}
+
+function parsePointsArray(raw: unknown): RawAiChartDrawingPoint[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const pts: RawAiChartDrawingPoint[] = [];
+  for (const p of raw) {
+    if (!p || typeof p !== 'object') continue;
+    const obj = p as Record<string, unknown>;
+    const price = toNum(obj.price ?? obj.p ?? obj.y);
+    const bar = toNum(obj.bar ?? obj.offset ?? obj.idx);
+    const time = toNum(obj.time ?? obj.t);
+    if (price !== undefined || time !== undefined || bar !== undefined) {
+      pts.push({ price, bar, time });
+    }
+    if (pts.length >= 24) break;
+  }
+  return pts.length > 0 ? pts : undefined;
+}
+
+function parseStyle(v: unknown): 'solid' | 'dashed' | 'dotted' | undefined {
+  if (typeof v !== 'string') return undefined;
+  const s = v.toLowerCase();
+  if (s === 'dashed' || s === 'dash' || s === 'putus' || s === 'putus-putus') return 'dashed';
+  if (s === 'dotted' || s === 'dot' || s === 'titik' || s === 'titik-titik') return 'dotted';
+  if (s === 'solid' || s === 'lurus') return 'solid';
+  return undefined;
+}
+
+function parseSandboxShapes(raw: unknown): RawAiSandboxShapeCommand[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: RawAiSandboxShapeCommand[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const rawAlign = typeof obj.labelAlign === 'string' ? obj.labelAlign.toLowerCase() : undefined;
+    const labelAlign =
+      rawAlign === 'left' || rawAlign === 'center' || rawAlign === 'right' ? rawAlign : undefined;
+    const rawVAlign = typeof obj.labelVAlign === 'string' ? obj.labelVAlign.toLowerCase() : undefined;
+    const labelVAlign =
+      rawVAlign === 'top' || rawVAlign === 'middle' || rawVAlign === 'bottom' ? rawVAlign : undefined;
+    out.push({
+      kind: typeof obj.kind === 'string' ? obj.kind.trim().toLowerCase() : typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : undefined,
+      color: resolveHex(obj.color),
+      fillColor: resolveHex(obj.fillColor ?? obj.fill ?? obj.bgColor),
+      fillOpacity: toNum(obj.fillOpacity ?? obj.bgOpacity ?? obj.opacity),
+      width: toNum(obj.width ?? obj.lineWidth),
+      style: parseStyle(obj.style ?? obj.lineStyle),
+      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 48) : undefined,
+      sublabel: typeof obj.sublabel === 'string' ? obj.sublabel.trim().slice(0, 48) : undefined,
+      textColor: resolveHex(obj.textColor),
+      fontSize: toNum(obj.fontSize),
+      bold: toBool(obj.bold),
+      labelAlign,
+      labelVAlign,
+      extendLeft: toBool(obj.extendLeft),
+      extendRight: toBool(obj.extendRight),
+      arrowStart: toBool(obj.arrowStart),
+      arrowEnd: toBool(obj.arrowEnd),
+      midline: toBool(obj.midline),
+      radius: toNum(obj.radius),
+      smooth: toBool(obj.smooth),
+      showPrice: toBool(obj.showPrice),
+      price: toNum(obj.price),
+      price1: toNum(obj.price1 ?? obj.top ?? obj.fromPrice),
+      price2: toNum(obj.price2 ?? obj.bottom ?? obj.toPrice),
+      bar: toNum(obj.bar),
+      bar1: toNum(obj.bar1 ?? obj.fromBar),
+      bar2: toNum(obj.bar2 ?? obj.toBar),
+      time: toNum(obj.time),
+      time1: toNum(obj.time1),
+      time2: toNum(obj.time2),
+      pts: parsePointsArray(obj.pts ?? obj.points),
+    });
+    if (out.length >= 16) break;
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
@@ -247,7 +536,6 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
   try {
     parsed = JSON.parse(trimmed);
   } catch {
-    // Attempt forgiving bracket slice extraction
     const start = trimmed.indexOf('[');
     const end = trimmed.lastIndexOf(']');
     if (start >= 0 && end > start) {
@@ -280,35 +568,11 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
           : rawAction === 'clear_all' || rawAction === 'clear' || rawAction === 'reset'
             ? 'clear_all'
             : 'add';
-    const tool = normalizeToolAlias(obj.tool ?? obj.toolId ?? obj.type);
+    const shapes = parseSandboxShapes(obj.shapes);
+    const rawTool = normalizeToolAlias(obj.tool ?? obj.toolId ?? obj.type);
+    const tool = rawTool || (shapes && shapes.length > 0 ? SANDBOX_TOOL_ID : null);
     const newTool = normalizeToolAlias(obj.newTool ?? obj.convertTo);
     if (action === 'add' && !tool) continue;
-
-    const toNum = (v: unknown): number | undefined => {
-      if (typeof v === 'number' && Number.isFinite(v)) return v;
-      if (typeof v === 'string') {
-        const cleaned = v.replace(/,/g, '').trim();
-        const n = Number(cleaned);
-        if (Number.isFinite(n)) return n;
-      }
-      return undefined;
-    };
-    const toBool = (v: unknown): boolean | undefined => {
-      if (typeof v === 'boolean') return v;
-      if (typeof v === 'string') {
-        const s = v.trim().toLowerCase();
-        if (s === 'true' || s === 'ya' || s === 'on' || s === '1') return true;
-        if (s === 'false' || s === 'tidak' || s === 'off' || s === '0') return false;
-      }
-      return undefined;
-    };
-
-    const resolveHex = (v: unknown): string | undefined => {
-      if (typeof v !== 'string') return undefined;
-      const s = v.trim();
-      if (/^#[0-9a-f]{3,8}$/i.test(s)) return s;
-      return resolveIndonesianColorName(s);
-    };
 
     const rawTone = typeof obj.tone === 'string' ? obj.tone.toLowerCase() : undefined;
     const tone: AiDrawingTone | undefined =
@@ -324,16 +588,6 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
                 ? 'neutral'
                 : undefined;
 
-    const rawStyle = typeof obj.style === 'string' ? obj.style.toLowerCase() : undefined;
-    const style: 'solid' | 'dashed' | 'dotted' | undefined =
-      rawStyle === 'dashed' || rawStyle === 'dash' || rawStyle === 'putus' || rawStyle === 'putus-putus'
-        ? 'dashed'
-        : rawStyle === 'dotted' || rawStyle === 'dot' || rawStyle === 'titik' || rawStyle === 'titik-titik'
-          ? 'dotted'
-          : rawStyle === 'solid' || rawStyle === 'lurus'
-            ? 'solid'
-            : undefined;
-
     const rawHAlign = typeof obj.hAlign === 'string' ? obj.hAlign.toLowerCase() : undefined;
     const hAlign =
       rawHAlign === 'left' || rawHAlign === 'center' || rawHAlign === 'right' ? rawHAlign : undefined;
@@ -346,7 +600,7 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
       target: typeof obj.target === 'string' ? obj.target.trim().slice(0, 80) : undefined,
       tool: tool ?? undefined,
       newTool: newTool ?? undefined,
-      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 32) : undefined,
+      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 48) : undefined,
       tone,
       color: resolveHex(obj.color),
       fillColor: resolveHex(obj.fillColor ?? obj.bgColor),
@@ -355,7 +609,7 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
       showBorder: toBool(obj.showBorder),
       showLabel: toBool(obj.showLabel),
       showPriceLabels: toBool(obj.showPriceLabels),
-      style,
+      style: parseStyle(obj.style),
       width: toNum(obj.width ?? obj.lineWidth ?? obj.thickness),
       opacity: toNum(obj.opacity ?? obj.lineOpacity),
       extendLeft: toBool(obj.extendLeft),
@@ -386,9 +640,11 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
       bar2: toNum(obj.bar2 ?? obj.toBar),
       time1: toNum(obj.time1),
       time2: toNum(obj.time2),
+      pts: parsePointsArray(obj.pts ?? obj.points),
+      shapes,
     });
 
-    if (result.length >= 10) break;
+    if (result.length >= 12) break;
   }
 
   return result;
@@ -412,7 +668,7 @@ export function extractAndStripAiChartDrawBlocks(rawText: string): {
   while ((match = CHART_DRAW_BLOCK_REGEX.exec(rawText)) !== null) {
     const parsed = parseRawCommandsArray(match[1] || '');
     for (const cmd of parsed) {
-      if (commands.length < 9) commands.push(cmd);
+      if (commands.length < 12) commands.push(cmd);
     }
   }
 
@@ -446,13 +702,18 @@ function resolveTimeForOffset(candles: Candle[], granularity: number, offsetFrom
   return Number(candles[lastIdx].time) + (targetIdx - lastIdx) * gran;
 }
 
-function findNearestCandleTime(candles: Candle[], candidateTime: number | undefined, fallbackOffset: number, granularity: number): number {
+function findNearestCandleTime(
+  candles: Candle[],
+  candidateTime: number | undefined,
+  fallbackOffset: number,
+  granularity: number
+): number {
   if (typeof candidateTime === 'number' && Number.isFinite(candidateTime) && candidateTime > 1_000_000_000) {
     if (candles.length === 0) return Math.floor(candidateTime);
     const first = Number(candles[0].time);
     const last = Number(candles[candles.length - 1].time);
     const gran = Math.max(60, granularity || 300);
-    if (candidateTime >= first - gran * 5 && candidateTime <= last + gran * 40) {
+    if (candidateTime >= first - gran * 5 && candidateTime <= last + gran * 80) {
       return Math.floor(candidateTime);
     }
   }
@@ -502,6 +763,111 @@ function makePoint(time: number | null, price: number) {
   return { x: 0, y: 0, time, price, logical: null };
 }
 
+function normalizeSandboxPrimitive(
+  raw: RawAiSandboxShapeCommand,
+  candles: Candle[],
+  granularity: number,
+  referencePrice: number,
+  defaultColor: string,
+  defaultFillColor: string
+): AiSandboxPrimitive | null {
+  const rawKind = (raw.kind || '').toLowerCase();
+  const kindAlias: Record<string, AiSandboxPrimitiveKind> = {
+    box: 'zone',
+    rectangle: 'rect',
+    hray: 'level',
+    hline: 'level',
+    horizontal: 'level',
+    horizontal_ray: 'level',
+    segment: 'line',
+    trendline: 'line',
+    path: 'polyline',
+    note: 'callout',
+    pill: 'badge',
+    label: 'badge',
+  };
+  const resolvedKind = (SANDBOX_KIND_SET.has(rawKind as AiSandboxPrimitiveKind)
+    ? rawKind
+    : kindAlias[rawKind]) as AiSandboxPrimitiveKind | undefined;
+  if (!resolvedKind) return null;
+
+  const lineStyle: 'SOLID' | 'DASHED' | 'DOTTED' =
+    raw.style === 'dotted' ? 'DOTTED' : raw.style === 'dashed' ? 'DASHED' : 'SOLID';
+
+  const anchors: AiSandboxAnchor[] = [];
+
+  if (raw.pts && raw.pts.length > 0) {
+    const step = raw.pts.length > 1 ? Math.max(1, Math.round(24 / raw.pts.length)) : 0;
+    raw.pts.forEach((p, idx) => {
+      if (!isValidPrice(p.price, referencePrice)) return;
+      const fallbackBar = typeof p.bar === 'number' ? p.bar : -Math.max(0, (raw.pts!.length - 1 - idx) * step);
+      const t = findNearestCandleTime(candles, p.time, fallbackBar, granularity);
+      anchors.push({ time: t, price: p.price });
+    });
+  } else if (resolvedKind === 'level') {
+    const px = isValidPrice(raw.price, referencePrice)
+      ? raw.price
+      : isValidPrice(raw.price1, referencePrice)
+        ? raw.price1
+        : null;
+    if (px === null) return null;
+    const t =
+      raw.time !== undefined || raw.time1 !== undefined || raw.bar !== undefined || raw.bar1 !== undefined
+        ? findNearestCandleTime(candles, raw.time ?? raw.time1, raw.bar ?? raw.bar1 ?? -18, granularity)
+        : null;
+    anchors.push({ time: t, price: px });
+  } else if (resolvedKind === 'text' || resolvedKind === 'badge' || resolvedKind === 'callout') {
+    const px = isValidPrice(raw.price, referencePrice)
+      ? raw.price
+      : isValidPrice(raw.price1, referencePrice)
+        ? raw.price1
+        : null;
+    if (px === null) return null;
+    const t = findNearestCandleTime(candles, raw.time ?? raw.time1, raw.bar ?? raw.bar1 ?? -4, granularity);
+    anchors.push({ time: t, price: px });
+  } else {
+    const p1 = raw.price1 ?? raw.price;
+    const p2 = raw.price2 ?? raw.price1 ?? raw.price;
+    if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
+    const t1 = findNearestCandleTime(candles, raw.time1 ?? raw.time, raw.bar1 ?? raw.bar ?? -20, granularity);
+    const t2 = findNearestCandleTime(candles, raw.time2, raw.bar2 ?? 6, granularity);
+    anchors.push({ time: t1, price: p1 });
+    anchors.push({ time: t2, price: p2 });
+  }
+
+  if (anchors.length === 0) return null;
+
+  return {
+    kind: resolvedKind,
+    color: raw.color || defaultColor,
+    fillColor: raw.fillColor || raw.color || defaultFillColor,
+    fillOpacity:
+      typeof raw.fillOpacity === 'number'
+        ? Math.max(0, Math.min(0.85, raw.fillOpacity))
+        : resolvedKind === 'zone' || resolvedKind === 'rect' || resolvedKind === 'polygon' || resolvedKind === 'circle' || resolvedKind === 'ellipse'
+          ? 0.16
+          : 0,
+    width: typeof raw.width === 'number' ? Math.max(0.75, Math.min(6, raw.width)) : 1.5,
+    style: lineStyle,
+    label: raw.label,
+    sublabel: raw.sublabel,
+    textColor: raw.textColor,
+    fontSize: typeof raw.fontSize === 'number' ? Math.max(8, Math.min(18, raw.fontSize)) : 9.5,
+    bold: raw.bold !== false,
+    labelAlign: raw.labelAlign,
+    labelVAlign: raw.labelVAlign,
+    extendLeft: raw.extendLeft,
+    extendRight: raw.extendRight,
+    arrowStart: raw.arrowStart,
+    arrowEnd: raw.arrowEnd ?? resolvedKind === 'arrow',
+    midline: raw.midline,
+    radius: typeof raw.radius === 'number' ? Math.max(0, Math.min(20, raw.radius)) : undefined,
+    smooth: raw.smooth,
+    showPrice: raw.showPrice,
+    points: anchors,
+  };
+}
+
 function convertCommandToPenStroke(
   cmd: RawAiChartDrawingCommand,
   symbolId: string,
@@ -511,26 +877,64 @@ function convertCommandToPenStroke(
   referencePrice: number,
   isDark: boolean
 ): PenStroke | null {
+  const toolId = cmd.tool;
+  if (!toolId) return null;
+
   const tone =
     cmd.tone ||
-    (cmd.tool === 'long_position'
+    (toolId === 'long_position'
       ? 'bull'
-      : cmd.tool === 'short_position'
+      : toolId === 'short_position'
         ? 'bear'
         : 'neutral');
   const color = cmd.color || getToneColor(tone, isDark);
-  const fillColor = cmd.color || getToneFillColor(tone, isDark);
+  const fillColor = cmd.fillColor || cmd.color || getToneFillColor(tone, isDark);
   const lineStyle = cmd.style === 'dotted' ? 'DOTTED' : cmd.style === 'dashed' ? 'DASHED' : 'SOLID';
   const labelText = cmd.label?.trim() || '';
 
-  if (cmd.tool === 'long_position' || cmd.tool === 'short_position') {
-    const isLong = cmd.tool === 'long_position';
+  // 0. Declarative AI Sandbox (custom drawings when no single app tool covers the concept)
+  if (toolId === SANDBOX_TOOL_ID) {
+    const rawShapes = cmd.shapes || [];
+    const normalizedShapes: AiSandboxPrimitive[] = [];
+    for (const s of rawShapes) {
+      const shape = normalizeSandboxPrimitive(s, candles, granularity, referencePrice, color, fillColor);
+      if (shape) normalizedShapes.push(shape);
+    }
+    if (normalizedShapes.length === 0) return null;
+
+    // Collect bounding anchors into stroke.points so selection/replay/capture see valid chart anchors
+    const allAnchors = normalizedShapes.flatMap((sh) => sh.points);
+    const boundingPoints = allAnchors.slice(0, 24).map((a) => makePoint(a.time ?? null, a.price));
+
+    return {
+      id: makeStrokeId(symbolId, 'sandbox', idx),
+      type: 'free',
+      toolId: SANDBOX_TOOL_ID,
+      color,
+      width: typeof cmd.width === 'number' ? Math.max(0.75, Math.min(6, cmd.width)) : 1.5,
+      lineStyle,
+      lineOpacity: typeof cmd.opacity === 'number' ? Math.max(0.1, Math.min(1, cmd.opacity)) : 1,
+      fillColor,
+      fillOpacity: typeof cmd.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, cmd.fillOpacity)) : 0.16,
+      showLabel: Boolean(labelText),
+      labelText: labelText || 'AI Diagram',
+      textColor: cmd.textColor || color,
+      fontSize: typeof cmd.fontSize === 'number' ? Math.max(8, Math.min(18, cmd.fontSize)) : 9.5,
+      textBold: cmd.bold !== false,
+      points: boundingPoints,
+      sandboxShapes: normalizedShapes,
+    };
+  }
+
+  // 1. Long / Short Position (TradingView interactive Entry / TP / SL / R:R box)
+  if (toolId === 'long_position' || toolId === 'short_position') {
+    const isLong = toolId === 'long_position';
     const entry = isValidPrice(cmd.entry, referencePrice)
       ? cmd.entry
       : isValidPrice(cmd.price ?? cmd.price1, referencePrice)
         ? (cmd.price ?? cmd.price1)!
-        : referencePrice;
-    if (!isValidPrice(entry, referencePrice)) return null;
+        : null;
+    if (entry === null) return null;
 
     const fallbackSpan = Math.max(entry * 0.0035, 1e-5);
     const tp = isValidPrice(cmd.tp, referencePrice)
@@ -550,31 +954,59 @@ function convertCommandToPenStroke(
     return {
       id: makeStrokeId(symbolId, isLong ? 'pos_long' : 'pos_short', idx),
       type: 'box',
-      toolId: cmd.tool,
-      color: isLong ? (isDark ? '#34d399' : '#089981') : isDark ? '#fb7185' : '#f23645',
-      width: 1.5,
-      lineStyle: 'DASHED',
+      toolId,
+      color: cmd.color || (isLong ? (isDark ? '#34d399' : '#089981') : isDark ? '#fb7185' : '#f23645'),
+      width: typeof cmd.width === 'number' ? Math.max(0.75, Math.min(6, cmd.width)) : 1.5,
+      lineStyle: cmd.style ? lineStyle : 'DASHED',
       lineOpacity: 0.9,
-      fillEnabled: true,
+      fillEnabled: cmd.fillEnabled !== false,
       fillColor,
-      fillOpacity: 0.16,
-      showBorder: true,
+      fillOpacity: typeof cmd.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, cmd.fillOpacity)) : 0.16,
+      showBorder: cmd.showBorder !== false,
       showLabel: Boolean(labelText),
       labelText: labelText || (isLong ? 'Setup BUY' : 'Setup SELL'),
-      textColor: color,
-      fontSize: 9.5,
+      textColor: cmd.textColor || color,
+      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
       textBold: true,
-      alwaysShowStats: true,
+      alwaysShowStats: cmd.posAlwaysShowStats !== false,
       statsMode: 'show',
       statsItems: { ...DEFAULT_STATS_ITEMS_OFF },
-      positionConfig: buildDefaultAiPositionConfig(isDark),
+      positionConfig: {
+        ...buildDefaultAiPositionConfig(isDark),
+        ...(cmd.posTargetColor ? { targetFillColor: cmd.posTargetColor } : {}),
+        ...(cmd.posStopColor ? { stopFillColor: cmd.posStopColor } : {}),
+      },
       tpPrice: tp,
       slPrice: sl,
       points: [makePoint(tStart, entry), makePoint(tEnd > tStart ? tEnd : resolveTimeForOffset(candles, granularity, 14), tp)],
     };
   }
 
-  if (cmd.tool === 'horizontal' || cmd.tool === 'horizontal_ray') {
+  // 2. Single-point Vertical Line
+  if (toolId === 'vertical') {
+    const px = isValidPrice(cmd.price ?? cmd.price1, referencePrice)
+      ? (cmd.price ?? cmd.price1)!
+      : referencePrice;
+    const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? 0, granularity);
+    return {
+      id: makeStrokeId(symbolId, 'vline', idx),
+      type: 'horizontal',
+      toolId,
+      color,
+      width: typeof cmd.width === 'number' ? cmd.width : 1.2,
+      lineStyle: cmd.style ? lineStyle : 'DASHED',
+      lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.9,
+      showLabel: Boolean(labelText),
+      labelText,
+      textColor: cmd.textColor || color,
+      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
+      textBold: cmd.bold !== false,
+      points: [makePoint(t1, px)],
+    };
+  }
+
+  // 3. Single-point Horizontal / Horizontal Ray / Cross Line
+  if (toolId === 'horizontal' || toolId === 'horizontal_ray' || toolId === 'cross_line') {
     const px = isValidPrice(cmd.price, referencePrice)
       ? cmd.price
       : isValidPrice(cmd.price1, referencePrice)
@@ -583,253 +1015,217 @@ function convertCommandToPenStroke(
     if (px === null) return null;
     const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -18, granularity);
     return {
-      id: makeStrokeId(symbolId, cmd.tool === 'horizontal_ray' ? 'hray' : 'hline', idx),
+      id: makeStrokeId(symbolId, toolId === 'horizontal_ray' ? 'hray' : toolId, idx),
       type: 'horizontal',
-      toolId: cmd.tool,
+      toolId,
       color,
-      width: cmd.tool === 'horizontal_ray' ? 1.5 : 1.2,
+      width: typeof cmd.width === 'number' ? cmd.width : toolId === 'horizontal_ray' ? 1.5 : 1.2,
       lineStyle: cmd.style ? lineStyle : 'DASHED',
-      lineOpacity: 0.95,
-      extendLeft: cmd.tool === 'horizontal',
-      extendRight: true,
-      showPriceLabels: true,
-      showLabel: true,
-      labelText: labelText || 'Level',
-      textColor: color,
-      fontSize: 9.5,
-      textBold: true,
-      textHAlign: cmd.tool === 'horizontal_ray' ? 'left' : 'right',
-      textVAlign: 'top',
-      points: [makePoint(cmd.tool === 'horizontal_ray' ? t1 : null, px)],
-    };
-  }
-
-  if (cmd.tool === 'rectangle') {
-    const p1 = cmd.price1 ?? cmd.price;
-    const p2 = cmd.price2;
-    if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
-    const top = Math.max(p1, p2);
-    const bot = Math.min(p1, p2);
-    if (Math.abs(top - bot) < 1e-10) return null;
-    const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -24, granularity);
-    const t2 = findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? 8, granularity);
-    return {
-      id: makeStrokeId(symbolId, 'zone', idx),
-      type: 'box',
-      toolId: 'rectangle',
-      color,
-      width: 1.2,
-      lineStyle: cmd.style ? lineStyle : 'SOLID',
-      lineOpacity: 0.82,
-      fillEnabled: true,
-      fillColor,
-      fillOpacity: isDark ? 0.16 : 0.12,
-      showBorder: true,
-      showLabel: Boolean(labelText),
-      labelText: labelText || 'Key Zone',
-      textColor: color,
-      fontSize: 9.5,
-      textBold: true,
-      textHAlign: 'left',
-      textVAlign: 'top',
-      points: [makePoint(Math.min(t1, t2), top), makePoint(Math.max(t1, t2) > Math.min(t1, t2) ? Math.max(t1, t2) : resolveTimeForOffset(candles, granularity, 8), bot)],
-    };
-  }
-
-  if (cmd.tool === 'trendline' || cmd.tool === 'ray' || cmd.tool === 'arrow') {
-    const p1 = cmd.price1 ?? cmd.price;
-    const p2 = cmd.price2;
-    if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
-    const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -36, granularity);
-    const t2 = findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? (cmd.tool === 'arrow' ? 12 : -4), granularity);
-    return {
-      id: makeStrokeId(symbolId, cmd.tool, idx),
-      type: cmd.tool === 'arrow' ? 'arrow' : 'line',
-      toolId: cmd.tool,
-      color,
-      width: cmd.tool === 'arrow' ? 2 : 1.75,
-      lineStyle: cmd.style ? lineStyle : 'SOLID',
-      lineOpacity: 0.96,
-      arrowHead: cmd.tool === 'arrow',
-      rightArrow: cmd.tool === 'arrow',
-      extendRight: cmd.tool === 'ray',
-      showLabel: Boolean(labelText),
+      lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.95,
+      extendLeft: typeof cmd.extendLeft === 'boolean' ? cmd.extendLeft : toolId === 'horizontal',
+      extendRight: typeof cmd.extendRight === 'boolean' ? cmd.extendRight : true,
+      showPriceLabels: cmd.showPriceLabels !== false,
+      showLabel: cmd.showLabel !== undefined ? cmd.showLabel : Boolean(labelText),
       labelText,
-      textColor: color,
-      fontSize: 9.5,
-      textBold: true,
-      textHAlign: 'center',
-      textVAlign: 'top',
-      points: [makePoint(t1, p1), makePoint(t2 !== t1 ? t2 : resolveTimeForOffset(candles, granularity, 8), p2)],
+      textColor: cmd.textColor || color,
+      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
+      textBold: cmd.bold !== false,
+      textHAlign: cmd.hAlign || (toolId === 'horizontal_ray' ? 'left' : 'right'),
+      textVAlign: cmd.vAlign || 'top',
+      points: [makePoint(toolId === 'horizontal' ? null : t1, px)],
     };
   }
 
-  if (cmd.tool === 'fib_retracement') {
-    const p1 = cmd.price1 ?? cmd.price;
-    const p2 = cmd.price2;
-    if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
-    if (Math.abs(p1 - p2) < 1e-10) return null;
-    const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -42, granularity);
-    const t2 = findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? -2, granularity);
-    return {
-      id: makeStrokeId(symbolId, 'fib', idx),
-      type: 'fib',
-      toolId: 'fib_retracement',
-      color: isDark ? '#94a3b8' : '#475569',
-      width: 1,
-      lineStyle: 'SOLID',
-      lineOpacity: 0.85,
-      showLabel: Boolean(labelText),
-      labelText: labelText || 'Fib OTE',
-      textColor: color,
-      fontSize: 9,
-      textBold: true,
-      fibConfig: {
-        ...DEFAULT_ENGINE_FIB_CONFIG,
-        trendLineEnabled: true,
-        showPrices: true,
-        showLevels: true,
-        showBackground: true,
-        backgroundOpacity: 0.08,
-      },
-      points: [makePoint(t1, p1), makePoint(t2 > t1 ? t2 : resolveTimeForOffset(candles, granularity, -1), p2)],
-    };
-  }
-
-  if (cmd.tool === 'callout' || cmd.tool === 'price_note') {
-    const px = isValidPrice(cmd.price ?? cmd.price1, referencePrice) ? (cmd.price ?? cmd.price1)! : null;
-    if (px === null || !labelText) return null;
+  // 4. Annotation & single-point markers (text, callout, note, price_note, pin, flag, etc.)
+  const singleAnnotationTools = new Set([
+    'text',
+    'anchored_text',
+    'note',
+    'price_note',
+    'pin',
+    'table',
+    'callout',
+    'comment',
+    'price_label',
+    'signpost',
+    'flag',
+    'arrow_up',
+    'arrow_down',
+    'anchored_vwap',
+    'anchored_vp',
+  ]);
+  if (singleAnnotationTools.has(toolId)) {
+    const px = isValidPrice(cmd.price ?? cmd.price1, referencePrice)
+      ? (cmd.price ?? cmd.price1)!
+      : referencePrice;
+    if (!isValidPrice(px, referencePrice)) return null;
     const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -4, granularity);
     return {
-      id: makeStrokeId(symbolId, cmd.tool, idx),
-      type: 'horizontal',
-      toolId: cmd.tool,
+      id: makeStrokeId(symbolId, toolId, idx),
+      type: toolId === 'anchored_vwap' ? 'line' : toolId === 'anchored_vp' ? 'box' : 'horizontal',
+      toolId,
       color,
-      width: 1.2,
-      lineStyle: 'SOLID',
-      lineOpacity: 0.9,
-      showLabel: true,
+      width: typeof cmd.width === 'number' ? cmd.width : 1.2,
+      lineStyle,
+      lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.95,
+      showLabel: Boolean(labelText) || toolId === 'price_label',
       labelText,
-      textColor: isDark ? '#e5e5e5' : '#131722',
+      textColor: cmd.textColor || (isDark ? '#e5e5e5' : '#131722'),
       fillColor,
-      fillOpacity: 0.16,
-      fontSize: 9.5,
-      textBold: true,
+      fillOpacity: typeof cmd.fillOpacity === 'number' ? cmd.fillOpacity : 0.16,
+      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
+      textBold: cmd.bold !== false,
       points: [makePoint(t1, px)],
     };
   }
 
-  return null;
-}
+  // 5. Multi-point tools via `pts` (channels, pitchforks, harmonic/elliott patterns, polyline, path, triangle, etc.)
+  const toolMeta = APP_TOOL_BY_ID.get(toolId);
+  if (!toolMeta) return null;
 
-interface SwingPivot {
-  idx: number;
-  time: number;
-  price: number;
-}
+  if (cmd.pts && cmd.pts.length >= 2) {
+    const builtPts = cmd.pts
+      .map((p, pIdx) => {
+        if (!isValidPrice(p.price, referencePrice)) return null;
+        const t = findNearestCandleTime(
+          candles,
+          p.time,
+          typeof p.bar === 'number' ? p.bar : -Math.max(0, (cmd.pts!.length - 1 - pIdx) * 8),
+          granularity
+        );
+        return makePoint(t, p.price);
+      })
+      .filter((p): p is ReturnType<typeof makePoint> => p !== null);
 
-function findSwingPivots(
-  candles: Candle[],
-  kind: 'high' | 'low',
-  lookbackBars: number = 95,
-  strength: number = 3
-): SwingPivot[] {
-  if (!candles || candles.length < strength * 2 + 3) return [];
-  const start = Math.max(strength, candles.length - lookbackBars);
-  const end = candles.length - strength - 1;
-  const pivots: SwingPivot[] = [];
-
-  for (let i = start; i <= end; i++) {
-    const val = kind === 'high' ? candles[i].high : candles[i].low;
-    let isPivot = true;
-    for (let k = 1; k <= strength; k++) {
-      const left = kind === 'high' ? candles[i - k].high : candles[i - k].low;
-      const right = kind === 'high' ? candles[i + k].high : candles[i + k].low;
-      if (kind === 'high') {
-        if (left >= val || right > val) {
-          isPivot = false;
-          break;
-        }
-      } else {
-        if (left <= val || right < val) {
-          isPivot = false;
-          break;
-        }
-      }
-    }
-    if (isPivot) {
-      pivots.push({ idx: i, time: Number(candles[i].time), price: val });
+    if (builtPts.length >= 2) {
+      return {
+        id: makeStrokeId(symbolId, toolId, idx),
+        type: toolMeta.baseType,
+        toolId,
+        color,
+        width: typeof cmd.width === 'number' ? cmd.width : toolMeta.baseType === 'fib' ? 1 : 1.6,
+        lineStyle: cmd.style ? lineStyle : 'SOLID',
+        lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.94,
+        fillEnabled: cmd.fillEnabled !== false,
+        fillColor,
+        fillOpacity: typeof cmd.fillOpacity === 'number' ? cmd.fillOpacity : isDark ? 0.15 : 0.11,
+        showBorder: cmd.showBorder !== false,
+        showLabel: Boolean(labelText),
+        labelText,
+        textColor: cmd.textColor || color,
+        fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
+        textBold: cmd.bold !== false,
+        extendLeft: cmd.extendLeft,
+        extendRight: typeof cmd.extendRight === 'boolean' ? cmd.extendRight : toolId === 'ray' || toolId === 'extended_line',
+        arrowHead: toolId === 'arrow' || toolId === 'path' || toolId === 'arrow_marker',
+        rightArrow: toolId === 'arrow' || toolId === 'arrow_marker',
+        ...(toolMeta.baseType === 'fib'
+          ? {
+              fibConfig: {
+                ...DEFAULT_ENGINE_FIB_CONFIG,
+                trendLineEnabled: true,
+                showPrices: cmd.fibShowPrices !== false,
+                showLevels: cmd.fibShowLevels !== false,
+                showBackground: cmd.fibShowBg !== false,
+                reverse: Boolean(cmd.fibReverse),
+                backgroundOpacity: 0.08,
+                ...(cmd.fibOneColor ? { useOneColor: true, oneColor: cmd.fibOneColor } : {}),
+              },
+            }
+          : {}),
+        points: builtPts,
+      };
     }
   }
-  return pivots;
-}
 
-function detectResponseBias(aiText: string, planSide: 'BUY' | 'SELL' | null, smcData?: SmcCalculatedOutput): 'BUY' | 'SELL' | null {
-  if (planSide) return planSide;
-  const bullHits = (aiText.match(/\b(bullish|buy|naik|pantulan\s+naik|akumulasi|higher\s+low|double\s+bottom|break\s+up|reclaim)\b/gi) || []).length;
-  const bearHits = (aiText.match(/\b(bearish|sell|turun|tekanan\s+jual|distribusi|lower\s+high|double\s+top|breakdown)\b/gi) || []).length;
-  if (bullHits >= bearHits + 2) return 'BUY';
-  if (bearHits >= bullHits + 2) return 'SELL';
-  const msTrend = smcData?.marketStructure?.trend;
-  if (msTrend === 'bullish') return 'BUY';
-  if (msTrend === 'bearish') return 'SELL';
-  return null;
-}
+  // 6. Standard 2-point tools (rectangle, circle, ellipse, gann_box, price_range, fixed_range_vp, trendline, ray, arrow, fib_retracement, etc.)
+  const p1 = cmd.price1 ?? cmd.price;
+  const p2 = cmd.price2;
+  if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
 
-/**
- * Checks if an AI message actually contains technical analysis / chart structure commentary
- * worth visualizing on the chart (so casual greetings or app settings Q&A never draw clutter).
- */
-function hasTechnicalAnalysisIntent(aiText: string, plan: ParsedAiExecutionPlan | null, hasCommands: boolean): boolean {
-  if (hasCommands) return true;
-  if (plan && plan.levels.length > 0) return true;
-  if (!aiText || aiText.length < 40) return false;
-  const techMatches = aiText.match(
-    /\b(support|resistance|order\s*block|ob\b|fvg|fair\s+value\s+gap|gap|bos|choch|break\s+of\s+structure|liquidity|likuiditas|demand|supply|swing\s+high|swing\s+low|higher\s+low|lower\s+high|double\s+bottom|double\s+top|trendline|tren|fibonacci|fib\b|ote|retracement|entry|stop\s*loss|take\s*profit|reclaim|breakout|breakdown|pullback|retest)\b/gi
+  const isBoxLike = toolMeta.baseType === 'box';
+  if (isBoxLike && Math.abs(p1 - p2) < 1e-10) return null;
+
+  const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? (toolMeta.baseType === 'fib' ? -40 : -24), granularity);
+  const t2 = findNearestCandleTime(
+    candles,
+    cmd.time2,
+    cmd.bar2 ?? (toolId === 'arrow' ? 12 : isBoxLike ? 8 : -2),
+    granularity
   );
-  return Boolean(techMatches && techMatches.length >= 2);
+
+  const ptFirst = isBoxLike
+    ? makePoint(Math.min(t1, t2), Math.max(p1, p2))
+    : makePoint(t1, p1);
+  const ptSecond = isBoxLike
+    ? makePoint(Math.max(t1, t2) > Math.min(t1, t2) ? Math.max(t1, t2) : resolveTimeForOffset(candles, granularity, 8), Math.min(p1, p2))
+    : makePoint(t2 !== t1 ? t2 : resolveTimeForOffset(candles, granularity, 8), p2);
+
+  return {
+    id: makeStrokeId(symbolId, toolId, idx),
+    type: toolMeta.baseType,
+    toolId,
+    color,
+    width: typeof cmd.width === 'number' ? cmd.width : toolMeta.baseType === 'fib' ? 1 : toolId === 'arrow' ? 2 : 1.5,
+    lineStyle: cmd.style ? lineStyle : 'SOLID',
+    lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.94,
+    fillEnabled: cmd.fillEnabled !== false,
+    fillColor,
+    fillOpacity: typeof cmd.fillOpacity === 'number' ? cmd.fillOpacity : isDark ? 0.16 : 0.12,
+    showBorder: cmd.showBorder !== false,
+    showLabel: Boolean(labelText),
+    labelText,
+    textColor: cmd.textColor || color,
+    fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
+    textBold: cmd.bold !== false,
+    textHAlign: cmd.hAlign || (isBoxLike ? 'left' : 'center'),
+    textVAlign: cmd.vAlign || 'top',
+    extendLeft: typeof cmd.extendLeft === 'boolean' ? cmd.extendLeft : toolId === 'extended_line',
+    extendRight: typeof cmd.extendRight === 'boolean' ? cmd.extendRight : toolId === 'ray' || toolId === 'extended_line',
+    arrowHead: toolId === 'arrow' || toolId === 'arrow_marker',
+    rightArrow: toolId === 'arrow' || toolId === 'arrow_marker',
+    ...(toolMeta.baseType === 'fib'
+      ? {
+          fibConfig: {
+            ...DEFAULT_ENGINE_FIB_CONFIG,
+            trendLineEnabled: true,
+            showPrices: cmd.fibShowPrices !== false,
+            showLevels: cmd.fibShowLevels !== false,
+            showBackground: cmd.fibShowBg !== false,
+            reverse: Boolean(cmd.fibReverse),
+            backgroundOpacity: 0.08,
+            ...(cmd.fibOneColor ? { useOneColor: true, oneColor: cmd.fibOneColor } : {}),
+          },
+        }
+      : {}),
+    points: [ptFirst, ptSecond],
+  };
 }
 
 /**
- * Builds professional, editable chart PenStrokes using MasterFX's existing drawing tools
- * from the AI's structured commands, parsed execution plan, candle swings, and SMC structure.
+ * Pure AI-driven chart drawing builder.
+ * NO built-in/preset setups, NO heuristic swing/zone/arrow fallbacks:
+ * returns ONLY the strokes explicitly emitted by the AI model's ```chart-draw``` commands.
  */
 export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiChartDrawingResult {
   const {
     symbolId,
-    decimals,
     granularity,
     referencePrice,
-    aiText,
     rawCommands = [],
     candles,
-    smcData,
     isDarkTheme = true,
   } = params;
 
-  const parsedPlan =
-    params.parsedPlan !== undefined
-      ? params.parsedPlan
-      : parseAiExecutionPlan(aiText, {
-          referencePrice,
-          decimals,
-          symbolCode: params.symbolCode,
-        });
+  if (!Array.isArray(rawCommands) || rawCommands.length === 0) {
+    return { strokes: [], source: 'none', summaryLabels: [] };
+  }
 
   const strokes: PenStroke[] = [];
   const summaryLabels: string[] = [];
 
-  const pushStroke = (stroke: PenStroke | null, summaryLabel?: string) => {
-    if (!stroke) return;
-    if (strokes.length >= 9) return;
-    strokes.push(stroke);
-    const lbl = summaryLabel || stroke.labelText || stroke.toolId || 'Drawing';
-    if (lbl) summaryLabels.push(lbl);
-  };
-
-  // 1. Convert any explicit structured AI ```chart-draw``` commands first
-  let structuredCount = 0;
   for (const cmd of rawCommands) {
+    if (cmd.action && cmd.action !== 'add') continue;
     const converted = convertCommandToPenStroke(
       cmd,
       symbolId,
@@ -839,421 +1235,18 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
       referencePrice,
       isDarkTheme
     );
-    if (converted) {
-      pushStroke(converted, cmd.label);
-      structuredCount += 1;
+    if (converted && strokes.length < 12) {
+      strokes.push(converted);
+      const lbl = cmd.label || converted.labelText || converted.toolId || 'Gambar AI';
+      if (lbl) summaryLabels.push(lbl);
     }
   }
-
-  const hasPlan = Boolean(parsedPlan && parsedPlan.levels.length > 0);
-  const shouldSynthesize = hasTechnicalAnalysisIntent(aiText, parsedPlan, structuredCount > 0);
-
-  if (!shouldSynthesize) {
-    return { strokes: [], side: null, source: 'none', summaryLabels: [] };
-  }
-
-  const bias = detectResponseBias(aiText, parsedPlan?.side ?? null, smcData);
-  const hasPositionAlready = strokes.some(
-    (s) => s.toolId === 'long_position' || s.toolId === 'short_position'
-  );
-  const hasTrendlineAlready = strokes.some((s) => s.toolId === 'trendline' || s.toolId === 'ray');
-  const hasZoneAlready = strokes.some((s) => s.toolId === 'rectangle');
-  const hasFibAlready = strokes.some((s) => s.toolId === 'fib_retracement');
-  const hasArrowAlready = strokes.some((s) => s.toolId === 'arrow');
-
-  // 2. If AI provided an execution plan (Entry / SL / TP), draw it with the REAL interactive
-  //    long_position / short_position tool (+ horizontal_ray for TP2/TP3) instead of flat lines!
-  if (hasPlan && parsedPlan && !hasPositionAlready) {
-    const entries = parsedPlan.levels.filter((l) => l.kind === 'entry');
-    const slLevel = parsedPlan.levels.find((l) => l.kind === 'sl');
-    const tpLevels = parsedPlan.levels.filter((l) => l.kind === 'tp');
-    const entryPrice = entries[0]?.price ?? referencePrice;
-    const inferredSide: 'BUY' | 'SELL' =
-      parsedPlan.side ||
-      (slLevel && entryPrice > 0
-        ? slLevel.price < entryPrice
-          ? 'BUY'
-          : 'SELL'
-        : tpLevels[0] && entryPrice > 0
-          ? tpLevels[0].price > entryPrice
-            ? 'BUY'
-            : 'SELL'
-          : bias || 'BUY');
-
-    const fallbackSpan = Math.max(entryPrice * 0.003, 1e-5);
-    const tp1 = tpLevels[0]?.price ?? (inferredSide === 'BUY' ? entryPrice + fallbackSpan * 2 : entryPrice - fallbackSpan * 2);
-    const sl = slLevel?.price ?? (inferredSide === 'BUY' ? entryPrice - fallbackSpan : entryPrice + fallbackSpan);
-
-    pushStroke(
-      convertCommandToPenStroke(
-        {
-          tool: inferredSide === 'BUY' ? 'long_position' : 'short_position',
-          label: inferredSide === 'BUY' ? 'Setup BUY' : 'Setup SELL',
-          tone: inferredSide === 'BUY' ? 'bull' : 'bear',
-          entry: entryPrice,
-          tp: tp1,
-          sl,
-          bar1: -1,
-          bar2: 14,
-        },
-        symbolId,
-        strokes.length,
-        candles,
-        granularity,
-        referencePrice,
-        isDarkTheme
-      ),
-      inferredSide === 'BUY' ? 'Setup BUY' : 'Setup SELL'
-    );
-
-    // Extra TP targets as crisp dashed horizontal rays
-    for (let i = 1; i < Math.min(tpLevels.length, 3); i++) {
-      pushStroke(
-        convertCommandToPenStroke(
-          {
-            tool: 'horizontal_ray',
-            label: tpLevels[i].label.replace(/^AI\s+/i, ''),
-            tone: 'bull',
-            style: 'dashed',
-            price: tpLevels[i].price,
-            bar1: -1,
-          },
-          symbolId,
-          strokes.length,
-          candles,
-          granularity,
-          referencePrice,
-          isDarkTheme
-        ),
-        tpLevels[i].label.replace(/^AI\s+/i, '')
-      );
-    }
-  }
-
-  // 3. Structure-aware synthesis from real candles & SMC data when structured commands are absent/sparse
-  if (structuredCount < 3 && candles.length >= 16) {
-    const highPivots = findSwingPivots(candles, 'high', 95, 3);
-    const lowPivots = findSwingPivots(candles, 'low', 95, 3);
-    const lowerText = aiText.toLowerCase();
-
-    // 3a. Prior High / Swing High horizontal_ray (like "Prior high" / "Swing high" in the video)
-    if (highPivots.length > 0 && strokes.length < 8) {
-      const highestPivot = highPivots.reduce((best, p) => (p.price > best.price ? p : best), highPivots[0]);
-      if (isValidPrice(highestPivot.price, referencePrice)) {
-        const lastHigh = highPivots[highPivots.length - 1];
-        const usePrior = highestPivot.idx < candles.length - 10;
-        const chosen = usePrior ? highestPivot : lastHigh;
-        const label = usePrior ? 'Prior high' : 'Swing high';
-        const barOffset = chosen.idx - (candles.length - 1);
-        pushStroke(
-          convertCommandToPenStroke(
-            {
-              tool: 'horizontal_ray',
-              label,
-              tone: 'neutral',
-              style: 'solid',
-              price: chosen.price,
-              bar1: barOffset,
-            },
-            symbolId,
-            strokes.length,
-            candles,
-            granularity,
-            referencePrice,
-            isDarkTheme
-          ),
-          label
-        );
-      }
-    }
-
-    // 3b. Trendline connecting real swing pivots (Lower high or Higher low — exact video feel!)
-    if (!hasTrendlineAlready && strokes.length < 8) {
-      if (highPivots.length >= 2) {
-        const pB = highPivots[highPivots.length - 1];
-        const pA = highPivots[highPivots.length - 2];
-        const isLowerHigh = pB.price < pA.price;
-        if (pB.idx > pA.idx + 2 && (isLowerHigh || bias === 'SELL')) {
-          pushStroke(
-            convertCommandToPenStroke(
-              {
-                tool: 'trendline',
-                label: isLowerHigh ? 'Lower high' : 'Resistance trend',
-                tone: 'bear',
-                style: 'solid',
-                price1: pA.price,
-                price2: pB.price,
-                time1: pA.time,
-                time2: pB.time,
-              },
-              symbolId,
-              strokes.length,
-              candles,
-              granularity,
-              referencePrice,
-              isDarkTheme
-            ),
-            isLowerHigh ? 'Lower high' : 'Trendline'
-          );
-        }
-      }
-
-      if (lowPivots.length >= 2 && strokes.length < 8) {
-        const pB = lowPivots[lowPivots.length - 1];
-        const pA = lowPivots[lowPivots.length - 2];
-        const isHigherLow = pB.price > pA.price;
-        if (pB.idx > pA.idx + 2 && (isHigherLow || bias === 'BUY')) {
-          pushStroke(
-            convertCommandToPenStroke(
-              {
-                tool: 'trendline',
-                label: isHigherLow ? 'Higher low' : 'Support trend',
-                tone: 'bull',
-                style: 'solid',
-                price1: pA.price,
-                price2: pB.price,
-                time1: pA.time,
-                time2: pB.time,
-              },
-              symbolId,
-              strokes.length,
-              candles,
-              granularity,
-              referencePrice,
-              isDarkTheme
-            ),
-            isHigherLow ? 'Higher low' : 'Trendline'
-          );
-        }
-      }
-    }
-
-    // 3c. Structure Break (BOS / CHoCH / Break) from real smcData
-    const latestBreak = smcData?.marketStructure?.breaks?.length
-      ? smcData.marketStructure.breaks[smcData.marketStructure.breaks.length - 1]
-      : null;
-    if (latestBreak && isValidPrice(latestBreak.price, referencePrice) && strokes.length < 8) {
-      const breakTone: AiDrawingTone = latestBreak.direction === 'bullish' ? 'bull' : 'bear';
-      const breakLabel = latestBreak.label || 'Break';
-      pushStroke(
-        convertCommandToPenStroke(
-          {
-            tool: 'horizontal_ray',
-            label: breakLabel,
-            tone: breakTone,
-            style: 'dashed',
-            price: latestBreak.price,
-            time1: latestBreak.startTime || latestBreak.endTime,
-          },
-          symbolId,
-          strokes.length,
-          candles,
-          granularity,
-          referencePrice,
-          isDarkTheme
-        ),
-        breakLabel
-      );
-    }
-
-    // 3d. Key Zone Rectangle (Order Block / FVG / Gap / Demand / Supply / Double bottom)
-    if (!hasZoneAlready && strokes.length < 8) {
-      const mentionsFvg = /\b(fvg|fair value gap|gap|imbalance)\b/i.test(lowerText);
-      const mentionsDoubleBottom = /\bdouble\s+bottom\b/i.test(lowerText);
-      const activeFvg = smcData?.fvgGaps
-        ?.filter((g) => !g.mitigated && isValidPrice(g.top, referencePrice) && isValidPrice(g.bottom, referencePrice))
-        .sort((a, b) => Math.abs((a.top + a.bottom) / 2 - referencePrice) - Math.abs((b.top + b.bottom) / 2 - referencePrice))[0];
-      const activeOb = smcData?.orderBlocks
-        ?.filter((ob) => !ob.breaker && isValidPrice(ob.top, referencePrice) && isValidPrice(ob.bottom, referencePrice))
-        .sort((a, b) => Math.abs((a.top + a.bottom) / 2 - referencePrice) - Math.abs((b.top + b.bottom) / 2 - referencePrice))[0];
-
-      if (activeFvg && (mentionsFvg || !activeOb)) {
-        const isBullGap = activeFvg.type === 'bullish';
-        pushStroke(
-          convertCommandToPenStroke(
-            {
-              tool: 'rectangle',
-              label: isBullGap ? 'Gap / FVG' : 'Bear FVG',
-              tone: isBullGap ? 'violet' : 'bear',
-              style: 'solid',
-              price1: activeFvg.top,
-              price2: activeFvg.bottom,
-              time1: activeFvg.startTime,
-              bar2: 8,
-            },
-            symbolId,
-            strokes.length,
-            candles,
-            granularity,
-            referencePrice,
-            isDarkTheme
-          ),
-          'Gap / FVG'
-        );
-      } else if (activeOb) {
-        const isBullOb = activeOb.type === 'Bull';
-        const obLabel = mentionsDoubleBottom && isBullOb ? 'Double bottom' : isBullOb ? 'Demand OB' : 'Supply OB';
-        pushStroke(
-          convertCommandToPenStroke(
-            {
-              tool: 'rectangle',
-              label: obLabel,
-              tone: isBullOb ? 'bull' : 'bear',
-              style: 'solid',
-              price1: activeOb.top,
-              price2: activeOb.bottom,
-              time1: activeOb.startTime,
-              bar2: 10,
-            },
-            symbolId,
-            strokes.length,
-            candles,
-            granularity,
-            referencePrice,
-            isDarkTheme
-          ),
-          obLabel
-        );
-      } else if (lowPivots.length > 0 || highPivots.length > 0) {
-        // Fallback zone directly from closest real pivot candle
-        const preferDemand = bias !== 'SELL';
-        const pivot = preferDemand
-          ? lowPivots[lowPivots.length - 1]
-          : highPivots[highPivots.length - 1];
-        if (pivot && candles[pivot.idx]) {
-          const c = candles[pivot.idx];
-          const top = preferDemand ? Math.max(c.open, c.close, c.low) : c.high;
-          const bot = preferDemand ? c.low : Math.min(c.open, c.close, c.high);
-          if (Math.abs(top - bot) > referencePrice * 0.00015) {
-            const zLabel = mentionsDoubleBottom && preferDemand ? 'Double bottom' : preferDemand ? 'Demand Zone' : 'Supply Zone';
-            pushStroke(
-              convertCommandToPenStroke(
-                {
-                  tool: 'rectangle',
-                  label: zLabel,
-                  tone: preferDemand ? 'bull' : 'bear',
-                  style: 'solid',
-                  price1: top,
-                  price2: bot,
-                  time1: c.time,
-                  bar2: 10,
-                },
-                symbolId,
-                strokes.length,
-                candles,
-                granularity,
-                referencePrice,
-                isDarkTheme
-              ),
-              zLabel
-            );
-          }
-        }
-      }
-    }
-
-    // 3e. Fibonacci Retracement if explicitly discussed in the AI response
-    if (
-      !hasFibAlready &&
-      strokes.length < 8 &&
-      /\b(fib|fibo|fibonacci|ote|retracement|golden\s+ratio|0\.618|0\.786)\b/i.test(lowerText) &&
-      highPivots.length > 0 &&
-      lowPivots.length > 0
-    ) {
-      const sh = highPivots[highPivots.length - 1];
-      const sl = lowPivots[lowPivots.length - 1];
-      if (Math.abs(sh.price - sl.price) > referencePrice * 0.001 && sh.time !== sl.time) {
-        const first = sh.time < sl.time ? sh : sl;
-        const second = sh.time < sl.time ? sl : sh;
-        pushStroke(
-          convertCommandToPenStroke(
-            {
-              tool: 'fib_retracement',
-              label: 'Fib OTE',
-              tone: 'gold',
-              price1: first.price,
-              price2: second.price,
-              time1: first.time,
-              time2: second.time,
-            },
-            symbolId,
-            strokes.length,
-            candles,
-            granularity,
-            referencePrice,
-            isDarkTheme
-          ),
-          'Fib OTE'
-        );
-      }
-    }
-
-    // 3f. Directional Projection Arrow when no position box already illustrates direction
-    if (!hasArrowAlready && !hasPositionAlready && bias && strokes.length < 9) {
-      const moveDist = (() => {
-        if (highPivots.length > 0 && lowPivots.length > 0) {
-          const swingSpan = Math.abs(
-            highPivots[highPivots.length - 1].price - lowPivots[lowPivots.length - 1].price
-          );
-          return Math.max(referencePrice * 0.0018, Math.min(swingSpan * 0.45, referencePrice * 0.015));
-        }
-        return referencePrice * 0.003;
-      })();
-      const targetPrice = bias === 'BUY' ? referencePrice + moveDist : referencePrice - moveDist;
-      pushStroke(
-        convertCommandToPenStroke(
-          {
-            tool: 'arrow',
-            label: bias === 'BUY' ? 'Proyeksi Naik' : 'Proyeksi Turun',
-            tone: bias === 'BUY' ? 'bull' : 'bear',
-            style: 'solid',
-            price1: referencePrice,
-            price2: targetPrice,
-            bar1: 0,
-            bar2: 12,
-          },
-          symbolId,
-          strokes.length,
-          candles,
-          granularity,
-          referencePrice,
-          isDarkTheme
-        ),
-        bias === 'BUY' ? 'Proyeksi Naik' : 'Proyeksi Turun'
-      );
-    }
-  }
-
-  const source: AiChartDrawingResult['source'] =
-    structuredCount > 0
-      ? 'structured'
-      : strokes.length > 0
-        ? hasPlan && strokes.length <= 3
-          ? 'plan_only'
-          : 'synthesized'
-        : 'none';
 
   return {
     strokes,
-    side: bias,
-    source,
+    source: strokes.length > 0 ? 'ai' : 'none',
     summaryLabels: summaryLabels.slice(0, 6),
   };
-}
-
-function resolveIndonesianColorName(input: string): string | undefined {
-  const s = input.toLowerCase();
-  if (/\b(merah|red|rose|crimson)\b/.test(s)) return '#f23645';
-  if (/\b(hijau|green|emerald|teal|toska|tosca|cyan)\b/.test(s)) return '#089981';
-  if (/\b(biru|blue|azure|navy|langit)\b/.test(s)) return '#3b82f6';
-  if (/\b(kuning|yellow|emas|gold|amber)\b/.test(s)) return '#f59e0b';
-  if (/\b(oranye|orange|jingga)\b/.test(s)) return '#ea580c';
-  if (/\b(ungu|purple|violet|lavender)\b/.test(s)) return '#8b5cf6';
-  if (/\b(pink|magenta|merah\s+muda)\b/.test(s)) return '#ec4899';
-  if (/\b(putih|white)\b/.test(s)) return '#e2e8f0';
-  if (/\b(hitam|black|gelap)\b/.test(s)) return '#131722';
-  if (/\b(abu|abu-abu|gray|grey|slate|netral)\b/.test(s)) return '#64748b';
-  return undefined;
 }
 
 function parseFlexibleNumberInText(raw: string, referencePrice: number): number | null {
@@ -1288,8 +1281,8 @@ function parseFlexibleNumberInText(raw: string, referencePrice: number): number 
 }
 
 /**
- * Deterministic fallback parser for direct Indonesian drawing modification commands,
- * ensuring edits always execute even if a fast AI model omits the JSON ```chart-draw``` block.
+ * Deterministic fallback parser for direct Indonesian drawing modification/delete commands
+ * on drawings already placed on the chart.
  */
 export function parseDirectDrawingEditFromUserMessage(
   userMessage: string,
@@ -1298,17 +1291,19 @@ export function parseDirectDrawingEditFromUserMessage(
   if (!userMessage || !isExplicitChartEditRequest(userMessage)) return [];
   const lower = userMessage.toLowerCase();
 
-  // Clear all drawings
-  if (/\b(hapus|bersihkan|buang)\s+semua\s+(?:gambar|alat|garis|coretan|drawing|objek)\b/.test(lower)) {
+  if (/\b(hapus|bersihkan|buang)\s+semua\s+(?:gambar|alat|garis|coretan|drawing|objek|diagram)\b/.test(lower)) {
     return [{ action: 'clear_all', target: 'all' }];
   }
 
   let target = 'selected';
-  let toolFilter: AiAllowedToolId | undefined;
-  if (/\b(semua\s+(?:gambar|garis|objek|kotak|zona)|semuanya|seluruh\s+gambar)\b/.test(lower)) {
+  let toolFilter: string | undefined;
+  if (/\b(semua\s+(?:gambar|garis|objek|kotak|zona|diagram)|semuanya|seluruh\s+gambar)\b/.test(lower)) {
     target = 'all';
   } else if (/\b(yang\s+dipilih|terpilih|selected|aktif)\b/.test(lower)) {
     target = 'selected';
+  } else if (/\b(sandbox|diagram)\b/.test(lower)) {
+    target = SANDBOX_TOOL_ID;
+    toolFilter = SANDBOX_TOOL_ID;
   } else if (/\b(trend\s*line|garis\s+tren|garis\s+miring|tren)\b/.test(lower)) {
     target = 'trendline';
     toolFilter = 'trendline';
@@ -1318,7 +1313,7 @@ export function parseDirectDrawingEditFromUserMessage(
   } else if (/\b(garis\s+horizontal|horizontal|support|resistance|garis\s+datar)\b/.test(lower)) {
     target = 'horizontal';
     toolFilter = 'horizontal';
-  } else if (/\b(kotak|box|persegi|zona|zone|ob\b|order\s*block|fvg|gap|demand|supply|double\s+bottom)\b/.test(lower)) {
+  } else if (/\b(kotak|box|persegi|zona|zone|ob\b|order\s*block|ifvg|fvg|gap|demand|supply)\b/.test(lower)) {
     target = 'rectangle';
     toolFilter = 'rectangle';
   } else if (/\b(fib\w*|fibonacci|retracement|ote)\b/.test(lower)) {
@@ -1339,7 +1334,6 @@ export function parseDirectDrawingEditFromUserMessage(
     target = 'last';
   }
 
-  // Delete command
   if (/\b(hapus|buang|delete|remove)\b/.test(lower) && !/\b(background|bg|fill|warna|label|teks|border)\b/.test(lower)) {
     return [{ action: 'delete', target, tool: toolFilter }];
   }
@@ -1347,7 +1341,6 @@ export function parseDirectDrawingEditFromUserMessage(
   const cmd: RawAiChartDrawingCommand = { action: 'modify', target, tool: toolFilter };
   let hasAnyChange = false;
 
-  // Visibility & Lock
   if (/\b(sembunyi\w*|hide)\b/.test(lower)) {
     cmd.hidden = true;
     hasAnyChange = true;
@@ -1363,7 +1356,6 @@ export function parseDirectDrawingEditFromUserMessage(
     hasAnyChange = true;
   }
 
-  // Color
   const color = resolveIndonesianColorName(lower);
   if (color) {
     cmd.color = color;
@@ -1373,7 +1365,6 @@ export function parseDirectDrawingEditFromUserMessage(
     hasAnyChange = true;
   }
 
-  // Line style
   if (/\b(putus[\s-]*putus|dashed|dash)\b/.test(lower)) {
     cmd.style = 'dashed';
     hasAnyChange = true;
@@ -1385,7 +1376,6 @@ export function parseDirectDrawingEditFromUserMessage(
     hasAnyChange = true;
   }
 
-  // Line width
   if (/\b(tebal\w*|bold|besar)\b/.test(lower)) {
     cmd.width = 2.8;
     hasAnyChange = true;
@@ -1397,7 +1387,6 @@ export function parseDirectDrawingEditFromUserMessage(
     hasAnyChange = true;
   }
 
-  // Background / fill
   if (/\b(hilangkan|hapus|tanpa|mati\w*|off)\s+(?:background|bg|fill|isi|arsiran)\b/.test(lower)) {
     cmd.fillEnabled = false;
     cmd.fibShowBg = false;
@@ -1408,7 +1397,6 @@ export function parseDirectDrawingEditFromUserMessage(
     hasAnyChange = true;
   }
 
-  // Extend
   if (/\b(perpanjang|extend)\s+(?:ke\s+)?kanan\b/.test(lower)) {
     cmd.extendRight = true;
     hasAnyChange = true;
@@ -1420,13 +1408,11 @@ export function parseDirectDrawingEditFromUserMessage(
     hasAnyChange = true;
   }
 
-  // Fib reverse
   if (/\b(balik\s+(?:arah\s+)?fib\w*|reverse\s+fib\w*)\b/.test(lower)) {
     cmd.fibReverse = true;
     hasAnyChange = true;
   }
 
-  // Label rename: e.g. ganti label jadi "Demand Kuat" or ubah nama menjadi BOS Valid
   const labelMatch = userMessage.match(
     /\b(?:label|teks|nama|tulisan)\s+(?:nya\s+)?(?:jadi|menjadi|ke|=)\s*["“']?([^"”',.\n]{1,30})["”']?/i
   );
@@ -1436,7 +1422,6 @@ export function parseDirectDrawingEditFromUserMessage(
     hasAnyChange = true;
   }
 
-  // Explicit TP / SL / Entry adjustments (allows optional target phrase like "posisi buy" before jadi/ke/=)
   const tpMatch = userMessage.match(/\btp\s*[1]?\b(?:(?!\b(?:sl|entry|dan)\b)[^,\d]){0,28}\b(?:jadi|menjadi|ke|=)\s*([\d.,]+)/i);
   if (tpMatch?.[1]) {
     const px = parseFlexibleNumberInText(tpMatch[1], referencePrice);
@@ -1462,7 +1447,6 @@ export function parseDirectDrawingEditFromUserMessage(
     }
   }
 
-  // Move single horizontal / support / resistance price: e.g. "geser support ke 3548"
   if (cmd.tp === undefined && cmd.sl === undefined && cmd.entry === undefined) {
     const moveMatch = userMessage.match(
       /\b(?:geser|pindah\w*|ubah|ganti)\b[^\d]{0,36}\b(?:ke|jadi|menjadi|=)\s*([\d.,]+)/i
@@ -1476,7 +1460,6 @@ export function parseDirectDrawingEditFromUserMessage(
     }
   }
 
-  // Tool conversion: e.g. "jadikan sinar horizontal" / "ubah garis jadi panah"
   if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:sinar\s+horizontal|horizontal\s+ray)\b/.test(lower)) {
     cmd.newTool = 'horizontal_ray';
     hasAnyChange = true;
@@ -1506,24 +1489,20 @@ function matchTargetStrokeIndices(
     return strokes.map((_, i) => i);
   }
 
-  // 1. Exact ID match
   if (rawTarget) {
     const idIdx = strokes.findIndex((s) => s.id.toLowerCase() === rawTarget);
     if (idIdx >= 0) return [idIdx];
   }
 
-  // 2. Selected stroke
   if (rawTarget === 'selected' && selectedStrokeId) {
     const selIdx = strokes.findIndex((s) => s.id === selectedStrokeId);
     if (selIdx >= 0) return [selIdx];
   }
 
-  // 3. Explicit 'last'
   if (rawTarget === 'last') {
     return [strokes.length - 1];
   }
 
-  // 4. Special 'position' wildcard (matches long_position or short_position)
   if (rawTarget === 'position') {
     const posIdx = [...strokes]
       .map((s, i) => ({ s, i }))
@@ -1532,7 +1511,6 @@ function matchTargetStrokeIndices(
     if (posIdx !== undefined) return [posIdx];
   }
 
-  // 5. Label substring match
   if (rawTarget && rawTarget !== 'selected') {
     const labelMatches = strokes
       .map((s, i) => ({ s, i }))
@@ -1541,7 +1519,6 @@ function matchTargetStrokeIndices(
     if (labelMatches.length > 0) return labelMatches;
   }
 
-  // 6. Tool type match (use target alias or cmd.tool)
   const toolMatchId = normalizeToolAlias(rawTarget) || cmd.tool;
   if (toolMatchId) {
     const toolMatches = strokes
@@ -1554,12 +1531,10 @@ function matchTargetStrokeIndices(
       })
       .map(({ i }) => i);
     if (toolMatches.length > 0) {
-      // Return the most recently added matching tool (or all if user asked by tool name on style)
       return [toolMatches[toolMatches.length - 1]];
     }
   }
 
-  // 7. Fallback to selected stroke or latest stroke if user said modify with no specific match
   if (selectedStrokeId) {
     const selIdx = strokes.findIndex((s) => s.id === selectedStrokeId);
     if (selIdx >= 0) return [selIdx];
@@ -1580,6 +1555,14 @@ function applyPatchToStroke(
     points: original.points.map((pt) => ({ ...pt })),
     ...(original.fibConfig ? { fibConfig: { ...original.fibConfig } } : {}),
     ...(original.positionConfig ? { positionConfig: { ...original.positionConfig } } : {}),
+    ...(original.sandboxShapes
+      ? {
+          sandboxShapes: original.sandboxShapes.map((sh) => ({
+            ...sh,
+            points: sh.points.map((p) => ({ ...p })),
+          })),
+        }
+      : {}),
   };
 
   if (cmd.tone && !cmd.color) {
@@ -1588,8 +1571,22 @@ function applyPatchToStroke(
       next.fillColor = getToneFillColor(cmd.tone, isDark);
     }
   }
-  if (cmd.color) next.color = cmd.color;
-  if (cmd.fillColor) next.fillColor = cmd.fillColor;
+  if (cmd.color) {
+    next.color = cmd.color;
+    if (next.sandboxShapes) {
+      next.sandboxShapes.forEach((sh) => {
+        sh.color = cmd.color;
+      });
+    }
+  }
+  if (cmd.fillColor) {
+    next.fillColor = cmd.fillColor;
+    if (next.sandboxShapes) {
+      next.sandboxShapes.forEach((sh) => {
+        sh.fillColor = cmd.fillColor;
+      });
+    }
+  }
   if (typeof cmd.fillOpacity === 'number') {
     next.fillOpacity = Math.max(0, Math.min(1, cmd.fillOpacity));
   }
@@ -1603,9 +1600,19 @@ function applyPatchToStroke(
   }
   if (cmd.style) {
     next.lineStyle = cmd.style === 'dotted' ? 'DOTTED' : cmd.style === 'dashed' ? 'DASHED' : 'SOLID';
+    if (next.sandboxShapes) {
+      next.sandboxShapes.forEach((sh) => {
+        sh.style = next.lineStyle;
+      });
+    }
   }
   if (typeof cmd.width === 'number') {
     next.width = Math.max(0.5, Math.min(8, cmd.width));
+    if (next.sandboxShapes) {
+      next.sandboxShapes.forEach((sh) => {
+        sh.width = next.width;
+      });
+    }
   }
   if (typeof cmd.opacity === 'number') {
     next.lineOpacity = Math.max(0.05, Math.min(1, cmd.opacity));
@@ -1621,9 +1628,14 @@ function applyPatchToStroke(
   if (cmd.hAlign) next.textHAlign = cmd.hAlign;
   if (cmd.vAlign) next.textVAlign = cmd.vAlign;
 
-  // Tool conversion (keeps points/style intact)
   if (cmd.newTool) {
-    next.toolId = cmd.newTool;
+    const newMeta = APP_TOOL_BY_ID.get(cmd.newTool);
+    if (newMeta) {
+      next.toolId = newMeta.id;
+      next.type = newMeta.baseType;
+    } else {
+      next.toolId = cmd.newTool;
+    }
     if (cmd.newTool === 'horizontal' || cmd.newTool === 'horizontal_ray') {
       next.type = 'horizontal';
       next.extendLeft = cmd.newTool === 'horizontal';
@@ -1645,7 +1657,6 @@ function applyPatchToStroke(
     }
   }
 
-  // Price & position adjustments
   const isPos = next.toolId === 'long_position' || next.toolId === 'short_position';
   if (isPos) {
     if (isValidPrice(cmd.entry, referencePrice) && next.points[0]) {
@@ -1685,7 +1696,6 @@ function applyPatchToStroke(
     }
   }
 
-  // Optional bar/time repositioning
   if (typeof cmd.bar1 === 'number' && next.points[0]) {
     next.points[0].time = resolveTimeForOffset(candles, granularity, cmd.bar1);
   } else if (typeof cmd.time1 === 'number' && next.points[0]) {
@@ -1699,11 +1709,7 @@ function applyPatchToStroke(
     }
   }
 
-  // Fib-specific modifiers
-  if (
-    next.toolId === 'fib_retracement' ||
-    next.type === 'fib'
-  ) {
+  if (next.toolId === 'fib_retracement' || next.type === 'fib') {
     const baseFib = next.fibConfig || { ...DEFAULT_ENGINE_FIB_CONFIG };
     next.fibConfig = {
       ...baseFib,
@@ -1811,7 +1817,6 @@ export function applyAiDrawingMutations(
       continue;
     }
 
-    // action === 'add'
     if (cmd.tool) {
       const created = convertCommandToPenStroke(
         cmd,
@@ -1823,7 +1828,6 @@ export function applyAiDrawingMutations(
         isDarkTheme
       );
       if (created) {
-        // Ensure unique ID even when adding alongside existing strokes
         const uniqueId = `${created.id}_${Date.now().toString(36).slice(-4)}`;
         const finalStroke = { ...created, id: uniqueId };
         nextStrokes.push(finalStroke);

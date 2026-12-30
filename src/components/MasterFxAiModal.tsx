@@ -38,7 +38,6 @@ import { AiMindMap, recordAiMindMapCommand } from './AiMindMap';
 import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
 import { journalService } from '../services/journalService';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
-import { parseAiExecutionPlan, ParsedAiExecutionPlan } from '../utils/aiExecutionPlanParser';
 import {
   applyAiDrawingMutations,
   buildAiChartPenStrokes,
@@ -63,7 +62,6 @@ export interface MasterFxAiModalProps {
   activeTab?: string;
   externalMessages?: ChatMessage[];
   onUpdateExternalMessages?: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
-  onApplyAiExecutionPlan?: (symbolId: string, plan: ParsedAiExecutionPlan) => void;
   onApplyAiChartDrawings?: (symbolId: string, strokes: PenStroke[], options?: { animate?: boolean }) => void;
   onApplyAllChartDrawings?: (
     symbolId: string,
@@ -153,7 +151,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   activeTab,
   externalMessages,
   onUpdateExternalMessages,
-  onApplyAiExecutionPlan,
   onApplyAiChartDrawings,
   onApplyAllChartDrawings,
   onReplayAiChartDrawings,
@@ -724,11 +721,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           return;
         }
 
-        const parsedPlan = parseAiExecutionPlan(fullResponse, {
-          referencePrice: currentPrice,
-          decimals: targetSymbolDecimals,
-          symbolCode: targetSymbolCode,
-        });
         const isDarkUi =
           typeof document !== 'undefined' &&
           document.documentElement.classList.contains('dark');
@@ -778,18 +770,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             appliedDrawLabels = mutResult.summaryLabels;
             shouldRevealChart = true;
           }
-        } else {
+        } else if (response.chartDrawings && response.chartDrawings.length > 0) {
           const chartDrawResult = buildAiChartPenStrokes({
             symbolId: targetSymbolId,
-            symbolCode: targetSymbolCode,
-            decimals: targetSymbolDecimals,
             granularity,
             referencePrice: currentPrice,
-            aiText: fullResponse,
             rawCommands: response.chartDrawings,
-            parsedPlan,
             candles,
-            smcData,
             isDarkTheme: isDarkUi,
           });
 
@@ -797,9 +784,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             onApplyAiChartDrawings(targetSymbolId, chartDrawResult.strokes, { animate: true });
             appliedDrawCount = chartDrawResult.strokes.length;
             appliedDrawLabels = chartDrawResult.summaryLabels;
-          } else if (parsedPlan && parsedPlan.levels.length > 0) {
-            onApplyAiExecutionPlan?.(targetSymbolId, parsedPlan);
-            appliedDrawCount = parsedPlan.levels.length;
           }
         }
 
@@ -897,7 +881,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       activeMasterfxModelName,
       setMessages,
       traderName,
-      onApplyAiExecutionPlan,
       onApplyAiChartDrawings,
       onApplyAllChartDrawings,
       onReplayAiChartDrawings,
