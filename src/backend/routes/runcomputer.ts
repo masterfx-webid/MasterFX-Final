@@ -2204,7 +2204,7 @@ function buildCandidateModels(
     .filter((id) => id !== primary.id && !isModelCoolingDown(id))
     .map((id) => byId.get(id))
     .filter((x): x is RuncomputerModelMeta => Boolean(x))
-    .slice(0, 2);
+    .slice(0, 1);
 
   return [primary, ...backups];
 }
@@ -2232,25 +2232,28 @@ async function callRuncomputerCompletionOnce(params: {
   const startedAt = Date.now();
   const isReasoningModel = /^(?:o1|o3|o4)(?:[-.]|$)/i.test(model.id);
 
-  const attempt = async (useSystemRole: boolean) => {
+  const attempt = async (mode: 'standard' | 'minimal') => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onAbort = () => controller.abort();
     parentSignal?.addEventListener('abort', onAbort, { once: true });
 
-    const messages = useSystemRole
-      ? [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: prompt },
-        ]
-      : [{ role: 'user', content: `${systemPrompt}\n\n${prompt}` }];
+    const messages =
+      mode === 'standard' && !isReasoningModel
+        ? [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: prompt },
+          ]
+        : [{ role: 'user', content: `${systemPrompt}\n\n${prompt}` }];
 
     const body: Record<string, any> = {
       model: model.id,
       messages,
+      stream: false,
     };
-    if (useSystemRole && !isReasoningModel) {
+    if (mode === 'standard' && !isReasoningModel) {
       body.temperature = 0.45;
+      body.max_tokens = Math.min(2048, model.maxOutput > 0 ? model.maxOutput : 2048);
     }
 
     try {
@@ -2274,9 +2277,9 @@ async function callRuncomputerCompletionOnce(params: {
     }
   };
 
-  let out = await attempt(!isReasoningModel);
-  if ('res' in out && out.res.status === 400 && !isReasoningModel) {
-    out = await attempt(false);
+  let out = await attempt(isReasoningModel ? 'minimal' : 'standard');
+  if ('res' in out && (out.res.status === 400 || out.res.status === 422) && !isReasoningModel) {
+    out = await attempt('minimal');
   }
 
   if ('err' in out) {
@@ -2345,7 +2348,8 @@ async function callRuncomputerCompletionOnce(params: {
   }
 
   const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-  const msg = data?.choices?.[0]?.message;
+  const choice0 = data?.choices?.[0];
+  const msg = choice0?.message;
   const rawContent = msg?.content;
   const text =
     typeof rawContent === 'string' && rawContent.trim()
@@ -2357,9 +2361,13 @@ async function callRuncomputerCompletionOnce(params: {
             )
             .join('')
             .trim()
-        : typeof msg?.reasoning_content === 'string'
-          ? msg.reasoning_content.trim()
-          : '';
+        : typeof choice0?.text === 'string' && choice0.text.trim()
+          ? choice0.text.trim()
+          : typeof data?.output_text === 'string' && data.output_text.trim()
+            ? data.output_text.trim()
+            : typeof msg?.reasoning_content === 'string'
+              ? msg.reasoning_content.trim()
+              : '';
 
   if (!text || text.length < 3) {
     recordModelFailure(model.id, 45_000);
@@ -2446,6 +2454,9 @@ export async function generateWithRuncomputer(
   };
 
   for (let i = 0; i < candidateModels.length; i++) {
+    if (i > 0 && (lastError.status === 429 || lastError.status === 502 || lastError.status === 503)) {
+      await new Promise((r) => setTimeout(r, 600));
+    }
     const candidate = candidateModels[i];
     const result = await callRuncomputerCompletionOnce({
       apiKey: session.record.apiKey,
@@ -2453,7 +2464,7 @@ export async function generateWithRuncomputer(
       prompt,
       systemPrompt,
       parentSignal: req.signal,
-      timeoutMs: i === 0 ? 25_000 : 18_000,
+      timeoutMs: i === 0 ? 18_000 : 14_000,
     });
 
     if (result.ok) {
@@ -2476,12 +2487,22 @@ export async function generateWithRuncomputer(
         await saveUsageLogs(session.record.sessionId, session.record.usageLogs, options.env);
       }
 
-      const credRes = await fetchRuncomputerCredits(
-        session.record.apiKey,
-        session.record.lastBalance?.rateRp || RUNCOMPUTER_DEFAULT_RATE_RP
-      );
-      if (credRes.ok) {
-        session.record.lastBalance = credRes.balance;
+      // Non-blocking fast credit refresh so chat response never hangs or times out
+      let freshBalance: RuncomputerBalanceInfo | null = null;
+      try {
+        const credRes = await Promise.race([
+          fetchRuncomputerCredits(
+            session.record.apiKey,
+            session.record.lastBalance?.rateRp || RUNCOMPUTER_DEFAULT_RATE_RP
+          ),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_500)),
+        ]);
+        if (credRes && credRes.ok) {
+          freshBalance = credRes.balance;
+          session.record.lastBalance = credRes.balance;
+        }
+      } catch {
+        // ignore credit refresh failure — client can refresh asynchronously
       }
 
       const rateRp = session.record.lastBalance?.rateRp || RUNCOMPUTER_DEFAULT_RATE_RP;
@@ -2494,7 +2515,7 @@ export async function generateWithRuncomputer(
         modelName: candidate.name || candidate.id,
         ...(candidate.id !== primaryModelId ? { fallbackFrom: primaryModelId } : {}),
         elapsedMs: result.elapsedMs,
-        balance: credRes.ok ? credRes.balance : session.record.lastBalance,
+        balance: freshBalance || session.record.lastBalance,
         promptTokens: result.promptTokens || undefined,
         cachedTokens: result.cachedTokens || undefined,
         completionTokens: result.completionTokens || undefined,

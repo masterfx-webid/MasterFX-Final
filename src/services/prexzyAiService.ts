@@ -2319,7 +2319,7 @@ ${appMenuGuideSection}`;
       }
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 35000);
+      const timeoutId = setTimeout(() => controller.abort(), 40000);
       if (signal) {
         signal.addEventListener('abort', () => controller.abort(), { once: true });
       }

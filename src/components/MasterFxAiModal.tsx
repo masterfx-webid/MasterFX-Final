@@ -868,10 +868,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
         }, 0);
       } catch (err: any) {
-        if (err.name === 'AbortError') {
+        if (reqSignal.aborted) {
           return;
         }
-        const msg = err.message || 'Gagal memproses analisa. Silakan periksa koneksi internet Anda.';
+        const msg =
+          err?.name === 'AbortError'
+            ? 'Permintaan ke AI timeout. Silakan coba lagi atau ganti model.'
+            : err?.message || 'Gagal memproses analisa. Silakan periksa koneksi internet Anda.';
         setMessages((prev) => prev.filter((m) => m.id !== placeholderId));
         setErrorNotice(msg);
         setIsLoading(false);
@@ -881,7 +884,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             setVoiceState('idle');
             setErrorNotice(null);
           }
-        }, 2500);
+        }, 5000);
       }
     },
     [
@@ -1822,8 +1825,18 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                           ? activeRuncomputerModelName
                           : activeMasterfxModelName
                     })`}
-                    className="h-[36px] px-2.5 rounded-full flex items-center gap-1 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[140px] sm:max-w-[180px]"
+                    className="h-[36px] px-2.5 rounded-full flex items-center gap-1.5 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[156px] sm:max-w-[200px]"
                   >
+                    <AiBrandIcon
+                      brand={
+                        isDeatcodeActive
+                          ? `${activeDeatcodeModelObj?.id || ''} ${activeDeatcodeModelName} ${activeDeatcodeModelObj?.vendor || ''}`
+                          : isRuncomputerActive
+                            ? `${activeRuncomputerModelObj?.id || ''} ${activeRuncomputerModelName} ${activeRuncomputerModelObj?.vendor || 'runcomputer'}`
+                            : `${activeMasterfxModelObj?.id || ''} ${activeMasterfxModelObj?.name || ''} ${activeMasterfxModelObj?.provider || ''}`
+                      }
+                      className="w-3.5 h-3.5 shrink-0"
+                    />
                     <span className="truncate">
                       {isDeatcodeActive
                         ? activeDeatcodeModelName

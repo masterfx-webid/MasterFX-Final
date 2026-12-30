@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import {
   aiConfigService,
@@ -282,15 +283,23 @@ export const RuncomputerSettingsPanel: React.FC<RuncomputerSettingsPanelProps> =
       vendors.set(v, (vendors.get(v) || 0) + 1);
     }
     const baseTabs = [
-      { id: 'ALL', label: `Semua (${models.length})` },
-      { id: 'billing:token', label: `Chat & LLM (${tokenCount})` },
-      ...(discountCount > 0 ? [{ id: 'discount', label: `Diskon (${discountCount})` }] : []),
-      ...(mediaCount > 0 ? [{ id: 'billing:media', label: `Media (${mediaCount})` }] : []),
+      { id: 'ALL', label: `Semua (${models.length})`, brand: 'all' },
+      { id: 'billing:token', label: `Chat (${tokenCount})`, brand: 'chat' },
+      ...(discountCount > 0
+        ? [{ id: 'discount', label: `Diskon (${discountCount})`, brand: 'discount' }]
+        : []),
+      ...(mediaCount > 0
+        ? [{ id: 'billing:media', label: `Media (${mediaCount})`, brand: 'media' }]
+        : []),
     ];
     const vendorTabs = Array.from(vendors.entries())
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 8)
-      .map(([vendor, count]) => ({ id: `vendor:${vendor}`, label: `${vendor} (${count})` }));
+      .slice(0, 15)
+      .map(([vendor, count]) => ({
+        id: `vendor:${vendor}`,
+        label: `${vendor} (${count})`,
+        brand: vendor,
+      }));
     return { baseTabs, vendorTabs };
   }, [models]);
 
@@ -713,13 +722,14 @@ export const RuncomputerSettingsPanel: React.FC<RuncomputerSettingsPanelProps> =
       {/* 3. Katalog & Pemilih Model — tampil HANYA setelah masuk (seperti Deatcode AI) */}
       {aiState.runcomputerConnected && (
       <section id="section_runcomputer_models" className="fintech-card rounded-2xl p-4 sm:p-5 flex flex-col gap-3.5">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h3 className="text-sm sm:text-base font-extrabold text-[#131722] dark:text-[#e5e5e5]">
+        <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+          <div className="min-w-0">
+            <h3 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
               Pilih Model RunComputer AI
             </h3>
-            <p className="text-[11px] text-[#737373] dark:text-[#a3a3a3]">
-              {models.length} model tersedia ·{' '}
+            <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5 truncate">
+              {models.length} model tersedia
+              <span aria-hidden="true"> · </span>
               {aiState.runcomputerCatalogSource === 'live'
                 ? 'Katalog langsung API'
                 : aiState.runcomputerCatalogSource === 'cache'
@@ -728,58 +738,107 @@ export const RuncomputerSettingsPanel: React.FC<RuncomputerSettingsPanelProps> =
               {syncTimeLabel ? ` (${syncTimeLabel})` : ''}
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
-            <select
-              aria-label="Urutkan model"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as 'cheapest' | 'discount' | 'name')}
-              className="h-8 px-2.5 rounded-lg fintech-input text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer"
-            >
-              <option value="cheapest">Termurah</option>
-              <option value="discount">Diskon Terbesar</option>
-              <option value="name">Nama A-Z</option>
-            </select>
-            <button
-              type="button"
-              disabled={isSyncingCatalog}
-              onClick={() => void handleSyncCatalog()}
-              className="h-8 px-2.5 rounded-lg fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1 cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-3 h-3 text-[#ea580c] ${isSyncingCatalog ? 'animate-spin' : ''}`} />
-              <span>Muat</span>
-            </button>
+          <button
+            type="button"
+            disabled={isSyncingCatalog}
+            onClick={() => void handleSyncCatalog()}
+            title="Muat ulang katalog RunComputer"
+            className="h-9 px-3 rounded-xl fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] inline-flex items-center gap-1.5 shrink-0 cursor-pointer active:scale-95 disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] ${isSyncingCatalog ? 'animate-spin' : ''}`} />
+            <span>Muat</span>
+          </button>
+        </div>
+
+        {/* Search + Symmetrical Sort Row */}
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_168px] gap-2">
+          <div className="relative min-w-0">
+            <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari model atau vendor RunComputer..."
+              className="w-full h-10 pl-9 pr-9 rounded-xl fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] text-[13px] text-[#131722] dark:text-[#e5e5e5] placeholder:text-[#8a8a8a] outline-none select-text"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Hapus pencarian"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <select
+            aria-label="Urutkan model"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'cheapest' | 'discount' | 'name')}
+            className="w-full h-10 px-3 rounded-xl fintech-input text-xs font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer outline-none"
+          >
+            <option value="cheapest">Urutkan: Termurah</option>
+            <option value="discount">Urutkan: Diskon Terbesar</option>
+            <option value="name">Urutkan: Nama A-Z</option>
+          </select>
+        </div>
+
+        {/* Group 1: Filter & Kategori (Symmetrical Grid with Brand Icons) */}
+        <div className="space-y-2">
+          <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+            Filter &amp; Kategori
+          </span>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {filterMeta.baseTabs.map((tab) => {
+              const active = filter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                    active
+                      ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                      : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
+                  }`}
+                >
+                  <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5 shrink-0" inverted={active} />
+                  <span className="font-mono-num truncate">{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Search */}
-        <div className="relative">
-          <Search className="w-4 h-4 text-[#737373] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari model RunComputer (DeepSeek, Claude, Gemini, GPT...)"
-            className="w-full h-10 pl-9 pr-3.5 rounded-xl fintech-input text-xs text-[#131722] dark:text-[#e5e5e5] placeholder:text-[#a3a3a3]"
-          />
-        </div>
-
-        {/* Filter tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          {[...filterMeta.baseTabs, ...filterMeta.vendorTabs].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className={`h-8 px-3 rounded-xl text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
-                filter === tab.id
-                  ? 'bg-[#ea580c] text-[#ffffff]'
-                  : 'fintech-pill-inactive text-[#404040] dark:text-[#a3a3a3]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {/* Group 2: Penyedia Model (Symmetrical Grid with Brand Icons) */}
+        {filterMeta.vendorTabs.length > 0 && (
+          <div className="space-y-2 pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+            <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+              Penyedia Model
+            </span>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+              {filterMeta.vendorTabs.map((tab) => {
+                const active = filter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilter(tab.id)}
+                    className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer min-w-0 ${
+                      active
+                        ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                        : 'bg-[#f5f5f5] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] text-[#404040] dark:text-[#e5e5e5] hover:border-[#ea580c]/45'
+                    }`}
+                  >
+                    <AiBrandIcon brand={tab.brand} className="w-3.5 h-3.5 shrink-0" inverted={active} />
+                    <span className="font-mono-num truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Model Cards Grid */}
         {filteredModels.length === 0 ? (
@@ -926,16 +985,16 @@ export const RuncomputerSettingsPanel: React.FC<RuncomputerSettingsPanelProps> =
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 pt-1.5 border-t border-[#e5e5e5]/70 dark:border-[#363a45] text-[10px]">
-                        <span className="font-mono-num text-[#737373] dark:text-[#a3a3a3]">
-                          /1M: {formatUsdSmart(m.priceInput)} in · {formatUsdSmart(m.priceOutput)} out
+                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#e5e5e5]/70 dark:border-[#363a45] text-[10px]">
+                        <span className="font-mono-num text-[#737373] dark:text-[#a3a3a3] truncate">
+                          /1M: {formatUsdSmart(m.priceInput)} · {formatUsdSmart(m.priceOutput)}
                         </span>
                         {remTokens !== null ? (
-                          <span className="font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5]">
-                            Sisa ~{formatRuncomputerTokens(remTokens)} tok
+                          <span className="font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap shrink-0">
+                            ~{formatRuncomputerTokens(remTokens)} tok
                           </span>
                         ) : (
-                          <span className="font-mono-num text-[#737373] dark:text-[#a3a3a3]">
+                          <span className="font-mono-num text-[#737373] dark:text-[#a3a3a3] whitespace-nowrap shrink-0">
                             Cache {formatUsdSmart(m.priceCacheRead)}
                           </span>
                         )}

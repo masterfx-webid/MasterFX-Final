@@ -6,13 +6,16 @@ import {
   Crown,
   Flame,
   Globe,
+  Image as ImageIcon,
   Layers,
   LayoutGrid,
   MessageSquare,
+  Percent,
   Scale,
   Search,
   Shield,
   Sparkles,
+  Video,
   Zap,
 } from 'lucide-react';
 
@@ -36,6 +39,9 @@ export type AiBrandKey =
   | 'xai'
   | 'moonshot'
   | 'microsoft'
+  | 'subq'
+  | 'bytedance'
+  | 'happywan'
   | 'lintas'
   | 'swift'
   | 'powerbrain'
@@ -51,6 +57,8 @@ export type AiBrandKey =
   | 'fast'
   | 'ready'
   | 'new'
+  | 'discount'
+  | 'media'
   | 'chat';
 
 export function resolveAiBrandKey(input?: string | null): AiBrandKey {
@@ -60,6 +68,8 @@ export function resolveAiBrandKey(input?: string | null): AiBrandKey {
   if (raw === 'deatcode' || raw.includes('deatcode')) return 'deatcode';
   if (raw === 'runcomputer' || raw.includes('runcomputer')) return 'runcomputer';
   if (raw === 'all' || raw === 'semua') return 'all';
+  if (raw === 'discount' || raw === 'diskon') return 'discount';
+  if (raw === 'media' || raw === 'billing:media') return 'media';
   if (raw === '__featured__' || raw === 'utama' || raw === 'featured') return 'featured';
   if (raw === 'tier:flagship' || raw === 'flagship') return 'flagship';
   if (raw === 'tier:balanced' || raw === 'balanced' || raw === 'seimbang') return 'balanced';
@@ -67,6 +77,9 @@ export function resolveAiBrandKey(input?: string | null): AiBrandKey {
   if (raw === '__ready__' || raw === 'siap' || raw === 'ready') return 'ready';
   if (raw === '__new__' || raw === 'baru' || raw === 'new') return 'new';
 
+  if (/(subq|savant)/i.test(raw)) return 'subq';
+  if (/(bytedance|doubao|\bseed\b|seed-)/i.test(raw)) return 'bytedance';
+  if (/happywan/i.test(raw)) return 'happywan';
   if (/(claude|anthropic|sonnet|opus|haiku|fable)/i.test(raw)) return 'anthropic';
   if (/(gemini|jemini|gemma|google)/i.test(raw)) return 'google';
   if (/(openai|gpt|chatgpt|aiserv|aiwriter|\bo[134][-_ ])/i.test(raw)) return 'openai';
@@ -205,6 +218,10 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
       return <CheckCircle2 className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#3a6b49] dark:text-[#7bc491]'}`} />;
     case 'new':
       return <Flame className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
+    case 'discount':
+      return <Percent className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#059669] dark:text-[#34d399]'}`} />;
+    case 'media':
+      return <ImageIcon className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#7c3aed] dark:text-[#a78bfa]'}`} />;
 
     // Official-inspired crisp geometric AI vendor marks
     case 'google':
@@ -433,6 +450,38 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
           <rect x="12.8" y="12.8" width="8.2" height="8.2" rx="1" fill={inverted ? 'currentColor' : '#FFB900'} />
         </svg>
       );
+
+    case 'subq':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <path
+            d="M12 2.6 20.4 7.4v9.2L12 21.4 3.6 16.6V7.4L12 2.6Z"
+            stroke={inverted ? 'currentColor' : '#EA580C'}
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M8.3 13.8c1-2.5 2.4-2.5 3.7 0s2.7 2.5 3.7 0"
+            stroke={inverted ? 'currentColor' : '#EA580C'}
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+          <circle cx="12" cy="8.2" r="1.5" fill={inverted ? 'currentColor' : '#EA580C'} />
+        </svg>
+      );
+
+    case 'bytedance':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={cls} aria-hidden="true">
+          <rect x="4" y="6" width="3.2" height="12" rx="1" fill={inverted ? 'currentColor' : '#325AB4'} />
+          <rect x="8.8" y="10" width="3.2" height="8" rx="1" fill={inverted ? 'currentColor' : '#38BDF8'} />
+          <rect x="13.6" y="7.5" width="3.2" height="10.5" rx="1" fill={inverted ? 'currentColor' : '#2DD4BF'} />
+          <rect x="18.2" y="4.5" width="2.4" height="13.5" rx="1" fill={inverted ? 'currentColor' : '#0EA5E9'} />
+        </svg>
+      );
+
+    case 'happywan':
+      return <Video className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#e11d48] dark:text-[#fb7185]'}`} />;
 
     case 'lintas':
       return <Globe className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#0ea5e9] dark:text-[#38bdf8]'}`} />;
