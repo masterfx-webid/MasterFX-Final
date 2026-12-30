@@ -2830,7 +2830,9 @@ class AutoSignalService {
     openIds.forEach((id) => {
       const sig = this.signalsMap.get(id);
       if (!sig || sig.isClosed || sig.symbolId !== symbolId || sig.timeframeSec !== tfSec) return;
-      const updated = evaluateSignalStatusFromCandles(sig, tfCandles, ltfCandles, livePrice, nowSec);
+      const updated = evaluateSignalStatusFromCandles(sig, tfCandles, ltfCandles, livePrice, nowSec, {
+        evaluationMode: 'live',
+      });
       if (isStaleUnfilledPendingSignal(updated, livePrice, nowSec, latestBarTime)) {
         this.removeSignalById(id);
         return;

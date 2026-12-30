@@ -40,6 +40,7 @@ import { PersistedUserState, VpsStorage } from './vpsStorage';
 
 const ALL_TF_SECONDS = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
 const SCAN_INTERVAL_MS = 1_000;
+const LIVE_FORMING_SCAN_THROTTLE_MS = 1_000;
 
 export interface SignalsChangedEvent {
   userId: string;
@@ -51,6 +52,8 @@ export interface SignalsChangedEvent {
 interface VpsScanSignature {
   closedTipSec: number;
   closedTipOhlc: string;
+  formingTipSig?: string;
+  lastLiveScanAtMs?: number;
   candleLen: number;
   configKey: string;
   mtfTipKey: string;
@@ -81,6 +84,8 @@ export class VpsSignalEngine extends EventEmitter {
   private pendingNewCandleScanTimers = new Map<string, NodeJS.Immediate>();
   private dirtyNewCandleSeries = new Map<string, Set<string>>();
   private lastSeenSeriesClosedSig = new Map<string, string>();
+  private lastSeenSeriesFormingSig = new Map<string, string>();
+  private lastLiveFormingScanScheduleMs = new Map<string, number>();
   private lastScannedTfByUser = new Map<string, number>();
   private brokerSymbolMetaResolver: ((uid: string, brokerSymbol: string) => any | null) | null = null;
   private institutionalEventsResolver: (() => Promise<EconomicEvent[]>) | null = null;
@@ -520,7 +525,32 @@ export class VpsSignalEngine extends EventEmitter {
       this.lastSeenSeriesClosedSig.set(evt.seriesKey, closedSigNow);
     }
 
-    if (evt.isNewCandle || closedOhlcChanged) {
+    const tipCandleForEvt =
+      loadedSeriesForEvt && loadedSeriesForEvt.candles.length > 0
+        ? loadedSeriesForEvt.candles[loadedSeriesForEvt.candles.length - 1]
+        : null;
+    const formingSigNow = tipCandleForEvt
+      ? `${tipCandleForEvt.time}#${tipCandleForEvt.high}#${tipCandleForEvt.low}#${evt.livePrice ?? tipCandleForEvt.close}`
+      : '';
+    const prevFormingSig = this.lastSeenSeriesFormingSig.get(evt.seriesKey) || '';
+    const formingOhlcChanged = Boolean(formingSigNow && formingSigNow !== prevFormingSig);
+    if (formingSigNow) {
+      if (this.lastSeenSeriesFormingSig.size >= 2000 && !this.lastSeenSeriesFormingSig.has(evt.seriesKey)) {
+        const oldest = this.lastSeenSeriesFormingSig.keys().next().value;
+        if (oldest) this.lastSeenSeriesFormingSig.delete(oldest);
+      }
+      this.lastSeenSeriesFormingSig.set(evt.seriesKey, formingSigNow);
+    }
+
+    const nowTickMs = Date.now();
+    const shouldTriggerLiveFormingScan = Boolean(
+      formingOhlcChanged &&
+        nowTickMs - (this.lastLiveFormingScanScheduleMs.get(evt.seriesKey) || 0) >=
+          LIVE_FORMING_SCAN_THROTTLE_MS
+    );
+
+    if (evt.isNewCandle || closedOhlcChanged || shouldTriggerLiveFormingScan) {
+      let triggeredAnyUser = false;
       for (const uid of userIds) {
         const u = this.storage.getUserState(uid);
         const matchesStrategyTf = AUTO_SIGNAL_INDICATOR_KEYS.some((key) => {
@@ -554,6 +584,7 @@ export class VpsSignalEngine extends EventEmitter {
           return false;
         });
         if (matchesStrategyTf) {
+          triggeredAnyUser = true;
           let dirtySet = this.dirtyNewCandleSeries.get(uid);
           if (!dirtySet) {
             dirtySet = new Set();
@@ -568,6 +599,16 @@ export class VpsSignalEngine extends EventEmitter {
           }
           this.scheduleNewCandleScan(uid);
         }
+      }
+      if (triggeredAnyUser && shouldTriggerLiveFormingScan) {
+        if (
+          this.lastLiveFormingScanScheduleMs.size >= 2000 &&
+          !this.lastLiveFormingScanScheduleMs.has(evt.seriesKey)
+        ) {
+          const oldest = this.lastLiveFormingScanScheduleMs.keys().next().value;
+          if (oldest) this.lastLiveFormingScanScheduleMs.delete(oldest);
+        }
+        this.lastLiveFormingScanScheduleMs.set(evt.seriesKey, nowTickMs);
       }
     }
   }
@@ -1089,6 +1130,10 @@ export class VpsSignalEngine extends EventEmitter {
             const closedTipInfo = this.getClosedTipInfo(tfCandles, tfSec, nowSec);
             const closedTipSec = closedTipInfo.time;
             const closedTipOhlc = closedTipInfo.ohlc;
+            const formingBarForSig = tfCandles.length > 0 ? tfCandles[tfCandles.length - 1] : null;
+            const formingTipSig = formingBarForSig
+              ? `${formingBarForSig.time}#${formingBarForSig.high}#${formingBarForSig.low}#${livePx ?? formingBarForSig.close}`
+              : '';
             const mtfTipKey = mtfTipParts.join(',');
             const prevScanMeta = this.lastScanMeta.get(scanMetaKey);
 
@@ -1111,11 +1156,19 @@ export class VpsSignalEngine extends EventEmitter {
               hasAnyActiveStrategyOnTf &&
               tfCandles.length >= 35 &&
               (!prevScanMeta?.emptyCheckedAtMs || nowDiagMs - prevScanMeta.emptyCheckedAtMs > 15_000);
+            const isLiveFormingRescanDue = Boolean(
+              hasAnyActiveStrategyOnTf &&
+                formingTipSig &&
+                prevScanMeta &&
+                prevScanMeta.formingTipSig !== formingTipSig &&
+                nowDiagMs - (prevScanMeta.lastLiveScanAtMs || 0) >= LIVE_FORMING_SCAN_THROTTLE_MS
+            );
 
-            // Fast path: skip heavy causal full-history re-scan if closed candle (incl. OHLC), MTF tips & config are unchanged
+            // Fast path: skip heavy scan only when closed bar, forming tip (throttled), MTF tips & config are unchanged
             if (
               prevScanMeta &&
               !isEmptyRetryDue &&
+              !isLiveFormingRescanDue &&
               prevScanMeta.closedTipSec === closedTipSec &&
               prevScanMeta.closedTipOhlc === closedTipOhlc &&
               prevScanMeta.candleLen === tfCandles.length &&
@@ -1137,7 +1190,8 @@ export class VpsSignalEngine extends EventEmitter {
                   tfCandles,
                   lowerTfCandles,
                   sigLivePx,
-                  nowSec
+                  nowSec,
+                  { evaluationMode: 'live' }
                 );
                 if (
                   nextSig.status === 'PENDING' &&
@@ -1252,6 +1306,7 @@ export class VpsSignalEngine extends EventEmitter {
               liveGuard: liveGuardResolved,
               nowSec,
               livePrice: livePx,
+              evaluationMode: 'live',
             });
             for (const bId of newlyBlockedIds) {
               this.recordBlockedSignalId(blockedBucket, bId);
@@ -1270,7 +1325,8 @@ export class VpsSignalEngine extends EventEmitter {
                         tfCandles,
                         lowerTfCandles,
                         sigLivePx,
-                        nowSec
+                        nowSec,
+                        { evaluationMode: 'live' }
                       )
                     : sig;
                 return { sig, evaluated, sigLivePx };
@@ -1342,7 +1398,7 @@ export class VpsSignalEngine extends EventEmitter {
               if (isGridActiveOnTf) {
                 const gCfg = userState.indicatorConfig.grid;
                 hints.push(
-                  `Grid (Fee ${gCfg.gridFeePct ?? 0.02}% / Min Profit ${gCfg.gridMinProfitPct ?? 0.02}% — rentang sempit M1-M5 dapat tersaring)`
+                  `Grid (Fee ${gCfg.gridFeePct ?? 0}% / Min Profit ${gCfg.gridMinProfitPct ?? 0}%)`
                 );
               }
               this.logDiagThrottled(
@@ -1354,6 +1410,8 @@ export class VpsSignalEngine extends EventEmitter {
             this.setScanMeta(scanMetaKey, {
               closedTipSec,
               closedTipOhlc,
+              formingTipSig,
+              lastLiveScanAtMs: Date.now(),
               candleLen: tfCandles.length,
               configKey: userConfigKey,
               mtfTipKey,
