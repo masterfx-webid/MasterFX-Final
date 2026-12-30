@@ -1862,28 +1862,6 @@ export function mergePreservedSignalActivation(
   return next;
 }
 
-export function isLiveZoneEntrySignal(sig: AutoSignalItem): boolean {
-  if (!sig) return false;
-  if (sig.verificationMethod === 'live_tick') return true;
-  if (
-    typeof sig.createdAtSec === 'number' &&
-    typeof sig.confirmCandleTime === 'number' &&
-    sig.createdAtSec < sig.confirmCandleTime + Math.max(1, sig.timeframeSec)
-  ) {
-    return true;
-  }
-  return (
-    Array.isArray(sig.reasons) &&
-    sig.reasons.some((r) => {
-      const txt = String(r || '');
-      return (
-        txt.includes('Eksekusi Langsung di Zona') ||
-        txt.includes('Eksekusi Langsung Level Grid')
-      );
-    })
-  );
-}
-
 /**
  * Evaluates whether a confirmed RUNNING signal qualifies for auto-order execution
  * relative to when Auto-Trade was armed, accounting for bar-open timestamps on candle evaluations.
@@ -1901,9 +1879,9 @@ export function isSignalQualifiedForAutoOrderWindow(
   const preArmPendingGraceSec = Math.max(900, sig.timeframeSec * 3);
   if (sig.createdAtSec < armedAtSec - preArmPendingGraceSec) return false;
 
-  // Immediate live zone/level entries and live_tick confirmations need zero bar-close delay.
+  // Candle-based evaluators store bar-open time in activatedAtSec; causal confirmation completes at bar close.
   const evalUnitSec =
-    sig.verificationMethod === 'live_tick' || isLiveZoneEntrySignal(sig)
+    sig.verificationMethod === 'live_tick'
       ? 0
       : sig.verificationMethod === 'ltf_candles'
         ? Math.max(60, getPreferredLowerTimeframe(sig.timeframeSec) ?? 60)
@@ -2117,9 +2095,6 @@ export function evaluateHistoricalSignalFromCandles(
 
       const barEnd = bar.time + tfSec;
       const wasPending = status === 'PENDING';
-      if (wasPending && bar.time > signal.confirmCandleTime + tfSec * 2) {
-        break;
-      }
       const touchedEntry = wasPending
         ? bar.low <= signal.entryPrice + entryGapTol &&
           signal.entryPrice - entryGapTol <= bar.high
@@ -2293,18 +2268,14 @@ function shouldActivateImmediateCloseSignalLive(
 ): boolean {
   if (signal.status !== 'PENDING' || signal.isClosed) return false;
   const tfSec = Math.max(60, signal.timeframeSec);
-  const isZoneLiveEntry = isLiveZoneEntrySignal(signal);
-  const isLegacyCloseEntry =
-    Array.isArray(signal.reasons) &&
-    signal.reasons.some((r) => String(r || '').includes('Eksekusi Langsung Candle Close'));
-  if (!isZoneLiveEntry && !isLegacyCloseEntry) return false;
-
-  if (!isZoneLiveEntry) {
-    const afterTime = signal.confirmCandleTime + tfSec;
-    if (nowSec < afterTime) return false;
-  }
+  const afterTime = signal.confirmCandleTime + tfSec;
+  if (nowSec < afterTime) return false;
   const maxFreshWindowSec = Math.max(120, Math.min(300, tfSec));
   if (nowSec - signal.createdAtSec > maxFreshWindowSec) return false;
+  const isCloseEntry =
+    Array.isArray(signal.reasons) &&
+    signal.reasons.some((r) => String(r || '').includes('Eksekusi Langsung Candle Close'));
+  if (!isCloseEntry) return false;
 
   const isBuy = signal.side === 'BUY';
   if (signal.slEnabled !== false && signal.slPrice > 0) {
@@ -2339,7 +2310,7 @@ export function evaluateLiveSignalUpdate(
 
   const tfSec = Math.max(1, signal.timeframeSec);
   const afterTime = signal.confirmCandleTime + tfSec;
-  if (!isLiveZoneEntrySignal(signal) && nowSec < afterTime && signal.status === 'PENDING') {
+  if (nowSec < afterTime && signal.status === 'PENDING') {
     return signal;
   }
 
@@ -2574,7 +2545,7 @@ export function evaluateSignalLiveTickFast(
 
   const tfSec = Math.max(60, signal.timeframeSec);
   const afterTime = signal.confirmCandleTime + tfSec;
-  if (!isLiveZoneEntrySignal(signal) && nowSec < afterTime && signal.status === 'PENDING') {
+  if (nowSec < afterTime && signal.status === 'PENDING') {
     return signal;
   }
 
@@ -3602,45 +3573,19 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
 
   if (sorted.length < 35) return [];
 
-  // Historical mode strictly excludes unclosed bars for non-repaint prefix invariance.
-  // Live mode keeps the forming candle (synced with livePrice) so robot strategies enter right at the zone/level without waiting for candle close.
+  // Strict non-repaint gate: exclude any unclosed bar when evaluating relative to nowSec
   let closedCandles: Candle[];
-  let evalCandles: Candle[];
   if (input.nowSec !== undefined) {
     let closedEnd = sorted.length;
     while (closedEnd > 0 && sorted[closedEnd - 1].time + tfSec > nowSec) {
       closedEnd--;
     }
-    if (isHistoricalMode) {
-      if (closedEnd < 35) return [];
-      closedCandles = sorted.slice(0, closedEnd);
-      evalCandles = closedCandles;
-    } else {
-      closedCandles = closedEnd > 0 ? sorted.slice(0, closedEnd) : sorted;
-      evalCandles = sorted.slice();
-      if (
-        typeof livePrice === 'number' &&
-        Number.isFinite(livePrice) &&
-        livePrice > 0 &&
-        evalCandles.length > 0
-      ) {
-        const lastIdx = evalCandles.length - 1;
-        const lastBar = evalCandles[lastIdx];
-        if (lastBar.time + tfSec > nowSec) {
-          evalCandles[lastIdx] = {
-            ...lastBar,
-            high: Math.max(lastBar.high, livePrice),
-            low: Math.min(lastBar.low, livePrice),
-            close: livePrice,
-          };
-        }
-      }
-    }
+    if (closedEnd < 35) return [];
+    closedCandles = sorted.slice(0, closedEnd);
   } else {
     closedCandles = sorted;
-    evalCandles = sorted;
   }
-  if (evalCandles.length < 35) return [];
+  if (closedCandles.length < 35) return [];
 
   const tfParam = formatEngineTimeframeParam(tfSec);
   const effectiveIndicatorConfig = normalizeIndicatorSettings(input.indicatorConfig, {
@@ -3675,18 +3620,15 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
   );
   const cacheMap = new Map<string, { candles: Candle[]; tfSeconds: number; label: string }>();
 
-  // Register MTF/HTF candle caches (strictly closed in historical mode; includes forming bar in live mode)
+  // Register causally trimmed MTF/HTF candle caches (both Worker and main thread) with zero look-ahead
   const lastClosedBar = closedCandles[closedCandles.length - 1];
-  const lastEvalBar = evalCandles[evalCandles.length - 1];
-  const maxAllowedCloseTime = isHistoricalMode
-    ? lastClosedBar.time + tfSec
-    : lastEvalBar.time + tfSec;
+  const maxAllowedCloseTime = lastClosedBar.time + tfSec;
   const effectiveEvalSec = isHistoricalMode
     ? maxAllowedCloseTime
-    : Math.max(lastClosedBar.time + tfSec, nowSec || maxAllowedCloseTime);
+    : Math.max(maxAllowedCloseTime, nowSec || maxAllowedCloseTime);
 
   const causalHtfCaches: Record<number, Candle[]> = {
-    [tfSec]: evalCandles,
+    [tfSec]: closedCandles,
   };
   if (input.htfCandlesByTf) {
     for (const [rawSecKey, rawArr] of Object.entries(input.htfCandlesByTf)) {
@@ -3696,8 +3638,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       const sliced = sliceCandlesClosedBeforeCutoff(rawArr, mtfSec, maxAllowedCloseTime);
       if (sliced.length > 0) {
         causalHtfCaches[mtfSec] = sliced;
-      } else if (!isHistoricalMode) {
-        causalHtfCaches[mtfSec] = rawArr;
       }
     }
   }
@@ -3893,16 +3833,16 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
   };
 
   // Reuse existing MasterFX indicator engines with Duo MTF settings
-  const baseSliceSig = buildCandleSliceSig(evalCandles);
+  const baseSliceSig = buildCandleSliceSig(closedCandles);
   const atrCacheKey = `atr|${baseSliceSig}`;
   const atrs =
     getCausalZoneCache<number[]>(atrCacheKey) ??
-    setCausalZoneCache(atrCacheKey, computeAtr(evalCandles, 14));
+    setCausalZoneCache(atrCacheKey, computeAtr(closedCandles, 14));
 
   const bbmaSubKey = JSON.stringify(effectiveIndicatorConfig.bbma);
   const bbmaTfStr = secondsToMtfParam(tfSec);
   const bbmaSeries =
-    bbmaActiveOnTf && evalCandles.length >= 15
+    bbmaActiveOnTf && closedCandles.length >= 15
       ? (() => {
           const cacheKey = `bbma|${symbol.id}|${bbmaTfStr}|${baseSliceSig}|${maxAllowedCloseTime}|${bbmaSubKey}`;
           const cached = getCausalZoneCache<ReturnType<typeof calculateBbmaEngine>>(cacheKey);
@@ -3910,7 +3850,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           return setCausalZoneCache(
             cacheKey,
             calculateBbmaEngine(
-              evalCandles,
+              closedCandles,
               tfSec,
               {
                 ...isolatedSettings,
@@ -3980,12 +3920,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
   const activeIndicatorsOnTf: AutoSignalIndicatorKey[] = [];
   if (bbmaActiveOnTf && bbmaSeries.length > 0) activeIndicatorsOnTf.push('bbma');
 
-  for (let i = 0; i < evalCandles.length; i++) {
-    const bar = evalCandles[i];
-    const isFormingBar = !isHistoricalMode && input.nowSec !== undefined && bar.time + tfSec > nowSec;
+  for (let i = 0; i < closedCandles.length; i++) {
+    const bar = closedCandles[i];
     const atrVal = atrs[i] > 0 ? atrs[i] : Math.max(1e-6, bar.close * 0.002);
 
-    // 2. Evaluate BBMA signals (zone-entry immediately on forming bar in live mode; strict closed-bar in historical mode)
+    // 2. Evaluate direct candle-close strategy signals
     if (i >= 30) {
       const evaluateIndicatorDirection = (
         indKey: AutoSignalIndicatorKey,
@@ -4002,21 +3941,15 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         let bestTouchBarIdx = -1;
         let bestZones: AutoSignalZoneSummary[] = [];
         let bestReasons: string[] = [];
-        let bestBbmaRef: {
-          sigKind: string;
-          pt: (typeof bbmaSeries)[number]['points'][number];
-          isLiveZoneTouch: boolean;
-        } | null = null;
 
         for (let j = winStart; j <= i; j++) {
-          const bj = evalCandles[j];
+          const bj = closedCandles[j];
           const matchedZones: AutoSignalZoneSummary[] = [];
           const reasons: string[] = [];
-          let bbmaRefForBar: typeof bestBbmaRef = null;
 
           if (indKey === 'bbma') {
             const bjCloseTime = bj.time + tfSec;
-            const bjPrevCloseTime = j > 0 ? evalCandles[j - 1].time + tfSec : bj.time;
+            const bjPrevCloseTime = j > 0 ? closedCandles[j - 1].time + tfSec : bj.time;
             const expectedDir: 'bullish' | 'bearish' = isBuy ? 'bullish' : 'bearish';
             const zeroLossOnly = effectiveIndicatorConfig.bbma.bbmaZeroLossOnly;
             const allowReentryRetest = effectiveIndicatorConfig.bbma.bbmaShowReentry;
@@ -4043,7 +3976,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
 
               let matchedPt: typeof pts[number] | null = null;
               let isMtfReentryTap = false;
-              let isLiveZoneTouch = false;
               for (let k = pIdx; k >= 0; k--) {
                 const candPt = pts[k];
                 const candCloseTime = candPt.time + bTfSec;
@@ -4076,70 +4008,14 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
                     ? bj.low <= maZoneHigh + atrVal * 0.12 &&
                       bj.close >= maZoneLow - atrVal * 0.1 &&
                       bj.close >= latestPt.lowBb - atrVal * 0.05 &&
-                      (isFormingBar || bjBullRej)
+                      bjBullRej
                     : bj.high >= maZoneLow - atrVal * 0.12 &&
                       bj.close <= maZoneHigh + atrVal * 0.1 &&
                       bj.close <= latestPt.topBb + atrVal * 0.05 &&
-                      (isFormingBar || bjBearRej);
+                      bjBearRej;
                   if (hitHtfMa) {
                     matchedPt = latestPt;
                     isMtfReentryTap = true;
-                    isLiveZoneTouch = isFormingBar;
-                  }
-                }
-              }
-
-              // Live mode instant MA5/10 Reentry zone touch WITHOUT waiting for candle close / rejection close
-              if (!matchedPt && isFormingBar && allowReentryRetest) {
-                const livePt = pts[pIdx];
-                let hasValidCycle = false;
-                const oppDir: 'bullish' | 'bearish' = isBuy ? 'bearish' : 'bullish';
-                const lookMin = Math.max(0, pIdx - 24);
-                for (let ck = pIdx - 1; ck >= lookMin; ck--) {
-                  const cp = pts[ck];
-                  if (!cp.signal) continue;
-                  const isTrendSig =
-                    cp.signal === 'CSM_BUY' ||
-                    cp.signal === 'CSM_SELL' ||
-                    cp.signal === 'CSAK_BUY' ||
-                    cp.signal === 'CSAK_SELL';
-                  if (isTrendSig) {
-                    if (cp.signalDirection === expectedDir) {
-                      hasValidCycle = true;
-                    }
-                    break;
-                  }
-                  if (cp.signalDirection === oppDir && cp.signal.startsWith('MHV_')) {
-                    break;
-                  }
-                }
-                const zeroLossPass =
-                  !zeroLossOnly ||
-                  (isBuy
-                    ? bj.close >= livePt.ema50 &&
-                      (livePt.midBb >= livePt.ema50 - atrVal * 0.35 || bj.low <= livePt.ema50 + atrVal * 0.15)
-                    : bj.close <= livePt.ema50 &&
-                      (livePt.midBb <= livePt.ema50 + atrVal * 0.35 || bj.high >= livePt.ema50 - atrVal * 0.15));
-                if (hasValidCycle && zeroLossPass) {
-                  const maZoneLow = isBuy
-                    ? Math.min(livePt.ma5Low, livePt.ma10Low)
-                    : Math.min(livePt.ma5High, livePt.ma10High);
-                  const maZoneHigh = isBuy
-                    ? Math.max(livePt.ma5Low, livePt.ma10Low)
-                    : Math.max(livePt.ma5High, livePt.ma10High);
-                  const touchedMaZoneNow = isBuy
-                    ? bj.low <= maZoneHigh + atrVal * 0.08 &&
-                      bj.close >= maZoneLow - atrVal * 0.25 &&
-                      bj.close >= Math.min(livePt.midBb, livePt.ema50) - atrVal * 0.25 &&
-                      bj.close <= livePt.topBb
-                    : bj.high >= maZoneLow - atrVal * 0.08 &&
-                      bj.close <= maZoneHigh + atrVal * 0.25 &&
-                      bj.close <= Math.max(livePt.midBb, livePt.ema50) + atrVal * 0.25 &&
-                      bj.close >= livePt.lowBb;
-                  if (touchedMaZoneNow) {
-                    matchedPt = livePt;
-                    isMtfReentryTap = true;
-                    isLiveZoneTouch = true;
                   }
                 }
               }
@@ -4266,7 +4142,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
               reasons.push(
                 `Sinyal BBMA ${kindDesc} ${isBuy ? 'Bullish' : 'Bearish'} (${zoneTfLabel})${zlSuffix}${mtfReasonSuffix}${tpWajibSuffix}`
               );
-              bbmaRefForBar = { sigKind, pt: matchedPt, isLiveZoneTouch };
               break;
             }
           }
@@ -4277,13 +4152,14 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
             bestTouchBarIdx = j;
             bestZones = matchedZones;
             bestReasons = reasons;
-            bestBbmaRef = bbmaRefForBar;
           }
         }
 
         if (bestTouchBarIdx === -1 || bestZones.length === 0) return;
 
-        const touchBar = evalCandles[bestTouchBarIdx];
+        // Build Entry (real OHLC close), SL (outside zone + ATR buffer), and TP1/TP2/TP3
+        const entryPrice = roundPriceToDecimals(bar.close, symbol.decimals);
+        const touchBar = closedCandles[bestTouchBarIdx];
 
         let zoneTop = -Infinity;
         let zoneBottom = Infinity;
@@ -4304,57 +4180,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           return;
         }
 
-        // Enter right at the BBMA zone/trigger price instead of chasing bar.close.
-        let rawEntryPrice = bar.close;
-        if (bestBbmaRef) {
-          const pt = bestBbmaRef.pt;
-          const sk = bestBbmaRef.sigKind;
-          const maLoMin = Math.min(pt.ma5Low, pt.ma10Low);
-          const maLoMax = Math.max(pt.ma5Low, pt.ma10Low);
-          const maHiMin = Math.min(pt.ma5High, pt.ma10High);
-          const maHiMax = Math.max(pt.ma5High, pt.ma10High);
-          let targetZonePrice: number;
-          if (sk === 'RE_BUY') {
-            targetZonePrice = maLoMax;
-          } else if (sk === 'RE_SELL') {
-            targetZonePrice = maHiMin;
-          } else if (sk === 'EXT_BUY' || sk === 'MAGIC_BUY' || sk === 'MHV_BUY') {
-            targetZonePrice = Math.max(pt.lowBb, maLoMin);
-          } else if (sk === 'EXT_SELL' || sk === 'MAGIC_SELL' || sk === 'MHV_SELL') {
-            targetZonePrice = Math.min(pt.topBb, maHiMax);
-          } else if (sk === 'CSM_BUY') {
-            targetZonePrice = pt.topBb;
-          } else if (sk === 'CSM_SELL') {
-            targetZonePrice = pt.lowBb;
-          } else if (sk === 'CSAK_BUY') {
-            targetZonePrice = Math.max(pt.midBb, maHiMax);
-          } else if (sk === 'CSAK_SELL') {
-            targetZonePrice = Math.min(pt.midBb, maLoMin);
-          } else if (sk === 'CSK_BUY') {
-            targetZonePrice = maHiMax;
-          } else if (sk === 'CSK_SELL') {
-            targetZonePrice = maLoMin;
-          } else {
-            targetZonePrice = isBuy ? zoneTop : zoneBottom;
-          }
-          if (Number.isFinite(targetZonePrice) && targetZonePrice > 0) {
-            const barLo = Math.min(bar.low, bar.high);
-            const barHi = Math.max(bar.low, bar.high);
-            rawEntryPrice = Math.max(barLo, Math.min(barHi, targetZonePrice));
-            if (
-              isFormingBar &&
-              typeof livePrice === 'number' &&
-              Number.isFinite(livePrice) &&
-              livePrice > 0 &&
-              livePrice >= zoneBottom &&
-              livePrice <= zoneTop
-            ) {
-              rawEntryPrice = livePrice;
-            }
-          }
-        }
-        const entryPrice = roundPriceToDecimals(rawEntryPrice, symbol.decimals);
-
         const indSlTp = getEffectiveSlTpForInd(indKey);
         const usesAutoSl =
           indSlTp.slEnabled !== false && !(typeof indSlTp.slPips === 'number' && indSlTp.slPips > 0);
@@ -4363,14 +4188,14 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         if (isBuy) {
           const swingFloor = Math.min(slZoneBottom, touchBar.low, bar.low);
           autoSlPrice = roundPriceToDecimals(swingFloor - atrBuffer, symbol.decimals);
-          if (usesAutoSl && (entryPrice - autoSlPrice < atrVal * 0.2 || entryPrice - autoSlPrice > atrVal * 8.0)) return;
+          if (usesAutoSl && (entryPrice - autoSlPrice < atrVal * 0.35 || entryPrice - autoSlPrice > atrVal * 8.0)) return;
           if (!usesAutoSl && autoSlPrice >= entryPrice) {
             autoSlPrice = roundPriceToDecimals(entryPrice - atrVal, symbol.decimals);
           }
         } else {
           const swingCeil = Math.max(slZoneTop, touchBar.high, bar.high);
           autoSlPrice = roundPriceToDecimals(swingCeil + atrBuffer, symbol.decimals);
-          if (usesAutoSl && (autoSlPrice - entryPrice < atrVal * 0.2 || autoSlPrice - entryPrice > atrVal * 8.0)) return;
+          if (usesAutoSl && (autoSlPrice - entryPrice < atrVal * 0.35 || autoSlPrice - entryPrice > atrVal * 8.0)) return;
           if (!usesAutoSl && autoSlPrice <= entryPrice) {
             autoSlPrice = roundPriceToDecimals(entryPrice + atrVal, symbol.decimals);
           }
@@ -4408,9 +4233,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           slTpConfig: getEffectiveSlTpForInd(indKey),
         });
 
-        const candCreatedAtSec = isFormingBar
-          ? Math.min(bar.time + tfSec, Math.max(bar.time, nowSec))
-          : bar.time + tfSec;
+        const candCreatedAtSec = bar.time + tfSec;
         const candId = `autosig_${symbol.code}_${tfSec}_${indKey}_${bar.time}_${side}`;
         if (
           isProtectionBlockingSignal({
@@ -4427,9 +4250,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
 
         const finalReasons = [
           ...bestReasons,
-          isFormingBar
-            ? `Eksekusi Langsung di Zona Live (${timeframeLabel})`
-            : `Eksekusi Langsung di Zona (${timeframeLabel})`,
+          `Eksekusi Langsung Candle Close (${timeframeLabel})`,
         ];
 
         const baseSignal: AutoSignalItem = {
@@ -4444,7 +4265,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           side,
           zoneTouchTime: touchBar.time,
           confirmCandleTime: bar.time,
-          createdAtSec: candCreatedAtSec,
+          createdAtSec: bar.time + tfSec,
           entryPrice,
           slPrice,
           autoSlPrice,
@@ -4479,23 +4300,21 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           isClosed: false,
           resultPips: 0,
           resultR: 0,
-          verificationMethod: isFormingBar ? 'live_tick' : 'tf_candles',
-          isHistoricalReconstruction: !isFormingBar,
-          lastEvaluatedAtSec: isFormingBar ? effectiveEvalSec : maxAllowedCloseTime,
+          verificationMethod: 'tf_candles',
+          isHistoricalReconstruction: true,
+          lastEvaluatedAtSec: maxAllowedCloseTime,
           configSnapshot: {
             ...getSnapshotTemplateForInd(indKey),
-            capturedAtSec: candCreatedAtSec,
+            capturedAtSec: bar.time + tfSec,
           },
         };
 
-        let evaluated = isFormingBar
-          ? baseSignal
-          : evaluateHistoricalSignalFromCandles(
-              baseSignal,
-              closedCandles,
-              closedLowerTfCandles,
-              isHistoricalMode ? maxAllowedCloseTime : effectiveEvalSec
-            );
+        let evaluated = evaluateHistoricalSignalFromCandles(
+          baseSignal,
+          closedCandles,
+          closedLowerTfCandles,
+          maxAllowedCloseTime
+        );
         const activatedByClosedBar =
           baseSignal.status === 'PENDING' && evaluated.status !== 'PENDING';
         let activatedByLivePrice = false;
@@ -4511,15 +4330,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           if (prevStatus === 'PENDING' && evaluated.status !== 'PENDING') {
             activatedByLivePrice = true;
           }
-        } else if (isFormingBar && evaluated.status === 'PENDING') {
-          // Forming bar already touched zone — activate immediately at zone price
-          evaluated = {
-            ...evaluated,
-            status: 'RUNNING',
-            activatedAtSec: effectiveEvalSec,
-            verificationMethod: 'live_tick',
-          };
-          activatedByLivePrice = true;
         }
         const activatedInLiveWindow =
           !isHistoricalMode &&
@@ -4572,12 +4382,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
           }
         }
         const isExpiredPending =
-          !isFormingBar &&
           evaluated.status === 'PENDING' &&
           !evaluated.isClosed &&
           (isHistoricalMode
             ? lastClosedBar.time > evaluated.confirmCandleTime + tfSec * 2
-            : isStaleUnfilledPendingSignal(evaluated, livePrice, effectiveEvalSec, lastEvalBar.time));
+            : isStaleUnfilledPendingSignal(evaluated, livePrice, effectiveEvalSec, lastClosedBar.time));
         if (!isExpiredPending) {
           generatedSignals.push(evaluated);
         }
@@ -4593,8 +4402,8 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
     }
   }
 
-  // 3. Grid Trading Bot ladder state machine (exact level execution in live mode without waiting for candle close)
-  if (gridActiveOnTf && evalCandles.length >= 35) {
+  // 3. Causal Grid Trading Bot ladder state machine (matching video: Neutral/Long/Short symmetric Buy/Sell ladder + instant flip)
+  if (gridActiveOnTf && closedCandles.length >= 35) {
     const gCfg: AutoSignalGridConfig = effectiveIndicatorConfig.grid;
     const lookback = Math.max(12, Math.min(300, Math.round(gCfg.gridLookbackBars)));
     const gridCount = Math.max(4, Math.min(40, Math.round(gCfg.gridCount)));
@@ -4631,8 +4440,8 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         let lo = Infinity;
         let hi = -Infinity;
         for (let m = start; m <= upToClosedIdxInclusive; m++) {
-          if (evalCandles[m].low < lo) lo = evalCandles[m].low;
-          if (evalCandles[m].high > hi) hi = evalCandles[m].high;
+          if (closedCandles[m].low < lo) lo = closedCandles[m].low;
+          if (closedCandles[m].high > hi) hi = closedCandles[m].high;
         }
         if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo <= 0 || hi <= lo) {
           return false;
@@ -4663,9 +4472,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       side: 'BUY' | 'SELL';
     }): boolean => {
       const { barIdx, levelIdx, side } = params;
-      const bar = evalCandles[barIdx];
-      const isFormingBar =
-        !isHistoricalMode && input.nowSec !== undefined && bar.time + tfSec > nowSec;
+      const bar = closedCandles[barIdx];
       const atrVal = atrs[barIdx] > 0 ? atrs[barIdx] : Math.max(1e-6, bar.close * 0.002);
       const isBuy = side === 'BUY';
       const levelPrice = gridLevels[levelIdx];
@@ -4678,8 +4485,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       const netProfitPct = loPrice > 0 ? ((hiPrice / loPrice) * feeFactor - 1) * 100 : 0;
       if (netProfitPct < minNetProfitPct) return false;
 
-      // Execute right at the crossed grid level price instead of bar.close.
-      const entryPrice = roundPriceToDecimals(levelPrice, symbol.decimals);
+      const entryPrice = roundPriceToDecimals(bar.close, symbol.decimals);
       const gridStepAbs = Math.max(1e-6, hiPrice - loPrice);
       const minSafeTpDist = Math.pow(10, -Math.max(0, Math.min(8, symbol.decimals)));
       const autoTpPrice =
@@ -4714,9 +4520,7 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         }
       }
 
-      const candCreatedAtSec = isFormingBar
-        ? Math.min(bar.time + tfSec, Math.max(bar.time, nowSec))
-        : bar.time + tfSec;
+      const candCreatedAtSec = bar.time + tfSec;
       const candId = `autosig_${symbol.code}_${tfSec}_grid_${bar.time}_${side}`;
       const {
         slPrice,
@@ -4857,17 +4661,15 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         reasons: [
           `Grid Bot ${dirLabel} (${spacingLabel}) · ${isBuy ? 'Buy Order' : 'Sell Order'} L${levelIdx + 1} @ ${levelPrice.toFixed(symbol.decimals)}${flipText}`,
           `Rentang ${gridLower.toFixed(symbol.decimals)}–${gridUpper.toFixed(symbol.decimals)} · Net Profit/Grid ≈ +${netProfitPct.toFixed(2)}% (Fee ${gCfg.gridFeePct}%)`,
-          isFormingBar
-            ? `Eksekusi Langsung Level Grid Live (${timeframeLabel})`
-            : `Eksekusi Langsung Level Grid (${timeframeLabel})`,
+          `Eksekusi Langsung Candle Close (${timeframeLabel})`,
         ],
         status: 'PENDING',
         isClosed: false,
         resultPips: 0,
         resultR: 0,
-        verificationMethod: isFormingBar ? 'live_tick' : 'tf_candles',
-        isHistoricalReconstruction: !isFormingBar,
-        lastEvaluatedAtSec: isFormingBar ? effectiveEvalSec : maxAllowedCloseTime,
+        verificationMethod: 'tf_candles',
+        isHistoricalReconstruction: true,
+        lastEvaluatedAtSec: maxAllowedCloseTime,
         configSnapshot: {
           ...getSnapshotTemplateForInd('grid'),
           capturedAtSec: candCreatedAtSec,
@@ -4875,14 +4677,12 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         gridSnapshot,
       };
 
-      let evaluated = isFormingBar
-        ? baseSignal
-        : evaluateHistoricalSignalFromCandles(
-            baseSignal,
-            closedCandles,
-            closedLowerTfCandles,
-            isHistoricalMode ? maxAllowedCloseTime : effectiveEvalSec
-          );
+      let evaluated = evaluateHistoricalSignalFromCandles(
+        baseSignal,
+        closedCandles,
+        closedLowerTfCandles,
+        maxAllowedCloseTime
+      );
       const activatedByClosedBar =
         baseSignal.status === 'PENDING' && evaluated.status !== 'PENDING';
       let activatedByLivePrice = false;
@@ -4898,14 +4698,6 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         if (prevStatus === 'PENDING' && evaluated.status !== 'PENDING') {
           activatedByLivePrice = true;
         }
-      } else if (isFormingBar && evaluated.status === 'PENDING') {
-        evaluated = {
-          ...evaluated,
-          status: 'RUNNING',
-          activatedAtSec: effectiveEvalSec,
-          verificationMethod: 'live_tick',
-        };
-        activatedByLivePrice = true;
       }
       const activatedInLiveWindow =
         !isHistoricalMode &&
@@ -4958,12 +4750,11 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
         }
       }
       const isExpiredPending =
-        !isFormingBar &&
         evaluated.status === 'PENDING' &&
         !evaluated.isClosed &&
         (isHistoricalMode
           ? lastClosedBar.time > evaluated.confirmCandleTime + tfSec * 2
-          : isStaleUnfilledPendingSignal(evaluated, livePrice, effectiveEvalSec, lastEvalBar.time));
+          : isStaleUnfilledPendingSignal(evaluated, livePrice, effectiveEvalSec, lastClosedBar.time));
       if (!isExpiredPending) {
         generatedSignals.push(evaluated);
       }
@@ -4971,9 +4762,9 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
       return true;
     };
 
-    for (let i = initBarIdx; i < evalCandles.length; i++) {
-      const bar = evalCandles[i];
-      const prevBar = evalCandles[i - 1];
+    for (let i = initBarIdx; i < closedCandles.length; i++) {
+      const bar = closedCandles[i];
+      const prevBar = closedCandles[i - 1];
 
       if (!gridAnchored) {
         if (!anchorGridCausally(i - 1, prevBar.close)) continue;
@@ -5038,17 +4829,17 @@ export function scanTimeframeSignalsCausal(input: ScanTimeframeInput): AutoSigna
   // Apply causal opposite-signal auto-close within this symbol+timeframe (respecting botRules.autoCloseOnOppositeSignal)
   const resolvedSignals = applyCausalOppositeSignalAutoClose(
     generatedSignals,
-    evalCandles,
+    closedCandles,
     closedLowerTfCandles,
     effectiveIndicatorConfig
   );
 
-  // Mark signals created on the most recent evaluated bar cleanly if live
-  const latestEvalTime = evalCandles[evalCandles.length - 1]?.time ?? 0;
+  // Mark signals created on the most recent closed bar cleanly if live
+  const latestClosedTime = closedCandles[closedCandles.length - 1]?.time ?? 0;
   return resolvedSignals
     .map((sig) => ({
       ...sig,
-      isHistoricalReconstruction: sig.confirmCandleTime < latestEvalTime,
+      isHistoricalReconstruction: sig.confirmCandleTime < latestClosedTime,
     }))
     .sort((a, b) => b.createdAtSec - a.createdAtSec);
 }
