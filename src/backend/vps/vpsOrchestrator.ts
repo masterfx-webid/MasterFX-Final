@@ -26,6 +26,7 @@ import {
   normalizeIndicatorSettings,
   normalizeSlTpConfig,
 } from '../../services/autoSignalEngine';
+import { isVerifiedVpsRobotRecord } from '../../services/botOrderMatcher';
 
 export const VPS_WORKER_BUILD_VERSION = EXPECTED_VPS_WORKER_BUILD_VERSION;
 import { VpsStorage } from './vpsStorage';
@@ -996,7 +997,7 @@ export class VpsOrchestrator {
           void this.autoTrade
             .ensureMtSessionConnected(uid, {
               bypassBackoff: true,
-              forceVerify: wsAutoTradeTransition === true,
+              forceVerify: wsAutoTradeTransition === true || didSlTpChange || didWsBotRulesChange,
             })
             .then(() => {
               void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
@@ -1355,7 +1356,7 @@ export class VpsOrchestrator {
     const signalScannerStatus: VpsWorkerStatus['signalScannerStatus'] =
       this.signals.getHealth().status === 'stopped' ? 'stopped' : 'running';
 
-    const hashVersionKey = `${userState.configUpdatedAtMs || 0}:${userState.updatedAtMs || 0}`;
+    const hashVersionKey = `${userState.configUpdatedAtMs || 0}:${userState.updatedAtMs || 0}:${userState.lastClientConfigSeq || 0}`;
     let hashEntry = this.signalConfigHashCache.get(uid);
     if (!hashEntry || hashEntry.versionKey !== hashVersionKey) {
       hashEntry = {
@@ -1398,7 +1399,7 @@ export class VpsOrchestrator {
       billingCycleDays: userState.billingCycleDays ?? null,
       workerFirstStartedAtMs: this.storage.getFirstStartedAtMs(),
       systemTelemetry: collectVpsSystemTelemetry(this.storage),
-      records: userState.records.slice(0, 2000),
+      records: userState.records.filter((r) => isVerifiedVpsRobotRecord(r)).slice(0, 2000),
       logs: this.storage.getLogsForUser(uid, 30),
       dataSource: userState.activeChart?.source || 'tradingview',
       vpsProcessRunning: true,
@@ -1707,10 +1708,24 @@ export class VpsOrchestrator {
         if (didSyncSlTpChange || didSyncBotRulesChange) {
           this.autoTrade.clearModifyCooldown(uid);
         }
-        void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
+        void this.autoTrade
+          .ensureMtSessionConnected(uid, {
+            bypassBackoff: true,
+            forceVerify: autoTradeTransition === true || didSyncSlTpChange || didSyncBotRulesChange,
+          })
+          .then(() => {
+            void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
+          });
       }
     } else if (!isStaleStrategySync && body.autoTradeConfig && updated.autoTradeConfig.enabled) {
-      void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
+      void this.autoTrade
+        .ensureMtSessionConnected(uid, {
+          bypassBackoff: true,
+          forceVerify: autoTradeTransition === true,
+        })
+        .then(() => {
+          void this.autoTrade.processSignalsForUser(uid, this.storage.getUserSignals(uid));
+        });
     }
 
     this.storage.addLog(

@@ -60,9 +60,9 @@ import {
   normalizeIndicatorSettings,
 } from '../services/autoSignalEngine';
 import {
-  isBotOrderComment,
   isBrokerTradeConsistentWithSignal,
   isRecordScopedToSignalAndAccount,
+  isVerifiedVpsRobotRecord,
   matchesBotOrderComment,
   parseBotOrderComment,
   parseTradeTimeSec,
@@ -749,6 +749,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     const r = getStrategyBotRules(snapshot.indicatorConfig, 'bbma', mtSnapshot.config);
     return r.basketTpTarget && r.basketTpTarget > 0 ? String(r.basketTpTarget) : '';
   });
+  const maxSpreadDraftRef = React.useRef<string>(maxSpreadDraft);
+  maxSpreadDraftRef.current = maxSpreadDraft;
+  const basketTpDraftRef = React.useRef<string>(basketTpDraft);
+  basketTpDraftRef.current = basketTpDraft;
 
   const rootContainerRef = React.useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
@@ -1435,6 +1439,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     };
     for (const r of sourceRecords) {
       if (isLegacyGuardSkip(r)) continue;
+      if (!isVerifiedVpsRobotRecord(r)) continue;
       const recAccount = String(r.accountNumber || '').trim();
       if (!recAccount || recAccount !== activeAccount) continue;
       if (activePlatform && r.platform && r.platform !== activePlatform) continue;
@@ -1547,6 +1552,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
     const accountScopedRecords = combinedAutoRecords.filter((r) => {
       if (r.status !== 'ordered' && r.status !== 'closed') return false;
+      if (!isVerifiedVpsRobotRecord(r)) return false;
       const t = r.ticket !== undefined && r.ticket !== null ? String(r.ticket).trim() : '';
       if (!t || t === '0' || t.startsWith('opt_')) return false;
       const recAccount = String(r.accountNumber || '').trim();
@@ -1578,7 +1584,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       }
     }
 
-    // Index live MT5 orders by ticket to enrich persisted VPS records AND surface active/pending robot orders immediately
+    // Index live MT orders by ticket strictly to ENRICH VPS-persisted robot records (never injecting non-VPS orders)
     const mtOpenByTicket = new Map<string, (typeof mtOpenTrades)[number]>();
     const mtPendingByTicket = new Map<string, (typeof mtPendingOrders)[number]>();
     const mtClosedByTicket = new Map<string, (typeof mtClosedTrades)[number]>();
@@ -1587,72 +1593,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         const t = String(tr.ticket).trim();
         if (!t || t === '0' || t.startsWith('opt_')) continue;
         mtOpenByTicket.set(t, tr);
-        if (!recordsByTicket.has(t) && isBotOrderComment(tr.comment)) {
-          const parsed = parseBotOrderComment(tr.comment);
-          const openSec = parseTradeTimeSec(tr.openTime)?.sec;
-          const openMs = openSec && openSec > 0 ? openSec * 1000 : Date.now();
-          const side: 'BUY' | 'SELL' =
-            String(tr.type || '').toUpperCase().includes('SELL') || parsed?.side === 'SELL' ? 'SELL' : 'BUY';
-          const primaryIndicator: AutoSignalIndicatorKey = parsed?.indicatorKey === 'grid' ? 'grid' : 'bbma';
-          recordsByTicket.set(t, {
-            signalId: `mt_live_open_${activeAccount}_${t}`,
-            accountNumber: activeAccount,
-            platform: activePlatform || undefined,
-            primaryIndicator,
-            indicators: [primaryIndicator],
-            comment: tr.comment,
-            symbolCode: tr.symbol,
-            brokerSymbol: tr.symbol,
-            side,
-            timeframeLabel: parsed?.timeframeLabel || 'M5',
-            lots: Number(tr.lots || 0),
-            ticket: tr.ticket,
-            entryPrice: Number(tr.openPrice || 0),
-            stopLoss: tr.stopLoss && tr.stopLoss > 0 ? tr.stopLoss : null,
-            takeProfit: tr.takeProfit && tr.takeProfit > 0 ? tr.takeProfit : null,
-            netProfit: typeof tr.netProfit === 'number' ? tr.netProfit : undefined,
-            commission: typeof tr.commission === 'number' ? tr.commission : undefined,
-            swap: typeof tr.swap === 'number' ? tr.swap : undefined,
-            openTimeMs: openMs,
-            status: 'ordered',
-            note: `Order robot aktif MT5 (#${t})`,
-            createdAtMs: openMs,
-          });
-        }
       }
       for (const ord of mtPendingOrders) {
         const t = String(ord.ticket).trim();
         if (!t || t === '0' || t.startsWith('opt_')) continue;
         mtPendingByTicket.set(t, ord);
-        if (!recordsByTicket.has(t) && isBotOrderComment(ord.comment)) {
-          const parsed = parseBotOrderComment(ord.comment);
-          const openSec = parseTradeTimeSec(ord.openTime)?.sec;
-          const openMs = openSec && openSec > 0 ? openSec * 1000 : Date.now();
-          const side: 'BUY' | 'SELL' =
-            String(ord.side || '').toUpperCase().includes('SELL') || parsed?.side === 'SELL' ? 'SELL' : 'BUY';
-          const primaryIndicator: AutoSignalIndicatorKey = parsed?.indicatorKey === 'grid' ? 'grid' : 'bbma';
-          recordsByTicket.set(t, {
-            signalId: `mt_live_pending_${activeAccount}_${t}`,
-            accountNumber: activeAccount,
-            platform: activePlatform || undefined,
-            primaryIndicator,
-            indicators: [primaryIndicator],
-            comment: ord.comment,
-            symbolCode: ord.symbol,
-            brokerSymbol: ord.symbol,
-            side,
-            timeframeLabel: parsed?.timeframeLabel || 'M5',
-            lots: Number(ord.lots || 0),
-            ticket: ord.ticket,
-            entryPrice: Number(ord.openPrice || 0),
-            stopLoss: ord.stopLoss && ord.stopLoss > 0 ? ord.stopLoss : null,
-            takeProfit: ord.takeProfit && ord.takeProfit > 0 ? ord.takeProfit : null,
-            openTimeMs: openMs,
-            status: 'ordered',
-            note: `Pending order robot MT5 (#${t})`,
-            createdAtMs: openMs,
-          });
-        }
       }
       for (const tr of mtClosedTrades) {
         const t = String(tr.ticket).trim();
@@ -1710,7 +1655,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       const timeframeLabel = parsedComment?.timeframeLabel || rec.timeframeLabel || 'M5';
       const timeframeSec = parseTimeframeLabelToSec(timeframeLabel);
       const primaryIndicator: AutoSignalIndicatorKey =
-        parsedComment?.indicatorKey === 'grid' || rec.primaryIndicator === 'grid' ? 'grid' : 'bbma';
+        parsedComment?.indicatorKey || rec.primaryIndicator || 'bbma';
 
       const openTimeSec =
         (rec.openTimeMs && rec.openTimeMs > 0 ? Math.floor(rec.openTimeMs / 1000) : undefined) ??
@@ -3500,6 +3445,53 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
   };
 
+  const flushStrategyBotRuleDrafts = () => {
+    const targetInd = editingIndicatorRef.current;
+    const latestCfg = autoSignalService.getIndicatorConfig();
+    const curRules = getStrategyBotRules(
+      latestCfg,
+      targetInd,
+      mtAutoTradeService.getSnapshot().config
+    );
+    const patch: Partial<AutoSignalBotExecutionRules> = {};
+
+    if (focusedFieldRef.current.maxSpread) {
+      focusedFieldRef.current.maxSpread = false;
+      const parsedSpread = parsePipDraft(maxSpreadDraftRef.current);
+      const clampedSpread =
+        parsedSpread && parsedSpread > 0
+          ? Math.max(0.1, Math.min(500, Math.round(parsedSpread * 10) / 10))
+          : null;
+      const nextSpreadStr = clampedSpread !== null ? String(clampedSpread) : '';
+      maxSpreadDraftRef.current = nextSpreadStr;
+      setMaxSpreadDraft(nextSpreadStr);
+      if ((curRules.maxSpreadPips ?? null) !== clampedSpread) {
+        patch.maxSpreadPips = clampedSpread;
+      }
+    }
+
+    if (focusedFieldRef.current.basketTp) {
+      focusedFieldRef.current.basketTp = false;
+      const parsedBasket = parsePipDraft(basketTpDraftRef.current);
+      const activeMode = curRules.basketTpMode || 'currency';
+      const activeCur = mtSession?.currency || 'USD';
+      const clampedBasket =
+        parsedBasket && parsedBasket > 0
+          ? Math.max(0.1, Math.min(100_000_000, Math.round(parsedBasket * 100) / 100))
+          : getDefaultBasketTarget(activeMode, activeCur);
+      const nextBasketStr = String(clampedBasket);
+      basketTpDraftRef.current = nextBasketStr;
+      setBasketTpDraft(nextBasketStr);
+      if ((curRules.basketTpTarget ?? null) !== clampedBasket) {
+        patch.basketTpTarget = clampedBasket;
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      updateStrategyBotRules(targetInd, patch);
+    }
+  };
+
   const setFieldDraftValue = (field: SlTpDraftField, value: string) => {
     draftsRef.current = { ...draftsRef.current, [field]: value };
     if (field === 'sl') setSlPipsDraft(value);
@@ -4779,16 +4771,19 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           focusedFieldRef.current.maxSpread = true;
                         }}
                         onChange={(e) => {
-                          setMaxSpreadDraft(sanitizePipTextInput(e.target.value));
+                          const nextVal = sanitizePipTextInput(e.target.value);
+                          maxSpreadDraftRef.current = nextVal;
+                          setMaxSpreadDraft(nextVal);
                         }}
                         onBlur={() => {
                           focusedFieldRef.current.maxSpread = false;
-                          const parsed = parsePipDraft(maxSpreadDraft);
+                          const parsed = parsePipDraft(maxSpreadDraftRef.current);
                           const clamped =
                             parsed && parsed > 0
                               ? Math.max(0.1, Math.min(500, Math.round(parsed * 10) / 10))
                               : null;
                           const normalized = clamped !== null ? String(clamped) : '';
+                          maxSpreadDraftRef.current = normalized;
                           setMaxSpreadDraft(normalized);
                           updateStrategyBotRules(indicatorKey, { maxSpreadPips: clamped });
                         }}
@@ -4938,16 +4933,20 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                           focusedFieldRef.current.basketTp = true;
                         }}
                         onChange={(e) => {
-                          setBasketTpDraft(sanitizePipTextInput(e.target.value));
+                          const nextVal = sanitizePipTextInput(e.target.value);
+                          basketTpDraftRef.current = nextVal;
+                          setBasketTpDraft(nextVal);
                         }}
                         onBlur={() => {
                           focusedFieldRef.current.basketTp = false;
-                          const parsed = parsePipDraft(basketTpDraft);
+                          const parsed = parsePipDraft(basketTpDraftRef.current);
                           const clamped =
                             parsed && parsed > 0
                               ? Math.max(0.1, Math.min(100_000_000, Math.round(parsed * 100) / 100))
                               : getDefaultBasketTarget(basketMode, brokerCurrency);
-                          setBasketTpDraft(String(clamped));
+                          const normalized = String(clamped);
+                          basketTpDraftRef.current = normalized;
+                          setBasketTpDraft(normalized);
                           updateStrategyBotRules(indicatorKey, { basketTpTarget: clamped });
                         }}
                         onKeyDown={(e) => {
@@ -6520,10 +6519,11 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         type="button"
         id="btn_save_indicator_edit"
         onClick={() => {
+          flushSlTpPipsDrafts();
+          flushStrategyBotRuleDrafts();
           const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
           if (active && typeof active.blur === 'function') active.blur();
-          flushSlTpPipsDrafts();
-          void vpsAutoTradeService.flushPendingSync();
+          void vpsAutoTradeService.flushPendingSync({ force: true });
           if (indicatorNeedsRescanRef.current) {
             triggerDebouncedIndicatorRescan(true);
           }

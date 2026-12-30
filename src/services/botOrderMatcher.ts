@@ -126,6 +126,47 @@ export function isBrokerAutoCloseCommentOnly(comment: string | undefined | null)
   );
 }
 
+/**
+ * Verifies that a persisted trade record belongs strictly to an automated MasterFX robot order
+ * executed and stored by the VPS (never manual MT trades or external EAs).
+ */
+export function isVerifiedVpsRobotRecord(
+  rec:
+    | Pick<MtAutoTradeRecord, 'signalId' | 'comment' | 'closeComment' | 'manual' | 'note'>
+    | null
+    | undefined
+): boolean {
+  if (!rec) return false;
+  if (rec.manual === true) return false;
+
+  const primaryComment = String(rec.comment || '').trim();
+  const closeComment = String(rec.closeComment || '').trim();
+  const hasBotComment = Boolean(
+    (primaryComment && isBotOrderComment(primaryComment)) ||
+      (closeComment && isBotOrderComment(closeComment))
+  );
+
+  // If the primary order comment is non-empty and is neither a valid bot comment nor a broker auto-close tag,
+  // it belongs to a manual order or external EA — reject unconditionally.
+  if (primaryComment && !isBotOrderComment(primaryComment) && !isBrokerAutoCloseCommentOnly(primaryComment)) {
+    return false;
+  }
+
+  const sigId = String(rec.signalId || '').trim();
+  const isBackfilled = sigId.startsWith('mt_vps_') || sigId.startsWith('mt_live_');
+  if (isBackfilled) {
+    // Broker-backfilled records must carry a verified MasterFX robot comment
+    return hasBotComment;
+  }
+
+  // Real VPS signal-executed records may lose their comment after broker close, so allow empty / broker-close comments
+  // as long as the record wasn't marked manual.
+  if (!hasBotComment && closeComment && !isBrokerAutoCloseCommentOnly(closeComment)) {
+    return false;
+  }
+  return true;
+}
+
 export function parseTradeTimeSec(
   rawTime: string | number | undefined | null
 ): { sec: number; hasExplicitTimezone: boolean } | null {

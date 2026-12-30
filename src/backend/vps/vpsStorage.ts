@@ -2580,6 +2580,9 @@ export class VpsStorage {
       return r.signalId === rec.signalId;
     });
     const existing = idx >= 0 ? next[idx] : undefined;
+    if (existing?.manual === true && rec.signalId.startsWith('mt_vps_')) {
+      return;
+    }
     const enrichedRec: MtAutoTradeRecord = {
       ...(existing || {}),
       ...rec,

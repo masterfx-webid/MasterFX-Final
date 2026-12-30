@@ -30,6 +30,7 @@ import {
   isBotOrderComment,
   isBrokerAutoCloseCommentOnly,
   isBrokerTradeConsistentWithSignal,
+  isVerifiedVpsRobotRecord,
   matchesBotOrderComment,
   parseBotOrderComment,
   parseTradeTimeSec,
@@ -67,6 +68,7 @@ export interface MtOpenTradeSnapshot {
   type: string;
   lots?: number;
   openPrice?: number;
+  closePrice?: number;
   stopLoss?: number;
   takeProfit?: number;
   profit?: number;
@@ -239,6 +241,12 @@ export class VpsAutoTradeEngine extends EventEmitter {
     for (const key of this.adaptiveStopDistByTicket.keys()) {
       if (key.startsWith(prefix)) {
         this.adaptiveStopDistByTicket.delete(key);
+      }
+    }
+    const basketPrefix = `${uid}::`;
+    for (const key of this.basketCloseCooldown.keys()) {
+      if (key.startsWith(basketPrefix)) {
+        this.basketCloseCooldown.delete(key);
       }
     }
   }
@@ -460,6 +468,13 @@ export class VpsAutoTradeEngine extends EventEmitter {
         type: String(t.type || '').toUpperCase(),
         lots: Number.isFinite(Number(t.lots)) ? Number(t.lots) : undefined,
         openPrice: Number.isFinite(Number(t.openPrice)) ? Number(t.openPrice) : undefined,
+        closePrice: Number.isFinite(Number(t.closePrice)) && Number(t.closePrice) > 0
+          ? Number(t.closePrice)
+          : Number.isFinite(Number(t.priceCurrent)) && Number(t.priceCurrent) > 0
+            ? Number(t.priceCurrent)
+            : Number.isFinite(Number(t.currentPrice)) && Number(t.currentPrice) > 0
+              ? Number(t.currentPrice)
+              : undefined,
         stopLoss: Number.isFinite(Number(t.stopLoss)) ? Number(t.stopLoss) : 0,
         takeProfit: Number.isFinite(Number(t.takeProfit)) ? Number(t.takeProfit) : 0,
         profit: Number.isFinite(Number(t.netProfit))
@@ -1052,8 +1067,15 @@ export class VpsAutoTradeEngine extends EventEmitter {
     }
 
     if (rt.mtSessionId) {
-      // Avoid hammering /api/journal/live faster than once per 10s unless explicitly forced
-      if (!options?.forceVerify && Date.now() - rt.lastSyncAtMs < 10_000) {
+      // Poll faster (3s) when Auto Basket TP is active with open positions so floating P/L stays fresh; otherwise 10s
+      const hasBasketTpWithOpenTrades =
+        rt.mtOpenTrades.length > 0 &&
+        userState.autoTradeConfig.enabled &&
+        (['bbma', 'grid'] as AutoSignalIndicatorKey[]).some(
+          (k) => getStrategyBotRules(userState.indicatorConfig, k, userState.autoTradeConfig).basketTpEnabled
+        );
+      const livePollIntervalMs = hasBasketTpWithOpenTrades ? 3_000 : 10_000;
+      if (!options?.forceVerify && Date.now() - rt.lastSyncAtMs < livePollIntervalMs) {
         if (rt.mtBrokerSymbols.length === 0) {
           await this.ensureBrokerSymbolsLoaded(rt, false);
         }
@@ -1747,11 +1769,21 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const ticketStr = openTrade?.ticket !== undefined ? String(openTrade.ticket).trim() : '';
       if (!ticketStr || ticketStr === '0' || ticketStr.startsWith('opt_')) continue;
       const existingRec = existingByTicket.get(ticketStr);
-      if (!isBotOrderComment(openTrade.comment) && !existingRec) continue;
+      if (existingRec?.manual === true) continue;
+      const openComment = String(openTrade.comment || '').trim();
+      const openHasBotComment = isBotOrderComment(openComment);
+      if (openComment && !openHasBotComment && !isBrokerAutoCloseCommentOnly(openComment)) continue;
+      const existingIsVerifiedBot = Boolean(existingRec && isVerifiedVpsRobotRecord(existingRec));
+      if (!openHasBotComment && !existingIsVerifiedBot) continue;
 
-      const parsedComment = parseBotOrderComment(openTrade.comment || existingRec?.comment);
+      const verifiedBotComment = openHasBotComment
+        ? openComment
+        : existingRec?.comment && isBotOrderComment(existingRec.comment)
+          ? existingRec.comment
+          : undefined;
+      const parsedComment = parseBotOrderComment(verifiedBotComment || openComment || existingRec?.comment);
       const primaryIndicator: AutoSignalIndicatorKey =
-        parsedComment?.indicatorKey === 'grid' || existingRec?.primaryIndicator === 'grid' ? 'grid' : 'bbma';
+        parsedComment?.indicatorKey || existingRec?.primaryIndicator || 'bbma';
       const openSec = parseTradeTimeSec(openTrade.openTime)?.sec;
       const openTimeMs = openSec && openSec > 0 ? openSec * 1000 : existingRec?.openTimeMs;
       const symbolCode =
@@ -1776,7 +1808,8 @@ export class VpsAutoTradeEngine extends EventEmitter {
         (existingRec.entryPrice !== entryPx && entryPx > 0) ||
         existingRec.stopLoss !== sl ||
         existingRec.takeProfit !== tp ||
-        existingRec.primaryIndicator !== primaryIndicator;
+        existingRec.primaryIndicator !== primaryIndicator ||
+        Boolean(verifiedBotComment && !isBotOrderComment(existingRec.comment));
 
       if (!needsUpdate) continue;
 
@@ -1786,7 +1819,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
         platform: platform || existingRec?.platform,
         primaryIndicator,
         indicators: existingRec?.indicators?.length ? existingRec.indicators : [primaryIndicator],
-        comment: existingRec?.comment || openTrade.comment,
+        comment: verifiedBotComment || existingRec?.comment || openTrade.comment,
         symbolCode,
         brokerSymbol: openTrade.symbol || existingRec?.brokerSymbol || symbolCode,
         side,
@@ -1867,11 +1900,29 @@ export class VpsAutoTradeEngine extends EventEmitter {
         if (!ticketStr || ticketStr === '0' || ticketStr.startsWith('opt_')) continue;
         if (openTicketSet.has(ticketStr)) continue;
         const existingRec = existingByTicket.get(ticketStr);
-        if (!isBotOrderComment(bt.comment) && !existingRec) continue;
+        if (existingRec?.manual === true) continue;
+        const rawBtComment = String(bt.comment || '').trim();
+        const btHasBotComment = isBotOrderComment(rawBtComment);
+        const existingIsVerifiedBot = Boolean(existingRec && isVerifiedVpsRobotRecord(existingRec));
+        const existingHasBotComment = Boolean(existingRec?.comment && isBotOrderComment(existingRec.comment));
+        if (
+          rawBtComment &&
+          !btHasBotComment &&
+          !isBrokerAutoCloseCommentOnly(rawBtComment) &&
+          !existingHasBotComment
+        ) {
+          continue;
+        }
+        if (!btHasBotComment && !existingIsVerifiedBot) continue;
 
-        const parsedComment = parseBotOrderComment(bt.comment || existingRec?.comment);
+        const verifiedBotComment = btHasBotComment
+          ? rawBtComment
+          : existingHasBotComment
+            ? existingRec!.comment
+            : undefined;
+        const parsedComment = parseBotOrderComment(verifiedBotComment || bt.comment || existingRec?.comment);
         const primaryIndicator: AutoSignalIndicatorKey =
-          parsedComment?.indicatorKey === 'grid' || existingRec?.primaryIndicator === 'grid' ? 'grid' : 'bbma';
+          parsedComment?.indicatorKey || existingRec?.primaryIndicator || 'bbma';
         const symbolCode =
           existingRec?.symbolCode || resolveCanonicalSymbolCode(bt.symbol) || bt.symbol;
         const side: 'BUY' | 'SELL' =
@@ -1882,7 +1933,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
             : 'BUY';
         const extracted = this.extractBrokerTradeFields(bt, {
           openPrice: existingRec?.entryPrice,
-          comment: existingRec?.comment,
+          comment: verifiedBotComment || existingRec?.comment,
         });
         const sl = bt.stopLoss && Number(bt.stopLoss) > 0 ? Number(bt.stopLoss) : existingRec?.stopLoss ?? null;
         const tp = bt.takeProfit && Number(bt.takeProfit) > 0 ? Number(bt.takeProfit) : existingRec?.takeProfit ?? null;
@@ -1893,7 +1944,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
           stopLoss: sl,
           takeProfit: tp,
           netProfit: extracted.netProfit ?? extracted.profit,
-          comment: extracted.closeComment || existingRec?.comment,
+          comment: extracted.closeComment || verifiedBotComment || existingRec?.comment,
           side,
         });
 
@@ -1919,7 +1970,8 @@ export class VpsAutoTradeEngine extends EventEmitter {
           (nextOpenTimeMs !== undefined && existingRec.openTimeMs !== nextOpenTimeMs) ||
           (extracted.closedAtMs !== undefined && existingRec.closedAtMs !== extracted.closedAtMs) ||
           existingRec.closedReason !== classified.closedReason ||
-          existingRec.primaryIndicator !== primaryIndicator;
+          existingRec.primaryIndicator !== primaryIndicator ||
+          Boolean(verifiedBotComment && !isBotOrderComment(existingRec.comment));
 
         if (!needsUpdate) continue;
 
@@ -1929,7 +1981,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
           platform: platform || existingRec?.platform,
           primaryIndicator,
           indicators: existingRec?.indicators?.length ? existingRec.indicators : [primaryIndicator],
-          comment: existingRec?.comment || extracted.closeComment,
+          comment: verifiedBotComment || existingRec?.comment || extracted.closeComment,
           symbolCode,
           brokerSymbol: bt.symbol || existingRec?.brokerSymbol || symbolCode,
           side,
@@ -2134,6 +2186,11 @@ export class VpsAutoTradeEngine extends EventEmitter {
       this.emit('userUpdated', uid);
       return true;
     }
+    this.storage.addLog(
+      'warn',
+      `Gagal Auto-Close tiket #${String(ticket)} (${reasonNote}): ${res?.error || 'respons broker tidak berhasil'}`,
+      uid
+    );
     return false;
   }
 
@@ -2214,7 +2271,8 @@ export class VpsAutoTradeEngine extends EventEmitter {
     userState: PersistedUserState,
     sig: AutoSignalItem,
     brokerSym: string,
-    sentAfterMs: number
+    sentAfterMs: number,
+    expectedLots?: number
   ): Promise<MtOpenTradeSnapshot | null> {
     if (!rt.mtSessionId) return null;
     try {
@@ -2227,13 +2285,32 @@ export class VpsAutoTradeEngine extends EventEmitter {
         this.inspectLiveOpenTradesDiff(uid, userState, rt, norm);
         const exact = this.findMatchingLiveBrokerOrder(rt, sig);
         if (exact) return exact;
+        const knownTickets = new Set<string>();
+        for (const rec of userState.records) {
+          if (rec.ticket !== undefined && rec.ticket !== null) knownTickets.add(String(rec.ticket));
+        }
+        for (const oi of this.storage.getOrderIntentsForUser(uid)) {
+          if (oi.status === 'sent' && oi.ticket) knownTickets.add(String(oi.ticket));
+        }
         const targetCanon = resolveCanonicalSymbolCode(brokerSym || sig.symbolCode);
         const recentSameSide = norm.find((t) => {
+          const tKey = String(t.ticket);
+          if (knownTickets.has(tKey)) return false;
           if (String(t.type || '').toUpperCase() !== sig.side) return false;
           if (resolveCanonicalSymbolCode(t.symbol || '') !== targetCanon) return false;
+          const rawComment = String(t.comment || '').trim();
+          if (rawComment && !matchesBotOrderComment(rawComment, sig)) return false;
+          if (
+            typeof expectedLots === 'number' &&
+            expectedLots > 0 &&
+            Math.abs(Number(t.lots || 0) - expectedLots) >= 0.005
+          ) {
+            return false;
+          }
           const parsedTime = parseTradeTimeSec(t.openTime);
           if (parsedTime?.hasExplicitTimezone) {
-            return Math.abs(parsedTime.sec * 1000 - sentAfterMs) <= 45_000;
+            const openMs = parsedTime.sec * 1000;
+            return openMs >= sentAfterMs - 5_000 && openMs <= sentAfterMs + 30_000;
           }
           return false;
         });
@@ -2636,7 +2713,8 @@ export class VpsAutoTradeEngine extends EventEmitter {
           this.storage.getUserState(uid),
           syncedSig,
           brokerSym,
-          sendStartedAtMs
+          sendStartedAtMs,
+          stratBotRules.lotSize
         );
         if (alreadyOpened && alreadyOpened.ticket !== undefined) {
           res = {
@@ -3831,12 +3909,41 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const brokerMeta = this.getBrokerSymbolMetaForUser(uid, sym);
       const sig = ownership.signal;
       const mdQuote = sym ? this.marketData.getBrokerBidAsk(uid, sym, 20_000) : null;
-      const cachedQuote = sym ? this.brokerQuoteCache.get(`${uid}::${sym}`) : undefined;
-      const freshCached =
-        cachedQuote && Date.now() - cachedQuote.updatedAtMs <= 20_000 ? cachedQuote : null;
+      const freshCached = sym ? this.getCachedBrokerQuote(uid, sym, 20_000) : null;
       const bid = mdQuote?.bid || freshCached?.bid || 0;
       const ask = mdQuote?.ask || freshCached?.ask || 0;
-      const closePx = sideRaw === 'BUY' ? bid || ask : ask || bid;
+      let closePx = sideRaw === 'BUY' ? bid || ask : ask || bid;
+      if (!(closePx > 0) && openTrade.closePrice && openTrade.closePrice > 0) {
+        closePx = openTrade.closePrice;
+      }
+      if (!(closePx > 0) && stratBotRules.basketTpMode === 'pips' && sym && rt.mtSessionId) {
+        const qRes = await this.journalCall(
+          `/api/journal/quotes?sessionId=${encodeURIComponent(rt.mtSessionId)}&symbols=${encodeURIComponent(sym)}`,
+          'GET'
+        ).catch(() => null);
+        const qList = qRes?.success && Array.isArray(qRes.quotes) ? qRes.quotes : [];
+        const fetchedAt = Date.now();
+        for (const q of qList) {
+          const qSym = String(q?.symbol || '').trim();
+          const qBid = Number(q?.bid || 0);
+          const qAsk = Number(q?.ask || 0);
+          if (!qSym || (qBid <= 0 && qAsk <= 0)) continue;
+          const rBid = qBid > 0 ? qBid : qAsk;
+          const rAsk = qAsk > 0 ? qAsk : qBid;
+          this.brokerQuoteCache.set(`${uid}::${qSym}`, {
+            bid: rBid,
+            ask: rAsk,
+            spread: rAsk > rBid ? rAsk - rBid : 0,
+            updatedAtMs: fetchedAt,
+          });
+          if (
+            qSym.toLowerCase() === sym.toLowerCase() ||
+            resolveCanonicalSymbolCode(qSym) === resolveCanonicalSymbolCode(sym)
+          ) {
+            closePx = sideRaw === 'BUY' ? rBid : rAsk;
+          }
+        }
+      }
 
       let bucket = groups.get(key);
       if (!bucket) {
@@ -3976,6 +4083,11 @@ export class VpsAutoTradeEngine extends EventEmitter {
         // 1c. Synchronize open MT positions SL/TP when signal SL/TP pips or enable/disable toggles change
         await this.reconcileOpenTradesSlTp(uid, this.storage.getUserState(uid), rt, byId);
       };
+
+      // 1. Check Auto Basket TP BEFORE opening any new grid/bbma entries so a reached target closes immediately
+      if (rt.mtOpenTradesVerified && rt.mtOpenTrades.length > 0) {
+        await this.autoCloseOpenTradesOnBasketTp(uid, this.storage.getUserState(uid), rt, byId);
+      }
 
       const currentUserState = this.storage.getUserState(uid);
 

@@ -93,6 +93,8 @@ class VpsAutoTradeService {
   private syncTimer: number | null = null;
   private pollTimer: number | null = null;
   private inflightSyncPromise: Promise<boolean> | null = null;
+  private pendingForceSync = false;
+  private pendingResyncOnFinish = false;
   private fallbackSignalsFetchInFlight = false;
   private inflightFallbackSignalsPromise: Promise<void> | null = null;
   private lastFallbackSignalsFetchAtMs = 0;
@@ -1277,7 +1279,7 @@ class VpsAutoTradeService {
       const prevSig = this.lastSyncSignature;
       const sig = this.computePayloadSignature(payload);
       if (sig === prevSig && !immediateStrategyEdit) return;
-      if (sig === prevSig && immediateStrategyEdit && this.pendingUserConfigDirty) return;
+      if (sig === prevSig && immediateStrategyEdit && this.syncConfirmed && !this.pendingUserConfigDirty) return;
 
       const enabledChanged =
         this.lastAutoEnabledState !== null &&
@@ -1409,18 +1411,34 @@ class VpsAutoTradeService {
     }, delayMs);
   }
 
-  public flushPendingSync(): Promise<boolean> | null {
+  public flushPendingSync(options?: { force?: boolean }): Promise<boolean> | null {
     if (this.syncTimer !== null && typeof window !== 'undefined') {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
     }
-    if (this.inflightSyncPromise) {
-      return this.inflightSyncPromise;
+    const force = Boolean(options?.force);
+    if (force) {
+      this.pendingUserConfigDirty = true;
+      this.pendingForceSync = true;
+      this.syncConfirmed = false;
+      this.emit();
     }
-    if (!this.pendingUserConfigDirty || this.isSyncing) {
+    if (this.inflightSyncPromise) {
+      if (force || this.pendingUserConfigDirty) {
+        this.pendingResyncOnFinish = true;
+      }
+      return this.inflightSyncPromise.then(async (prevOk) => {
+        if (this.pendingResyncOnFinish || (this.pendingUserConfigDirty && (prevOk || force))) {
+          this.pendingResyncOnFinish = false;
+          return this.syncToVps({ force: this.pendingForceSync || force });
+        }
+        return prevOk;
+      });
+    }
+    if (!force && (!this.pendingUserConfigDirty || this.isSyncing)) {
       return null;
     }
-    return this.syncToVps();
+    return this.syncToVps({ force });
   }
 
   private startPolling() {
@@ -1772,10 +1790,19 @@ class VpsAutoTradeService {
       this.syncTimer = null;
     }
     if (this.inflightSyncPromise) {
+      if (options?.force) {
+        this.pendingUserConfigDirty = true;
+        this.pendingForceSync = true;
+        this.pendingResyncOnFinish = true;
+      } else if (this.pendingUserConfigDirty) {
+        this.pendingResyncOnFinish = true;
+      }
       return this.inflightSyncPromise;
     }
 
-    const forceSync = Boolean(options?.force);
+    const forceSync = Boolean(options?.force || this.pendingForceSync);
+    this.pendingForceSync = false;
+    this.pendingResyncOnFinish = false;
     const run = (async (): Promise<boolean> => {
       this.isSyncing = true;
       this.emit();
@@ -1983,8 +2010,10 @@ class VpsAutoTradeService {
 
     this.inflightSyncPromise = run;
     const ok = await run;
-    if (ok && this.pendingUserConfigDirty) {
-      return this.syncToVps();
+    if (this.pendingResyncOnFinish || this.pendingForceSync || (ok && this.pendingUserConfigDirty)) {
+      const nextForce = this.pendingForceSync;
+      this.pendingResyncOnFinish = false;
+      return this.syncToVps({ force: nextForce });
     }
     return ok;
   }
