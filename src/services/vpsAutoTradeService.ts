@@ -98,6 +98,21 @@ class VpsAutoTradeService {
   private lastFallbackSignalsFetchAtMs = 0;
   private lastHttpSignalsAppliedAtMs = 0;
   private hasAttemptedTelemetryFetch = false;
+  private cloudModeUnavailable = false;
+
+  private isCloudUnavailableResponse(res: Response, data: any): boolean {
+    if (res.status === 501) return true;
+    if (data?.code === 'CLOUD_VPS_UNAVAILABLE') return true;
+    const msg = String(data?.error || '');
+    return /Cloud VPS Engine hanya tersedia/i.test(msg);
+  }
+
+  private markCloudModeUnavailable() {
+    this.cloudModeUnavailable = true;
+    if (this.error && /Cloud VPS Engine hanya tersedia/i.test(this.error)) {
+      this.error = null;
+    }
+  }
 
   constructor() {
     this.loadSavedProfiles();
@@ -845,12 +860,18 @@ class VpsAutoTradeService {
         let remoteActiveCount: number | undefined;
         let remoteLastScanAtMs: number | null = null;
         if (!this.profile) {
+          if (this.cloudModeUnavailable) return;
           const res = await fetch(
             `/api/vps/cloud/signals?userId=${encodeURIComponent(uid)}`,
             { method: 'GET' }
           );
           const data = await res.json().catch(() => ({}));
+          if (this.isCloudUnavailableResponse(res, data)) {
+            this.markCloudModeUnavailable();
+            return;
+          }
           if (res.ok && data?.success && Array.isArray(data.signals)) {
+            this.cloudModeUnavailable = false;
             signals = data.signals as AutoSignalItem[];
             if (typeof data.activeCount === 'number' && Number.isFinite(data.activeCount)) {
               remoteActiveCount = data.activeCount;
@@ -1339,6 +1360,7 @@ class VpsAutoTradeService {
       const uid = getOrCreateVpsUserId();
       const seq = vpsStreamService.getCurrentClientConfigSeq();
       if (!this.profile) {
+        if (this.cloudModeUnavailable) return false;
         const res = await fetchWithTimeout(
           '/api/vps/cloud/pause',
           {
@@ -1348,6 +1370,10 @@ class VpsAutoTradeService {
           },
           10_000
         );
+        if (res.status === 501) {
+          this.markCloudModeUnavailable();
+          return false;
+        }
         return res.ok;
       }
       const res = await fetchWithTimeout(
@@ -1808,6 +1834,13 @@ class VpsAutoTradeService {
         };
 
         if (!this.profile) {
+          if (this.cloudModeUnavailable) {
+            this.syncConfirmed = false;
+            if (this.error && /Cloud VPS Engine hanya tersedia/i.test(this.error)) {
+              this.error = null;
+            }
+            return false;
+          }
           const res = await fetchWithTimeout(
             '/api/vps/cloud/sync',
             {
@@ -1818,7 +1851,13 @@ class VpsAutoTradeService {
             VPS_HTTP_TIMEOUT_MS
           );
           const data = await res.json().catch(() => ({}));
+          if (this.isCloudUnavailableResponse(res, data)) {
+            this.syncConfirmed = false;
+            this.markCloudModeUnavailable();
+            return false;
+          }
           if (res.ok && data?.success && data?.status) {
+            this.cloudModeUnavailable = false;
             const syncedStatus = data.status as VpsWorkerStatus;
             const currentSignature = this.computePayloadSignature(this.buildSyncPayload());
             const accepted = verifyRemoteSyncAccepted(syncedStatus);
@@ -1998,13 +2037,24 @@ class VpsAutoTradeService {
     }
     try {
       if (!this.profile) {
+        if (this.cloudModeUnavailable) {
+          if (this.error && /Cloud VPS Engine hanya tersedia/i.test(this.error)) {
+            this.error = null;
+          }
+          return;
+        }
         const res = await fetchWithTimeout(
           `/api/vps/cloud/status?userId=${encodeURIComponent(getOrCreateVpsUserId())}`,
           { method: 'GET' },
           VPS_HTTP_TIMEOUT_MS
         );
         const data = await res.json().catch(() => ({}));
+        if (this.isCloudUnavailableResponse(res, data)) {
+          this.markCloudModeUnavailable();
+          return;
+        }
         if (res.ok && data?.success && data?.status) {
+          this.cloudModeUnavailable = false;
           this.applyIncomingStatus(data.status as VpsWorkerStatus);
           this.error = null;
         }
@@ -2131,13 +2181,19 @@ class VpsAutoTradeService {
   public async clearVpsRecords(): Promise<void> {
     try {
       if (!this.profile) {
+        if (this.cloudModeUnavailable) return;
         const res = await fetch('/api/vps/cloud/clear-records', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ userId: getOrCreateVpsUserId() }),
         });
         const data = await res.json().catch(() => ({}));
+        if (this.isCloudUnavailableResponse(res, data)) {
+          this.markCloudModeUnavailable();
+          return;
+        }
         if (res.ok && data?.success && data?.status) {
+          this.cloudModeUnavailable = false;
           this.applyIncomingStatus(data.status as VpsWorkerStatus);
           this.emit();
         }

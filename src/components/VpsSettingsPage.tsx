@@ -674,8 +674,12 @@ export const VpsSettingsPage: React.FC<VpsSettingsPageProps> = ({
     vpsAutoTradeService.removeSavedProfile(saved.id);
   };
 
-  const activeVpsError =
+  const rawVpsError =
     vpsSnap.error && vpsSnap.error !== dismissedVpsError ? vpsSnap.error : null;
+  const activeVpsError =
+    rawVpsError && !vpsSnap.profile && /Cloud VPS Engine hanya tersedia/i.test(rawVpsError)
+      ? null
+      : rawVpsError;
   const displayError = formError || activeVpsError;
 
   const renderSavedVpsCard = () => {

@@ -67,14 +67,30 @@ export interface CloudVpsOrchestratorLike {
   };
 }
 
+const CLOUD_VPS_GLOBAL_KEY = '__mfxCloudVpsOrchestrator';
 let registeredCloudOrchestrator: CloudVpsOrchestratorLike | null = null;
 
 export function setCloudVpsOrchestrator(orchestrator: CloudVpsOrchestratorLike) {
   registeredCloudOrchestrator = orchestrator;
+  try {
+    (globalThis as Record<string, unknown>)[CLOUD_VPS_GLOBAL_KEY] = orchestrator;
+  } catch {
+    // ignore if globalThis is frozen
+  }
 }
 
 export function getCloudVpsOrchestrator(): CloudVpsOrchestratorLike | null {
-  return registeredCloudOrchestrator;
+  if (registeredCloudOrchestrator) return registeredCloudOrchestrator;
+  try {
+    const shared = (globalThis as Record<string, unknown>)[CLOUD_VPS_GLOBAL_KEY];
+    if (shared && typeof shared === 'object') {
+      registeredCloudOrchestrator = shared as CloudVpsOrchestratorLike;
+      return registeredCloudOrchestrator;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 export function setCloudflareSocketConnector(connector: CloudflareConnectFn) {
@@ -2253,27 +2269,42 @@ export async function handleVpsTerminalAudit(req: Request, url: URL): Promise<Re
   );
 }
 
+function cloudVpsUnavailableResponse(): Response {
+  return jsonResponse(
+    {
+      success: false,
+      code: 'CLOUD_VPS_UNAVAILABLE',
+      error: 'Cloud VPS Engine hanya tersedia pada runtime Node.js.',
+    },
+    501,
+    'no-store'
+  );
+}
+
 export async function handleVpsCloudStatus(_req: Request, url: URL): Promise<Response> {
-  if (!registeredCloudOrchestrator) {
-    return jsonResponse({ success: false, error: 'Cloud VPS Engine hanya tersedia pada runtime Node.js.' }, 501, 'no-store');
+  const orch = getCloudVpsOrchestrator();
+  if (!orch) {
+    return cloudVpsUnavailableResponse();
   }
   const userId = url.searchParams.get('userId') || undefined;
-  return jsonResponse({ success: true, status: registeredCloudOrchestrator.buildPublicStatus(userId) }, 200, 'no-store');
+  return jsonResponse({ success: true, status: orch.buildPublicStatus(userId) }, 200, 'no-store');
 }
 
 export async function handleVpsCloudSync(req: Request): Promise<Response> {
-  if (!registeredCloudOrchestrator) {
-    return jsonResponse({ success: false, error: 'Cloud VPS Engine hanya tersedia pada runtime Node.js.' }, 501, 'no-store');
+  const orch = getCloudVpsOrchestrator();
+  if (!orch) {
+    return cloudVpsUnavailableResponse();
   }
   const body = (await req.json().catch(() => ({}))) as Partial<VpsSyncPayload> & { payload?: Partial<VpsSyncPayload> };
   const payload = body.payload || body;
-  const status = registeredCloudOrchestrator.applySyncPayload(payload.userId, payload);
+  const status = orch.applySyncPayload(payload.userId, payload);
   return jsonResponse({ success: true, status }, 200, 'no-store');
 }
 
 export async function handleVpsCloudPause(req: Request): Promise<Response> {
-  if (!registeredCloudOrchestrator) {
-    return jsonResponse({ success: false, error: 'Cloud VPS Engine hanya tersedia pada runtime Node.js.' }, 501, 'no-store');
+  const orch = getCloudVpsOrchestrator();
+  if (!orch) {
+    return cloudVpsUnavailableResponse();
   }
   const body = (await req.json().catch(() => ({}))) as {
     userId?: string;
@@ -2286,8 +2317,8 @@ export async function handleVpsCloudPause(req: Request): Promise<Response> {
     body.clientConfigSeq > 0
       ? Math.round(body.clientConfigSeq)
       : 0;
-  const prevStatus = registeredCloudOrchestrator.buildPublicStatus(uid);
-  registeredCloudOrchestrator.storage.updateUserState(
+  const prevStatus = orch.buildPublicStatus(uid);
+  orch.storage.updateUserState(
     uid,
     (cur: any) => ({
       ...cur,
@@ -2298,12 +2329,12 @@ export async function handleVpsCloudPause(req: Request): Promise<Response> {
     }),
     { markUserConfigured: true }
   );
-  if (prevStatus?.autoTradeEnabled && (registeredCloudOrchestrator.notifications as any)?.notifyAutoTradeStateChange) {
-    (registeredCloudOrchestrator.notifications as any).notifyAutoTradeStateChange(uid, false);
+  if (prevStatus?.autoTradeEnabled && (orch.notifications as any)?.notifyAutoTradeStateChange) {
+    (orch.notifications as any).notifyAutoTradeStateChange(uid, false);
   }
-  registeredCloudOrchestrator.storage.addLog('info', 'Auto-Trade di Cloud VPS dijeda (Analisis & Sinyal tetap 24/7)', uid);
-  const pausedStatus = registeredCloudOrchestrator.buildPublicStatus(uid);
-  registeredCloudOrchestrator.broadcastToUser?.(uid, {
+  orch.storage.addLog('info', 'Auto-Trade di Cloud VPS dijeda (Analisis & Sinyal tetap 24/7)', uid);
+  const pausedStatus = orch.buildPublicStatus(uid);
+  orch.broadcastToUser?.(uid, {
     type: 'vps:status',
     userId: uid,
     status: pausedStatus,
@@ -2312,27 +2343,29 @@ export async function handleVpsCloudPause(req: Request): Promise<Response> {
 }
 
 export async function handleVpsCloudClearRecords(req: Request): Promise<Response> {
-  if (!registeredCloudOrchestrator) {
-    return jsonResponse({ success: false, error: 'Cloud VPS Engine hanya tersedia pada runtime Node.js.' }, 501, 'no-store');
+  const orch = getCloudVpsOrchestrator();
+  if (!orch) {
+    return cloudVpsUnavailableResponse();
   }
   const body = (await req.json().catch(() => ({}))) as { userId?: string };
   const uid = body?.userId || 'default';
-  registeredCloudOrchestrator.storage.clearUserRecordsAndLogs(uid);
-  return jsonResponse({ success: true, status: registeredCloudOrchestrator.buildPublicStatus(uid) }, 200, 'no-store');
+  orch.storage.clearUserRecordsAndLogs(uid);
+  return jsonResponse({ success: true, status: orch.buildPublicStatus(uid) }, 200, 'no-store');
 }
 
 export async function handleVpsCloudSignals(_req: Request, url: URL): Promise<Response> {
-  if (!registeredCloudOrchestrator) {
-    return jsonResponse({ success: false, error: 'Cloud VPS Engine hanya tersedia pada runtime Node.js.' }, 501, 'no-store');
+  const orch = getCloudVpsOrchestrator();
+  if (!orch) {
+    return cloudVpsUnavailableResponse();
   }
   const uid = url.searchParams.get('userId') || 'default';
-  const signals = registeredCloudOrchestrator.storage.getUserSignals(uid);
+  const signals = orch.storage.getUserSignals(uid);
   return jsonResponse(
     {
       success: true,
       userId: uid,
       signals,
-      lastScanAtMs: registeredCloudOrchestrator.signals.getLastScanAtMs(),
+      lastScanAtMs: orch.signals.getLastScanAtMs(),
     },
     200,
     'no-store'
