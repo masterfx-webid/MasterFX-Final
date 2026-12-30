@@ -67,6 +67,9 @@ export interface ComputedPerformanceMetrics {
   isProfitFactorInfinite: boolean;
   maxDrawdownMoney: number;
   maxDrawdownPips: number;
+  floatingMoney: number;
+  floatingPips: number;
+  hasFloatingMoney: boolean;
   returnPct: number | null;
   avgPipsPerTrade: number;
   bestTradePips: number;
@@ -208,9 +211,7 @@ function getPeriodBoundsSec(
 
 function isSignalWin(sig: AutoSignalItem, money?: number): 'win' | 'loss' | 'be' | 'open' {
   if (!sig.isClosed) return 'open';
-  if (sig.closedReason === 'be') return 'be';
-  if (sig.status === 'TP1' || sig.status === 'TP2' || sig.status === 'TP3') return 'win';
-  if (sig.status === 'SL') return 'loss';
+  // Always prioritize realized MetaTrader net profit (includes commission & swap)
   if (typeof money === 'number' && Number.isFinite(money)) {
     if (money > 0.01) return 'win';
     if (money < -0.01) return 'loss';
@@ -219,6 +220,9 @@ function isSignalWin(sig: AutoSignalItem, money?: number): 'win' | 'loss' | 'be'
   const pips = Number.isFinite(sig.resultPips) ? sig.resultPips : 0;
   if (pips > 0.1) return 'win';
   if (pips < -0.1) return 'loss';
+  if (sig.closedReason === 'be') return 'be';
+  if (sig.status === 'TP1' || sig.status === 'TP2' || sig.status === 'TP3') return 'win';
+  if (sig.status === 'SL') return 'loss';
   return 'be';
 }
 
@@ -234,22 +238,42 @@ export function computeRobotPerformanceMetrics(
   const filteredSignals = signals.filter((sig) => {
     if (period === 'all') return true;
     if (!sig.isClosed) return true;
-    if (sig.createdAtSec >= bounds.startSec && sig.createdAtSec <= bounds.endSec) return true;
-    if (sig.closedAtSec && sig.closedAtSec >= bounds.startSec && sig.closedAtSec <= bounds.endSec) {
-      return true;
-    }
-    return false;
+    const closeRef = sig.closedAtSec && sig.closedAtSec > 0 ? sig.closedAtSec : sig.createdAtSec;
+    return closeRef >= bounds.startSec && closeRef <= bounds.endSec;
   });
 
-  const chronological = [...filteredSignals].sort((a, b) => {
+  const closedChronological: AutoSignalItem[] = [];
+  let openTrades = 0;
+  let floatingMoney = 0;
+  let floatingPips = 0;
+  let floatingMoneyCount = 0;
+
+  for (const sig of filteredSignals) {
+    if (sig.isClosed) {
+      closedChronological.push(sig);
+    } else {
+      openTrades += 1;
+      const meta = metaBySignalId.get(sig.id);
+      if (meta?.orderState === 'active') {
+        if (typeof meta.netProfit === 'number' && Number.isFinite(meta.netProfit)) {
+          floatingMoney += meta.netProfit;
+          floatingMoneyCount += 1;
+        }
+        if (Number.isFinite(sig.resultPips)) {
+          floatingPips += sig.resultPips;
+        }
+      }
+    }
+  }
+
+  closedChronological.sort((a, b) => {
     const ta = a.closedAtSec ?? a.createdAtSec;
     const tb = b.closedAtSec ?? b.createdAtSec;
     if (ta !== tb) return ta - tb;
     return a.createdAtSec - b.createdAtSec;
   });
 
-  let closedTrades = 0;
-  let openTrades = 0;
+  const closedTrades = closedChronological.length;
   let wins = 0;
   let losses = 0;
   let beCount = 0;
@@ -275,23 +299,20 @@ export function computeRobotPerformanceMetrics(
   const equitySeries: ComputedPerformanceMetrics['equitySeries'] = [];
   const strategyMap = new Map<AutoSignalIndicatorKey, PerformanceStrategyBreakdown>();
 
-  if (chronological.length > 0) {
+  if (closedChronological.length > 0) {
     equitySeries.push({
-      ts: chronological[0].createdAtSec,
+      ts: closedChronological[0].createdAtSec,
       value: 0,
       pips: 0,
       money: 0,
     });
   }
 
-  for (const sig of chronological) {
+  for (const sig of closedChronological) {
     const meta = metaBySignalId.get(sig.id);
     const hasMoney = typeof meta?.netProfit === 'number' && Number.isFinite(meta.netProfit);
     const money = hasMoney ? (meta!.netProfit as number) : 0;
     const pips = Number.isFinite(sig.resultPips) ? sig.resultPips : 0;
-
-    if (sig.isClosed) closedTrades += 1;
-    else openTrades += 1;
 
     const outcome = isSignalWin(sig, hasMoney ? money : undefined);
     if (outcome === 'win') wins += 1;
@@ -401,21 +422,34 @@ export function computeRobotPerformanceMetrics(
     })
     .sort((a, b) => (useMoneyCurve ? b.netMoney - a.netMoney : b.netPips - a.netPips));
 
-  // Real ROI % against starting balance (safe even when netMoney exceeds balance)
+  // Real ROI % strictly against implied starting balance (never divide by ending balance when startingBalance <= 0)
   let returnPct: number | null = null;
   if (
     hasMoneyData &&
+    closedTrades > 0 &&
     typeof accountBalance === 'number' &&
     Number.isFinite(accountBalance) &&
     accountBalance > 0
   ) {
     const startingBalance = accountBalance - netMoney;
-    const base = startingBalance > 0.01 ? startingBalance : accountBalance;
-    returnPct = Number(((netMoney / base) * 100).toFixed(2));
+    if (startingBalance > 0.01) {
+      returnPct = Number(((netMoney / startingBalance) * 100).toFixed(2));
+    }
   }
 
   const avgPipsPerTrade =
-    filteredSignals.length > 0 ? Number((netPips / filteredSignals.length).toFixed(1)) : 0;
+    closedTrades > 0 ? Number((netPips / closedTrades).toFixed(1)) : 0;
+
+  let dateRangeLabel = bounds.dateRangeLabel;
+  if (period === 'all' && closedChronological.length > 0) {
+    const firstTs =
+      closedChronological[0].closedAtSec ?? closedChronological[0].createdAtSec;
+    const lastClosed = closedChronological[closedChronological.length - 1];
+    const lastTs = lastClosed.closedAtSec ?? lastClosed.createdAtSec;
+    const firstStr = formatDateId(new Date(firstTs * 1000));
+    const lastStr = formatDateId(new Date(lastTs * 1000));
+    dateRangeLabel = firstStr === lastStr ? firstStr : `${firstStr} – ${lastStr}`;
+  }
 
   return {
     filteredSignals,
@@ -434,6 +468,9 @@ export function computeRobotPerformanceMetrics(
     isProfitFactorInfinite,
     maxDrawdownMoney: Number(maxDrawdownMoney.toFixed(2)),
     maxDrawdownPips: Number(maxDrawdownPips.toFixed(1)),
+    floatingMoney: Number(floatingMoney.toFixed(2)),
+    floatingPips: Number(floatingPips.toFixed(1)),
+    hasFloatingMoney: floatingMoneyCount > 0,
     returnPct,
     avgPipsPerTrade,
     bestTradePips: bestTradePips === -Infinity ? 0 : Number(bestTradePips.toFixed(1)),
@@ -443,7 +480,7 @@ export function computeRobotPerformanceMetrics(
     useMoneyCurve,
     strategyBreakdown,
     periodLabel: bounds.label,
-    dateRangeLabel: bounds.dateRangeLabel,
+    dateRangeLabel,
   };
 }
 
@@ -1001,7 +1038,7 @@ export function renderRobotPerformanceCardCanvas(
 
   const pfText = metrics.isProfitFactorInfinite
     ? '∞'
-    : metrics.totalTrades > 0 && metrics.profitFactor !== null
+    : metrics.closedTrades > 0 && metrics.profitFactor !== null
       ? formatNumberId(metrics.profitFactor, 2)
       : '--';
   const ddText = showMonetary

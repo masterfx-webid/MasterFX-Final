@@ -1672,7 +1672,35 @@ export class VpsAutoTradeEngine extends EventEmitter {
         entryPx > 0 &&
         slPx > 0 &&
         (isBuy ? slPx >= entryPx : slPx <= entryPx);
-      if (isBeSl || (typeof net === 'number' && net >= -0.05)) {
+      if (typeof net === 'number' && Number.isFinite(net)) {
+        if (net > 0.5) {
+          return {
+            eventType: 'order_sl_hit',
+            closedReason: 'auto',
+            note: `Trailing SL profit tersentuh di broker (${fmtHitPx(exitPx || slPx)})`,
+          };
+        }
+        if (Math.abs(net) <= 0.5 && isBeSl) {
+          return {
+            eventType: 'order_sl_hit',
+            closedReason: 'be',
+            note: `Break Even tersentuh di broker (${fmtHitPx(exitPx || slPx)})`,
+          };
+        }
+        if (Math.abs(net) <= 0.05) {
+          return {
+            eventType: 'order_sl_hit',
+            closedReason: 'be',
+            note: `Break Even tersentuh di broker (${fmtHitPx(exitPx || slPx)})`,
+          };
+        }
+        return {
+          eventType: 'order_sl_hit',
+          closedReason: 'sl',
+          note: `Stop Loss tersentuh di broker (${fmtHitPx(exitPx || slPx)})`,
+        };
+      }
+      if (isBeSl) {
         return {
           eventType: 'order_sl_hit',
           closedReason: 'be',
@@ -1708,7 +1736,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
       const t = rec.ticket !== undefined && rec.ticket !== null ? String(rec.ticket).trim() : '';
       if (!t || t === '0' || t.startsWith('opt_')) continue;
       const recAcc = String(rec.accountNumber || '').trim();
-      if (recAcc && recAcc !== accountNumber) continue;
+      if (!recAcc || recAcc !== accountNumber) continue;
       if (!existingByTicket.has(t)) {
         existingByTicket.set(t, rec);
       }
@@ -1826,7 +1854,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
         const t = rec.ticket !== undefined && rec.ticket !== null ? String(rec.ticket).trim() : '';
         if (!t || t === '0' || t.startsWith('opt_')) continue;
         const recAcc = String(rec.accountNumber || '').trim();
-        if (recAcc && recAcc !== accountNumber) continue;
+        if (!recAcc || recAcc !== accountNumber) continue;
         if (!existingByTicket.has(t)) {
           existingByTicket.set(t, rec);
         }
@@ -1869,15 +1897,25 @@ export class VpsAutoTradeEngine extends EventEmitter {
           side,
         });
 
-        const nextClosedAtMs = extracted.closedAtMs ?? existingRec?.closedAtMs ?? nowMs;
+        const nextClosedAtMs =
+          extracted.closedAtMs ??
+          existingRec?.closedAtMs ??
+          extracted.openTimeMs ??
+          existingRec?.openTimeMs ??
+          nowMs;
         const nextOpenTimeMs = extracted.openTimeMs ?? existingRec?.openTimeMs;
+        const nextLots = Number(bt.lots || existingRec?.lots || 0);
         const needsUpdate =
           !existingRec ||
           existingRec.status !== 'closed' ||
+          (extracted.entryPrice !== undefined &&
+            extracted.entryPrice > 0 &&
+            existingRec.entryPrice !== extracted.entryPrice) ||
           (extracted.closePrice !== undefined && existingRec.closePrice !== extracted.closePrice) ||
           (extracted.netProfit !== undefined && existingRec.netProfit !== extracted.netProfit) ||
           (extracted.commission !== undefined && existingRec.commission !== extracted.commission) ||
           (extracted.swap !== undefined && existingRec.swap !== extracted.swap) ||
+          (nextLots > 0 && existingRec.lots !== nextLots) ||
           (nextOpenTimeMs !== undefined && existingRec.openTimeMs !== nextOpenTimeMs) ||
           (extracted.closedAtMs !== undefined && existingRec.closedAtMs !== extracted.closedAtMs) ||
           existingRec.closedReason !== classified.closedReason ||

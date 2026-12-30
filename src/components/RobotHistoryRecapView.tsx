@@ -18,6 +18,7 @@ export interface RobotHistoryRecapViewProps {
   onPeriodChange: (period: PerformanceCardPeriod) => void;
   currency?: string;
   accountBalance?: number | null;
+  isConnected?: boolean;
   isLoading?: boolean;
   onOpenShareCard: () => void;
   renderOrderCard: (sig: AutoSignalItem) => React.ReactNode;
@@ -77,6 +78,7 @@ export const RobotHistoryRecapView: React.FC<RobotHistoryRecapViewProps> = ({
   onPeriodChange,
   currency = 'USD',
   accountBalance = null,
+  isConnected = true,
   isLoading = false,
   onOpenShareCard,
   renderOrderCard,
@@ -104,9 +106,15 @@ export const RobotHistoryRecapView: React.FC<RobotHistoryRecapViewProps> = ({
       if (!sig.isClosed) return false;
       const meta = metaBySignalId.get(sig.id);
       const hasMoney = typeof meta?.netProfit === 'number' && Number.isFinite(meta.netProfit);
-      const metricVal = hasMoney ? (meta!.netProfit as number) : sig.resultPips || 0;
-      if (statusFilter === 'profit') return metricVal > 0;
-      if (statusFilter === 'loss') return metricVal < 0;
+      if (hasMoney) {
+        const val = meta!.netProfit as number;
+        if (statusFilter === 'profit') return val > 0.01;
+        if (statusFilter === 'loss') return val < -0.01;
+        return true;
+      }
+      const pips = Number.isFinite(sig.resultPips) ? sig.resultPips : 0;
+      if (statusFilter === 'profit') return pips > 0.1;
+      if (statusFilter === 'loss') return pips < -0.1;
       return true;
     });
   }, [metrics.filteredSignals, statusFilter, metaBySignalId]);
@@ -190,7 +198,7 @@ export const RobotHistoryRecapView: React.FC<RobotHistoryRecapViewProps> = ({
 
   const pfLabel = metrics.isProfitFactorInfinite
     ? '∞'
-    : metrics.totalTrades > 0 && metrics.profitFactor !== null
+    : metrics.closedTrades > 0 && metrics.profitFactor !== null
       ? formatNumberId(metrics.profitFactor, 2)
       : '--';
 
@@ -271,6 +279,9 @@ export const RobotHistoryRecapView: React.FC<RobotHistoryRecapViewProps> = ({
                   {formatCardPips(metrics.netPips, 1)} pips
                   {typeof accountBalance === 'number' && accountBalance > 0
                     ? ` · Saldo ${formatCardMoney(accountBalance, currency, false)}`
+                    : ''}
+                  {metrics.openTrades > 0 && metrics.hasFloatingMoney
+                    ? ` · Float ${formatCardMoney(metrics.floatingMoney, currency, true)}`
                     : ''}
                 </div>
               )}
@@ -495,8 +506,13 @@ export const RobotHistoryRecapView: React.FC<RobotHistoryRecapViewProps> = ({
         ) : filteredList.length === 0 ? (
           <div className="fintech-card rounded-2xl p-6 text-center">
             <p className="text-[12px] font-semibold text-[#525252] dark:text-[#8a8a8a]">
-              Tidak ada order robot pada filter {metrics.periodLabel}
-              {statusFilter !== 'all' ? ` (${STATUS_TABS.find((t) => t.id === statusFilter)?.label})` : ''}.
+              {!isConnected
+                ? 'Hubungkan VPS dan akun MetaTrader untuk menampilkan riwayat order yang tereksekusi.'
+                : `Belum ada order MetaTrader tersimpan di VPS pada filter ${metrics.periodLabel}${
+                    statusFilter !== 'all'
+                      ? ` (${STATUS_TABS.find((t) => t.id === statusFilter)?.label})`
+                      : ''
+                  }.`}
             </p>
           </div>
         ) : (

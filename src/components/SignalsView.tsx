@@ -414,11 +414,11 @@ function isOrderInPeriodBounds(
   includeActive: boolean = false
 ): boolean {
   if (includeActive && !sig.isClosed) return true;
-  if (sig.createdAtSec >= bounds.startSec && sig.createdAtSec <= bounds.endSec) return true;
-  if (sig.closedAtSec && sig.closedAtSec >= bounds.startSec && sig.closedAtSec <= bounds.endSec) {
-    return true;
+  if (sig.isClosed) {
+    const closeRef = sig.closedAtSec && sig.closedAtSec > 0 ? sig.closedAtSec : sig.createdAtSec;
+    return closeRef >= bounds.startSec && closeRef <= bounds.endSec;
   }
-  return false;
+  return sig.createdAtSec >= bounds.startSec && sig.createdAtSec <= bounds.endSec;
 }
 
 function formatReasonDescription(reason: string): string {
@@ -1836,6 +1836,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
       let status: AutoSignalItem['status'] = 'PENDING';
       let closedReason: AutoSignalItem['closedReason'] | undefined;
+      const hasBrokerNet = typeof netProfit === 'number' && Number.isFinite(netProfit);
       if (orderState === 'active') {
         status = 'RUNNING';
       } else if (orderState === 'pending') {
@@ -1844,16 +1845,37 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         status = 'TP1';
         closedReason = 'tp';
       } else if (rec.closedReason === 'be') {
-        status = typeof netProfit === 'number' && netProfit > 0.05 ? 'TP1' : 'RUNNING';
-        closedReason = 'be';
-      } else if (rec.closedReason === 'sl' || isSlComment) {
-        if (resultPips > 0.5 || (typeof netProfit === 'number' && netProfit > 0)) {
-          status = 'TP1';
+        if (hasBrokerNet) {
+          if (netProfit > 0.05) {
+            status = 'TP1';
+            closedReason = undefined;
+          } else if (netProfit < -0.05) {
+            status = 'SL';
+            closedReason = 'sl';
+          } else {
+            status = 'RUNNING';
+            closedReason = 'be';
+          }
+        } else {
+          status = resultPips > 0.5 ? 'TP1' : resultPips < -0.5 ? 'SL' : 'RUNNING';
           closedReason = 'be';
-        } else if (
-          Math.abs(resultPips) <= 0.5 &&
-          (typeof netProfit !== 'number' || Math.abs(netProfit) < 0.05)
-        ) {
+        }
+      } else if (rec.closedReason === 'sl' || isSlComment) {
+        if (hasBrokerNet) {
+          if (netProfit > 0.05) {
+            status = 'TP1';
+            closedReason = undefined;
+          } else if (netProfit < -0.05) {
+            status = 'SL';
+            closedReason = 'sl';
+          } else {
+            status = 'RUNNING';
+            closedReason = 'be';
+          }
+        } else if (resultPips > 0.5) {
+          status = 'TP1';
+          closedReason = undefined;
+        } else if (Math.abs(resultPips) <= 0.5) {
           status = 'RUNNING';
           closedReason = 'be';
         } else {
@@ -7418,12 +7440,16 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                 metaBySignalId={robotMtOrderMetaById}
                 period={historyPeriod}
                 onPeriodChange={setHistoryPeriod}
-                currency={mtSummary?.currency || 'USD'}
+                currency={mtSummary?.currency || vpsSnapshot.status?.mtCurrency || 'USD'}
                 accountBalance={
                   typeof mtSummary?.balance === 'number' && Number.isFinite(mtSummary.balance)
                     ? mtSummary.balance
-                    : null
+                    : typeof vpsSnapshot.status?.mtBalance === 'number' &&
+                        Number.isFinite(vpsSnapshot.status.mtBalance)
+                      ? vpsSnapshot.status.mtBalance
+                      : null
                 }
+                isConnected={Boolean(isVpsConnected && resolveActiveMtAccountRef()?.accountNumber)}
                 isLoading={isHistoryDataLoading}
                 onOpenShareCard={() => setShowPerformanceShareModal(true)}
                 renderOrderCard={(sig) => renderSignalCard(sig)}
@@ -8234,16 +8260,22 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
             timeframeText={botSignalSyncSummary.tfText}
             lotText={botSignalSyncSummary.lotText}
             platformLabel={mtSession?.platform || vpsSnapshot.status?.mtPlatform || null}
-            currency={mtSummary?.currency || 'USD'}
+            currency={mtSummary?.currency || vpsSnapshot.status?.mtCurrency || 'USD'}
             accountBalance={
               typeof mtSummary?.balance === 'number' && Number.isFinite(mtSummary.balance)
                 ? mtSummary.balance
-                : null
+                : typeof vpsSnapshot.status?.mtBalance === 'number' &&
+                    Number.isFinite(vpsSnapshot.status.mtBalance)
+                  ? vpsSnapshot.status.mtBalance
+                  : null
             }
             accountEquity={
               typeof mtSummary?.equity === 'number' && Number.isFinite(mtSummary.equity)
                 ? mtSummary.equity
-                : null
+                : typeof vpsSnapshot.status?.mtEquity === 'number' &&
+                    Number.isFinite(vpsSnapshot.status.mtEquity)
+                  ? vpsSnapshot.status.mtEquity
+                  : null
             }
             isVpsActive={isVpsRunningAuto || isVpsConnected}
             initialPeriod={screen === 'history' ? historyPeriod : 'today'}
