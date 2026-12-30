@@ -3165,6 +3165,17 @@ export function cleanAiResponseText(raw: string): string {
     .replace(/(?:\\)?u003c/gi, '<')
     .replace(/(?:\\)?u003e/gi, '>');
 
+  // Temporarily preserve hidden chart-draw / mfx-draw JSON blocks verbatim
+  const preservedDrawBlocks: string[] = [];
+  text = text.replace(
+    /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\s*([\s\S]*?)```/gi,
+    (_full, inner: string) => {
+      const idx = preservedDrawBlocks.length;
+      preservedDrawBlocks.push(`\`\`\`chart-draw\n${String(inner || '').trim()}\n\`\`\``);
+      return `\n__MFX_CHART_DRAW_BLOCK_${idx}__\n`;
+    }
+  );
+
   // Decode HTML entities
   text = text
     .replace(/&lt;/gi, '<')
@@ -3193,6 +3204,13 @@ export function cleanAiResponseText(raw: string): string {
   text = text.replace(/^[-=_]{3,}\s*$/gm, '');
   // Strip backticks
   text = text.replace(/`([^`]+)`/g, '$1').replace(/`/g, '');
+
+  if (preservedDrawBlocks.length > 0) {
+    text = text.replace(/__MFX_CHART_DRAW_BLOCK_(\d+)__/g, (_m, iStr: string) => {
+      const idx = Number(iStr);
+      return preservedDrawBlocks[idx] || '';
+    });
+  }
   // Clean AI self-referential terms to enforce Mentor Trading persona
   text = text
     .replace(/\b(?:saya\s+(?:adalah\s+)?(?:sebuah\s+)?(?:model\s+)?(?:AI|kecerdasan buatan|bot|asisten virtual))\b/gi, 'saya adalah Mentor Trading MasterFX')

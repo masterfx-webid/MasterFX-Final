@@ -105,6 +105,8 @@ class SpeechService {
   private activeAbortController: AbortController | null = null;
   private activeOnFinish: (() => void) | null = null;
   private audioPlayingNow = false;
+  private synthPlayingNow = false;
+  private ttsUnavailableUntil = 0;
 
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
@@ -232,7 +234,9 @@ class SpeechService {
    * (never while downloading chunks, buffering, paused, muted, or silent).
    */
   public isAudioPlaying(): boolean {
-    if (!this.speaking || !this.audioPlayingNow || !this.audioEl) return false;
+    if (!this.speaking) return false;
+    if (this.synthPlayingNow) return true;
+    if (!this.audioPlayingNow || !this.audioEl) return false;
     return (
       !this.audioEl.paused &&
       !this.audioEl.ended &&
@@ -336,6 +340,10 @@ class SpeechService {
         this.audioEl.playbackRate = this.playbackRate;
       }
       this.ensureAudioContext();
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.resume();
+        window.speechSynthesis.getVoices();
+      }
     } catch {
       // ignore
     }
@@ -344,6 +352,7 @@ class SpeechService {
   public stop(): void {
     this.runId += 1;
     this.audioPlayingNow = false;
+    this.synthPlayingNow = false;
 
     if (this.activeAbortController) {
       try {
@@ -578,43 +587,106 @@ class SpeechService {
     this.emitSpeaking(true);
     this.emitSentence(sentences[0].displayText);
 
+    // If /api/tts recently failed, speak immediately with browser speechSynthesis
+    // inside the user gesture so mobile browsers never block playback.
+    if (Date.now() < this.ttsUnavailableUntil) {
+      void this.playWithBrowserSynthesis(sentences, resolvedLang, currentRun);
+      return true;
+    }
+
     void (async () => {
       const prepared = await this.prepareSpeech(text, resolvedLang);
       if (this.runId !== currentRun) return;
       const playableChunks = prepared ? prepared.chunks.filter((c) => c.blob !== null) : [];
       if (playableChunks.length > 0) {
-        await this.playPreparedQueue(playableChunks, currentRun);
-      } else {
-        const finishCb = this.activeOnFinish;
-        this.activeOnFinish = null;
-        this.emitSentence('');
-        this.emitSpeaking(false);
-        if (finishCb) {
-          try {
-            finishCb();
-          } catch {
-            // ignore
-          }
+        const playedAny = await this.playPreparedQueue(playableChunks, currentRun);
+        if (!playedAny && this.runId === currentRun) {
+          await this.playWithBrowserSynthesis(sentences, resolvedLang, currentRun);
         }
+      } else {
+        this.ttsUnavailableUntil = Date.now() + 60_000;
+        await this.playWithBrowserSynthesis(sentences, resolvedLang, currentRun);
       }
     })();
 
     return true;
   }
 
-  private async playPreparedQueue(
-    chunks: PreparedSpeechChunk[],
+  private async playWithBrowserSynthesis(
+    sentences: SpeechSentenceItem[],
+    lang: VoiceLanguage,
     currentRun: number
-  ): Promise<void> {
-    try {
-      for (const chunk of chunks) {
-        if (this.runId !== currentRun) return;
-        if (!chunk.blob) continue;
-        this.emitSentence(chunk.displayText);
+  ): Promise<boolean> {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      if (this.runId === currentRun) {
+        const finishCb = this.activeOnFinish;
+        this.activeOnFinish = null;
+        this.synthPlayingNow = false;
+        this.emitSentence('');
+        this.emitSpeaking(false);
+        finishCb?.();
+      }
+      return false;
+    }
 
-        await this.playAudioBlob(chunk.blob, currentRun);
+    try {
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.resume();
+    } catch {
+      // ignore
+    }
+
+    const voices = (() => {
+      try {
+        return window.speechSynthesis.getVoices() || [];
+      } catch {
+        return [];
+      }
+    })();
+    const preferredVoice =
+      lang === 'id'
+        ? voices.find((v) => v.lang.toLowerCase() === 'id-id') ||
+          voices.find((v) => v.lang.toLowerCase().startsWith('id'))
+        : voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+
+    let spokeAny = false;
+    this.synthPlayingNow = true;
+    try {
+      for (const item of sentences) {
+        if (this.runId !== currentRun) return spokeAny;
+        const utterText = item.speechText.trim();
+        if (!utterText) continue;
+        this.emitSentence(item.displayText);
+
+        const ok = await new Promise<boolean>((resolve) => {
+          let settled = false;
+          const finish = (val: boolean) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(safetyTimer);
+            resolve(val);
+          };
+          const safetyTimer = setTimeout(() => finish(true), Math.max(8000, utterText.length * 140));
+          try {
+            const utter = new SpeechSynthesisUtterance(utterText);
+            utter.lang = lang === 'en' ? 'en-US' : 'id-ID';
+            if (preferredVoice) utter.voice = preferredVoice;
+            utter.rate = Math.min(2, Math.max(0.6, this.playbackRate));
+            utter.pitch = 1.0;
+            utter.onstart = () => {
+              spokeAny = true;
+            };
+            utter.onend = () => finish(true);
+            utter.onerror = () => finish(false);
+            window.speechSynthesis.speak(utter);
+          } catch {
+            finish(false);
+          }
+        });
+        if (!ok && this.runId !== currentRun) return spokeAny;
       }
     } finally {
+      this.synthPlayingNow = false;
       if (this.runId === currentRun) {
         const finishCb = this.activeOnFinish;
         this.activeOnFinish = null;
@@ -629,6 +701,39 @@ class SpeechService {
         }
       }
     }
+    return spokeAny;
+  }
+
+  private async playPreparedQueue(
+    chunks: PreparedSpeechChunk[],
+    currentRun: number
+  ): Promise<boolean> {
+    let playedAny = false;
+    try {
+      for (const chunk of chunks) {
+        if (this.runId !== currentRun) return playedAny;
+        if (!chunk.blob) continue;
+        this.emitSentence(chunk.displayText);
+
+        const ok = await this.playAudioBlob(chunk.blob, currentRun);
+        if (ok) playedAny = true;
+      }
+    } finally {
+      if (this.runId === currentRun && playedAny) {
+        const finishCb = this.activeOnFinish;
+        this.activeOnFinish = null;
+        this.emitSentence('');
+        this.emitSpeaking(false);
+        if (finishCb) {
+          try {
+            finishCb();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+    return playedAny;
   }
 
   private async playAudioBlob(blob: Blob, currentRun: number): Promise<boolean> {

@@ -91,13 +91,60 @@ async function fetchAudioFromPrexzy(chunkText: string): Promise<ArrayBuffer | nu
   return null;
 }
 
+const GOOGLE_TTS_ID_ENDPOINT = 'https://translate.google.com/translate_tts';
+
 /**
- * Universal voice synthesis: strictly and exclusively uses prexzyapis.com Indonesian voice
+ * Fetches an authentic Indonesian MP3 audio chunk via Google Translate TTS fallback
+ * when prexzyapis.com is temporarily unreachable (e.g. HTTP 523).
+ */
+async function fetchAudioFromGoogleTranslate(chunkText: string): Promise<ArrayBuffer | null> {
+  const safeText = chunkText.slice(0, 190).trim();
+  if (!safeText) return null;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  try {
+    const targetUrl =
+      `${GOOGLE_TTS_ID_ENDPOINT}?ie=UTF-8&client=tw-ob&tl=id&q=${encodeURIComponent(safeText)}`;
+    const resp = await fetch(targetUrl, {
+      method: 'GET',
+      headers: {
+        'Accept': 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
+      signal: controller.signal,
+    });
+    const contentType = resp.headers.get('content-type') || '';
+    if (
+      resp.ok &&
+      (contentType.includes('audio') || contentType.includes('mpeg') || contentType.includes('octet-stream'))
+    ) {
+      const buf = await resp.arrayBuffer();
+      if (buf && buf.byteLength > 400) {
+        return buf;
+      }
+    }
+  } catch (err) {
+    console.warn('[TTS] Google Translate Indonesian voice fallback notice:', err);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+  return null;
+}
+
+/**
+ * Universal Indonesian voice synthesis: tries prexzyapis.com first,
+ * then seamlessly falls back to Indonesian MP3 TTS so "Dengarkan" always works.
  */
 async function synthesizeVoiceChunk(chunkText: string): Promise<{ buffer: ArrayBuffer | null; source: string }> {
-  const buf = await fetchAudioFromPrexzy(chunkText);
-  if (buf) {
-    return { buffer: buf, source: 'https://prexzyapis.com/tts/tts-id' };
+  const primaryBuf = await fetchAudioFromPrexzy(chunkText);
+  if (primaryBuf) {
+    return { buffer: primaryBuf, source: 'https://prexzyapis.com/tts/tts-id' };
+  }
+
+  const fallbackBuf = await fetchAudioFromGoogleTranslate(chunkText);
+  if (fallbackBuf) {
+    return { buffer: fallbackBuf, source: 'google-tts-id' };
   }
 
   return { buffer: null, source: 'none' };
@@ -201,7 +248,7 @@ export async function handleTts(req: Request, url: URL, _env?: Env): Promise<Res
     }
 
     if (!finalBuffer || finalBuffer.byteLength < 400) {
-      return errorResponse('Gagal menghasilkan audio suara Indonesia (prexzyapis.com)', 502);
+      return errorResponse('Gagal menghasilkan audio suara Indonesia', 502);
     }
 
     // Save in cache
@@ -214,6 +261,9 @@ export async function handleTts(req: Request, url: URL, _env?: Env): Promise<Res
       timestamp: Date.now(),
     });
 
+    const voiceLabel =
+      usedSource === 'google-tts-id' ? 'Indonesia (Fallback MP3)' : 'Indonesia (prexzyapis.com)';
+
     return new Response(finalBuffer, {
       status: 200,
       headers: {
@@ -222,7 +272,7 @@ export async function handleTts(req: Request, url: URL, _env?: Env): Promise<Res
         'Cache-Control': 'public, max-age=86400, immutable',
         'Content-Length': finalBuffer.byteLength.toString(),
         'X-TTS-Source': usedSource,
-        'X-TTS-Voice': 'Indonesia (prexzyapis.com)',
+        'X-TTS-Voice': voiceLabel,
         'X-TTS-Lang': 'id',
       },
     });

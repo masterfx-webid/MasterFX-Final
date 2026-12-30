@@ -44,6 +44,7 @@ import {
   isExplicitChartDrawRequest,
   isExplicitChartEditRequest,
   parseDirectDrawingEditFromUserMessage,
+  stripAiChartDrawBlocks,
 } from '../utils/aiChartDrawingEngine';
 import type { PenStroke } from './MasterFxChart';
 
@@ -257,6 +258,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isSpeakingActive, setIsSpeakingActive] = useState<boolean>(() => speechService.isSpeaking());
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
 
   // Voice Assistant states - microphone stays OFF until user explicitly taps it
   const [voiceState, setVoiceState] = useState<VoiceState>(() => {
@@ -336,6 +338,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         // to guarantee the microphone NEVER records the AI's own voice!
         voiceRecognitionService.pauseForAiSpeaking();
       } else {
+        setSpeakingMessageId(null);
         voiceRecognitionService.setAiSpokenReference('');
         if (voiceStateRef.current === 'speaking' || voiceStateRef.current === 'thinking') {
           setVoiceState('idle');
@@ -576,12 +579,15 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     }
   }, []);
 
-  // Text-to-speech reading for assistant messages
-  const handleSpeakText = useCallback((text: string) => {
+  // Text-to-speech reading for assistant messages (per-bubble toggle)
+  const handleSpeakText = useCallback((messageId: string, text: string) => {
+    const cleanText = stripAiChartDrawBlocks(text || '').trim();
+    if (!cleanText) return;
     speechService.prime();
-    if (speechService.isSpeaking()) {
+    if (speechService.isSpeaking() && speakingMessageId === messageId) {
       speechService.stop();
       setIsSpeakingActive(false);
+      setSpeakingMessageId(null);
       setVoiceState('idle');
       setCurrentAiSentence('');
       return;
@@ -589,13 +595,21 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     isMicMutedRef.current = true;
     setIsMicMuted(true);
     voiceRecognitionService.pauseForAiSpeaking();
+    setSpeakingMessageId(messageId);
     setVoiceState('speaking');
     setIsSpeakingActive(true);
-    speechService.speak(text, 'auto', () => {
+    const started = speechService.speak(cleanText, 'auto', () => {
+      setIsSpeakingActive(false);
+      setSpeakingMessageId(null);
       setVoiceState('idle');
       setCurrentAiSentence('');
     });
-  }, []);
+    if (!started) {
+      setIsSpeakingActive(false);
+      setSpeakingMessageId(null);
+      setVoiceState('idle');
+    }
+  }, [speakingMessageId]);
 
   // Immediate send message with INSTANT ChatGPT-style replacement & auto speech
   const handleSendMessage = useCallback(
@@ -826,10 +840,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           }, 120);
         }
 
+        setSpeakingMessageId(placeholderId);
         const spoken = speechService.speak(fullResponse, 'auto', onSpeechFinish);
         if (spoken) {
           setVoiceState('speaking');
         } else {
+          setSpeakingMessageId(null);
           onSpeechFinish();
         }
 
@@ -1068,6 +1084,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     }
     speechService.stop();
     setIsSpeakingActive(false);
+    setSpeakingMessageId(null);
     setIsLoading(false);
     setCurrentAiSentence('');
     setVoiceState('idle');
@@ -1161,7 +1178,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         />
 
         {/* ================= SPLIT-CAPSULE HEADER ================= */}
-        <header className="relative z-40 shrink-0 px-2.5 sm:px-4 pt-2.5 sm:pt-3 pb-1.5 select-none">
+        <header className="relative z-40 shrink-0 px-3 sm:px-4 pt-3 pb-2 select-none">
           <div className="pointer-events-none w-full flex items-center justify-between gap-2">
             {/* Left Capsule: Concentric Brand Logo & Title */}
             <div className="pointer-events-auto h-[38px] sm:h-[44px] pl-[4px] sm:pl-[5px] pr-2.5 sm:pr-3.5 py-[4px] sm:py-[5px] rounded-full fintech-capsule flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
@@ -1475,10 +1492,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 className="relative flex-1 flex flex-col w-full min-h-0 overflow-hidden"
               >
                 {/* Docked Top Sub-bar inside Center History */}
-                <div className="shrink-0 z-30 px-3 sm:px-4 pt-1 pb-2 flex items-center justify-between gap-2 text-[10px] font-mono-num font-bold uppercase tracking-wider select-none">
-                  <div className="flex items-center gap-1.5 px-3 h-7 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] min-w-0">
+                <div className="shrink-0 z-30 px-3 sm:px-4 pt-0.5 pb-2 flex items-center justify-between gap-2 text-[10px] font-mono-num font-bold uppercase tracking-wider select-none">
+                  <div className="flex items-center gap-1.5 px-2.5 sm:px-3 h-7 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] min-w-0">
                     <MessageSquare className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                    <span className="truncate">RIWAYAT • {symDisplay} ({messages.length})</span>
+                    <span className="truncate">{symDisplay}</span>
+                    <span className="shrink-0 text-[#737373] dark:text-[#8a8a8a]">({messages.length})</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {messages.length > 0 && (
@@ -1511,7 +1529,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       type="button"
                       id="btn_back_to_anime"
                       onClick={() => setCenterMode('anime')}
-                      className="h-7 px-2.5 sm:px-3 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase tracking-wider cursor-pointer shrink-0"
+                      className="h-7 px-2.5 sm:px-3 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase tracking-wider cursor-pointer shrink-0 active:scale-95"
                       title="Kembali ke Visualizer Mentor Trading"
                     >
                       <ArrowLeft className="w-3 h-3 shrink-0" />
@@ -1541,7 +1559,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   ) : (
                     messages.map((msg) => {
                       const isUser = msg.role === 'user';
-                      const textToDisplay = msg.displayedContent !== undefined ? msg.displayedContent : msg.content;
+                      const rawDisplay = msg.displayedContent !== undefined ? msg.displayedContent : msg.content;
+                      const textToDisplay = isUser ? rawDisplay : stripAiChartDrawBlocks(rawDisplay);
+                      const cleanCopyText = isUser ? msg.content : stripAiChartDrawBlocks(msg.content || rawDisplay);
+                      const isThisMsgSpeaking = isSpeakingActive && speakingMessageId === msg.id;
                       const isTypingInitial = !isUser && msg.isTyping && (!textToDisplay || textToDisplay.trim().length === 0);
                       const timeStr = formatMessageTime(msg.timestamp);
 
@@ -1550,7 +1571,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                           <div
                             key={msg.id}
                             data-history-msg="true"
-                            className="flex flex-col items-end w-full group transition-all duration-150 my-1"
+                            className="flex flex-col items-end w-full min-w-0 group transition-all duration-150 my-1"
                           >
                             {/* Sender metadata: "Anda • 17:57" */}
                             <div className="flex items-center gap-1.5 mb-1 px-1 text-[9.5px] font-mono-num font-bold text-[#737373] dark:text-[#8a8a8a] uppercase tracking-wider">
@@ -1563,9 +1584,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                               )}
                             </div>
 
-                            {/* User message box - dynamically adjusts to length of text */}
-                            <div className="w-fit max-w-[85%] sm:max-w-[78%] bg-[#ea580c] text-[#ffffff] border border-[#fdba74]/35 rounded-2xl rounded-tr-md px-3.5 py-2 sm:px-4 sm:py-2.5 relative">
-                              <p className="text-xs sm:text-[13px] font-sans font-medium leading-relaxed break-words whitespace-pre-wrap select-text">
+                            {/* User message box - symmetrical & overflow-safe */}
+                            <div className="w-fit max-w-[85%] sm:max-w-[78%] min-w-0 overflow-hidden bg-[#ea580c] text-[#ffffff] border border-[#fdba74]/35 rounded-2xl rounded-tr-md px-3.5 py-2.5 sm:px-4 relative">
+                              <p className="text-xs sm:text-[13px] font-sans font-medium leading-relaxed break-words [overflow-wrap:anywhere] whitespace-pre-wrap select-text">
                                 {textToDisplay}
                               </p>
                             </div>
@@ -1586,24 +1607,25 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         <div
                           key={msg.id}
                           data-history-msg="true"
-                          className="flex flex-col items-start w-full group transition-all duration-150 my-1"
+                          className="flex flex-col items-start w-full min-w-0 group transition-all duration-150 my-1"
                         >
                           <div
                             className={`${
                               isShortReply ? 'w-fit max-w-[92%] sm:max-w-[85%]' : 'w-full'
-                            } fintech-card border-l-[3.5px] border-l-[#ea580c] rounded-2xl rounded-tl-md text-[#131722] dark:text-[#e5e5e5] p-3 sm:p-4 relative transition-all`}
+                            } min-w-0 overflow-hidden fintech-card border border-[#e5e5e5] dark:border-[#2a2e39] rounded-2xl rounded-tl-md text-[#131722] dark:text-[#e5e5e5] px-3.5 py-3 sm:px-4 sm:py-3.5 relative transition-all`}
                           >
-                            {/* Top Action Bar for Assistant Message: Speaker & Copy */}
-                            <div className="flex items-center justify-between gap-3 mb-2 pb-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39] text-[10.5px]">
-                              <div className="flex items-center gap-2 min-w-0">
+                            {/* Top Action Bar for Assistant Message: Symmetrical Timestamp & Pill Controls */}
+                            <div className="flex items-center justify-between gap-2 mb-2.5 pb-2 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                              <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#ea580c] shrink-0" aria-hidden="true" />
                                 {timeStr && (
-                                  <span className="text-[#737373] dark:text-[#8a8a8a] font-mono-num text-[10px]">
+                                  <span className="text-[#737373] dark:text-[#8a8a8a] font-mono-num font-semibold text-[10.5px] leading-none">
                                     {timeStr}
                                   </span>
                                 )}
                               </div>
 
-                              <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                              <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0 ml-auto">
                                 {!msg.isTyping && (msg.chartDrawCount || 0) > 0 && onReplayAiChartDrawings && (
                                   <button
                                     type="button"
@@ -1611,7 +1633,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                       onClose();
                                       onReplayAiChartDrawings(currentSymbol.id);
                                     }}
-                                    className="flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-mono-num font-bold transition-all cursor-pointer fintech-pill-inactive text-[#0d9488] dark:text-[#2dd4bf] hover:text-[#ea580c] dark:hover:text-[#fb923c]"
+                                    className="h-6.5 flex items-center gap-1 px-2.5 rounded-full border text-[10.5px] font-mono-num font-bold leading-none transition-all cursor-pointer fintech-pill-inactive text-[#0d9488] dark:text-[#2dd4bf] hover:text-[#ea580c] dark:hover:text-[#fb923c] active:scale-95"
                                     title={
                                       msg.chartDrawLabels?.length
                                         ? `Lihat gambar di chart: ${msg.chartDrawLabels.join(', ')}`
@@ -1625,22 +1647,22 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                 {textToDisplay && textToDisplay.length > 0 && (
                                   <button
                                     type="button"
-                                    onClick={() => handleSpeakText(msg.content || textToDisplay)}
-                                    className={`flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-mono-num font-bold transition-all cursor-pointer ${
-                                      isSpeakingActive
+                                    onClick={() => handleSpeakText(msg.id, cleanCopyText)}
+                                    className={`h-6.5 flex items-center gap-1 px-2.5 rounded-full border text-[10.5px] font-mono-num font-bold leading-none transition-all cursor-pointer active:scale-95 ${
+                                      isThisMsgSpeaking
                                         ? BTN_ACTIVE_FINTECH
-                                        : 'fintech-pill-inactive text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+                                        : 'fintech-pill-inactive text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
                                     }`}
-                                    title={isSpeakingActive ? 'Hentikan Suara' : 'Dengarkan Analisis Suara'}
+                                    title={isThisMsgSpeaking ? 'Hentikan Suara' : 'Dengarkan Analisis Suara'}
                                   >
-                                    {isSpeakingActive ? (
+                                    {isThisMsgSpeaking ? (
                                       <>
-                                        <VolumeX className="w-3.5 h-3.5 text-[#ffffff]" />
+                                        <VolumeX className="w-3 h-3 text-[#ffffff] shrink-0" />
                                         <span className="text-[#ffffff]">Hentikan</span>
                                       </>
                                     ) : (
                                       <>
-                                        <Volume2 className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
+                                        <Volume2 className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
                                         <span>Dengarkan</span>
                                       </>
                                     )}
@@ -1649,17 +1671,17 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                 {!msg.isTyping && textToDisplay && textToDisplay.length > 0 && (
                                   <button
                                     type="button"
-                                    onClick={() => handleCopy(msg.id, msg.content)}
-                                    className="px-2 py-0.5 rounded-md text-xs font-mono-num font-bold fintech-pill-inactive text-[#525252] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] flex items-center gap-1 cursor-pointer transition-all"
+                                    onClick={() => handleCopy(msg.id, cleanCopyText)}
+                                    className="h-6.5 px-2.5 rounded-full border text-[10.5px] font-mono-num font-bold leading-none fintech-pill-inactive text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#e5e5e5] flex items-center gap-1 cursor-pointer transition-all active:scale-95"
                                   >
                                     {copiedId === msg.id ? (
                                       <>
-                                        <Check className="w-3.5 h-3.5 text-[#059669]" />
+                                        <Check className="w-3 h-3 text-[#059669] shrink-0" />
                                         <span className="text-[#059669] font-bold">Tersalin</span>
                                       </>
                                     ) : (
                                       <>
-                                        <Copy className="w-3.5 h-3.5" />
+                                        <Copy className="w-3 h-3 shrink-0" />
                                         <span>Salin</span>
                                       </>
                                     )}
@@ -1674,7 +1696,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                 <AnthropicThinkingIndicator size="sm" />
                               </div>
                             ) : (
-                              <div className="space-y-1.5 select-text font-sans text-xs sm:text-[13px] leading-relaxed text-[#131722] dark:text-[#e5e5e5]">
+                              <div className="space-y-1.5 min-w-0 select-text font-sans text-xs sm:text-[13px] leading-relaxed text-[#131722] dark:text-[#e5e5e5] break-words [overflow-wrap:anywhere]">
                                 {parseMarkdownToBlocks(textToDisplay).map((block, bIdx, bArr) => {
                                   const isLastBlock = bIdx === bArr.length - 1;
 
@@ -1682,10 +1704,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                     return (
                                       <div
                                         key={bIdx}
-                                        className="pt-2 pb-1 border-b border-[#e5e5e5] dark:border-[#2a2e39] flex items-center gap-2 mt-2.5 first:mt-0"
+                                        className="pt-2 pb-1 border-b border-[#e5e5e5] dark:border-[#2a2e39] flex items-center gap-2 mt-2.5 first:mt-0 min-w-0"
                                       >
                                         <span className="w-1.5 h-3 rounded-[4px] bg-[#ea580c] shrink-0" />
-                                        <h4 className="font-mono-num font-black text-[11.5px] sm:text-[12px] uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5]">
+                                        <h4 className="font-mono-num font-black text-[11.5px] sm:text-[12px] uppercase tracking-wider text-[#131722] dark:text-[#e5e5e5] min-w-0 break-words [overflow-wrap:anywhere]">
                                           <span dangerouslySetInnerHTML={{ __html: formatMarkdownInline(block.text) }} />
                                         </h4>
                                       </div>
@@ -1698,9 +1720,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
                                   if (block.type === 'bullet') {
                                     return (
-                                      <div key={bIdx} className="flex items-start gap-2 py-0.5 pl-0.5">
-                                        <span className="text-[#ea580c] dark:text-[#fb923c] shrink-0 font-black text-xs leading-none mt-1">•</span>
-                                        <div className="flex-1 leading-snug">
+                                      <div key={bIdx} className="flex items-start gap-2 py-0.5 pl-0.5 min-w-0">
+                                        <span className="text-[#ea580c] dark:text-[#fb923c] shrink-0 font-black text-xs leading-none mt-1.5">•</span>
+                                        <div className="flex-1 min-w-0 leading-relaxed break-words [overflow-wrap:anywhere]">
                                           <span dangerouslySetInnerHTML={{ __html: formatMarkdownInline(block.text) }} />
                                         </div>
                                       </div>
@@ -1708,7 +1730,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                   }
 
                                   return (
-                                    <p key={bIdx} className="leading-relaxed py-0.5">
+                                    <p key={bIdx} className="leading-relaxed py-0.5 min-w-0 break-words [overflow-wrap:anywhere]">
                                       <span dangerouslySetInnerHTML={{ __html: formatMarkdownInline(block.text) }} />
                                       {isLastBlock && msg.isTyping && (
                                         <span className="inline-block w-1.5 h-3 rounded-[4px] bg-[#ea580c] ml-0.5 align-middle" />
@@ -1732,7 +1754,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
         {/* ================= DOCKED CHAT INPUT COMPOSER (Auto-hides during AI response in anime mode) ================= */}
         <div
-          className="relative z-30 shrink-0 px-3 sm:px-4 pt-1.5 select-none"
+          className="relative z-30 shrink-0 px-3 sm:px-4 pt-2.5 border-t border-[#e5e5e5]/70 dark:border-[#2a2e39]/70 bg-white/75 dark:bg-[#131722]/75 backdrop-blur-sm select-none"
           style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))' }}
         >
           {centerMode === 'anime' && voiceState === 'speaking' && !showComposerWhileSpeaking ? (
@@ -1783,12 +1805,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               className="w-full bg-transparent px-0.5 text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] text-[13px] sm:text-[13.5px] outline-none font-medium leading-[22px] resize-none overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words min-h-[26px] max-h-[116px]"
             />
 
-            {/* Row 2: Clean Toolbar (Model ▾ | Mic | Send/Stop) */}
-            <div className="flex items-center justify-end gap-2 pt-0.5">
-              {/* Right Group: Model Selector + Mic + Send/Stop */}
-              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                {/* Inline Model Switcher Dropdown */}
-                <div ref={modelMenuRef} className="relative min-w-0">
+            {/* Row 2: Symmetrical Toolbar (Model ▾ on left | Mic + Send/Stop on right) */}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              {/* Left: Inline Model Switcher Dropdown */}
+              <div ref={modelMenuRef} className="relative min-w-0">
                   <button
                     type="button"
                     id="btn_select_ai_model"
@@ -1802,7 +1822,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                           ? activeRuncomputerModelName
                           : activeMasterfxModelName
                     })`}
-                    className="h-[36px] px-2.5 rounded-full flex items-center gap-1.5 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[156px] sm:max-w-[200px]"
+                    className="h-[36px] px-2.5 -ml-1 rounded-full flex items-center gap-1.5 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[180px] sm:max-w-[220px]"
                   >
                     <AiBrandIcon
                       brand={
@@ -1837,7 +1857,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 4, scale: 0.97 }}
                         transition={{ duration: 0.14 }}
-                        className="absolute bottom-[calc(100%+10px)] right-0 w-[238px] sm:w-[260px] max-h-[260px] overflow-y-auto no-scrollbar rounded-2xl fintech-card border border-[#e5e5e5] dark:border-[#363a45] shadow-xl p-1.5 z-50"
+                        className="absolute bottom-[calc(100%+10px)] left-0 w-[238px] sm:w-[260px] max-h-[260px] overflow-y-auto no-scrollbar rounded-2xl fintech-card border border-[#e5e5e5] dark:border-[#363a45] shadow-xl p-1.5 z-50"
                       >
                         <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                           {isDeatcodeActive
@@ -1999,6 +2019,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   </AnimatePresence>
                 </div>
 
+              {/* Right Group: Mic + Send/Stop */}
+              <div className="flex items-center gap-1.5 shrink-0">
                 {/* Tap-only Microphone Button */}
                 <button
                   type="button"

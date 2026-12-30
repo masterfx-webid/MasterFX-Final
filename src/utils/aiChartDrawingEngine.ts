@@ -178,6 +178,12 @@ export interface AiChartDrawingResult {
 
 const CHART_DRAW_BLOCK_REGEX = /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\s*([\s\S]*?)```/gi;
 const CHART_DRAW_UNCLOSED_REGEX = /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\b[\s\S]*$/i;
+const CHART_DRAW_MANGLED_REGEX =
+  /(?:^|\n)[ \t]*(?:chart[-_ ]?draw|mfx[-_ ]?draw|-draw|•\s*draw)[ \t]*\n+\s*(\[[\s\S]*\])\s*$/i;
+const CHART_DRAW_RAW_TRAILING_REGEX =
+  /(?:^|\n)[ \t]*(\[\s*\{\s*"(?:tool|action)"\s*:[\s\S]*\}\s*\])\s*$/i;
+const CHART_DRAW_JSON_FENCE_REGEX =
+  /```json\s*(\[\s*\{\s*"(?:tool|action)"\s*:[\s\S]*\}\s*\])\s*```/gi;
 
 const APP_TOOL_BY_ID = new Map<string, { id: string; label: string; baseType: PenBaseDrawType }>(
   DRAWING_TOOLS_LIST.map((t) => [t.id, { id: t.id, label: t.label, baseType: t.baseType }])
@@ -316,12 +322,16 @@ export function buildExistingDrawingsContextSummary(
   return text.length > 900 ? text.slice(0, 900) : text;
 }
 
-/** Remove any ```chart-draw ... ``` JSON blocks from text so chat UI and TTS stay clean. */
+/** Remove any ```chart-draw ... ``` (or mangled -draw / raw tool JSON) blocks from text so chat UI and TTS stay clean. */
 export function stripAiChartDrawBlocks(rawText: string): string {
   if (!rawText || typeof rawText !== 'string') return '';
   return rawText
     .replace(CHART_DRAW_BLOCK_REGEX, '')
+    .replace(CHART_DRAW_JSON_FENCE_REGEX, '')
     .replace(CHART_DRAW_UNCLOSED_REGEX, '')
+    .replace(CHART_DRAW_MANGLED_REGEX, '')
+    .replace(CHART_DRAW_RAW_TRAILING_REGEX, '')
+    .replace(/\n[ \t]*(?:chart[-_ ]?draw|mfx[-_ ]?draw|-draw|•\s*draw)[ \t]*$/i, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -663,12 +673,37 @@ export function extractAndStripAiChartDrawBlocks(rawText: string): {
   }
 
   const commands: RawAiChartDrawingCommand[] = [];
+  const pushFromJson = (jsonCandidate: string) => {
+    const parsed = parseRawCommandsArray(jsonCandidate || '');
+    for (const cmd of parsed) {
+      if (commands.length < 12) commands.push(cmd);
+    }
+  };
+
   CHART_DRAW_BLOCK_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = CHART_DRAW_BLOCK_REGEX.exec(rawText)) !== null) {
-    const parsed = parseRawCommandsArray(match[1] || '');
-    for (const cmd of parsed) {
-      if (commands.length < 12) commands.push(cmd);
+    pushFromJson(match[1] || '');
+  }
+
+  if (commands.length === 0) {
+    CHART_DRAW_JSON_FENCE_REGEX.lastIndex = 0;
+    while ((match = CHART_DRAW_JSON_FENCE_REGEX.exec(rawText)) !== null) {
+      pushFromJson(match[1] || '');
+    }
+  }
+
+  if (commands.length === 0) {
+    const mangledMatch = CHART_DRAW_MANGLED_REGEX.exec(rawText);
+    if (mangledMatch && mangledMatch[1]) {
+      pushFromJson(mangledMatch[1]);
+    }
+  }
+
+  if (commands.length === 0) {
+    const rawTrailingMatch = CHART_DRAW_RAW_TRAILING_REGEX.exec(rawText);
+    if (rawTrailingMatch && rawTrailingMatch[1]) {
+      pushFromJson(rawTrailingMatch[1]);
     }
   }
 
