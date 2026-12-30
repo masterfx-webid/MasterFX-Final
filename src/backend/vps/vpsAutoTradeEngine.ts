@@ -24,6 +24,7 @@ import {
   getStrategySlTpConfig,
   isSignalMatchingUserConfig,
   isSignalQualifiedForAutoOrderWindow,
+  resolveBrokerOrderMultiTpLevels,
 } from '../../services/autoSignalEngine';
 import {
   buildBotOrderComment,
@@ -3481,6 +3482,22 @@ export class VpsAutoTradeEngine extends EventEmitter {
         (rec?.openTimeMs && rec.openTimeMs > 0 ? Math.floor(rec.openTimeMs / 1000) : Math.floor(Date.now() / 1000));
       const curSl = openTrade.stopLoss && openTrade.stopLoss > 0 ? openTrade.stopLoss : rec?.stopLoss && rec.stopLoss > 0 ? rec.stopLoss : 0;
       const curTp = openTrade.takeProfit && openTrade.takeProfit > 0 ? openTrade.takeProfit : rec?.takeProfit && rec.takeProfit > 0 ? rec.takeProfit : 0;
+      const stratSlTp = getStrategySlTpConfig(
+        userState.indicatorConfig,
+        primaryIndicator,
+        userState.slTpConfig,
+        symCode
+      );
+      const multiTp = resolveBrokerOrderMultiTpLevels({
+        side,
+        entryPrice: openPx,
+        slPrice: curSl,
+        brokerTpPrice: curTp,
+        symbolCode: symCode,
+        decimals,
+        pipSize,
+        slTpConfig: stratSlTp,
+      });
       return {
         id: rec?.signalId || `mt_vps_${String(openTrade.ticket)}`,
         symbolId: `bq_broker_${brokerSym}`,
@@ -3495,17 +3512,26 @@ export class VpsAutoTradeEngine extends EventEmitter {
         confirmCandleTime: parsed?.confirmTimeSec ?? openSec,
         createdAtSec: openSec,
         entryPrice: openPx,
-        autoSlPrice: curSl > 0 ? curSl : 0,
-        autoTpPrice: curTp > 0 ? curTp : undefined,
+        autoSlPrice: multiTp.autoSlPrice ?? (curSl > 0 ? curSl : 0),
+        autoTpPrice: multiTp.autoTpPrice ?? (curTp > 0 ? curTp : undefined),
         slPrice: curSl,
-        tp1Price: curTp,
-        tp2Price: 0,
-        tp3Price: 0,
+        tp1Price: multiTp.tp1Price,
+        tp2Price: multiTp.tp2Price,
+        tp3Price: multiTp.tp3Price,
         slEnabled: curSl > 0,
-        tp1Enabled: curTp > 0,
-        tp2Enabled: false,
-        tp3Enabled: false,
-        beEnabled: false,
+        tp1Enabled: multiTp.tp1Enabled,
+        tp2Enabled: multiTp.tp2Enabled,
+        tp3Enabled: multiTp.tp3Enabled,
+        customSlPips: multiTp.customSlPips,
+        customTp1Pips: multiTp.customTp1Pips,
+        customTp2Pips: multiTp.customTp2Pips,
+        customTp3Pips: multiTp.customTp3Pips,
+        beEnabled: multiTp.beEnabled,
+        beTriggerMode: multiTp.beTriggerMode,
+        beTriggerPrice: multiTp.beTriggerPrice,
+        beLockPrice: multiTp.beLockPrice,
+        beOffsetPips: multiTp.beOffsetPips,
+        beTriggerRuleLabel: multiTp.beTriggerRuleLabel,
         atrValue: 0,
         rrRatio: 3,
         zoneTop: openPx,

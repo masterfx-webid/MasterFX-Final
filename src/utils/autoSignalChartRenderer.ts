@@ -687,6 +687,13 @@ export function renderFocusedAutoSignalOverlay(
       !isBuy
     );
 
+    if (tp1Enabled && !tp1IsOuter) {
+      tryDrawLevelLabel(yTp1, subTpStroke, `TP1 ${formatLevelPrice(signal.tp1Price, dec)}`, !isBuy);
+    }
+    if (tp2Enabled && !tp2IsOuter) {
+      tryDrawLevelLabel(yTp2, subTpStroke, `TP2 ${formatLevelPrice(signal.tp2Price, dec)}`, !isBuy);
+    }
+
     if (yBeTrigger !== null && signal.beTriggerPrice) {
       const beRuleTag = signal.beTriggerRuleLabel ? `BE ${signal.beTriggerRuleLabel}` : 'BE';
       tryDrawLevelLabel(
@@ -695,13 +702,6 @@ export function renderFocusedAutoSignalOverlay(
         `${beRuleTag} ${formatLevelPrice(signal.beTriggerPrice, dec)}`,
         !isBuy
       );
-    }
-
-    if (tp1Enabled && !tp1IsOuter) {
-      tryDrawLevelLabel(yTp1, subTpStroke, `TP1 ${formatLevelPrice(signal.tp1Price, dec)}`, !isBuy);
-    }
-    if (tp2Enabled && !tp2IsOuter) {
-      tryDrawLevelLabel(yTp2, subTpStroke, `TP2 ${formatLevelPrice(signal.tp2Price, dec)}`, !isBuy);
     }
 
     // 5. Confirmation Candle Marker positioned cleanly outside the SL/TP zone to prevent overlap

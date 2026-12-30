@@ -59,6 +59,7 @@ import {
   isIndicatorActiveOnTimeframe,
   isSignalMatchingUserConfig,
   normalizeIndicatorSettings,
+  resolveBrokerOrderMultiTpLevels,
 } from '../services/autoSignalEngine';
 import {
   isBrokerTradeConsistentWithSignal,
@@ -1612,6 +1613,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     }
 
     const liveQuotes = mtSession ? journalService.getLiveQuotes() : {};
+    const signalsById = new Map<string, AutoSignalItem>();
+    for (const s of snapshot.signals) {
+      signalsById.set(s.id, s);
+    }
     const signals: AutoSignalItem[] = [];
     const metaBySignalId = new Map<string, RobotMtOrderMeta>();
 
@@ -1839,6 +1844,24 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
       const itemId = `mt_robot_${ticket}`;
       const isClosed = orderState === 'closed';
+      const linkedSignal = rec.signalId ? signalsById.get(rec.signalId) : undefined;
+      const stratSlTp = getStrategySlTpConfig(
+        snapshot.indicatorConfig,
+        primaryIndicator,
+        snapshot.slTpConfig,
+        brokerSym
+      );
+      const multiTp = resolveBrokerOrderMultiTpLevels({
+        side,
+        entryPrice: openPrice,
+        slPrice,
+        brokerTpPrice: tpPrice,
+        symbolCode: brokerSym,
+        decimals,
+        pipSize,
+        slTpConfig: stratSlTp,
+        linkedSignal,
+      });
       const item: AutoSignalItem = {
         id: itemId,
         symbolId: matchedSym?.id || `bq_broker_${brokerSym}`,
@@ -1849,34 +1872,47 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         timeframeSec,
         timeframeLabel,
         side,
-        zoneTouchTime: openTimeSec,
-        confirmCandleTime: parsedComment?.confirmTimeSec ?? openTimeSec,
+        zoneTouchTime: linkedSignal?.zoneTouchTime ?? openTimeSec,
+        confirmCandleTime: linkedSignal?.confirmCandleTime ?? parsedComment?.confirmTimeSec ?? openTimeSec,
         createdAtSec: openTimeSec,
         entryPrice: openPrice,
         slPrice,
+        autoSlPrice: multiTp.autoSlPrice,
+        autoTpPrice: multiTp.autoTpPrice,
         slEnabled: slPrice > 0,
-        tp1Enabled: tpPrice > 0,
-        tp2Enabled: false,
-        tp3Enabled: false,
-        beEnabled: isBeSl,
+        tp1Enabled: multiTp.tp1Enabled,
+        tp2Enabled: multiTp.tp2Enabled,
+        tp3Enabled: multiTp.tp3Enabled,
+        customSlPips: multiTp.customSlPips,
+        customTp1Pips: multiTp.customTp1Pips,
+        customTp2Pips: multiTp.customTp2Pips,
+        customTp3Pips: multiTp.customTp3Pips,
+        beEnabled: isBeSl ? true : multiTp.beEnabled,
+        beTriggerMode: multiTp.beTriggerMode,
+        beTriggerPrice: multiTp.beTriggerPrice,
         beTriggered: isBeSl,
-        beLockPrice: isBeSl ? slPrice : undefined,
-        atrValue: 0,
-        rrRatio: 1,
-        tp1Price: tpPrice,
-        tp2Price: 0,
-        tp3Price: 0,
-        zoneTop: openPrice,
-        zoneBottom: openPrice,
+        beLockPrice: isBeSl ? slPrice : multiTp.beLockPrice,
+        beOffsetPips: multiTp.beOffsetPips,
+        beTriggerRuleLabel: multiTp.beTriggerRuleLabel,
+        atrValue: linkedSignal?.atrValue ?? 0,
+        rrRatio: linkedSignal?.rrRatio ?? 3,
+        tp1Price: multiTp.tp1Price,
+        tp2Price: multiTp.tp2Price,
+        tp3Price: multiTp.tp3Price,
+        zoneTop: linkedSignal?.zoneTop ?? openPrice,
+        zoneBottom: linkedSignal?.zoneBottom ?? openPrice,
         primaryIndicator,
         indicators: [primaryIndicator],
-        zonesUsed: [],
-        reasons: [
-          rec.note ||
-            (effectiveComment
-              ? `Order VPS MetaTrader #${ticket} (${effectiveComment})`
-              : `Order VPS MetaTrader #${ticket}`),
-        ],
+        zonesUsed: linkedSignal?.zonesUsed ?? [],
+        reasons:
+          linkedSignal?.reasons && linkedSignal.reasons.length > 0
+            ? linkedSignal.reasons
+            : [
+                rec.note ||
+                  (effectiveComment
+                    ? `Order VPS MetaTrader #${ticket} (${effectiveComment})`
+                    : `Order VPS MetaTrader #${ticket}`),
+              ],
         status,
         activatedAtSec: openTimeSec,
         closedAtSec: closeTimeSec,
@@ -1934,6 +1970,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     vpsSnapshot.profile?.mtPlatform,
     brokerAccountSymbols,
     availableSymbols,
+    snapshot.signals,
+    snapshot.indicatorConfig,
+    snapshot.slTpConfig,
   ]);
 
   const robotMtHistorySignals = robotMtHistoryData.signals;
@@ -2885,6 +2924,56 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       )
     );
 
+    const activeTpLevels: Array<{ label: string; price: number; pips: number }> = [];
+    if (tp1Enabled && brokerMetrics.tp1Price > 0) {
+      activeTpLevels.push({
+        label: 'TP1',
+        price: brokerMetrics.tp1Price,
+        pips: Math.abs(
+          computePricePips(
+            brokerMetrics.tp1Price - brokerMetrics.entryPrice,
+            heroSignal.symbolCode,
+            brokerMetrics.decimals,
+            brokerMetrics.pipSize,
+            undefined,
+            brokerMetrics.entryPrice
+          )
+        ),
+      });
+    }
+    if (tp2Enabled && brokerMetrics.tp2Price > 0) {
+      activeTpLevels.push({
+        label: 'TP2',
+        price: brokerMetrics.tp2Price,
+        pips: Math.abs(
+          computePricePips(
+            brokerMetrics.tp2Price - brokerMetrics.entryPrice,
+            heroSignal.symbolCode,
+            brokerMetrics.decimals,
+            brokerMetrics.pipSize,
+            undefined,
+            brokerMetrics.entryPrice
+          )
+        ),
+      });
+    }
+    if (tp3Enabled && brokerMetrics.tp3Price > 0) {
+      activeTpLevels.push({
+        label: 'TP3',
+        price: brokerMetrics.tp3Price,
+        pips: Math.abs(
+          computePricePips(
+            brokerMetrics.tp3Price - brokerMetrics.entryPrice,
+            heroSignal.symbolCode,
+            brokerMetrics.decimals,
+            brokerMetrics.pipSize,
+            undefined,
+            brokerMetrics.entryPrice
+          )
+        ),
+      });
+    }
+
     const displayPips = heroSignal.isClosed
       ? brokerMetrics.realizedClosedPips ?? heroSignal.resultPips
       : heroSignal.status === 'PENDING'
@@ -2898,6 +2987,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       primaryTpLabel,
       primaryTpPrice,
       primaryTpActive,
+      activeTpLevels,
       slEnabled,
       tp1Pips,
       slPips,
@@ -8136,6 +8226,18 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
                             ? `+${formatIndoNumber(heroLiveData.tp1Pips, 1)} pips`
                             : 'Nonaktif'}
                         </div>
+                        {heroLiveData.activeTpLevels.length > 1 && (
+                          <div className="mt-0.5 flex flex-col items-center gap-0.5">
+                            {heroLiveData.activeTpLevels.slice(1).map((lv) => (
+                              <span
+                                key={lv.label}
+                                className="text-[8.5px] font-mono-num leading-tight text-[#737373] dark:text-[#8a8a8a] tabular-nums whitespace-nowrap"
+                              >
+                                {lv.label} {formatIndoNumber(lv.price, heroLiveData.effectiveDecimals)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className="text-center px-1 min-w-0">

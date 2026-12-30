@@ -1262,6 +1262,235 @@ export function resolveSignalSlTpPrices(params: {
   };
 }
 
+/**
+ * Reconstructs accurate multi-TP (TP1/TP2/TP3) and Break-Even fields for a live/rebuilt
+ * MetaTrader robot order, because MetaTrader only stores a single takeProfit price per ticket
+ * (always the outermost active TP).
+ */
+export function resolveBrokerOrderMultiTpLevels(params: {
+  side: 'BUY' | 'SELL';
+  entryPrice: number;
+  slPrice: number;
+  brokerTpPrice: number;
+  symbolCode: string;
+  decimals: number;
+  pipSize?: number;
+  slTpConfig?: Partial<AutoSignalSlTpConfig> | null;
+  linkedSignal?: AutoSignalItem | null;
+}): {
+  tp1Price: number;
+  tp2Price: number;
+  tp3Price: number;
+  tp1Enabled: boolean;
+  tp2Enabled: boolean;
+  tp3Enabled: boolean;
+  customSlPips?: number | null;
+  customTp1Pips?: number | null;
+  customTp2Pips?: number | null;
+  customTp3Pips?: number | null;
+  autoSlPrice?: number;
+  autoTpPrice?: number;
+  beEnabled: boolean;
+  beTriggerMode: AutoSignalBeTriggerMode;
+  beTriggerPrice: number;
+  beLockPrice: number;
+  beOffsetPips: number;
+  beTriggerRuleLabel: string;
+} {
+  const {
+    side,
+    entryPrice,
+    slPrice,
+    brokerTpPrice,
+    symbolCode,
+    decimals,
+    pipSize,
+    slTpConfig,
+    linkedSignal,
+  } = params;
+  const dir = side === 'BUY' ? 1 : -1;
+  const minPrice = Math.pow(10, -Math.max(0, Math.min(8, decimals)));
+  const hasEntry = Number.isFinite(entryPrice) && entryPrice > 0;
+  const hasBrokerTp =
+    hasEntry &&
+    Number.isFinite(brokerTpPrice) &&
+    brokerTpPrice > 0 &&
+    dir * (brokerTpPrice - entryPrice) > 0;
+
+  if (linkedSignal && hasEntry) {
+    let tp1Enabled = linkedSignal.tp1Enabled !== false;
+    let tp2Enabled = linkedSignal.tp2Enabled !== false;
+    let tp3Enabled = linkedSignal.tp3Enabled !== false;
+    if (!tp1Enabled && !tp2Enabled && !tp3Enabled && hasBrokerTp) {
+      tp1Enabled = true;
+    }
+
+    let tp1Price = linkedSignal.tp1Price > 0 ? linkedSignal.tp1Price : 0;
+    let tp2Price = linkedSignal.tp2Price > 0 ? linkedSignal.tp2Price : 0;
+    let tp3Price = linkedSignal.tp3Price > 0 ? linkedSignal.tp3Price : 0;
+
+    if (hasBrokerTp) {
+      if (tp3Enabled) {
+        tp3Price = brokerTpPrice;
+      } else if (tp2Enabled) {
+        tp2Price = brokerTpPrice;
+      } else if (tp1Enabled) {
+        tp1Price = brokerTpPrice;
+      }
+    }
+
+    const baseBe = resolveSignalSlTpPrices({
+      side,
+      entryPrice,
+      autoSlPrice: slPrice > 0 ? slPrice : linkedSignal.autoSlPrice || entryPrice,
+      autoTpPrice: linkedSignal.autoTpPrice,
+      symbolCode,
+      decimals,
+      pipSize,
+      slTpConfig: slTpConfig ?? {
+        slEnabled: linkedSignal.slEnabled,
+        tp1Enabled,
+        tp2Enabled,
+        tp3Enabled,
+        beEnabled: linkedSignal.beEnabled,
+        beTriggerMode: linkedSignal.beTriggerMode,
+        beOffsetPips: linkedSignal.beOffsetPips,
+      },
+    });
+
+    return {
+      tp1Price,
+      tp2Price,
+      tp3Price,
+      tp1Enabled,
+      tp2Enabled,
+      tp3Enabled,
+      customSlPips: linkedSignal.customSlPips,
+      customTp1Pips: linkedSignal.customTp1Pips,
+      customTp2Pips: linkedSignal.customTp2Pips,
+      customTp3Pips: linkedSignal.customTp3Pips,
+      autoSlPrice: linkedSignal.autoSlPrice,
+      autoTpPrice: linkedSignal.autoTpPrice,
+      beEnabled: linkedSignal.beEnabled ?? baseBe.beEnabled,
+      beTriggerMode: linkedSignal.beTriggerMode ?? baseBe.beTriggerMode,
+      beTriggerPrice:
+        typeof linkedSignal.beTriggerPrice === 'number' && linkedSignal.beTriggerPrice > 0
+          ? linkedSignal.beTriggerPrice
+          : baseBe.beTriggerPrice,
+      beLockPrice:
+        typeof linkedSignal.beLockPrice === 'number' && linkedSignal.beLockPrice > 0
+          ? linkedSignal.beLockPrice
+          : baseBe.beLockPrice,
+      beOffsetPips: linkedSignal.beOffsetPips ?? baseBe.beOffsetPips,
+      beTriggerRuleLabel: linkedSignal.beTriggerRuleLabel ?? baseBe.beTriggerRuleLabel,
+    };
+  }
+
+  const baseDefault = getDefaultSlTpConfigForSymbol(symbolCode);
+  let tp1Enabled = slTpConfig?.tp1Enabled ?? baseDefault.tp1Enabled;
+  let tp2Enabled = slTpConfig?.tp2Enabled ?? baseDefault.tp2Enabled;
+  let tp3Enabled = slTpConfig?.tp3Enabled ?? baseDefault.tp3Enabled;
+  if (!tp1Enabled && !tp2Enabled && !tp3Enabled && hasBrokerTp) {
+    tp1Enabled = true;
+  }
+
+  const hasCustomActiveTp =
+    (tp1Enabled && normalizeCustomPips(slTpConfig?.tp1Pips) !== null) ||
+    (tp2Enabled && normalizeCustomPips(slTpConfig?.tp2Pips) !== null) ||
+    (tp3Enabled && normalizeCustomPips(slTpConfig?.tp3Pips) !== null);
+
+  const risk =
+    hasEntry && Number.isFinite(slPrice) && slPrice > 0
+      ? Math.max(minPrice, Math.abs(entryPrice - slPrice))
+      : 0;
+  const brokerTpDist = hasBrokerTp ? Math.max(minPrice, Math.abs(brokerTpPrice - entryPrice)) : 0;
+  const isStructureScaledAutoTp =
+    hasBrokerTp && !hasCustomActiveTp && risk > minPrice && brokerTpDist > risk * 3.1;
+
+  const w1 = isStructureScaledAutoTp ? 1 : 1;
+  const w2 = isStructureScaledAutoTp ? 1.5 : 2;
+  const w3 = isStructureScaledAutoTp ? 2 : 3;
+  const outerWeight = tp3Enabled ? w3 : tp2Enabled ? w2 : w1;
+
+  const fallbackAutoSl =
+    slPrice > 0
+      ? slPrice
+      : hasEntry
+        ? Math.max(minPrice, roundPriceToDecimals(entryPrice - dir * Math.max(minPrice, brokerTpDist / Math.max(1, outerWeight)), decimals))
+        : 0;
+
+  const fallbackAutoTp =
+    hasBrokerTp && !hasCustomActiveTp
+      ? Math.max(minPrice, roundPriceToDecimals(entryPrice + dir * (brokerTpDist * (w1 / outerWeight)), decimals))
+      : undefined;
+
+  const resolved = hasEntry
+    ? resolveSignalSlTpPrices({
+        side,
+        entryPrice,
+        autoSlPrice: fallbackAutoSl,
+        autoTpPrice: fallbackAutoTp,
+        symbolCode,
+        decimals,
+        pipSize,
+        slTpConfig: {
+          ...slTpConfig,
+          tp1Enabled,
+          tp2Enabled,
+          tp3Enabled,
+        },
+      })
+    : null;
+
+  let tp1Price = resolved ? resolved.tp1Price : 0;
+  let tp2Price = resolved ? resolved.tp2Price : 0;
+  let tp3Price = resolved ? resolved.tp3Price : 0;
+
+  if (hasBrokerTp) {
+    if (!hasCustomActiveTp && outerWeight > 0) {
+      if (tp1Enabled) {
+        tp1Price =
+          !tp2Enabled && !tp3Enabled
+            ? brokerTpPrice
+            : Math.max(minPrice, roundPriceToDecimals(entryPrice + dir * (brokerTpDist * (w1 / outerWeight)), decimals));
+      }
+      if (tp2Enabled) {
+        tp2Price = !tp3Enabled
+          ? brokerTpPrice
+          : Math.max(minPrice, roundPriceToDecimals(entryPrice + dir * (brokerTpDist * (w2 / outerWeight)), decimals));
+      }
+      if (tp3Enabled) {
+        tp3Price = brokerTpPrice;
+      }
+    } else {
+      if (tp3Enabled) tp3Price = brokerTpPrice;
+      else if (tp2Enabled) tp2Price = brokerTpPrice;
+      else if (tp1Enabled) tp1Price = brokerTpPrice;
+    }
+  }
+
+  return {
+    tp1Price,
+    tp2Price,
+    tp3Price,
+    tp1Enabled,
+    tp2Enabled,
+    tp3Enabled,
+    customSlPips: resolved?.appliedSlPips,
+    customTp1Pips: resolved?.appliedTp1Pips,
+    customTp2Pips: resolved?.appliedTp2Pips,
+    customTp3Pips: resolved?.appliedTp3Pips,
+    autoSlPrice: fallbackAutoSl > 0 ? fallbackAutoSl : undefined,
+    autoTpPrice: fallbackAutoTp,
+    beEnabled: resolved?.beEnabled ?? false,
+    beTriggerMode: resolved?.beTriggerMode ?? DEFAULT_AUTO_SIGNAL_SL_TP_CONFIG.beTriggerMode,
+    beTriggerPrice: resolved?.beTriggerPrice ?? 0,
+    beLockPrice: resolved?.beLockPrice ?? 0,
+    beOffsetPips: resolved?.beOffsetPips ?? 0,
+    beTriggerRuleLabel: resolved?.beTriggerRuleLabel ?? 'Off',
+  };
+}
+
 
 function formatSingleZoneTfTag(raw: string): string {
   const s = raw.trim();
