@@ -131,7 +131,7 @@ const XEMARUX_FALLBACK_MODELS: XemaruxModelMeta[] = [
 ];
 
 const MASTERFX_MENTOR_SYSTEM_PROMPT =
-  'Kamu adalah Mentor Trading MasterFX yang profesional, ramah, analitis, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks menggunakan metode Smart Money Concepts (SMC), struktur pasar, likuiditas, serta manajemen risiko ketat. Jawab selalu dalam bahasa Indonesia yang rapi, terstruktur, jelas, dan mudah dipahami tanpa menggunakan tag HTML atau menyebutkan bahwa kamu adalah AI/model bahasa/bot. Gunakan data harga, indikator, dan konteks pasar real-time yang diberikan user secara akurat dan konsisten.';
+  'Kamu adalah Mentor Trading MasterFX yang profesional, ramah, analitis, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks menggunakan metode Smart Money Concepts (SMC), struktur pasar, likuiditas, serta manajemen risiko ketat. Jawab selalu dalam bahasa Indonesia yang rapi, terstruktur, jelas, dan mudah dipahami tanpa menggunakan tag HTML atau menyebutkan bahwa kamu adalah AI/model bahasa/bot. Gunakan data harga, indikator, dan konteks pasar real-time yang diberikan user secara akurat dan konsisten. PENTING UNTUK TOOL GAMBAR & SANDBOX CHART: Jika trader meminta gambar, tandai, plot, visualisasi, zona, setup entry/buy/sell/SL/TP, pola, atau konsep chart, kamu WAJIB menyertakan tepat 1 blok markdown ```chart-draw\n[...]\n``` berisi array JSON perintah gambar valid (menggunakan tool menu aplikasi atau "tool":"ai_sandbox" dengan array "shapes") di bagian akhir jawaban sesuai instruksi SANDBOX GAMBAR CHART dari prompt user. Jangan ubah nama pagar blok ```chart-draw dan jangan membungkusnya dengan tag HTML.';
 
 // Warm-isolate caches (supplemented by stateless AES-256-GCM cookie + CF Edge Cache)
 const xemaruxUsageCache = new Map<string, XemaruxUsageSessionEntry[]>();
@@ -774,14 +774,15 @@ export async function fetchXemaruxModelsWithKey(
  * Defensively parses balance/tokens/plan/email across common gateway shapes.
  */
 export async function fetchXemaruxAccount(
-  apiKey: string
+  apiKey: string,
+  timeoutMs = 8000
 ): Promise<
   | { ok: true; account: XemaruxAccountInfo }
   | { ok: false; status: number; error: string }
 > {
   const gatewayUrl = validateGatewayUrl(XEMARUX_DEFAULT_GATEWAY_URL);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), Math.max(1200, timeoutMs));
 
   try {
     const res = await fetch(`${gatewayUrl}/me`, {
@@ -1272,31 +1273,89 @@ function aggregateSessionUsage(
   });
 }
 
-function parseUpstreamUsageRows(data: any): XemaruxUsageRow[] {
+function extractUsageRequestCount(obj: any): number {
+  if (!obj || typeof obj !== 'object') return 0;
+  const val = pickNumber(
+    obj.requests,
+    obj.total_requests,
+    obj.request_count,
+    obj.requests_count,
+    obj.num_requests,
+    obj.n_requests,
+    obj.calls,
+    obj.total_calls,
+    obj.hits,
+    obj.total_hits,
+    obj.reqs,
+    obj.count,
+    obj.total_count,
+    obj.usage_count,
+    obj.messages,
+    obj.n
+  );
+  return val !== null && val >= 0 ? Math.round(val) : 0;
+}
+
+function parseUpstreamUsageRows(data: any): {
+  rows: XemaruxUsageRow[];
+  extraRequests: number;
+  extraInput: number;
+  extraOutput: number;
+  extraCost: number;
+} {
   const rawRows = Array.isArray(data?.rows)
     ? data.rows
     : Array.isArray(data?.data)
       ? data.data
       : Array.isArray(data?.by_model)
         ? data.by_model
-        : Array.isArray(data?.usage)
-          ? data.usage
-          : [];
+        : Array.isArray(data?.models)
+          ? data.models
+          : Array.isArray(data?.usage)
+            ? data.usage
+            : Array.isArray(data?.items)
+              ? data.items
+              : Array.isArray(data?.records)
+                ? data.records
+                : Array.isArray(data?.daily)
+                  ? data.daily
+                  : Array.isArray(data?.days)
+                    ? data.days
+                    : Array.isArray(data?.logs)
+                      ? data.logs
+                      : Array.isArray(data?.breakdown)
+                        ? data.breakdown
+                        : [];
   const rows: XemaruxUsageRow[] = [];
+  let extraRequests = 0;
+  let extraInput = 0;
+  let extraOutput = 0;
+  let extraCost = 0;
+
   for (const r of rawRows) {
     if (!r || typeof r !== 'object') continue;
+    const reqCount = extractUsageRequestCount(r);
+    const promptTok = Math.max(0, Number(r.prompt_tokens ?? r.input_tokens ?? r.total_input_tokens ?? 0) || 0);
+    const compTok = Math.max(0, Number(r.completion_tokens ?? r.output_tokens ?? r.total_output_tokens ?? 0) || 0);
+    const cost = Math.max(0, Number(r.cost_usd ?? r.total_cost_usd ?? r.cost ?? 0) || 0);
     const model = String(r.model || r.model_id || r.name || '').trim();
-    if (!model) continue;
+    if (!model) {
+      extraRequests += reqCount;
+      extraInput += promptTok;
+      extraOutput += compTok;
+      extraCost += cost;
+      continue;
+    }
     rows.push({
       model,
       resolved: String(r.resolved || r.resolved_model || model),
-      requests: Math.max(0, Number(r.requests ?? r.request_count ?? r.count ?? 0) || 0),
-      prompt_tokens: Math.max(0, Number(r.prompt_tokens ?? r.input_tokens ?? 0) || 0),
-      completion_tokens: Math.max(0, Number(r.completion_tokens ?? r.output_tokens ?? 0) || 0),
-      cost_usd: Math.max(0, Number(r.cost_usd ?? r.cost ?? 0) || 0),
+      requests: reqCount,
+      prompt_tokens: promptTok,
+      completion_tokens: compTok,
+      cost_usd: cost,
     });
   }
-  return rows;
+  return { rows, extraRequests, extraInput, extraOutput, extraCost };
 }
 
 /**
@@ -1356,7 +1415,7 @@ export async function handleXemaruxUsage(
 
     if (res.ok) {
       const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-      const parsedRows = parseUpstreamUsageRows(data);
+      const parsed = parseUpstreamUsageRows(data);
       const tObj =
         data?.totals && typeof data.totals === 'object'
           ? data.totals
@@ -1364,14 +1423,53 @@ export async function handleXemaruxUsage(
             ? data.summary
             : data;
 
-      const uReq = pickNumber(tObj?.requests, tObj?.total_requests, tObj?.request_count);
-      const uIn = pickNumber(tObj?.prompt_tokens, tObj?.input_tokens, tObj?.total_input_tokens);
-      const uOut = pickNumber(tObj?.completion_tokens, tObj?.output_tokens, tObj?.total_output_tokens);
-      const uTotal = pickNumber(tObj?.total_tokens);
-      const uCost = pickNumber(tObj?.cost_usd, tObj?.total_cost_usd, tObj?.total_cost);
+      const uReq =
+        pickNumber(
+          tObj?.requests,
+          tObj?.total_requests,
+          tObj?.request_count,
+          tObj?.requests_count,
+          tObj?.num_requests,
+          tObj?.calls,
+          tObj?.total_calls,
+          tObj?.hits,
+          tObj?.count,
+          tObj?.reqs,
+          data?.requests,
+          data?.total_requests,
+          data?.request_count,
+          data?.calls,
+          data?.hits
+        ) ?? (parsed.extraRequests > 0 ? parsed.extraRequests : null);
+      const uIn =
+        pickNumber(
+          tObj?.prompt_tokens,
+          tObj?.input_tokens,
+          tObj?.total_input_tokens,
+          data?.prompt_tokens,
+          data?.input_tokens
+        ) ?? (parsed.extraInput > 0 ? parsed.extraInput : null);
+      const uOut =
+        pickNumber(
+          tObj?.completion_tokens,
+          tObj?.output_tokens,
+          tObj?.total_output_tokens,
+          data?.completion_tokens,
+          data?.output_tokens
+        ) ?? (parsed.extraOutput > 0 ? parsed.extraOutput : null);
+      const uTotal = pickNumber(tObj?.total_tokens, data?.total_tokens);
+      const uCost =
+        pickNumber(tObj?.cost_usd, tObj?.total_cost_usd, tObj?.total_cost, data?.cost_usd) ??
+        (parsed.extraCost > 0 ? parsed.extraCost : null);
 
-      if (parsedRows.length > 0 || uReq !== null || uTotal !== null || uIn !== null) {
-        rows = parsedRows;
+      if (
+        parsed.rows.length > 0 ||
+        parsed.extraRequests > 0 ||
+        uReq !== null ||
+        uTotal !== null ||
+        uIn !== null
+      ) {
+        rows = parsed.rows;
         upstreamTotals = {
           requests: uReq !== null ? Math.max(0, Math.round(uReq)) : undefined,
           prompt_tokens: uIn !== null ? Math.max(0, Math.round(uIn)) : undefined,
@@ -1402,6 +1500,9 @@ export async function handleXemaruxUsage(
     note = 'Tidak dapat memuat riwayat penuh dari xemarux.com. Menampilkan pemakaian sesi aktif.';
   }
 
+  const sessionRowsInRange = aggregateSessionUsage(session.record.usageLogs, safeSince, safeUntil);
+  const sessionReqCount = sessionRowsInRange.reduce((acc, r) => acc + r.requests, 0);
+
   const rowTotals = rows.reduce(
     (acc, r) => ({
       requests: acc.requests + r.requests,
@@ -1420,7 +1521,7 @@ export async function handleXemaruxUsage(
   );
 
   const totals = {
-    requests: rowTotals.requests || upstreamTotals?.requests || 0,
+    requests: rowTotals.requests || upstreamTotals?.requests || sessionReqCount || 0,
     prompt_tokens: rowTotals.prompt_tokens || upstreamTotals?.prompt_tokens || 0,
     completion_tokens: rowTotals.completion_tokens || upstreamTotals?.completion_tokens || 0,
     total_tokens: rowTotals.total_tokens || upstreamTotals?.total_tokens || 0,
@@ -1499,6 +1600,136 @@ function buildXemaruxCandidateModels(
   return [primary, ...backups.slice(0, 2)];
 }
 
+function stripThinkingTags(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/<(?:think|thinking|reasoning)>[\s\S]*?<\/(?:think|thinking|reasoning)>/gi, '')
+    .trim();
+}
+
+function extractChartDrawFromToolCalls(message: any): string {
+  const calls: any[] = [];
+  if (Array.isArray(message?.tool_calls)) calls.push(...message.tool_calls);
+  if (message?.function_call && typeof message.function_call === 'object') {
+    calls.push({ function: message.function_call });
+  }
+  if (calls.length === 0) return '';
+
+  const commands: any[] = [];
+  for (const call of calls) {
+    const fn = call?.function || call;
+    const rawArgs = fn?.arguments ?? call?.input;
+    let parsed: any = null;
+    if (typeof rawArgs === 'string') {
+      try {
+        parsed = JSON.parse(rawArgs);
+      } catch {
+        continue;
+      }
+    } else if (rawArgs && typeof rawArgs === 'object') {
+      parsed = rawArgs;
+    }
+    if (!parsed) continue;
+    if (Array.isArray(parsed)) {
+      commands.push(...parsed);
+    } else if (Array.isArray(parsed.drawings)) {
+      commands.push(...parsed.drawings);
+    } else if (Array.isArray(parsed.commands)) {
+      commands.push(...parsed.commands);
+    } else if (typeof parsed === 'object' && (parsed.tool || parsed.action || Array.isArray(parsed.shapes))) {
+      commands.push(parsed);
+    }
+  }
+  if (commands.length === 0) return '';
+  return `\`\`\`chart-draw\n${JSON.stringify(commands.slice(0, 12))}\n\`\`\``;
+}
+
+function parseSseOrJsonCompletion(rawText: string, contentType: string): {
+  text: string;
+  resolvedModel: string;
+  promptTokens: number;
+  completionTokens: number;
+} {
+  const trimmed = (rawText || '').trim();
+  const looksLikeSse =
+    contentType.includes('text/event-stream') ||
+    /(?:^|\n)data:\s*\{/.test(trimmed);
+
+  if (looksLikeSse) {
+    let text = '';
+    let resolvedModel = '';
+    let promptTokens = 0;
+    let completionTokens = 0;
+    const lines = trimmed.split(/\r?\n/);
+    for (const line of lines) {
+      const cleanLine = line.trim();
+      if (!cleanLine.startsWith('data:')) continue;
+      const payload = cleanLine.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const chunk = JSON.parse(payload);
+        if (typeof chunk?.model === 'string' && chunk.model.trim()) {
+          resolvedModel = chunk.model.trim();
+        }
+        const delta = chunk?.choices?.[0]?.delta?.content ?? chunk?.delta?.text ?? chunk?.choices?.[0]?.text;
+        if (typeof delta === 'string') text += delta;
+        if (chunk?.usage) {
+          promptTokens = Number(chunk.usage.prompt_tokens ?? chunk.usage.input_tokens) || promptTokens;
+          completionTokens = Number(chunk.usage.completion_tokens ?? chunk.usage.output_tokens) || completionTokens;
+        }
+      } catch {
+        // skip malformed chunk
+      }
+    }
+    return {
+      text: stripThinkingTags(text),
+      resolvedModel,
+      promptTokens,
+      completionTokens,
+    };
+  }
+
+  let data: Record<string, any> = {};
+  try {
+    data = JSON.parse(trimmed) as Record<string, any>;
+  } catch {
+    return { text: '', resolvedModel: '', promptTokens: 0, completionTokens: 0 };
+  }
+
+  const choiceMsg = data?.choices?.[0]?.message;
+  const rawContent =
+    choiceMsg?.content ??
+    data?.choices?.[0]?.text ??
+    data?.content;
+
+  let text =
+    typeof rawContent === 'string'
+      ? rawContent
+      : Array.isArray(rawContent)
+        ? rawContent
+            .map((part: any) => {
+              if (typeof part === 'string') return part;
+              if (part?.type === 'thinking' || part?.type === 'reasoning') return '';
+              if (typeof part?.text === 'string') return part.text;
+              return '';
+            })
+            .join('')
+        : '';
+
+  text = stripThinkingTags(text);
+  const toolDrawBlock = extractChartDrawFromToolCalls(choiceMsg);
+  if (toolDrawBlock && !/```(?:chart[-_ ]?draw|mfx[-_ ]?draw)/i.test(text)) {
+    text = `${text}\n\n${toolDrawBlock}`.trim();
+  }
+
+  return {
+    text,
+    resolvedModel: typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : '',
+    promptTokens: Number(data?.usage?.prompt_tokens ?? data?.usage?.input_tokens) || 0,
+    completionTokens: Number(data?.usage?.completion_tokens ?? data?.usage?.output_tokens) || 0,
+  };
+}
+
 async function callXemaruxCompletionOnce(params: {
   gatewayUrl: string;
   apiKey: string;
@@ -1520,9 +1751,11 @@ async function callXemaruxCompletionOnce(params: {
 > {
   const { gatewayUrl, apiKey, model, prompt, systemPrompt, parentSignal, timeoutMs } = params;
   const startedAt = Date.now();
-  const isReasoningModel = /^(?:o1|o3|o4)(?:[-.]|$)/i.test(model.id);
+  const isReasoningModel = /^(?:o1|o3|o4|gpt-5)(?:[-.]|$)|(?:thinking|reasoner|deepseek-r1|claude-opus-5)/i.test(
+    model.id
+  );
 
-  const attempt = async (useSystemRole: boolean) => {
+  const attempt = async (useSystemRole: boolean, includeTemperature: boolean) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onAbort = () => controller.abort();
@@ -1538,8 +1771,9 @@ async function callXemaruxCompletionOnce(params: {
     const body: Record<string, any> = {
       model: model.id,
       messages,
+      stream: false,
     };
-    if (useSystemRole && !isReasoningModel) {
+    if (includeTemperature && !isReasoningModel) {
       body.temperature = 0.45;
     }
 
@@ -1550,7 +1784,7 @@ async function callXemaruxCompletionOnce(params: {
           Authorization: `Bearer ${apiKey}`,
           'x-api-key': apiKey,
           'Content-Type': 'application/json',
-          Accept: 'application/json',
+          Accept: 'application/json, text/event-stream',
         },
         body: JSON.stringify(body),
         signal: controller.signal,
@@ -1565,9 +1799,13 @@ async function callXemaruxCompletionOnce(params: {
     }
   };
 
-  let out = await attempt(!isReasoningModel);
-  if ('res' in out && out.res.status === 400 && !isReasoningModel) {
-    out = await attempt(false);
+  let out = await attempt(!isReasoningModel, !isReasoningModel);
+  if ('res' in out && (out.res.status === 400 || out.res.status === 422) && !isReasoningModel) {
+    // First retry keeping the system prompt intact but dropping temperature (common Opus/router quirk)
+    out = await attempt(true, false);
+    if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
+      out = await attempt(false, false);
+    }
   }
 
   if ('err' in out) {
@@ -1635,25 +1873,10 @@ async function callXemaruxCompletionOnce(params: {
     };
   }
 
-  const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-  const rawContent =
-    data?.choices?.[0]?.message?.content ??
-    data?.content;
-  const text =
-    typeof rawContent === 'string'
-      ? rawContent.trim()
-      : Array.isArray(rawContent)
-        ? rawContent
-            .map((part: any) =>
-              typeof part === 'string'
-                ? part
-                : typeof part?.text === 'string'
-                  ? part.text
-                  : ''
-            )
-            .join('')
-            .trim()
-        : '';
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const rawBody = await res.text().catch(() => '');
+  const parsed = parseSseOrJsonCompletion(rawBody, contentType);
+  const text = parsed.text.trim();
 
   if (!text || isDegenerateXemaruxResponse(text)) {
     recordXemaruxModelFailure(model.id, 45_000);
@@ -1671,10 +1894,9 @@ async function callXemaruxCompletionOnce(params: {
   return {
     ok: true,
     text,
-    resolvedModel:
-      typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : model.id,
-    promptTokens: Number(data?.usage?.prompt_tokens ?? data?.usage?.input_tokens) || 0,
-    completionTokens: Number(data?.usage?.completion_tokens ?? data?.usage?.output_tokens) || 0,
+    resolvedModel: parsed.resolvedModel || model.id,
+    promptTokens: parsed.promptTokens,
+    completionTokens: parsed.completionTokens,
     elapsedMs,
   };
 }
@@ -1756,7 +1978,7 @@ export async function generateWithXemarux(
       prompt,
       systemPrompt,
       parentSignal: req.signal,
-      timeoutMs: i === 0 ? 22_000 : 16_000,
+      timeoutMs: i === 0 ? 40_000 : 18_000,
     });
 
     if (result.ok) {
@@ -1766,23 +1988,22 @@ export async function generateWithXemarux(
         (result.promptTokens / 1_000_000) * priceIn +
         (result.completionTokens / 1_000_000) * priceOut;
 
-      if (result.promptTokens > 0 || result.completionTokens > 0) {
-        session.record.usageLogs.push({
-          dateKey: toDateKeyUtc(new Date()),
-          model: candidate.id,
-          resolved: result.resolvedModel,
-          promptTokens: result.promptTokens,
-          completionTokens: result.completionTokens,
-          costUsd,
-        });
-        await saveUsageLogs(
-          session.record.sessionId,
-          session.record.usageLogs,
-          options.env
-        );
-      }
+      session.record.usageLogs.push({
+        dateKey: toDateKeyUtc(new Date()),
+        model: candidate.id,
+        resolved: result.resolvedModel,
+        promptTokens: result.promptTokens,
+        completionTokens: result.completionTokens,
+        costUsd,
+      });
+      await saveUsageLogs(
+        session.record.sessionId,
+        session.record.usageLogs,
+        options.env
+      );
 
-      const accRes = await fetchXemaruxAccount(session.record.apiKey);
+      // Keep post-completion balance refresh tight so chart drawings & text render immediately
+      const accRes = await fetchXemaruxAccount(session.record.apiKey, 2500);
       if (accRes.ok) {
         session.record.lastAccount = accRes.account;
       }

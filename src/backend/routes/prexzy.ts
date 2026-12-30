@@ -53,21 +53,55 @@ export function cleanAiResponseText(raw: string): string {
   if (!raw || typeof raw !== 'string') return '';
   let text = raw;
 
+  // Strip leaked reasoning/thinking blocks before parsing or cleaning
+  text = text.replace(/<(?:think|thinking|reasoning)>[\s\S]*?<\/(?:think|thinking|reasoning)>/gi, '');
+
   // Strip leaked chain-of-thought prefix separated by --- if present
   if (/^(?:The user is requesting|We need to|Let's analyze|Thinking:)/i.test(text.trim()) && text.includes('\n---\n')) {
     text = text.split('\n---\n').slice(1).join('\n').trim();
   }
 
-  // Temporarily preserve hidden chart-draw / mfx-draw JSON blocks verbatim so the frontend extracts & draws them cleanly
+  // Temporarily preserve hidden chart-draw / mfx-draw / XML / JSON drawing command blocks verbatim
+  // so the frontend extracts & renders both native drawing tools and ai_sandbox diagrams cleanly
   const preservedDrawBlocks: string[] = [];
+  const stashDrawBlock = (inner: string) => {
+    const idx = preservedDrawBlocks.length;
+    preservedDrawBlocks.push(`\`\`\`chart-draw\n${String(inner || '').trim()}\n\`\`\``);
+    return `\n__MFX_CHART_DRAW_BLOCK_${idx}__\n`;
+  };
+
   text = text.replace(
     /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\s*([\s\S]*?)```/gi,
-    (_full, inner: string) => {
-      const idx = preservedDrawBlocks.length;
-      preservedDrawBlocks.push(`\`\`\`chart-draw\n${String(inner || '').trim()}\n\`\`\``);
-      return `\n__MFX_CHART_DRAW_BLOCK_${idx}__\n`;
-    }
+    (_full, inner: string) => stashDrawBlock(inner)
   );
+  text = text.replace(
+    /<(?:chart[-_ ]?draw|mfx[-_ ]?draw)\b[^>]*>([\s\S]*?)<\/(?:chart[-_ ]?draw|mfx[-_ ]?draw)>/gi,
+    (_full, inner: string) => stashDrawBlock(inner)
+  );
+  text = text.replace(/```(?:json)?\s*([\s\S]*?)```/gi, (full, inner: string) => {
+    const candidate = String(inner || '').trim();
+    if (!candidate || (candidate[0] !== '[' && candidate[0] !== '{')) return full;
+    if (!/"(?:tool|toolId|action|shapes|drawings|commands)"\s*:/.test(candidate)) return full;
+    try {
+      const parsed = JSON.parse(candidate);
+      const isValidDrawPayload =
+        Array.isArray(parsed) ||
+        (parsed &&
+          typeof parsed === 'object' &&
+          (Array.isArray(parsed.drawings) ||
+            Array.isArray(parsed.commands) ||
+            parsed.tool ||
+            parsed.toolId ||
+            parsed.action ||
+            Array.isArray(parsed.shapes)));
+      if (isValidDrawPayload) {
+        return stashDrawBlock(candidate);
+      }
+    } catch {
+      // Leave invalid JSON to normal cleaning
+    }
+    return full;
+  });
 
   // Decode Unicode escapes like \u003c, \u003e, etc. (with or without multiple backslashes)
   text = text
@@ -109,13 +143,6 @@ export function cleanAiResponseText(raw: string): string {
   // Remove backticks
   text = text.replace(/`([^`]+)`/g, '$1').replace(/`/g, '');
 
-  // Restore preserved chart-draw blocks verbatim before final return
-  if (preservedDrawBlocks.length > 0) {
-    text = text.replace(/__MFX_CHART_DRAW_BLOCK_(\d+)__/g, (_m, iStr: string) => {
-      const idx = Number(iStr);
-      return preservedDrawBlocks[idx] || '';
-    });
-  }
   // Clean AI self-referential terms to enforce Mentor Trading persona
   text = text
     .replace(/\b(?:saya\s+(?:adalah\s+)?(?:sebuah\s+)?(?:model\s+)?(?:AI|kecerdasan buatan|bot|asisten virtual))\b/gi, 'saya adalah Mentor Trading MasterFX')
@@ -128,7 +155,16 @@ export function cleanAiResponseText(raw: string): string {
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return text;
+
+  // Restore preserved chart-draw blocks verbatim AFTER punctuation/whitespace cleanup
+  if (preservedDrawBlocks.length > 0) {
+    text = text.replace(/__MFX_CHART_DRAW_BLOCK_(\d+)__/g, (_m, iStr: string) => {
+      const idx = Number(iStr);
+      return preservedDrawBlocks[idx] || '';
+    });
+  }
+
+  return text.trim();
 }
 
 export function cleanPrexzyPlainText(raw: string): string {

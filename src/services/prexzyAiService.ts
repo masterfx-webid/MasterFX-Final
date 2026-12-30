@@ -2679,7 +2679,7 @@ ${appMenuGuideSection}`;
       }
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 35000);
+      const timeoutId = setTimeout(() => controller.abort(), 55000);
       if (signal) {
         signal.addEventListener('abort', () => controller.abort(), { once: true });
       }
@@ -3125,6 +3125,7 @@ export function isDegenerateAiResponse(raw: string): boolean {
 export function cleanAiResponseText(raw: string): string {
   if (!raw || typeof raw !== 'string') return '';
   let text = stripAiChartDrawBlocks(raw);
+  text = text.replace(/<(?:think|thinking|reasoning)>[\s\S]*?<\/(?:think|thinking|reasoning)>/gi, '');
 
   // Strip leaked chain-of-thought prefix separated by --- if present
   if (/^(?:The user is requesting|We need to|Let's analyze|Thinking:)/i.test(text.trim()) && text.includes('\n---\n')) {

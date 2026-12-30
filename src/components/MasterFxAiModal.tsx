@@ -187,6 +187,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     if (typeof t !== 'number' || !Number.isFinite(t)) return null;
     return `${formatDeatcodeTokens(t)} token`;
   })();
+  const deatcodeTokenPill = (() => {
+    const t = aiEngineCfg.deatcodeBalance?.tokens;
+    if (typeof t !== 'number' || !Number.isFinite(t)) return null;
+    return formatDeatcodeTokens(t)
+      .replace(/\s*juta\b/i, ' jt')
+      .replace(/\s*ribu\b/i, ' rb');
+  })();
   const activeXemaruxModelObj = Array.isArray(aiEngineCfg.xemaruxModels)
     ? aiEngineCfg.xemaruxModels.find((m) => m.id === aiEngineCfg.xemaruxModel)
     : undefined;
@@ -205,6 +212,16 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       return `Rp ${Math.round(acc.rupiah).toLocaleString('id-ID')}`;
     }
     return null;
+  })();
+  const xemaruxBalancePill = (() => {
+    const acc = aiEngineCfg.xemaruxAccount;
+    if (!acc) return null;
+    if (typeof acc.tokens === 'number' && Number.isFinite(acc.tokens)) {
+      return formatDeatcodeTokens(acc.tokens)
+        .replace(/\s*juta\b/i, ' jt')
+        .replace(/\s*ribu\b/i, ' rb');
+    }
+    return xemaruxBalanceShort;
   })();
   const activeMasterfxModelName = activeMasterfxModelObj?.name || 'Google Gemini';
   const activeModelHealth = activeMasterfxModelObj
@@ -666,7 +683,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         displayedContent: '',
         isTyping: true,
         timestamp: new Date(),
-        service: `Mentor Trading MasterFX (${activeMasterfxModelName})`,
+        service: `Mentor Trading MasterFX (${
+          isXemaruxActive
+            ? activeXemaruxModelName
+            : isDeatcodeActive
+              ? activeDeatcodeModelName
+              : activeMasterfxModelName
+        })`,
       };
 
       // "ketika baru merespon lalu ada printah lagi maka akan langsung berganti yang baru":
@@ -1396,19 +1419,19 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                             : 'XemaruX · Login'
                           : activeMasterfxModelName}
                     </span>
-                    {isDeatcodeActive && aiEngineCfg.deatcodeConnected && deatcodeTokenShort && (
+                    {isDeatcodeActive && aiEngineCfg.deatcodeConnected && deatcodeTokenPill && (
                       <>
                         <span aria-hidden="true" className="text-[#a3a3a3] dark:text-[#525252] shrink-0">·</span>
                         <span className="whitespace-nowrap shrink-0 text-[#ea580c] dark:text-[#fb923c]">
-                          {deatcodeTokenShort}
+                          {deatcodeTokenPill}
                         </span>
                       </>
                     )}
-                    {isXemaruxActive && aiEngineCfg.xemaruxConnected && xemaruxBalanceShort && (
+                    {isXemaruxActive && aiEngineCfg.xemaruxConnected && xemaruxBalancePill && (
                       <>
                         <span aria-hidden="true" className="text-[#a3a3a3] dark:text-[#525252] shrink-0">·</span>
                         <span className="whitespace-nowrap shrink-0 text-[#ea580c] dark:text-[#fb923c]">
-                          {xemaruxBalanceShort}
+                          {xemaruxBalancePill}
                         </span>
                       </>
                     )}

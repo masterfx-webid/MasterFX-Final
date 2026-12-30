@@ -177,13 +177,15 @@ export interface AiChartDrawingResult {
 }
 
 const CHART_DRAW_BLOCK_REGEX = /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\s*([\s\S]*?)```/gi;
+const CHART_DRAW_XML_REGEX =
+  /<(?:chart[-_ ]?draw|mfx[-_ ]?draw)\b[^>]*>([\s\S]*?)<\/(?:chart[-_ ]?draw|mfx[-_ ]?draw)>/gi;
 const CHART_DRAW_UNCLOSED_REGEX = /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\b[\s\S]*$/i;
 const CHART_DRAW_MANGLED_REGEX =
   /(?:^|\n)[ \t]*(?:chart[-_ ]?draw|mfx[-_ ]?draw|-draw|•\s*draw)[ \t]*\n+\s*(\[[\s\S]*\])\s*$/i;
 const CHART_DRAW_RAW_TRAILING_REGEX =
-  /(?:^|\n)[ \t]*(\[\s*\{\s*"(?:tool|action)"\s*:[\s\S]*\}\s*\])\s*$/i;
+  /(?:^|\n)[ \t]*(\[\s*\{[\s\S]*"(?:tool|toolId|action|shapes)"\s*:[\s\S]*\}\s*\])\s*$/i;
 const CHART_DRAW_JSON_FENCE_REGEX =
-  /```json\s*(\[\s*\{\s*"(?:tool|action)"\s*:[\s\S]*\}\s*\])\s*```/gi;
+  /```json\s*([\[{][\s\S]*?"(?:tool|toolId|action|shapes|drawings|commands)"\s*:[\s\S]*[\]}])\s*```/gi;
 
 const APP_TOOL_BY_ID = new Map<string, { id: string; label: string; baseType: PenBaseDrawType }>(
   DRAWING_TOOLS_LIST.map((t) => [t.id, { id: t.id, label: t.label, baseType: t.baseType }])
@@ -327,6 +329,7 @@ export function stripAiChartDrawBlocks(rawText: string): string {
   if (!rawText || typeof rawText !== 'string') return '';
   return rawText
     .replace(CHART_DRAW_BLOCK_REGEX, '')
+    .replace(CHART_DRAW_XML_REGEX, '')
     .replace(CHART_DRAW_JSON_FENCE_REGEX, '')
     .replace(CHART_DRAW_UNCLOSED_REGEX, '')
     .replace(CHART_DRAW_MANGLED_REGEX, '')
@@ -563,7 +566,16 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
     ? parsed
     : parsed && typeof parsed === 'object' && Array.isArray((parsed as { drawings?: unknown }).drawings)
       ? (parsed as { drawings: unknown[] }).drawings
-      : [];
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { commands?: unknown }).commands)
+        ? (parsed as { commands: unknown[] }).commands
+        : parsed &&
+            typeof parsed === 'object' &&
+            ((parsed as Record<string, unknown>).tool ||
+              (parsed as Record<string, unknown>).toolId ||
+              (parsed as Record<string, unknown>).action ||
+              Array.isArray((parsed as Record<string, unknown>).shapes))
+          ? [parsed]
+          : [];
 
   const result: RawAiChartDrawingCommand[] = [];
   for (const item of arr) {
@@ -684,6 +696,13 @@ export function extractAndStripAiChartDrawBlocks(rawText: string): {
   let match: RegExpExecArray | null;
   while ((match = CHART_DRAW_BLOCK_REGEX.exec(rawText)) !== null) {
     pushFromJson(match[1] || '');
+  }
+
+  if (commands.length === 0) {
+    CHART_DRAW_XML_REGEX.lastIndex = 0;
+    while ((match = CHART_DRAW_XML_REGEX.exec(rawText)) !== null) {
+      pushFromJson(match[1] || '');
+    }
   }
 
   if (commands.length === 0) {

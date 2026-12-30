@@ -533,7 +533,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     setSuccessMsg(null);
     const key = xemaruxKeyInput.trim();
     if (!key) {
-      setErrorMsg('Masukkan API key XemaruX (contoh: sk-xrx-...) terlebih dahulu.');
+      setErrorMsg('Masukkan API key XemaruX (contoh: sk-xrx-... atau sk-...) terlebih dahulu.');
       return;
     }
     setIsXemaruxLoggingIn(true);
@@ -1900,7 +1900,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       Hubungkan Akun XemaruX AI
                     </h2>
                     <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-1 leading-relaxed">
-                      Masukkan API key <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">sk-xrx-...</span> untuk mengakses seluruh model XemaruX dan memantau pemakaian Anda secara real-time.
+                      Masukkan API key <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">sk-...</span> untuk mengakses seluruh model XemaruX dan memantau pemakaian Anda secara real-time.
                     </p>
                   </div>
                 </div>
@@ -1914,7 +1914,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       onChange={(e) => setXemaruxKeyInput(e.target.value)}
                       autoComplete="off"
                       spellCheck={false}
-                      placeholder="sk-xrx-xxxxxxxxxxxxxxxx"
+                      placeholder="sk-xrx-... / sk-xxxxxxxxxxxxxxxx"
                       className="w-full h-11 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-3.5 pr-11 rounded-xl text-[13px] font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
                     />
                     <button
@@ -1968,19 +1968,22 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             ) : (
               <>
                 <section id="section_xemarux_account" className="fintech-card rounded-2xl p-4 sm:p-5">
-                  <div className="flex items-center justify-between gap-2.5">
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="w-11 h-11 rounded-xl bg-[#eef2ff] dark:bg-[#1e1f33] border border-[#6366f1]/25 flex items-center justify-center shrink-0">
-                        <XemaruxBrandIcon className="w-6 h-6" />
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                      <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#eef2ff] dark:bg-[#1e1f33] border border-[#6366f1]/25 flex items-center justify-center shrink-0">
+                        <XemaruxBrandIcon className="w-5 h-5 sm:w-6 sm:h-6" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 mb-1">
+                        <div className="flex items-center gap-1.5 mb-0.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-[#3f8f5a] dark:bg-[#6ec089] shrink-0" />
                           <span className="text-[11px] font-semibold text-[#2f6b43] dark:text-[#6ec089] whitespace-nowrap">
                             Terhubung
                           </span>
                         </div>
-                        <h2 className="text-base sm:text-xl font-extrabold font-mono-num tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
+                        <h2
+                          title={xemaruxPrimaryHeadline}
+                          className="text-[15px] sm:text-xl font-extrabold font-mono-num tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight whitespace-nowrap"
+                        >
                           {xemaruxPrimaryHeadline}
                         </h2>
                       </div>
@@ -2003,7 +2006,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         type="button"
                         id="btn_xemarux_logout"
                         onClick={() => void handleLogoutXemarux()}
-                        className="h-9 px-3 rounded-xl border border-[#e5e5e5] dark:border-[#363a45] bg-[#f5f5f5] dark:bg-[#2a2e39] hover:border-[#b04b36]/50 text-xs font-bold text-[#b04b36] dark:text-[#f29d89] flex items-center gap-1.5 cursor-pointer active:scale-95"
+                        className="h-9 px-2.5 sm:px-3 rounded-xl border border-[#e5e5e5] dark:border-[#363a45] bg-[#f5f5f5] dark:bg-[#2a2e39] hover:border-[#b04b36]/50 text-xs font-bold text-[#b04b36] dark:text-[#f29d89] flex items-center gap-1 sm:gap-1.5 cursor-pointer active:scale-95"
                       >
                         <LogOut className="w-3.5 h-3.5 shrink-0" />
                         <span className="whitespace-nowrap">Keluar</span>
@@ -2063,8 +2066,8 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     </div>
                   </div>
                   <div className="mt-3 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex items-center justify-between gap-2">
-                    <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed truncate">
-                      Gateway OpenAI-compatible · ai.xemarux.com
+                    <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed whitespace-nowrap">
+                      Gateway ai.xemarux.com
                     </p>
                     <a
                       id="link_xemarux_console_account"
@@ -2093,7 +2096,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         </h2>
                         <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-tight mt-0.5 truncate">
                           {xemaruxUsageReport?.source === 'live'
-                            ? 'Tersinkron langsung dari ai.xemarux.com'
+                            ? 'Sinkron dari ai.xemarux.com'
                             : 'Statistik pemakaian sesi aktif'}
                         </p>
                       </div>
