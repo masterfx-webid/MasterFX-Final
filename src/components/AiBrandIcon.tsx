@@ -21,7 +21,6 @@ import {
 
 export type AiBrandKey =
   | 'deatcode'
-  | 'runcomputer'
   | 'google'
   | 'openai'
   | 'anthropic'
@@ -66,7 +65,6 @@ export function resolveAiBrandKey(input?: string | null): AiBrandKey {
   if (!raw) return 'chat';
 
   if (raw === 'deatcode' || raw.includes('deatcode')) return 'deatcode';
-  if (raw === 'runcomputer' || raw.includes('runcomputer')) return 'runcomputer';
   if (raw === 'all' || raw === 'semua') return 'all';
   if (raw === 'discount' || raw === 'diskon') return 'discount';
   if (raw === 'media' || raw === 'billing:media') return 'media';
@@ -160,37 +158,6 @@ export const DeatcodeBrandIcon: React.FC<{ className?: string; inverted?: boolea
   );
 };
 
-export const RuncomputerBrandIcon: React.FC<{ className?: string; inverted?: boolean }> = ({
-  className = 'w-4 h-4',
-  inverted = false,
-}) => {
-  const bg = inverted ? 'rgba(255,255,255,0.2)' : '#DE3A1E';
-  const stroke = '#FFFFFF';
-  return (
-    <svg
-      viewBox="0 0 32 32"
-      fill="none"
-      className={`${className} shrink-0`}
-      aria-hidden="true"
-    >
-      <rect x="2" y="2" width="28" height="28" rx="8" fill={bg} />
-      <path
-        d="M9.5 11.5L14.5 16L9.5 20.5"
-        stroke={stroke}
-        strokeWidth="2.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M16.5 20.5H22.5"
-        stroke={stroke}
-        strokeWidth="2.8"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-};
-
 export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   brand,
   className = 'w-4 h-4',
@@ -202,8 +169,6 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   switch (key) {
     case 'deatcode':
       return <DeatcodeBrandIcon className={className} inverted={inverted} />;
-    case 'runcomputer':
-      return <RuncomputerBrandIcon className={className} inverted={inverted} />;
     case 'all':
       return <LayoutGrid className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
     case 'featured':

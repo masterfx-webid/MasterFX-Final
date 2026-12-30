@@ -42,15 +42,6 @@ import {
   handleDeatcodeTokscale,
 } from './routes/deatcode';
 import {
-  handleRuncomputerModels,
-  handleRuncomputerModelPrice,
-  handleRuncomputerLogin,
-  handleRuncomputerStatus,
-  handleRuncomputerLogout,
-  handleRuncomputerCheckModel,
-  handleRuncomputerUsage,
-} from './routes/runcomputer';
-import {
   handleGetSocialLinks,
   handleUpdateSocialLinks,
   handleCreateSocialLink,
@@ -132,7 +123,6 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   if (method === 'OPTIONS') {
     if (
       pathname.startsWith('/api/ai/deatcode/') ||
-      pathname.startsWith('/api/ai/runcomputer/') ||
       pathname.startsWith('/api/prexzy') ||
       pathname === '/api/ai/chat'
     ) {
@@ -399,29 +389,6 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   }
   if (pathname === '/api/ai/deatcode/tokscale' && (method === 'GET' || method === 'OPTIONS')) {
     return handleDeatcodeTokscale(req, url, env);
-  }
-
-  // RunComputer AI Proxy & Session Routes
-  if (pathname === '/api/ai/runcomputer/models' && (method === 'GET' || method === 'OPTIONS')) {
-    return handleRuncomputerModels(req, url, env);
-  }
-  if (pathname === '/api/ai/runcomputer/model-price' && (method === 'GET' || method === 'OPTIONS')) {
-    return handleRuncomputerModelPrice(req, url);
-  }
-  if (pathname === '/api/ai/runcomputer/login' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleRuncomputerLogin(req, env);
-  }
-  if (pathname === '/api/ai/runcomputer/status' && (method === 'GET' || method === 'OPTIONS')) {
-    return handleRuncomputerStatus(req, env);
-  }
-  if (pathname === '/api/ai/runcomputer/logout' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleRuncomputerLogout(req, env);
-  }
-  if (pathname === '/api/ai/runcomputer/check-model' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleRuncomputerCheckModel(req, env);
-  }
-  if (pathname === '/api/ai/runcomputer/usage' && (method === 'GET' || method === 'OPTIONS')) {
-    return handleRuncomputerUsage(req, url, env);
   }
 
   // MasterFX AI Chat Endpoint

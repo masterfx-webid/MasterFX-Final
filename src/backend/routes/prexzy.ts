@@ -13,7 +13,6 @@ import {
   getMasterfxEndpointLatency,
 } from './aiConfig';
 import { generateWithDeatcode } from './deatcode';
-import { generateWithRuncomputer } from './runcomputer';
 
 /**
  * In-memory cache for recent AI responses to prevent duplicate calls and timeouts
@@ -423,7 +422,6 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
     let requestedMasterfxModelParam = '';
     let requestedAiProviderParam = '';
     let requestedDeatcodeModelParam = '';
-    let requestedRuncomputerModelParam = '';
 
     if (req.method === 'POST') {
       try {
@@ -438,8 +436,6 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
           typeof body.aiProvider === 'string' ? body.aiProvider.trim().toLowerCase() : '';
         requestedDeatcodeModelParam =
           typeof body.deatcodeModel === 'string' ? body.deatcodeModel.trim() : '';
-        requestedRuncomputerModelParam =
-          typeof body.runcomputerModel === 'string' ? body.runcomputerModel.trim() : '';
       } catch {
         // Fallback to query params
       }
@@ -507,73 +503,6 @@ export async function handlePrexzyAi(req: Request, url: URL, env?: Env): Promise
           usage: {
             promptTokens: dcRes.promptTokens,
             completionTokens: dcRes.completionTokens,
-          },
-          symbol,
-          analysisType,
-          timestamp: new Date().toISOString(),
-        }),
-        {
-          status: 200,
-          headers: {
-            ...corsHeadersForRequest(req, 'application/json; charset=utf-8', okHeaders),
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-          },
-        }
-      );
-    }
-
-    if (activeProvider === 'runcomputer') {
-      const rcModel =
-        requestedRuncomputerModelParam || (req.headers.get('x-runcomputer-model') || '').trim();
-      const rcRes = await generateWithRuncomputer(req, prompt.trim(), rcModel, { env });
-      if (!rcRes.ok) {
-        const fail = rcRes as { ok: false; status: number; error: string; setCookieHeader?: string };
-        const errHeaders: Record<string, string> = fail.setCookieHeader
-          ? { 'Set-Cookie': fail.setCookieHeader }
-          : {};
-        return new Response(
-          JSON.stringify({ status: 'error', message: fail.error }),
-          {
-            status: fail.status,
-            headers: {
-              ...corsHeadersForRequest(req, 'application/json; charset=utf-8', errHeaders),
-              'Cache-Control': 'no-cache, no-store, must-revalidate',
-            },
-          }
-        );
-      }
-      const cleanedRc = cleanAiResponseText(rcRes.text) || rcRes.text.trim();
-      if (isDegenerateAiResponse(cleanedRc)) {
-        return errorResponse('Respons RunComputer AI terlalu singkat. Silakan coba lagi.', 502);
-      }
-      const okHeaders: Record<string, string> = rcRes.setCookieHeader
-        ? { 'Set-Cookie': rcRes.setCookieHeader }
-        : {};
-      return new Response(
-        JSON.stringify({
-          status: true,
-          engine: 'runcomputer',
-          provider: 'runcomputer',
-          service: `Mentor Trading MasterFX (${rcRes.modelName})`,
-          model: rcRes.model,
-          modelName: rcRes.modelName,
-          ...(rcRes.fallbackFrom ? { fallbackFrom: rcRes.fallbackFrom } : {}),
-          latencyMs: rcRes.elapsedMs,
-          response: cleanedRc,
-          runcomputerBalance: rcRes.balance,
-          ...(rcRes.sessionToken ? { runcomputerSessionToken: rcRes.sessionToken } : {}),
-          ...(typeof rcRes.costUsd === 'number'
-            ? {
-                runcomputerCost: {
-                  usd: rcRes.costUsd,
-                  idr: typeof rcRes.costIdr === 'number' ? rcRes.costIdr : undefined,
-                },
-              }
-            : {}),
-          usage: {
-            promptTokens: rcRes.promptTokens,
-            cachedTokens: rcRes.cachedTokens,
-            completionTokens: rcRes.completionTokens,
           },
           symbol,
           analysisType,

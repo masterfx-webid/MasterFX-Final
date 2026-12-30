@@ -1,7 +1,6 @@
 export interface Env {
   AI_SESSION_SECRET?: string;
   DEATCODE_SESSION_SECRET?: string;
-  RUNCOMPUTER_SESSION_SECRET?: string;
   JOURNAL_SESSION_SECRET?: string;
   VPS_CREDENTIAL_SECRET?: string;
   GEMINI_API_KEY?: string;
