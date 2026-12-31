@@ -7,6 +7,7 @@ import {
 import {
   DEFAULT_ENGINE_FIB_CONFIG,
   DEFAULT_STATS_ITEMS_OFF,
+  normalizeAnnotationConfig,
   type PositionToolConfig,
 } from './drawingToolsEngine';
 
@@ -159,6 +160,10 @@ export interface RawAiChartDrawingCommand {
   /** Optional explicit unix timestamps in seconds */
   time1?: number;
   time2?: number;
+  /** Optional declarative table metadata when tool === 'table' */
+  rows?: number;
+  cols?: number;
+  cells?: string[];
   /** Optional arbitrary multi-point anchors (for channels, pitchforks, harmonic/elliott patterns, polylines, curves, etc.) */
   pts?: RawAiChartDrawingPoint[];
   /** Optional declarative custom shapes when tool === 'ai_sandbox' */
@@ -281,24 +286,28 @@ function getToneFillColor(tone: AiDrawingTone | undefined, isDark: boolean): str
  */
 export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean = false): string {
   const editHint = hasExistingDrawings
-    ? `- EDIT DULU, JANGAN DUPLIKASI: Jika sudah ada gambar relevan di chart (lihat "Gambar Aktif di Chart"), UTAMAKAN "action":"modify" atau "action":"delete" dengan "target":"<id|label|selected|last|all>" agar cepat dan tidak menumpuk gambar baru.`
+    ? `- EDIT DULU JIKA DIMINTA REVISI: Jika trader meminta mengubah/menghapus gambar yang sudah ada (lihat "Gambar Aktif di Chart"), gunakan "action":"modify" atau "action":"delete" dengan "target":"<id|label|selected|last|all>". Jika trader meminta mapping baru/lengkap, susun secara menyeluruh dan bersih.`
     : '';
   return [
-    `ALAT GAMBAR CHART (100% memakai alat resmi menu "Alat Gambar" aplikasi):`,
+    `ALAT GAMBAR CHART (100% memakai SEMUA alat resmi menu "Alat Gambar" aplikasi — TANPA BATASAN JUMLAH):`,
     `- Pahami maksud trader dulu. JANGAN menggambar jika trader hanya menyapa, tanya menu/setting, berita, atau tidak butuh visual di chart.`,
-    `- Jika trader meminta mapping/gambar/tandai/setup/pola/konsep chart (mis. "mapping ict", "IFVG", "OB", "BOS", "FVG", "setup buy/sell", "trendline", "harmonic", "elliott", "fibo", "channel", "sweep", dll.), keluarkan TEPAT 1 blok JSON ringkas di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
-    `- WAJIB cocok 100% dengan analisa & harga di jawabanmu. Maksimal 1-6 gambar inti paling bersih (hindari menumpuk label/kotak).`,
-    `- WAJIB gunakan alat resmi menu Alat Gambar lewat "tool" (JANGAN membuat bentuk custom/ai_sandbox kecuali mutlak tidak bisa diwakili alat yang ada):`,
-    `  * Tren: trendline, ray, info_line, extended_line, trend_angle, horizontal, horizontal_ray, vertical, cross_line, parallel_channel, regression_trend, flat_top_bottom, disjoint_channel, pitchfork, schiff_pitchfork, modified_schiff_pitchfork, inside_pitchfork`,
-    `  * Fib/Gann: fib_retracement, fib_extension, fib_channel, fib_timezone, fib_speed_fan, fib_trend_time, fib_circles, fib_spiral, fib_arcs, fib_wedge, pitchfan, gann_box, gann_square_fixed, gann_square, gann_fan`,
-    `  * Motif: xabcd, cypher, head_shoulders, abcd, triangle_pattern, three_drives, elliott_impulse, elliott_correction, elliott_triangle, elliott_double_combo, elliott_triple_combo, cyclic_lines, time_cycles, sine_line`,
-    `  * Proyeksi/Ukur: long_position, short_position, forecast, bars_pattern, ghost_feed, projection, anchored_vwap, fixed_range_vp, anchored_vp, price_range, date_range, date_price_range`,
-    `  * Geometris & Bebas: brush (kuas/coretan bebas jika tidak ada alat khusus), highlighter (sorot area), arrow_marker, arrow, arrow_up, arrow_down, rectangle, rotated_rectangle, path, circle, ellipse, polyline, triangle, arc, curve, double_curve`,
-    `  * Anotasi: text, anchored_text, note, price_note, pin, table, callout, comment, price_label, signpost, flag`,
-    `- Untuk multi-titik (channel/pitchfork/harmonic/elliott/brush/highlighter/path/polyline/triangle/curve): pakai "pts":[{"price":...,"time":...,"bar":-N},...].`,
-    `- ANCHOR CANDLE ASAL WAJIB AKURAT: Setiap rectangle (OB/FVG/IFVG/Supply/Demand), trendline, horizontal_ray (BOS/CHoCH), fib, atau channel WAJIB memakai "time1" (unix detik asli dari data Full-History/Indikator di atas) dan/atau "bar1" (-N tepat pada candle asal terjadinya setup di seluruh history). Zona rectangle aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain (tidak perlu memaksa bar2: 0). DILARANG asal menaruh di beberapa candle terakhir (-5/-10/-20) jika asalnya di masa lalu!`,
-    `- GAYA PROFESIONAL: Semua garis/trendline/ray/fib/panah WAJIB tipis "width": 1. Semua box/zona/rectangle/OB/FVG/IFVG/circle/ellipse/triangle/area WAJIB tanpa garis tepi "showBorder": false dengan fill transparan yang halus. Warna default mengikuti tema candle ("tone":"bull" untuk bullish, "tone":"bear" untuk bearish) atau orange brand (#ea580c) untuk netral — JANGAN pakai hitam/abu gelap kecuali trader memintanya.`,
-    `- Gunakan "ai_sandbox" HANYA jika tidak ada satupun alat di atas maupun brush/highlighter/path yang memadai.`,
+    `- Jika trader meminta mapping/gambar/tandai/setup/pola/analisis chart (mis. "mapping lengkap", "multi-timeframe", "ICT/SMC", "IFVG", "OB", "BOS", "CHoCH", "FVG", "liquidity", "setup buy/sell", "RR", "trendline", "channel", "harmonic", "elliott", "fibo", "gann", "volume profile", dll.), keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
+    `- TANPA BATASAN JUMLAH OBJEK: Bebas menggambar sebanyak mungkin zona, garis, kotak, box R:R (long_position / short_position), level multi-timeframe (D1/H4/H1/M15/M5), trendline, channel, Fib, Gann, pola Harmonic/Elliott, panah proyeksi, anotasi, hingga tabel ringkasan — sesuaikan secara proporsional agar mapping benar-benar LENGKAP, PRESISI, RAPI, dan PROFESIONAL seperti analis institusional.`,
+    `- PILIH ALAT YANG PALING TEPAT dari 6 kategori resmi menu Alat Gambar:`,
+    `  1) Tren (17): trendline, ray, info_line, extended_line, trend_angle, horizontal, horizontal_ray, vertical, cross_line, parallel_channel (3 pts), regression_trend, flat_top_bottom (3 pts), disjoint_channel (3 pts), pitchfork (3 pts), schiff_pitchfork (3 pts), modified_schiff_pitchfork (3 pts), inside_pitchfork (3 pts)`,
+    `  2) Gann & Fibonacci (15): fib_retracement, fib_extension (3 pts), fib_channel (3 pts), fib_timezone, fib_speed_fan, fib_trend_time (3 pts), fib_circles, fib_spiral, fib_arcs, fib_wedge (3 pts), pitchfan (3 pts), gann_box, gann_square_fixed, gann_square, gann_fan`,
+    `  3) Motif (14): xabcd (5 pts: X,A,B,C,D), cypher (5 pts), head_shoulders (7 pts), abcd (4 pts), triangle_pattern (4 pts), three_drives (7 pts), elliott_impulse (6 pts: 0..5), elliott_correction (4 pts: 0,A,B,C), elliott_triangle (6 pts), elliott_double_combo (4 pts), elliott_triple_combo (6 pts), cyclic_lines, time_cycles, sine_line`,
+    `  4) Proyeksi & Pengukuran (12): long_position (entry,tp,sl), short_position (entry,tp,sl), forecast, bars_pattern, ghost_feed, projection (3 pts), anchored_vwap, fixed_range_vp, anchored_vp, price_range, date_range, date_price_range`,
+    `  5) Geometris & Bebas (16): brush, highlighter, arrow_marker, arrow, arrow_up, arrow_down, rectangle, rotated_rectangle (3 pts), path, circle, ellipse, polyline, triangle (3 pts), arc (3 pts), curve, double_curve (3 pts)`,
+    `  6) Anotasi (11): text, anchored_text, note, price_note, pin, table (pakai "rows","cols","cells":[...]), callout, comment, price_label, signpost, flag`,
+    `- FORMAT KOORDINAT:`,
+    `  * Multi-titik (channel/pitchfork/fib_extension/harmonic/elliott/triangle/brush/highlighter/path/polyline/curve): pakai "pts":[{"price":...,"time":...,"bar":-N},...].`,
+    `  * Setup R:R Box: "tool":"long_position" atau "short_position" dengan "entry", "tp", "sl", "bar1", "label".`,
+    `  * Tabel ringkasan MTF/Bias/Plan: "tool":"table", "price":..., "bar1":..., "rows":3, "cols":2, "cells":["TF","Bias","H4","Bullish","M15","Retrace"].`,
+    `  * ANCHOR CANDLE ASAL WAJIB AKURAT: Setiap OB/FVG/IFVG/Supply/Demand/BOS/CHoCH/Fib/Channel/Trendline WAJIB memakai "time1" (unix detik asli dari data Full-History/MTF/Indikator) dan/atau "bar1" (-N tepat pada candle asal terjadinya). Zona rectangle aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain.`,
+    `- GAYA PROFESIONAL & MULTI-TIMEFRAME: Beri label timeframe jelas pada setiap objek (mis. "D1 BSL", "H4 Supply OB", "H1 Bearish FVG", "M15 BOS", "M15 Demand", "Setup BUY 1:3"). Semua garis/trendline/ray/fib/panah WAJIB tipis "width": 1. Semua box/zona/rectangle/circle/ellipse/triangle WAJIB "showBorder": false dengan fill transparan halus ("fillOpacity": 0.10-0.18). Warna harmonis: "tone":"bull" (hijau/teal bullish), "tone":"bear" (merah/rose bearish), "tone":"gold" (kuning/emas HTF & likuiditas), "tone":"violet" (ungu Fib/Harmonic/Elliott/FVG khusus), "tone":"neutral" (oranye struktur/BOS/info).`,
+    `- Pastikan setiap gambar cocok 100% dengan analisa & angka harga pada jawabanmu.`,
+    `- Gunakan "ai_sandbox" HANYA jika benar-benar tidak dapat diwakili oleh ke-85 alat resmi di atas.`,
     editHint,
   ]
     .filter(Boolean)
@@ -343,7 +352,7 @@ export function buildExistingDrawingsContextSummary(
     const idx = findNearestCandleIndex(candles, t);
     return idx >= 0 ? `bar=${idx - (candles.length - 1)},t=${candles[idx].time}` : `t=${Math.floor(t)}`;
   };
-  const items = strokes.slice(-14).map((s) => {
+  const items = strokes.slice(-60).map((s) => {
     const isSel = selectedStrokeId && s.id === selectedStrokeId;
     const pt0 = s.points?.[0];
     const pt1 = s.points && s.points.length > 1 ? s.points[s.points.length - 1] : undefined;
@@ -366,7 +375,7 @@ export function buildExistingDrawingsContextSummary(
     return `- id=${s.id} | tool=${s.toolId || s.type || 'line'} | label=${lbl} | ${posStr}${t0Str ? ` @ ${t0Str}` : ''} | warna=${s.color} | style=${s.lineStyle || 'SOLID'} | w=${s.width}${flags.length ? ` [${flags.join(',')}]` : ''}`;
   });
   const text = items.join('\n');
-  return text.length > 1200 ? text.slice(0, 1200) : text;
+  return text.length > 4000 ? text.slice(0, 4000) : text;
 }
 
 /** Remove any ```chart-draw ... ``` (or mangled -draw / raw tool JSON) blocks from text so chat UI and TTS stay clean. */
@@ -490,12 +499,76 @@ function normalizeToolAlias(rawTool: unknown): string | null {
     tanda_bendera: 'flag',
     label: 'callout',
     teks: 'text',
+    teks_terjangkar: 'anchored_text',
     lingkaran: 'circle',
     elips: 'ellipse',
     segitiga: 'triangle',
     jalur: 'path',
     kurva: 'curve',
     busur: 'arc',
+    rr: 'long_position',
+    risk_reward: 'long_position',
+    posisi_pembelian: 'long_position',
+    posisi_buy: 'long_position',
+    setup_buy: 'long_position',
+    long_rr: 'long_position',
+    posisi_penjualan: 'short_position',
+    posisi_sell: 'short_position',
+    setup_sell: 'short_position',
+    short_rr: 'short_position',
+    prediksi: 'forecast',
+    prediksi_posisi: 'forecast',
+    motif_bar: 'bars_pattern',
+    vwap_terjangkar: 'anchored_vwap',
+    profil_volume: 'fixed_range_vp',
+    profil_volume_rentang_tetap: 'fixed_range_vp',
+    profil_volume_terjangkar: 'anchored_vp',
+    rentang_harga_dan_tanggal: 'date_price_range',
+    rentang_tanggal_dan_harga: 'date_price_range',
+    rentang_harga_tanggal: 'date_price_range',
+    fib_ekstensi: 'fib_extension',
+    fib_ekstensi_berbasis_tren: 'fib_extension',
+    fib_zona_waktu: 'fib_timezone',
+    fib_waktu_berbasis_tren: 'fib_trend_time',
+    fib_kipas_resisten: 'fib_speed_fan',
+    fib_kipas_resisten_kecepatan: 'fib_speed_fan',
+    fib_busur_resisten: 'fib_arcs',
+    fib_busur_resisten_kecepatan: 'fib_arcs',
+    fib_baji: 'fib_wedge',
+    fib_spiral_tool: 'fib_spiral',
+    kotak_gann_paten: 'gann_square_fixed',
+    gann_paten: 'gann_square_fixed',
+    kanal_disjoin: 'disjoint_channel',
+    puncak_dasar_datar: 'flat_top_bottom',
+    sudut_tren: 'trend_angle',
+    garis_info: 'info_line',
+    garis_perpanjangan: 'extended_line',
+    garis_persilangan: 'cross_line',
+    pitchfork_schiff: 'schiff_pitchfork',
+    pitchfork_dalam: 'inside_pitchfork',
+    motif_xabcd: 'xabcd',
+    motif_cypher: 'cypher',
+    motif_abcd: 'abcd',
+    motif_segitiga: 'triangle_pattern',
+    gelombang_impulse_elliott: 'elliott_impulse',
+    gelombang_koreksi_elliott: 'elliott_correction',
+    gelombang_segitiga_elliott: 'elliott_triangle',
+    gelombang_kombo_dobel: 'elliott_double_combo',
+    gelombang_kombo_tripel: 'elliott_triple_combo',
+    garis_siklus: 'cyclic_lines',
+    siklus_waktu: 'time_cycles',
+    garis_sinus: 'sine_line',
+    tanda_panah_atas: 'arrow_up',
+    tanda_panah_bawah: 'arrow_down',
+    supply: 'rectangle',
+    demand: 'rectangle',
+    liquidity: 'horizontal_ray',
+    bsl: 'horizontal_ray',
+    ssl: 'horizontal_ray',
+    eqh: 'horizontal_ray',
+    eql: 'horizontal_ray',
+    mss: 'horizontal_ray',
+    sweep: 'horizontal_ray',
   };
   return aliases[s] || null;
 }
@@ -554,7 +627,7 @@ function parsePointsArray(raw: unknown): RawAiChartDrawingPoint[] | undefined {
     if (price !== undefined || time !== undefined || bar !== undefined) {
       pts.push({ price, bar, time });
     }
-    if (pts.length >= 24) break;
+    if (pts.length >= 200) break;
   }
   return pts.length > 0 ? pts : undefined;
 }
@@ -588,8 +661,8 @@ function parseSandboxShapes(raw: unknown): RawAiSandboxShapeCommand[] | undefine
       width: toNum(obj.width ?? obj.lineWidth),
       style: parseStyle(obj.style ?? obj.lineStyle),
       showBorder: toBool(obj.showBorder),
-      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 48) : undefined,
-      sublabel: typeof obj.sublabel === 'string' ? obj.sublabel.trim().slice(0, 48) : undefined,
+      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 140) : undefined,
+      sublabel: typeof obj.sublabel === 'string' ? obj.sublabel.trim().slice(0, 140) : undefined,
       textColor: resolveHex(obj.textColor),
       fontSize: toNum(obj.fontSize),
       bold: toBool(obj.bold),
@@ -614,7 +687,7 @@ function parseSandboxShapes(raw: unknown): RawAiSandboxShapeCommand[] | undefine
       time2: toNum(obj.time2),
       pts: parsePointsArray(obj.pts ?? obj.points),
     });
-    if (out.length >= 16) break;
+    if (out.length >= 200) break;
   }
   return out.length > 0 ? out : undefined;
 }
@@ -700,7 +773,7 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
       target: typeof obj.target === 'string' ? obj.target.trim().slice(0, 80) : undefined,
       tool: tool ?? undefined,
       newTool: newTool ?? undefined,
-      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 48) : undefined,
+      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 140) : undefined,
       tone,
       color: resolveHex(obj.color),
       fillColor: resolveHex(obj.fillColor ?? obj.bgColor),
@@ -740,11 +813,16 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
       bar2: toNum(obj.bar2 ?? obj.toBar),
       time1: toNum(obj.time1),
       time2: toNum(obj.time2),
+      rows: toNum(obj.rows ?? obj.tableRows),
+      cols: toNum(obj.cols ?? obj.tableCols),
+      cells: Array.isArray(obj.cells ?? obj.tableCells)
+        ? ((obj.cells ?? obj.tableCells) as unknown[]).map((c) => String(c ?? '').trim().slice(0, 48)).slice(0, 48)
+        : undefined,
       pts: parsePointsArray(obj.pts ?? obj.points),
       shapes,
     });
 
-    if (result.length >= 12) break;
+    if (result.length >= 200) break;
   }
 
   return result;
@@ -766,7 +844,7 @@ export function extractAndStripAiChartDrawBlocks(rawText: string): {
   const pushFromJson = (jsonCandidate: string) => {
     const parsed = parseRawCommandsArray(jsonCandidate || '');
     for (const cmd of parsed) {
-      if (commands.length < 12) commands.push(cmd);
+      if (commands.length < 200) commands.push(cmd);
     }
   };
 
@@ -1157,7 +1235,7 @@ function convertCommandToPenStroke(
 
     // Collect bounding anchors into stroke.points so selection/replay/capture see valid chart anchors
     const allAnchors = normalizedShapes.flatMap((sh) => sh.points);
-    const boundingPoints = allAnchors.slice(0, 24).map((a) => makePoint(a.time ?? null, a.price));
+    const boundingPoints = allAnchors.slice(0, 200).map((a) => makePoint(a.time ?? null, a.price));
 
     return {
       id: makeStrokeId(symbolId, 'sandbox', idx),
@@ -1326,6 +1404,62 @@ function convertCommandToPenStroke(
       : referencePrice;
     if (!isValidPrice(px, referencePrice)) return null;
     const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -4, granularity);
+    const isTwoPointAnnotation = toolId === 'price_note' || toolId === 'callout';
+
+    // Build table annotation config from explicit rows/cols/cells or pipe/newline-delimited label
+    let annotationConfig = undefined;
+    if (toolId === 'table') {
+      let tableRows = typeof cmd.rows === 'number' && cmd.rows >= 1 ? Math.min(8, Math.round(cmd.rows)) : 0;
+      let tableCols = typeof cmd.cols === 'number' && cmd.cols >= 1 ? Math.min(6, Math.round(cmd.cols)) : 0;
+      let tableCells: string[] = Array.isArray(cmd.cells) ? cmd.cells.slice(0, 48) : [];
+
+      if (tableCells.length === 0 && labelText) {
+        const parsedLines = labelText
+          .split(/\n|;/)
+          .map((line) => line.split('|').map((c) => c.trim()))
+          .filter((row) => row.some(Boolean));
+        if (parsedLines.length > 0) {
+          tableRows = Math.min(8, parsedLines.length);
+          tableCols = Math.min(6, Math.max(2, ...parsedLines.map((r) => r.length)));
+          const flat: string[] = [];
+          for (let r = 0; r < tableRows; r++) {
+            for (let c = 0; c < tableCols; c++) {
+              flat.push(parsedLines[r]?.[c] || '');
+            }
+          }
+          tableCells = flat;
+        }
+      }
+
+      if (tableRows === 0) tableRows = tableCells.length > 0 ? Math.max(1, Math.min(8, Math.ceil(tableCells.length / (tableCols || 2)))) : 2;
+      if (tableCols === 0) tableCols = 2;
+
+      annotationConfig = normalizeAnnotationConfig(
+        {
+          tableRows,
+          tableCols,
+          tableCells,
+          textBgEnabled: true,
+          textBgColor: isDark ? '#1e222d' : '#ffffff',
+          textBgOpacity: 0.94,
+          textBorderColor: isDark ? '#363a45' : '#e5e5e5',
+        },
+        'table'
+      );
+    }
+
+    const granSec = Math.max(60, granularity || 300);
+    const p2Annotation = isTwoPointAnnotation
+      ? isValidPrice(cmd.price2, referencePrice)
+        ? cmd.price2
+        : px + Math.max(px * 0.0018, 1e-5)
+      : px;
+    const t2Annotation = isTwoPointAnnotation
+      ? cmd.time2 !== undefined || cmd.bar2 !== undefined
+        ? findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? 2, granularity)
+        : t1 + granSec * 6
+      : t1;
+
     return {
       id: makeStrokeId(symbolId, toolId, idx),
       type: toolId === 'anchored_vwap' ? 'line' : toolId === 'anchored_vp' ? 'box' : 'horizontal',
@@ -1334,14 +1468,17 @@ function convertCommandToPenStroke(
       width: 1,
       lineStyle,
       lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.95,
-      showLabel: Boolean(labelText) || toolId === 'price_label',
+      showLabel: Boolean(labelText) || toolId === 'price_label' || toolId === 'table',
       labelText,
       textColor: cmd.textColor || (toolId === 'price_label' || toolId === 'price_note' || toolId === 'comment' || toolId === 'signpost' ? '#ffffff' : color),
       fillColor,
       fillOpacity: typeof cmd.fillOpacity === 'number' ? cmd.fillOpacity : 0.16,
       fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
       textBold: cmd.bold !== false,
-      points: [makePoint(t1, px)],
+      ...(annotationConfig ? { annotationConfig } : {}),
+      points: isTwoPointAnnotation
+        ? [makePoint(t1, px), makePoint(t2Annotation, p2Annotation)]
+        : [makePoint(t1, px)],
     };
   }
 
@@ -1469,6 +1606,42 @@ function convertCommandToPenStroke(
 
   const isBorderless2Pt = isBorderlessAiBoxTool(toolId, toolMeta.baseType);
 
+  const isThreePointTool = new Set([
+    'parallel_channel',
+    'disjoint_channel',
+    'flat_top_bottom',
+    'pitchfork',
+    'schiff_pitchfork',
+    'modified_schiff_pitchfork',
+    'inside_pitchfork',
+    'pitchfan',
+    'fib_extension',
+    'fib_channel',
+    'fib_trend_time',
+    'fib_wedge',
+    'triangle',
+    'rotated_rectangle',
+    'double_curve',
+    'arc',
+    'projection',
+  ]).has(toolId);
+
+  const finalPoints = [ptFirst, ptSecond];
+  if (isThreePointTool) {
+    const span = Math.max(Math.abs(p2 - p1), Math.abs(p1) * 0.002, 1e-5);
+    const tSpan = Math.max(granSec * 6, Math.abs(ptSecond.time! - ptFirst.time!));
+    if (toolId === 'parallel_channel' || toolId === 'disjoint_channel' || toolId === 'flat_top_bottom' || toolId === 'fib_channel' || toolId === 'rotated_rectangle') {
+      finalPoints.push(makePoint(ptFirst.time, ptFirst.price! + (p2 >= p1 ? -span * 0.45 : span * 0.45)));
+    } else if (toolId === 'fib_extension' || toolId === 'fib_trend_time') {
+      finalPoints.push(makePoint(ptSecond.time! + Math.round(tSpan * 0.45), ptFirst.price! + (p2 - p1) * 0.5));
+    } else if (toolId === 'triangle' || toolId === 'projection' || toolId === 'double_curve' || toolId === 'arc') {
+      finalPoints.push(makePoint(Math.round((ptFirst.time! + ptSecond.time!) / 2), ptFirst.price! + (p2 >= p1 ? span * 0.65 : -span * 0.65)));
+    } else {
+      // Pitchfork / Schiff / Pitchfan / Fib Wedge
+      finalPoints.push(makePoint(ptSecond.time! + Math.round(tSpan * 0.35), ptSecond.price! + (p2 >= p1 ? -span * 0.6 : span * 0.6)));
+    }
+  }
+
   return {
     id: makeStrokeId(symbolId, toolId, idx),
     type: toolMeta.baseType,
@@ -1515,7 +1688,7 @@ function convertCommandToPenStroke(
           },
         }
       : {}),
-    points: [ptFirst, ptSecond],
+    points: finalPoints,
   };
 }
 
@@ -1552,7 +1725,7 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
       referencePrice,
       isDarkTheme
     );
-    if (converted && strokes.length < 12) {
+    if (converted && strokes.length < 200) {
       strokes.push(converted);
       const lbl = cmd.label || converted.labelText || converted.toolId || 'Gambar AI';
       if (lbl) summaryLabels.push(lbl);
@@ -1562,7 +1735,7 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
   return {
     strokes,
     source: strokes.length > 0 ? 'ai' : 'none',
-    summaryLabels: summaryLabels.slice(0, 6),
+    summaryLabels: summaryLabels.slice(0, 24),
   };
 }
 
@@ -2177,7 +2350,7 @@ export function applyAiDrawingMutations(
     modifiedIds,
     addedIds,
     deletedCount,
-    summaryLabels: summaryLabels.slice(0, 6),
+    summaryLabels: summaryLabels.slice(0, 24),
     changed: modifiedIds.length > 0 || addedIds.length > 0 || deletedCount > 0,
   };
 }

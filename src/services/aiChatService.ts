@@ -1772,7 +1772,7 @@ export class AiChatService {
         };
         indicatorDetailSections.push(
           `FAIR VALUE GAPS (FVG):\n` +
-          (allFvgs.length > 0 ? allFvgs.slice(0, 6).map(formatFvg).join('\n') : '  • Tidak ada FVG aktif terdekat.')
+          (allFvgs.length > 0 ? allFvgs.slice(0, 12).map(formatFvg).join('\n') : '  • Tidak ada FVG aktif terdekat.')
         );
       }
 
@@ -1791,7 +1791,7 @@ export class AiChatService {
         };
         indicatorDetailSections.push(
           `LIKUIDITAS (BSL & SSL):\n` +
-          (allLiq.length > 0 ? allLiq.slice(0, 6).map(formatLiq).join('\n') : '  • Belum ada pool likuiditas aktif.')
+          (allLiq.length > 0 ? allLiq.slice(0, 12).map(formatLiq).join('\n') : '  • Belum ada pool likuiditas aktif.')
         );
       }
 
@@ -1863,7 +1863,7 @@ export class AiChatService {
         if (rally.orderBlocks && rally.orderBlocks.length > 0) {
           const nearestObs = [...rally.orderBlocks]
             .sort((a, b) => Math.abs((a.top + a.bottom) / 2 - effectiveLivePrice) - Math.abs((b.top + b.bottom) / 2 - effectiveLivePrice))
-            .slice(0, 4);
+            .slice(0, 8);
           for (const ob of nearestObs) {
             rallyParts.push(
               `  • Rally OB ${ob.direction.toUpperCase()} [${humanTf(ob.timeframeStr, granularity)}]: [${ob.bottom.toFixed(dec)} - ${ob.top.toFixed(dec)}]`
@@ -1873,7 +1873,7 @@ export class AiChatService {
         if (rally.targets && rally.targets.length > 0) {
           const nearestTgts = [...rally.targets]
             .sort((a, b) => Math.abs(a.price - effectiveLivePrice) - Math.abs(b.price - effectiveLivePrice))
-            .slice(0, 4);
+            .slice(0, 8);
           for (const t of nearestTgts) {
             rallyParts.push(`  • Target ${t.label} [${humanTf(t.timeframeStr, granularity)}]: ${t.price.toFixed(dec)}`);
           }
@@ -2613,7 +2613,10 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     // Always reserve closingReminder (which holds the full Alat Gambar & anchor accuracy rules)
     // while keeping total prompt lean enough for fast responses on all providers.
     const activeProvider = aiConfigService.getState().provider;
-    const maxTotalChars = activeProvider === 'deatcode' || activeProvider === 'xemarux' ? 7600 : 6200;
+    const isProviderRich = activeProvider === 'deatcode' || activeProvider === 'xemarux';
+    const maxTotalChars = isChartDrawOrEdit
+      ? isProviderRich ? 16000 : 12000
+      : isProviderRich ? 11000 : 8800;
     const tailBlock = `\n\n${closingReminder}`;
     const fullBody = `${corePromptWithGuide}\n${secondaryWithGuide}`;
 

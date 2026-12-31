@@ -58,20 +58,100 @@ function deriveShortToolLabel(stroke: PenStroke): string {
       return 'Trend';
     case 'ray':
       return 'Ray';
+    case 'info_line':
+      return 'Info';
+    case 'extended_line':
+      return 'Ext Line';
+    case 'trend_angle':
+      return 'Angle';
     case 'horizontal_ray':
       return 'Break';
     case 'horizontal':
       return 'Level';
+    case 'vertical':
+      return 'Waktu';
+    case 'parallel_channel':
+    case 'disjoint_channel':
+    case 'flat_top_bottom':
+    case 'regression_trend':
+      return 'Channel';
+    case 'pitchfork':
+    case 'schiff_pitchfork':
+    case 'modified_schiff_pitchfork':
+    case 'inside_pitchfork':
+      return 'Pitchfork';
     case 'rectangle':
+    case 'rotated_rectangle':
       return 'Zone';
     case 'fib_retracement':
       return 'Fib';
+    case 'fib_extension':
+      return 'Fib Ext';
+    case 'fib_channel':
+    case 'fib_timezone':
+    case 'fib_speed_fan':
+    case 'fib_trend_time':
+    case 'fib_circles':
+    case 'fib_spiral':
+    case 'fib_arcs':
+    case 'fib_wedge':
+    case 'pitchfan':
+      return 'Fib';
+    case 'gann_box':
+    case 'gann_square':
+    case 'gann_square_fixed':
+    case 'gann_fan':
+      return 'Gann';
+    case 'xabcd':
+    case 'cypher':
+    case 'abcd':
+    case 'three_drives':
+      return 'Harmonic';
+    case 'head_shoulders':
+      return 'H&S';
+    case 'triangle_pattern':
+    case 'triangle':
+      return 'Triangle';
+    case 'elliott_impulse':
+    case 'elliott_correction':
+    case 'elliott_triangle':
+    case 'elliott_double_combo':
+    case 'elliott_triple_combo':
+      return 'Elliott';
     case 'long_position':
-      return 'BUY';
+      return 'BUY RR';
     case 'short_position':
-      return 'SELL';
+      return 'SELL RR';
+    case 'forecast':
+      return 'Forecast';
+    case 'bars_pattern':
+    case 'ghost_feed':
+    case 'projection':
+      return 'Proyeksi';
+    case 'anchored_vwap':
+      return 'VWAP';
+    case 'fixed_range_vp':
+    case 'anchored_vp':
+      return 'VP';
+    case 'price_range':
+    case 'date_range':
+    case 'date_price_range':
+      return 'Range';
     case 'arrow':
+    case 'arrow_marker':
+    case 'arrow_up':
+    case 'arrow_down':
       return 'Target';
+    case 'table':
+      return 'Tabel';
+    case 'callout':
+    case 'note':
+    case 'price_note':
+    case 'comment':
+    case 'price_label':
+    case 'text':
+    case 'anchored_text':
+      return 'Label';
     case 'ai_sandbox':
       return 'Diagram';
     default:
@@ -119,6 +199,8 @@ export function createAiDrawingAnimationState(
   const items: AiDrawingAnimationItem[] = [];
   let cursorMs = 120; // brief breath before the pen touches the chart
 
+  const globalScale = strokes.length > 6 ? Math.max(0.24, Math.min(0.85, 6 / strokes.length)) : 1.0;
+
   for (const stroke of strokes) {
     if (
       stroke.toolId === 'ai_sandbox' &&
@@ -126,8 +208,8 @@ export function createAiDrawingAnimationState(
       stroke.sandboxShapes.length > 0
     ) {
       const shapeCount = stroke.sandboxShapes.length;
-      // Keep pace relaxed & deliberate while remaining comfortable for dense diagrams
-      const scaleFactor = shapeCount > 8 ? 0.72 : shapeCount > 5 ? 0.85 : 1.0;
+      const scaleFactor =
+        globalScale * (shapeCount > 8 ? 0.72 : shapeCount > 5 ? 0.85 : 1.0);
 
       for (let i = 0; i < shapeCount; i++) {
         const sh = stroke.sandboxShapes[i];
@@ -144,8 +226,8 @@ export function createAiDrawingAnimationState(
               : kind === 'polyline'
                 ? 1150
                 : 920;
-        const durationMs = Math.round(baseDur * scaleFactor);
-        const pauseAfterMs = Math.round((kind === 'text' || kind === 'badge' ? 240 : 340) * scaleFactor);
+        const durationMs = Math.max(180, Math.round(baseDur * scaleFactor));
+        const pauseAfterMs = Math.max(60, Math.round((kind === 'text' || kind === 'badge' ? 240 : 340) * scaleFactor));
 
         items.push({
           stroke,
@@ -167,8 +249,8 @@ export function createAiDrawingAnimationState(
       stroke.toolId === 'rectangle' ||
       stroke.toolId === 'parallel_channel' ||
       (stroke.points && stroke.points.length >= 3);
-    const durationMs = isComplex ? 1320 : 1020;
-    const pauseAfterMs = 420;
+    const durationMs = Math.max(220, Math.round((isComplex ? 1320 : 1020) * globalScale));
+    const pauseAfterMs = Math.max(70, Math.round(420 * globalScale));
 
     items.push({
       stroke,
