@@ -511,12 +511,16 @@ class AiConfigService {
       return this.deatcodeRestorePromise;
     }
     const run = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
       try {
         const res = await fetch('/api/ai/deatcode/status', {
           method: 'GET',
           headers: this.getRequestHeaders(),
           credentials: 'include',
+          signal: controller.signal,
         });
+        clearTimeout(timer);
         const data = await res.json().catch(() => ({}));
         if (res.status === 401 || data?.reason === 'invalid_key') {
           this.deatcodeSessionToken = null;
@@ -560,6 +564,7 @@ class AiConfigService {
         }
         return this.state.deatcodeConnected;
       } catch {
+        clearTimeout(timer);
         return this.state.deatcodeConnected;
       }
     })().finally(() => {
@@ -853,12 +858,16 @@ class AiConfigService {
       return this.xemaruxRestorePromise;
     }
     const run = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
       try {
         const res = await fetch('/api/ai/xemarux/status', {
           method: 'GET',
           headers: this.getRequestHeaders(),
           credentials: 'include',
+          signal: controller.signal,
         });
+        clearTimeout(timer);
         const data = await res.json().catch(() => ({}));
         if (res.status === 401 || data?.reason === 'invalid_key') {
           this.xemaruxSessionToken = null;
@@ -919,6 +928,7 @@ class AiConfigService {
         }
         return this.state.xemaruxConnected;
       } catch {
+        clearTimeout(timer);
         return this.state.xemaruxConnected;
       }
     })().finally(() => {

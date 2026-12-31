@@ -12,16 +12,17 @@ import {
   Mic,
   MicOff,
   MessageSquare,
-  ArrowLeft,
   ArrowUp,
   ArrowDown,
   Settings,
   ChevronDown,
   Square,
   PenTool,
+  Terminal,
+  AudioLines,
 } from 'lucide-react';
 import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings } from '../types';
-import { aiChatService, ChatMessage, AppMarketContext } from '../services/aiChatService';
+import { aiChatService, ChatMessage, AppMarketContext, humanTf } from '../services/aiChatService';
 import {
   aiConfigService,
   formatDeatcodeTokens,
@@ -32,8 +33,20 @@ import { MasterFxBrandLogo } from './MasterFxBrandLogo';
 import { AiBrandIcon } from './AiBrandIcon';
 import { AnimeSingleAssistantVisualizer } from './AnimeSingleAssistantVisualizer';
 import { AiMindMap, recordAiMindMapCommand } from './AiMindMap';
+import { AiTerminalSandbox } from './AiTerminalSandbox';
 import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
 import { journalService } from '../services/journalService';
+import {
+  createInitialTraceSteps,
+  type AiTraceCallbackPayload,
+  type AiTraceEvent,
+  type AiTracePipelineStep,
+  type AiTraceRun,
+  type AiTraceRunStatus,
+  type AiTraceStage,
+  type AiTraceStepKey,
+  type AiTraceStepState,
+} from '../types/aiTrace';
 import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from '../utils/buttonStyles';
 import {
   applyAiDrawingMutations,
@@ -245,8 +258,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
   const traderName = 'Master';
 
-  // View mode in the center: 'anime' for anime visualizer, 'history' for discussion transcript in center
-  const [centerMode, setCenterMode] = useState<'anime' | 'history'>('anime');
+  // View mode in the center: 'anime' for assistant visualizer, 'history' for discussion transcript, 'terminal' for live AI sandbox
+  const [centerMode, setCenterMode] = useState<'anime' | 'history' | 'terminal'>('anime');
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
   const [isMicMuted, setIsMicMuted] = useState<boolean>(true);
   const [inputMessage, setInputMessage] = useState<string>('');
@@ -254,10 +267,20 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const [showComposerWhileSpeaking, setShowComposerWhileSpeaking] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [mindMapUpdateNonce, setMindMapUpdateNonce] = useState<number>(0);
+  const [traceRuns, setTraceRuns] = useState<AiTraceRun[]>([]);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const isLoadingRef = useRef<boolean>(false);
+  const messagesRef = useRef<ChatMessage[]>(messages);
   useEffect(() => {
     isLoadingRef.current = isLoading;
   }, [isLoading]);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+  const requestSeqRef = useRef<number>(0);
+  const activeRunIdRef = useRef<string | null>(null);
+  const errorResetTimerRef = useRef<number | null>(null);
+  const shouldSkipNextCacheRef = useRef<boolean>(false);
 
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -344,7 +367,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       } else {
         setSpeakingMessageId(null);
         voiceRecognitionService.setAiSpokenReference('');
-        if (voiceStateRef.current === 'speaking' || voiceStateRef.current === 'thinking') {
+        // Only transition speaking -> idle; never clobber an active 'thinking' request!
+        if (voiceStateRef.current === 'speaking' && !isLoadingRef.current) {
           setVoiceState('idle');
           setCurrentAiSentence('');
           setTranscribedText('');
@@ -356,7 +380,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       if (isMountedRef.current) {
         setCurrentAiSentence(sentence);
         voiceRecognitionService.setAiSpokenReference(sentence);
-        if (sentence && speechService.isSpeaking()) {
+        if (sentence && speechService.isSpeaking() && !isLoadingRef.current) {
           setVoiceState('speaking');
         }
       }
@@ -368,12 +392,168 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     };
   }, [isOpen]);
 
+  // Helper to update pipeline steps cleanly for a given trace event stage
+  const applyTraceStageToSteps = useCallback(
+    (
+      steps: AiTracePipelineStep[],
+      stage: AiTraceStage,
+      finalStatus?: AiTraceRunStatus
+    ): AiTracePipelineStep[] => {
+      const setState = (key: AiTraceStepKey, state: AiTraceStepState) => ({ key, state });
+      const updates: Partial<Record<AiTraceStepKey, AiTraceStepState>> = {};
+      if (stage === 'INIT' || stage === 'SCAN') {
+        updates.context = 'active';
+      } else if (stage === 'CONTEXT') {
+        updates.context = 'done';
+        updates.prompt = 'active';
+      } else if (stage === 'SESSION') {
+        updates.context = 'done';
+        updates.prompt = 'done';
+        updates.api = 'active';
+      } else if (stage === 'CACHE') {
+        updates.context = 'done';
+        updates.prompt = 'done';
+        updates.api = 'done';
+      } else if (stage === 'DISPATCH' || stage === 'RETRY' || stage === 'FALLBACK') {
+        updates.context = 'done';
+        updates.prompt = 'done';
+        updates.api = 'active';
+      } else if (stage === 'PARSE') {
+        updates.context = 'done';
+        updates.prompt = 'done';
+        updates.api = 'done';
+        updates.parse = 'active';
+      } else if (stage === 'DRAW' || stage === 'TTS') {
+        updates.context = 'done';
+        updates.prompt = 'done';
+        updates.api = 'done';
+        updates.parse = 'done';
+        updates.output = 'active';
+      } else if (stage === 'DONE') {
+        updates.context = 'done';
+        updates.prompt = 'done';
+        updates.api = 'done';
+        updates.parse = 'done';
+        updates.output = 'done';
+      }
+
+      return steps.map((step) => {
+        if (finalStatus === 'aborted' && step.state === 'active') {
+          return { ...step, state: 'aborted' };
+        }
+        if (finalStatus === 'error' && step.state === 'active') {
+          return { ...step, state: 'error' };
+        }
+        const next = updates[step.key];
+        if (!next) return step;
+        const u = setState(step.key, next);
+        return { ...step, state: u.state };
+      });
+    },
+    []
+  );
+
+  const appendTraceEvent = useCallback(
+    (
+      runId: string,
+      payload: AiTraceCallbackPayload,
+      options?: { status?: AiTraceRunStatus; endedAt?: number; errorMessage?: string; drawCount?: number }
+    ) => {
+      if (!isMountedRef.current) return;
+      const ev: AiTraceEvent = {
+        id: `${runId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        time: Date.now(),
+        stage: payload.stage,
+        level: payload.level,
+        message: payload.message,
+        detail: payload.detail,
+      };
+      setTraceRuns((prev) =>
+        prev.map((run) => {
+          if (run.id !== runId) return run;
+          const nextStatus = options?.status || run.status;
+          return {
+            ...run,
+            status: nextStatus,
+            endedAt: options?.endedAt !== undefined ? options.endedAt : run.endedAt,
+            errorMessage: options?.errorMessage !== undefined ? options.errorMessage : run.errorMessage,
+            drawCount: options?.drawCount !== undefined ? options.drawCount : run.drawCount,
+            provider: payload.meta?.provider || run.provider,
+            model: payload.meta?.model || run.model,
+            latencyMs: payload.meta?.latencyMs !== undefined ? payload.meta.latencyMs : run.latencyMs,
+            promptChars: payload.meta?.promptChars !== undefined ? payload.meta.promptChars : run.promptChars,
+            candleCount: payload.meta?.candleCount !== undefined ? payload.meta.candleCount : run.candleCount,
+            indicatorCount:
+              payload.meta?.indicatorCount !== undefined ? payload.meta.indicatorCount : run.indicatorCount,
+            promptTokens: payload.meta?.promptTokens !== undefined ? payload.meta.promptTokens : run.promptTokens,
+            completionTokens:
+              payload.meta?.completionTokens !== undefined ? payload.meta.completionTokens : run.completionTokens,
+            fallbackFrom: payload.meta?.fallbackFrom || run.fallbackFrom,
+            fromCache: payload.meta?.fromCache !== undefined ? payload.meta.fromCache : run.fromCache,
+            steps: applyTraceStageToSteps(run.steps, payload.stage, options?.status),
+            events: [...run.events, ev].slice(-80),
+          };
+        })
+      );
+    },
+    [applyTraceStageToSteps]
+  );
+
+  // Single authoritative cancellation helper so UI can never stay stuck loading
+  const cancelActiveRequest = useCallback(
+    (reason = 'Dihentikan oleh pengguna') => {
+      requestSeqRef.current += 1;
+      if (errorResetTimerRef.current !== null) {
+        window.clearTimeout(errorResetTimerRef.current);
+        errorResetTimerRef.current = null;
+      }
+      if (activeAbortCtrl.current) {
+        const ctrl = activeAbortCtrl.current;
+        activeAbortCtrl.current = null;
+        try {
+          ctrl.abort();
+        } catch {
+          // ignore
+        }
+      }
+      if (animFrameRef.current) {
+        cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = null;
+      }
+      const runningId = activeRunIdRef.current;
+      if (runningId) {
+        activeRunIdRef.current = null;
+        setActiveRunId(null);
+        appendTraceEvent(
+          runningId,
+          {
+            stage: 'ABORT',
+            level: 'warn',
+            message: reason,
+          },
+          { status: 'aborted', endedAt: Date.now() }
+        );
+      }
+      isLoadingRef.current = false;
+      setIsLoading(false);
+    },
+    [appendTraceEvent]
+  );
+
   // Cleanup on unmount - leaves speechService playing in background per user requirement
   useEffect(() => {
     return () => {
       isMountedRef.current = false;
+      requestSeqRef.current += 1;
+      if (errorResetTimerRef.current !== null) {
+        window.clearTimeout(errorResetTimerRef.current);
+        errorResetTimerRef.current = null;
+      }
       if (activeAbortCtrl.current) {
-        try { activeAbortCtrl.current.abort(); } catch {}
+        try {
+          activeAbortCtrl.current.abort();
+        } catch {}
+        activeAbortCtrl.current = null;
       }
       // Note: Do NOT stop speechService here. Mentor Trading MasterFX remains active in background.
       voiceRecognitionService.abortListening();
@@ -389,17 +569,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   useEffect(() => {
     if (lastSymbolIdRef.current !== currentSymbol.id) {
       lastSymbolIdRef.current = currentSymbol.id;
-
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current);
-        animFrameRef.current = null;
-      }
+      cancelActiveRequest('Pair berganti');
       speechService.stop();
       voiceRecognitionService.abortListening();
-      if (activeAbortCtrl.current) {
-        activeAbortCtrl.current.abort();
-      }
-      setIsLoading(false);
+      setIsSpeakingActive(false);
+      setSpeakingMessageId(null);
       setErrorNotice(null);
       setVoiceState('idle');
       setTranscribedText('');
@@ -541,22 +715,28 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           setShowResetConfirm(false);
           return;
         }
+        cancelActiveRequest('Modal ditutup');
+        setMessages((prev) =>
+          prev
+            .map((m) => (m.isTyping ? { ...m, isTyping: false } : m))
+            .filter((m) => !(m.role === 'assistant' && !m.content && !m.displayedContent))
+        );
+        setVoiceState(speechService.isSpeaking() ? 'speaking' : 'idle');
         voiceRecognitionService.abortListening();
         onClose();
       }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [isOpen, showResetConfirm, onClose]);
+  }, [isOpen, showResetConfirm, cancelActiveRequest, setMessages, onClose]);
 
   // Clear chat history for the active symbol
   const handleClearHistory = useCallback(() => {
-    if (animFrameRef.current) {
-      cancelAnimationFrame(animFrameRef.current);
-      animFrameRef.current = null;
-    }
+    cancelActiveRequest('Riwayat direset');
     speechService.stop();
     voiceRecognitionService.abortListening();
+    setIsSpeakingActive(false);
+    setSpeakingMessageId(null);
     setMessages([]);
     setErrorNotice(null);
     setVoiceState('idle');
@@ -570,7 +750,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       // ignore
     }
     onClearAiExecutionPlan?.(currentSymbol.id);
-  }, [currentSymbol.id, setMessages, onClearAiExecutionPlan]);
+  }, [currentSymbol.id, cancelActiveRequest, setMessages, onClearAiExecutionPlan]);
 
   // Copy text to clipboard
   const handleCopy = useCallback((id: string, text: string) => {
@@ -615,19 +795,21 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     }
   }, [speakingMessageId]);
 
-  // Immediate send message with INSTANT ChatGPT-style replacement & auto speech
+  // Immediate send message with monotonic request guard, clean replacement & live terminal tracing
   const handleSendMessage = useCallback(
-    async (textToSend?: string) => {
-      speechService.prime();
-      // Instantly abort any ongoing speech and typewriter
-      speechService.stop();
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current);
-        animFrameRef.current = null;
-      }
-
+    async (textToSend?: string, sendOpts?: { skipCache?: boolean }) => {
       const query = (textToSend !== undefined ? textToSend : inputMessage).trim();
       if (!query) return;
+
+      speechService.prime();
+      // Cancel any previous in-flight request FIRST so old listeners never clobber new state
+      const wasInterrupted = Boolean(activeAbortCtrl.current || isLoadingRef.current);
+      cancelActiveRequest(wasInterrupted ? 'Diganti dengan perintah baru' : 'Reset sebelum permintaan baru');
+
+      // Stop any ongoing speech cleanly after bumping requestSeqRef
+      speechService.stop();
+      setIsSpeakingActive(false);
+      setSpeakingMessageId(null);
 
       recordAiMindMapCommand(query, currentSymbol.code);
       setMindMapUpdateNonce((n) => n + 1);
@@ -638,23 +820,82 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       voiceRecognitionService.stopListening();
       setAudioLevel(0);
 
-      // Prime audio playback synchronously on user gesture so subsequent speech is never blocked by mobile browser
-      speechService.prime();
+      // Create fresh request ID & AbortController
+      const reqId = ++requestSeqRef.current;
+      const reqController = new AbortController();
+      activeAbortCtrl.current = reqController;
+      const reqSignal = reqController.signal;
 
-      // Immediately cancel any in-flight backend request so the new question takes over instantly
-      if (activeAbortCtrl.current) {
-        activeAbortCtrl.current.abort();
-      }
-      activeAbortCtrl.current = new AbortController();
+      const targetSymbolId = currentSymbol.id;
+      const targetSymbolCode = currentSymbol.code;
+      const tfLabel = humanTf(undefined, granularity);
+      const liveCfg = aiConfigService.getState();
+      const activeProviderName = liveCfg.provider === 'xemarux' ? 'xemarux' : 'deatcode';
+      const activeModelId =
+        activeProviderName === 'xemarux'
+          ? liveCfg.xemaruxModel || 'XemaruX AI'
+          : liveCfg.deatcodeModel || 'Deatcode AI';
+      const activeModelDisplay =
+        activeProviderName === 'xemarux' ? activeXemaruxModelName : activeDeatcodeModelName;
+
+      // Create a new trace run in the Terminal Sandbox
+      const runId = `run-${Date.now()}-${reqId}`;
+      const newRun: AiTraceRun = {
+        id: runId,
+        query,
+        symbol: targetSymbolCode,
+        timeframe: tfLabel,
+        provider: activeProviderName,
+        model: activeModelId,
+        status: 'running',
+        startedAt: Date.now(),
+        steps: applyTraceStageToSteps(createInitialTraceSteps(), 'INIT'),
+        events: [
+          {
+            id: `${runId}-init`,
+            time: Date.now(),
+            stage: 'INIT',
+            level: 'info',
+            message: `Memulai proses AI untuk ${targetSymbolCode} (${tfLabel})`,
+            detail: `Engine: ${activeProviderName.toUpperCase()} • ${activeModelDisplay}`,
+          },
+        ],
+      };
+      activeRunIdRef.current = runId;
+      setActiveRunId(runId);
+      setTraceRuns((prev) => [...prev.slice(-9), newRun]);
+
+      const skipCache = Boolean(sendOpts?.skipCache || shouldSkipNextCacheRef.current || wasInterrupted);
+      shouldSkipNextCacheRef.current = false;
+
+      const isCurrent = () =>
+        isMountedRef.current &&
+        reqId === requestSeqRef.current &&
+        !reqSignal.aborted &&
+        lastSymbolIdRef.current === targetSymbolId;
+
+      // Snapshot clean conversation history BEFORE inserting the new turn (never pass stale interrupted placeholder)
+      const prevMessages = messagesRef.current;
+      const cleanHistory = (() => {
+        const lastIdx = prevMessages.length - 1;
+        if (
+          lastIdx >= 0 &&
+          prevMessages[lastIdx].role === 'assistant' &&
+          (prevMessages[lastIdx].isTyping || !prevMessages[lastIdx].content)
+        ) {
+          return prevMessages.slice(0, Math.max(0, lastIdx - 1));
+        }
+        return prevMessages;
+      })();
 
       const userMsg: ChatMessage = {
-        id: `user-${Date.now()}`,
+        id: `user-${Date.now()}-${reqId}`,
         role: 'user',
         content: query,
         timestamp: new Date(),
       };
 
-      const placeholderId = `assistant-${Date.now()}`;
+      const placeholderId = `assistant-${Date.now()}-${reqId}`;
       const placeholderAiMsg: ChatMessage = {
         id: placeholderId,
         role: 'assistant',
@@ -662,17 +903,17 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         displayedContent: '',
         isTyping: true,
         timestamp: new Date(),
-        service: `Mentor Trading MasterFX (${
-          isXemaruxActive ? activeXemaruxModelName : activeDeatcodeModelName
-        })`,
+        service: `Mentor Trading MasterFX (${activeModelDisplay})`,
       };
 
-      // "ketika baru merespon lalu ada printah lagi maka akan langsung berganti yang baru":
-      // If the last assistant message was still typing/responding, replace it directly with the new response!
+      // Replace interrupted turn immediately so follow-up commands take over cleanly
       setMessages((prev) => {
         const lastIdx = prev.length - 1;
-        if (lastIdx >= 0 && prev[lastIdx].role === 'assistant' && (prev[lastIdx].isTyping || isLoadingRef.current)) {
-          // Drop the interrupted assistant message & its prior question so the new one takes over immediately!
+        if (
+          lastIdx >= 0 &&
+          prev[lastIdx].role === 'assistant' &&
+          (prev[lastIdx].isTyping || (!prev[lastIdx].content && !prev[lastIdx].displayedContent))
+        ) {
           const base = prev.slice(0, Math.max(0, lastIdx - 1));
           return [...base, userMsg, placeholderAiMsg];
         }
@@ -681,6 +922,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
       setInputMessage('');
       setIsModelMenuOpen(false);
+      isLoadingRef.current = true;
       setIsLoading(true);
       setErrorNotice(null);
       setVoiceState('thinking');
@@ -714,21 +956,23 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         selectedDrawingId: selectedPenStrokeId,
       };
 
-      const targetSymbolId = currentSymbol.id;
-      const targetSymbolDecimals = currentSymbol.decimals;
-      const targetSymbolCode = currentSymbol.code;
-
-      const reqSignal = activeAbortCtrl.current.signal;
-
       try {
         const response = await aiChatService.sendChatMessage(
           query,
           context,
-          messages,
-          reqSignal
+          cleanHistory,
+          reqSignal,
+          {
+            skipCache,
+            onTrace: (payload) => {
+              if (reqId === requestSeqRef.current) {
+                appendTraceEvent(runId, payload);
+              }
+            },
+          }
         );
 
-        if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -736,10 +980,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           typeof response?.response === 'string'
             ? response.response
             : String(response?.response ?? '');
-
-        if (reqSignal.aborted || lastSymbolIdRef.current !== targetSymbolId) {
-          return;
-        }
 
         const isDarkUi =
           typeof document !== 'undefined' &&
@@ -818,18 +1058,24 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           }
         }
 
-        const onSpeechFinish = () => {
-          setVoiceState('idle');
-          setCurrentAiSentence('');
-          setTranscribedText('');
-        };
+        if (appliedDrawCount > 0) {
+          appendTraceEvent(
+            runId,
+            {
+              stage: 'DRAW',
+              level: 'success',
+              message: `Menerapkan ${appliedDrawCount} gambar chart otomatis`,
+              detail: appliedDrawLabels.slice(0, 3).join(', ') || undefined,
+            },
+            { drawCount: appliedDrawCount }
+          );
+        }
 
         if (animFrameRef.current) {
           cancelAnimationFrame(animFrameRef.current);
           animFrameRef.current = null;
         }
 
-        // 0ms DIRECT DATA DELIVERY: text and every audio chunk are now fully ready
         setMessages((prev) =>
           prev.map((m) =>
             m.id === placeholderId
@@ -846,30 +1092,74 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               : m
           )
         );
+
+        isLoadingRef.current = false;
         setIsLoading(false);
 
-        // Close the AI popup whenever the AI draws or modifies the chart so the user can watch
-        // the live drawing process unobstructed while Mentor voice playback continues in background.
         if (appliedDrawCount > 0) {
           onClose();
           if (startPendingChartAnimation) {
             const runDraw = startPendingChartAnimation;
-            setTimeout(() => {
+            window.setTimeout(() => {
               runDraw();
             }, 140);
           }
         }
 
+        const onSpeechFinish = () => {
+          if (reqId !== requestSeqRef.current || !isMountedRef.current) return;
+          setIsSpeakingActive(false);
+          setSpeakingMessageId(null);
+          setVoiceState('idle');
+          setCurrentAiSentence('');
+          setTranscribedText('');
+        };
+
         setSpeakingMessageId(placeholderId);
         const spoken = speechService.speak(fullResponse, 'auto', onSpeechFinish);
         if (spoken) {
+          setIsSpeakingActive(true);
           setVoiceState('speaking');
+          appendTraceEvent(runId, {
+            stage: 'TTS',
+            level: 'info',
+            message: 'Memutar suara Mentor Trading MasterFX',
+          });
         } else {
+          setIsSpeakingActive(false);
           setSpeakingMessageId(null);
           onSpeechFinish();
         }
 
-        // Immediate subtitle sync for anime assistant at 0ms
+        activeRunIdRef.current = null;
+        setActiveRunId(null);
+        appendTraceEvent(
+          runId,
+          {
+            stage: 'DONE',
+            level: 'success',
+            message: `Selesai (${response.model || activeModelId})`,
+            detail: [
+              response.fromCache
+                ? 'Cache instan'
+                : typeof response.latencyMs === 'number'
+                  ? `Latensi ${response.latencyMs.toLocaleString('id-ID')} ms`
+                  : '',
+              `${fullResponse.length.toLocaleString('id-ID')} karakter`,
+            ]
+              .filter(Boolean)
+              .join(' • '),
+            meta: {
+              model: response.model || activeModelId,
+              latencyMs: response.latencyMs,
+              promptTokens: response.usage?.promptTokens,
+              completionTokens: response.usage?.completionTokens,
+              fromCache: response.fromCache,
+            },
+          },
+          { status: 'done', endedAt: Date.now(), drawCount: appliedDrawCount }
+        );
+
         const activeSentence =
           speechService.getCurrentSentence() ||
           fullResponse.split(/(?<=[.!?\n])\s+/)[0]?.trim() ||
@@ -878,27 +1168,68 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           setCurrentAiSentence(activeSentence);
         }
 
-        setTimeout(() => {
+        window.setTimeout(() => {
           messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
         }, 0);
       } catch (err: any) {
-        if (reqSignal.aborted) {
+        if (reqId !== requestSeqRef.current || !isMountedRef.current) {
           return;
         }
-        const msg =
-          err?.name === 'AbortError'
-            ? 'Permintaan ke AI timeout. Silakan coba lagi atau ganti model.'
-            : err?.message || 'Gagal memproses analisa. Silakan periksa koneksi internet Anda.';
+        const isUserAbort = reqSignal.aborted;
+        if (isUserAbort) {
+          setMessages((prev) => prev.filter((m) => m.id !== placeholderId));
+          return;
+        }
+        const isTimeout = err?.name === 'AbortError';
+        const msg = isTimeout
+          ? err?.message || 'Permintaan ke AI timeout. Silakan coba lagi atau ganti model.'
+          : err?.message || 'Gagal memproses analisa. Silakan periksa koneksi internet Anda.';
+
+        shouldSkipNextCacheRef.current = true;
+        activeRunIdRef.current = null;
+        setActiveRunId(null);
+        appendTraceEvent(
+          runId,
+          {
+            stage: 'ERROR',
+            level: 'error',
+            message: isTimeout ? 'Permintaan melebihi batas waktu (timeout)' : 'Gagal memproses permintaan AI',
+            detail: msg,
+          },
+          { status: 'error', endedAt: Date.now(), errorMessage: msg }
+        );
+
         setMessages((prev) => prev.filter((m) => m.id !== placeholderId));
         setErrorNotice(msg);
+        isLoadingRef.current = false;
         setIsLoading(false);
         setVoiceState('error');
-        setTimeout(() => {
-          if (isMountedRef.current && voiceStateRef.current === 'error') {
+
+        if (errorResetTimerRef.current !== null) {
+          window.clearTimeout(errorResetTimerRef.current);
+        }
+        errorResetTimerRef.current = window.setTimeout(() => {
+          errorResetTimerRef.current = null;
+          if (isMountedRef.current && reqId === requestSeqRef.current && voiceStateRef.current === 'error') {
             setVoiceState('idle');
             setErrorNotice(null);
           }
-        }, 5000);
+        }, 6000);
+      } finally {
+        if (activeAbortCtrl.current === reqController) {
+          activeAbortCtrl.current = null;
+        }
+        if (reqId === requestSeqRef.current && isMountedRef.current) {
+          if (activeRunIdRef.current === runId) {
+            activeRunIdRef.current = null;
+            setActiveRunId(null);
+          }
+          isLoadingRef.current = false;
+          setIsLoading(false);
+          if (voiceStateRef.current === 'thinking') {
+            setVoiceState(speechService.isSpeaking() ? 'speaking' : 'idle');
+          }
+        }
       }
     },
     [
@@ -913,10 +1244,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       newsHeadlines,
       upcomingEvents,
       activeTab,
-      messages,
       activeDeatcodeModelName,
       activeXemaruxModelName,
-      isXemaruxActive,
       setMessages,
       traderName,
       onApplyAiChartDrawings,
@@ -924,6 +1253,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       existingPenStrokes,
       selectedPenStrokeId,
       onClose,
+      cancelActiveRequest,
+      appendTraceEvent,
+      applyTraceStageToSteps,
     ]
   );
 
@@ -1079,24 +1411,19 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
   // Stop active AI generation and/or speech output cleanly
   const handleStopAiOutput = useCallback(() => {
-    if (activeAbortCtrl.current) {
-      activeAbortCtrl.current.abort();
-      activeAbortCtrl.current = null;
-    }
-    if (animFrameRef.current) {
-      cancelAnimationFrame(animFrameRef.current);
-      animFrameRef.current = null;
-    }
+    shouldSkipNextCacheRef.current = true;
+    cancelActiveRequest('Dihentikan oleh pengguna');
     speechService.stop();
     setIsSpeakingActive(false);
     setSpeakingMessageId(null);
-    setIsLoading(false);
     setCurrentAiSentence('');
     setVoiceState('idle');
     setMessages((prev) =>
-      prev.map((m) => (m.isTyping ? { ...m, isTyping: false } : m)).filter((m) => !(m.role === 'assistant' && !m.content && !m.displayedContent))
+      prev
+        .map((m) => (m.isTyping ? { ...m, isTyping: false } : m))
+        .filter((m) => !(m.role === 'assistant' && !m.content && !m.displayedContent))
     );
-  }, [setMessages]);
+  }, [cancelActiveRequest, setMessages]);
 
   // Toggle microphone manually (push-to-talk / tap-only)
   const toggleMicMute = useCallback(() => {
@@ -1291,14 +1618,18 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
               <span className="w-px h-3.5 sm:h-4 bg-[#e5e5e5] dark:bg-[#2a2e39] mx-0.5 shrink-0" aria-hidden="true" />
 
-              {/* Close Button - Keeps speech active in background per user requirement */}
+              {/* Close Button - Cancels active generation cleanly while keeping speech active in background */}
               <button
                 type="button"
                 id="btn_close_ai_analysis"
                 onClick={() => {
-                  if (activeAbortCtrl.current) {
-                    try { activeAbortCtrl.current.abort(); } catch {}
-                  }
+                  cancelActiveRequest('Modal ditutup');
+                  setMessages((prev) =>
+                    prev
+                      .map((m) => (m.isTyping ? { ...m, isTyping: false } : m))
+                      .filter((m) => !(m.role === 'assistant' && !m.content && !m.displayedContent))
+                  );
+                  setVoiceState(speechService.isSpeaking() ? 'speaking' : 'idle');
                   voiceRecognitionService.abortListening();
                   onClose();
                 }}
@@ -1312,6 +1643,61 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           </div>
         </header>
 
+        {/* ================= TOP SEGMENTED TABS: ASISTEN | RIWAYAT | TERMINAL ================= */}
+        <nav
+          aria-label="Navigasi Panel AI"
+          className="relative z-30 shrink-0 px-3 sm:px-4 pb-2 select-none"
+        >
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-full fintech-capsule">
+            <button
+              type="button"
+              id="tab_ai_assistant"
+              onClick={() => setCenterMode('anime')}
+              className={`h-7 px-2 rounded-full text-[10px] font-mono-num font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.98] ${
+                centerMode === 'anime'
+                  ? BTN_TAB_ACTIVE_FINTECH
+                  : 'text-[#525252] dark:text-[#9ca3af] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+              }`}
+            >
+              <AudioLines className="w-3 h-3 shrink-0" />
+              <span className="truncate">Asisten</span>
+            </button>
+
+            <button
+              type="button"
+              id="tab_ai_history"
+              onClick={() => setCenterMode('history')}
+              className={`h-7 px-2 rounded-full text-[10px] font-mono-num font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.98] ${
+                centerMode === 'history'
+                  ? BTN_TAB_ACTIVE_FINTECH
+                  : 'text-[#525252] dark:text-[#9ca3af] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+              }`}
+            >
+              <MessageSquare className="w-3 h-3 shrink-0" />
+              <span className="truncate">Riwayat ({messages.length})</span>
+            </button>
+
+            <button
+              type="button"
+              id="tab_ai_terminal"
+              onClick={() => setCenterMode('terminal')}
+              className={`h-7 px-2 rounded-full text-[10px] font-mono-num font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.98] relative ${
+                centerMode === 'terminal'
+                  ? BTN_TAB_ACTIVE_FINTECH
+                  : 'text-[#525252] dark:text-[#9ca3af] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
+              }`}
+            >
+              <Terminal className="w-3 h-3 shrink-0" />
+              <span className="truncate">Terminal</span>
+              {isLoading ? (
+                <span className="w-1.5 h-1.5 rounded-full bg-[#ea580c] animate-pulse shrink-0" />
+              ) : traceRuns.length > 0 && traceRuns[traceRuns.length - 1].status === 'error' ? (
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+              ) : null}
+            </button>
+          </div>
+        </nav>
+
         {/* ================= UNIFIED FULL-HEIGHT CONTENT LAYER ================= */}
         <div className="relative z-10 w-full flex-1 min-h-0 flex flex-col text-[#131722] dark:text-[#e5e5e5] overflow-hidden">
           <AnimatePresence mode="wait">
@@ -1322,10 +1708,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.98 }}
                 transition={{ duration: 0.16 }}
-                className="relative flex-1 min-h-0 flex flex-col items-center justify-between pt-1 pb-2 px-2.5 sm:px-4 overflow-hidden"
+                className="relative flex-1 min-h-0 flex flex-col items-center justify-between pt-0.5 pb-1.5 px-2.5 sm:px-4 overflow-hidden"
               >
-                {/* Symmetrical Top Sub-bar aligned flush with header capsule */}
-                <div className="relative z-10 w-full flex items-center justify-between gap-1.5 sm:gap-2 shrink-0">
+                {/* Compact Active Model Sub-bar */}
+                <div className="relative z-10 w-full flex items-center justify-center shrink-0">
                   <button
                     type="button"
                     id="btn_active_ai_model_pill"
@@ -1344,7 +1730,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                               : 'Belum login Deatcode'
                           }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`
                     }
-                    className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[74%] transition-colors ${
+                    className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[92%] transition-colors ${
                       onOpenAiSettings ? 'cursor-pointer hover:border-[#ea580c]/50 active:scale-[0.98]' : 'cursor-default'
                     }`}
                   >
@@ -1394,18 +1780,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         </span>
                       </>
                     )}
-                  </button>
-
-                  {/* Riwayat Button on the right */}
-                  <button
-                    type="button"
-                    id="btn_open_history_top"
-                    onClick={() => setCenterMode('history')}
-                    className="h-7 px-3 rounded-full fintech-pill-inactive text-[#ea580c] dark:text-[#fb923c] transition-colors flex items-center gap-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider cursor-pointer shrink-0"
-                    title="Lihat Riwayat Diskusi Mentor Trading"
-                  >
-                    <MessageSquare className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c] shrink-0" />
-                    <span>Riwayat ({messages.length})</span>
                   </button>
                 </div>
 
@@ -1479,6 +1853,33 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   </div>
                 </div>
               </motion.div>
+            ) : centerMode === 'terminal' ? (
+              <motion.div
+                key="center-terminal"
+                initial={{ opacity: 0, scale: 0.98 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.98 }}
+                transition={{ duration: 0.16 }}
+                className="relative flex-1 flex flex-col w-full min-h-0 overflow-hidden"
+              >
+                <AiTerminalSandbox
+                  runs={traceRuns}
+                  activeRunId={activeRunId}
+                  symbolDisplay={symDisplay}
+                  providerLabel={isXemaruxActive ? 'xemarux' : 'deatcode'}
+                  modelName={isXemaruxActive ? activeXemaruxModelName : activeDeatcodeModelName}
+                  isLoading={isLoading}
+                  onStop={handleStopAiOutput}
+                  onRetry={(q) => handleSendMessage(q, { skipCache: true })}
+                  onClear={() => {
+                    if (!isLoadingRef.current) {
+                      setTraceRuns([]);
+                      setActiveRunId(null);
+                      activeRunIdRef.current = null;
+                    }
+                  }}
+                />
+              </motion.div>
             ) : (
               <motion.div
                 key="center-history"
@@ -1522,16 +1923,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         </button>
                       </div>
                     )}
-                    <button
-                      type="button"
-                      id="btn_back_to_anime"
-                      onClick={() => setCenterMode('anime')}
-                      className="h-7 px-2.5 sm:px-3 rounded-full fintech-capsule text-[#131722] dark:text-[#e5e5e5] hover:text-[#ea580c] dark:hover:text-[#fb923c] transition-colors flex items-center gap-1 text-[10px] font-mono-num font-bold uppercase tracking-wider cursor-pointer shrink-0 active:scale-95"
-                      title="Kembali ke Visualizer Mentor Trading"
-                    >
-                      <ArrowLeft className="w-3 h-3 shrink-0" />
-                      <span>Kembali</span>
-                    </button>
                   </div>
                 </div>
 
@@ -1997,7 +2388,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 </button>
 
                 {/* Primary Circular Stop / Send Button */}
-                {isLoading || isSpeakingActive || voiceState === 'speaking' ? (
+                {isLoading || voiceState === 'thinking' || isSpeakingActive || voiceState === 'speaking' ? (
                   <button
                     type="button"
                     id="btn_stop_ai_speech"

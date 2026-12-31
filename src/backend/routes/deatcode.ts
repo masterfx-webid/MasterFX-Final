@@ -676,14 +676,15 @@ export async function fetchDeatcodeCatalog(
 export async function fetchDeatcodeBalance(
   apiKey: string,
   gatewayUrl?: string,
-  rateRp = DEATCODE_DEFAULT_RATE_RP
+  rateRp = DEATCODE_DEFAULT_RATE_RP,
+  timeoutMs = 9000
 ): Promise<
   | { ok: true; balance: DeatcodeBalanceInfo }
   | { ok: false; status: number; error: string }
 > {
   const safeBase = validateGatewayUrl(gatewayUrl);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   const pickNumber = (...candidates: unknown[]): number | null => {
     for (const c of candidates) {
@@ -1314,6 +1315,11 @@ async function callDeatcodeCompletionOnce(params: {
   );
 
   const attempt = async (useSystemRole: boolean) => {
+    if (parentSignal?.aborted) {
+      const abortErr = new Error('Permintaan dibatalkan oleh klien.');
+      abortErr.name = 'AbortError';
+      return { err: abortErr };
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onAbort = () => controller.abort();
@@ -1517,8 +1523,19 @@ export async function generateWithDeatcode(
     error: 'Server Deatcode gagal merespons. Silakan coba lagi.',
   };
 
+  const totalDeadlineMs = 42_000;
+  const startedAllAt = Date.now();
+
   for (let i = 0; i < candidateModels.length; i++) {
+    if (req.signal?.aborted) {
+      return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
+    }
+    const remainingMs = totalDeadlineMs - (Date.now() - startedAllAt);
+    if (remainingMs < 3500) {
+      break;
+    }
     const candidate = candidateModels[i];
+    const perAttemptBudget = i === 0 ? 22_000 : 14_000;
     const result = await callDeatcodeCompletionOnce({
       gatewayUrl: catalog.gatewayUrl,
       apiKey: session.record.apiKey,
@@ -1526,7 +1543,7 @@ export async function generateWithDeatcode(
       prompt,
       systemPrompt,
       parentSignal: req.signal,
-      timeoutMs: i === 0 ? 22_000 : 16_000,
+      timeoutMs: Math.min(perAttemptBudget, remainingMs),
     });
 
     if (result.ok) {
@@ -1552,10 +1569,12 @@ export async function generateWithDeatcode(
         );
       }
 
+      // Keep post-completion balance refresh tight so text & chart drawings return promptly
       const balRes = await fetchDeatcodeBalance(
         session.record.apiKey,
         catalog.gatewayUrl,
-        catalog.rateRp
+        catalog.rateRp,
+        2500
       );
       if (balRes.ok) {
         session.record.lastBalance = balRes.balance;

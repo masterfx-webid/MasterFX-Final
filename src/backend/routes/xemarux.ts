@@ -1756,6 +1756,11 @@ async function callXemaruxCompletionOnce(params: {
   );
 
   const attempt = async (useSystemRole: boolean, includeTemperature: boolean) => {
+    if (parentSignal?.aborted) {
+      const abortErr = new Error('Permintaan dibatalkan oleh klien.');
+      abortErr.name = 'AbortError';
+      return { err: abortErr };
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onAbort = () => controller.abort();
@@ -1969,8 +1974,19 @@ export async function generateWithXemarux(
     error: 'Server XemaruX gagal merespons. Silakan coba lagi.',
   };
 
+  const totalDeadlineMs = 48_000;
+  const startedAllAt = Date.now();
+
   for (let i = 0; i < candidateModels.length; i++) {
+    if (req.signal?.aborted) {
+      return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
+    }
+    const remainingMs = totalDeadlineMs - (Date.now() - startedAllAt);
+    if (remainingMs < 3500) {
+      break;
+    }
     const candidate = candidateModels[i];
+    const perAttemptBudget = i === 0 ? 28_000 : 14_000;
     const result = await callXemaruxCompletionOnce({
       gatewayUrl: catalog.gatewayUrl,
       apiKey: session.record.apiKey,
@@ -1978,7 +1994,7 @@ export async function generateWithXemarux(
       prompt,
       systemPrompt,
       parentSignal: req.signal,
-      timeoutMs: i === 0 ? 30_000 : 16_000,
+      timeoutMs: Math.min(perAttemptBudget, remainingMs),
     });
 
     if (result.ok) {

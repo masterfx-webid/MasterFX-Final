@@ -50,6 +50,42 @@ import {
   type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
 import type { PenStroke } from '../components/MasterFxChart';
+import type { AiTraceCallback } from '../types/aiTrace';
+
+function createAbortError(message = 'Permintaan AI dibatalkan.'): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException(message, 'AbortError');
+  }
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+export interface AiSendOptions {
+  onTrace?: AiTraceCallback;
+  skipCache?: boolean;
+}
 
 /**
  * Robust formatter to convert any timeframe representation into precise human-readable Indonesian label.
@@ -164,9 +200,18 @@ export interface AiChatResponse {
   provider: string;
   service?: string;
   model?: string;
+  modelName?: string;
   response: string;
   timestamp: string;
   error?: string;
+  latencyMs?: number;
+  promptChars?: number;
+  usage?: {
+    promptTokens?: number;
+    completionTokens?: number;
+  };
+  fallbackFrom?: string;
+  fromCache?: boolean;
   deatcodeBalance?: DeatcodeBalanceInfo | null;
   xemaruxAccount?: XemaruxAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
@@ -2600,44 +2645,126 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     userMessage: string,
     context: AppMarketContext,
     history: ChatMessage[] = [],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options: AiSendOptions = {}
   ): Promise<AiChatResponse> {
-    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
+    const emit = (payload: Parameters<AiTraceCallback>[0]) => {
+      try {
+        options.onTrace?.(payload);
+      } catch {
+        // ignore trace subscriber errors
+      }
+    };
+
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+
     const symCode = context.currentSymbol.code;
+    const candleCount = Array.isArray(context.candles) ? context.candles.length : 0;
     const inv = getActiveIndicatorsInventory(context.smcSettings || DEFAULT_SMC_MTF_SETTINGS, context.granularity);
+    const activeIndicatorCount = inv.activeList.length;
+    const tfLabel = humanTf(undefined, context.granularity);
+
+    emit({
+      stage: 'SCAN',
+      level: 'info',
+      message: `Memindai data pasar ${symCode} (${tfLabel})`,
+      detail: `${candleCount} candle • ${activeIndicatorCount} indikator aktif`,
+      meta: {
+        candleCount,
+        indicatorCount: activeIndicatorCount,
+      },
+    });
+
+    const promptBuildStart = Date.now();
+    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
+    const promptBuildMs = Math.max(1, Date.now() - promptBuildStart);
     const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
+
+    emit({
+      stage: 'CONTEXT',
+      level: 'info',
+      message: `Prompt analisa siap dikirim (${prompt.length.toLocaleString('id-ID')} karakter)`,
+      detail: `Histori ${history.length} pesan • ${promptBuildMs} ms`,
+      meta: {
+        promptChars: prompt.length,
+      },
+    });
+
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
 
     let currentCfg = aiConfigService.getState();
     let activeProvider = currentCfg.provider;
 
-    // Ensure session state is restored before failing
+    // Ensure session state is restored before failing, respecting abort signal
     if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
-      await aiConfigService.restoreXemaruxSession();
+      emit({
+        stage: 'SESSION',
+        level: 'info',
+        message: 'Memverifikasi sesi XemaruX...',
+      });
+      await raceWithAbort(aiConfigService.restoreXemaruxSession(), signal);
       currentCfg = aiConfigService.getState();
     } else if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
-      await aiConfigService.restoreDeatcodeSession();
+      emit({
+        stage: 'SESSION',
+        level: 'info',
+        message: 'Memverifikasi sesi Deatcode...',
+      });
+      await raceWithAbort(aiConfigService.restoreDeatcodeSession(), signal);
       currentCfg = aiConfigService.getState();
+    }
+
+    if (signal?.aborted) {
+      throw createAbortError();
     }
 
     // If preferred provider is disconnected, try restoring & switching to the other provider
     if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
       if (!currentCfg.deatcodeConnected) {
-        await aiConfigService.restoreDeatcodeSession();
+        emit({
+          stage: 'SESSION',
+          level: 'warn',
+          message: 'XemaruX terputus, mengecek cadangan Deatcode...',
+        });
+        await raceWithAbort(aiConfigService.restoreDeatcodeSession(), signal);
         currentCfg = aiConfigService.getState();
       }
       if (currentCfg.deatcodeConnected) {
         activeProvider = 'deatcode';
         aiConfigService.setProvider('deatcode');
+        emit({
+          stage: 'FALLBACK',
+          level: 'warn',
+          message: 'Otomatis beralih ke provider Deatcode',
+        });
       }
     } else if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
       if (!currentCfg.xemaruxConnected) {
-        await aiConfigService.restoreXemaruxSession();
+        emit({
+          stage: 'SESSION',
+          level: 'warn',
+          message: 'Deatcode terputus, mengecek cadangan XemaruX...',
+        });
+        await raceWithAbort(aiConfigService.restoreXemaruxSession(), signal);
         currentCfg = aiConfigService.getState();
       }
       if (currentCfg.xemaruxConnected) {
         activeProvider = 'xemarux';
         aiConfigService.setProvider('xemarux');
+        emit({
+          stage: 'FALLBACK',
+          level: 'warn',
+          message: 'Otomatis beralih ke provider XemaruX',
+        });
       }
+    }
+
+    if (signal?.aborted) {
+      throw createAbortError();
     }
 
     if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
@@ -2651,72 +2778,181 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       );
     }
 
-    if (activeProvider === 'deatcode') {
-      const selectedDeatcodeModel = (currentCfg.deatcodeModel || '').trim() || 'claude-sonnet-4.6';
-      const deatcodeCacheKey = `deatcode:${selectedDeatcodeModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
-      const cachedDc = aiResponseCache.get(deatcodeCacheKey);
-      if (cachedDc && Date.now() - cachedDc.time < CACHE_TTL_MS) {
-        if (!isDegenerateAiResponse(cachedDc.data.response)) {
-          return cachedDc.data;
+    const isDeatcode = activeProvider === 'deatcode';
+    const selectedModel = isDeatcode
+      ? (currentCfg.deatcodeModel || '').trim() || 'claude-sonnet-4.6'
+      : (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-5.5';
+    const cacheKey = `${activeProvider}:${selectedModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
+
+    if (!options.skipCache) {
+      const cached = aiResponseCache.get(cacheKey);
+      if (cached && Date.now() - cached.time < CACHE_TTL_MS) {
+        if (!isDegenerateAiResponse(cached.data.response)) {
+          emit({
+            stage: 'CACHE',
+            level: 'success',
+            message: `Respons diambil dari cache singkat (${selectedModel})`,
+            detail: '0 ms upstream • masih segar (< 15 dtk)',
+            meta: {
+              provider: activeProvider,
+              model: cached.data.model || selectedModel,
+              latencyMs: 0,
+              fromCache: true,
+              promptChars: prompt.length,
+            },
+          });
+          return {
+            ...cached.data,
+            fromCache: true,
+            latencyMs: 0,
+            promptChars: prompt.length,
+          };
         }
-        aiResponseCache.delete(deatcodeCacheKey);
+        aiResponseCache.delete(cacheKey);
       }
+    } else {
+      emit({
+        stage: 'CACHE',
+        level: 'info',
+        message: 'Bypass cache untuk memproses permintaan terbaru',
+      });
+    }
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 35000);
-      if (signal) {
-        signal.addEventListener('abort', () => controller.abort(), { once: true });
-      }
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
 
-      try {
-        const resp = await fetch('/api/ai/chat', {
-          method: 'POST',
-          headers: aiConfigService.getRequestHeaders({ 'X-MasterFX-AI-Provider': 'deatcode' }),
-          credentials: 'include',
-          body: JSON.stringify({
-            prompt,
-            symbol: symCode,
-            userMessage: userMessage.trim(),
-            analysisType: 'deatcode',
-            aiProvider: 'deatcode',
-            deatcodeModel: selectedDeatcodeModel,
-          }),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
+    const clientTimeoutMs = isDeatcode ? 46_000 : 52_000;
+    const providerLabel = isDeatcode ? 'Deatcode' : 'XemaruX';
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, clientTimeoutMs);
 
-        const data = await resp.json().catch(() => ({}));
+    const onParentAbort = () => controller.abort();
+    if (signal) {
+      signal.addEventListener('abort', onParentAbort, { once: true });
+    }
 
-        if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
-          if (resp.status === 401) {
+    const dispatchStart = Date.now();
+    emit({
+      stage: 'DISPATCH',
+      level: 'info',
+      message: `Mengirim ke ${providerLabel} (${selectedModel})`,
+      detail: `Batas waktu ${Math.round(clientTimeoutMs / 1000)} dtk`,
+      meta: {
+        provider: activeProvider,
+        model: selectedModel,
+      },
+    });
+
+    try {
+      const resp = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: aiConfigService.getRequestHeaders({
+          'X-MasterFX-AI-Provider': activeProvider,
+        }),
+        credentials: 'include',
+        body: JSON.stringify({
+          prompt,
+          symbol: symCode,
+          userMessage: userMessage.trim(),
+          analysisType: activeProvider,
+          aiProvider: activeProvider,
+          ...(isDeatcode
+            ? { deatcodeModel: selectedModel }
+            : { xemaruxModel: selectedModel }),
+        }),
+        signal: controller.signal,
+      });
+
+      const data = await resp.json().catch(() => ({}));
+
+      if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
+        if (resp.status === 401) {
+          if (isDeatcode) {
             void aiConfigService.refreshDeatcodeBalance();
+          } else {
+            void aiConfigService.refreshXemaruxStatus();
           }
-          throw new Error(
-            data?.error ||
-              data?.message ||
-              (resp.status === 402
+        }
+        throw new Error(
+          data?.error ||
+            data?.message ||
+            (resp.status === 402
+              ? isDeatcode
                 ? 'Saldo token Deatcode habis. Silakan top up di console.deatcode.com.'
-                : resp.status === 401
-                  ? 'API key atau sesi Deatcode tidak valid. Silakan login ulang di Pengaturan AI.'
-                  : `Deatcode AI gagal merespons (HTTP ${resp.status}).`)
-          );
-        }
+                : 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
+              : resp.status === 401
+                ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
+                : `${providerLabel} AI gagal merespons (HTTP ${resp.status}).`)
+        );
+      }
 
-        const { cleanText: dcCleanText, commands: dcChartDrawings } =
-          extractAndStripAiChartDrawBlocks(data.response);
-        const finalResponse = ensureMentorPersonaAndTraderName(dcCleanText, targetTraderName);
-        if (isDegenerateAiResponse(finalResponse)) {
-          throw new Error('Respon Deatcode AI tidak valid atau terlalu singkat.');
-        }
+      const resolvedModel = String(data.model || selectedModel);
+      const latencyMs =
+        typeof data.latencyMs === 'number' && Number.isFinite(data.latencyMs)
+          ? data.latencyMs
+          : Math.max(1, Date.now() - dispatchStart);
+      const promptTokens =
+        typeof data?.usage?.promptTokens === 'number' && Number.isFinite(data.usage.promptTokens)
+          ? data.usage.promptTokens
+          : undefined;
+      const completionTokens =
+        typeof data?.usage?.completionTokens === 'number' && Number.isFinite(data.usage.completionTokens)
+          ? data.usage.completionTokens
+          : undefined;
 
-        aiConfigService.applyDeatcodeSessionToken(data?.deatcodeSessionToken);
-        const resolvedDeatcodeModel = String(data.model || selectedDeatcodeModel);
-        aiConfigService.recordDeatcodeCompletionMetadata({
-          model: resolvedDeatcodeModel,
-          latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
-          switchToModel: Boolean(data.fallbackFrom && resolvedDeatcodeModel !== selectedDeatcodeModel),
+      if (data.fallbackFrom && resolvedModel !== selectedModel) {
+        emit({
+          stage: 'FALLBACK',
+          level: 'warn',
+          message: `Fallback model: ${String(data.fallbackFrom)} → ${resolvedModel}`,
+          detail: `Latensi ${latencyMs.toLocaleString('id-ID')} ms`,
+          meta: {
+            model: resolvedModel,
+            fallbackFrom: String(data.fallbackFrom),
+            latencyMs,
+          },
         });
+      }
 
+      emit({
+        stage: 'PARSE',
+        level: 'info',
+        message: 'Memproses respons & perintah gambar chart',
+        detail: [
+          `${data.response.length.toLocaleString('id-ID')} char`,
+          `${latencyMs.toLocaleString('id-ID')} ms`,
+          promptTokens || completionTokens
+            ? `Token ${promptTokens || 0} in / ${completionTokens || 0} out`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' • '),
+        meta: {
+          model: resolvedModel,
+          latencyMs,
+          promptTokens,
+          completionTokens,
+        },
+      });
+
+      const { cleanText, commands: chartDrawings } = extractAndStripAiChartDrawBlocks(data.response);
+      const finalResponse = ensureMentorPersonaAndTraderName(cleanText, targetTraderName);
+      if (isDegenerateAiResponse(finalResponse)) {
+        throw new Error(`Respon ${providerLabel} AI tidak valid atau terlalu singkat.`);
+      }
+
+      if (isDeatcode) {
+        aiConfigService.applyDeatcodeSessionToken(data?.deatcodeSessionToken);
+        aiConfigService.recordDeatcodeCompletionMetadata({
+          model: resolvedModel,
+          latencyMs,
+          switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
+        });
         const balance: DeatcodeBalanceInfo | null = data?.deatcodeBalance || null;
         if (balance) {
           aiConfigService.applyDeatcodeBalance(balance);
@@ -2728,87 +2964,29 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           status: true,
           engine: 'deatcode',
           provider: 'deatcode',
-          service:
-            data.service || `Mentor Trading MasterFX (${data.modelName || resolvedDeatcodeModel})`,
-          model: resolvedDeatcodeModel,
+          service: data.service || `Mentor Trading MasterFX (${data.modelName || resolvedModel})`,
+          model: resolvedModel,
+          modelName: data.modelName || resolvedModel,
           response: finalResponse,
           timestamp: data.timestamp || new Date().toISOString(),
+          latencyMs,
+          promptChars: prompt.length,
+          usage: { promptTokens, completionTokens },
+          fallbackFrom: data.fallbackFrom ? String(data.fallbackFrom) : undefined,
+          fromCache: false,
           deatcodeBalance: balance,
-          chartDrawings: dcChartDrawings.length > 0 ? dcChartDrawings : undefined,
+          chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
         };
-        aiResponseCache.set(deatcodeCacheKey, { data: dcSuccess, time: Date.now() });
+        aiResponseCache.set(cacheKey, { data: dcSuccess, time: Date.now() });
         return dcSuccess;
-      } catch (err: any) {
-        clearTimeout(timeoutId);
-        throw err;
-      }
-    }
-
-    const selectedXemaruxModel = (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-5.5';
-    const xemaruxCacheKey = `xemarux:${selectedXemaruxModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
-    const cachedXrx = aiResponseCache.get(xemaruxCacheKey);
-    if (cachedXrx && Date.now() - cachedXrx.time < CACHE_TTL_MS) {
-      if (!isDegenerateAiResponse(cachedXrx.data.response)) {
-        return cachedXrx.data;
-      }
-      aiResponseCache.delete(xemaruxCacheKey);
-    }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 55000);
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort(), { once: true });
-    }
-
-    try {
-      const resp = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: aiConfigService.getRequestHeaders({ 'X-MasterFX-AI-Provider': 'xemarux' }),
-        credentials: 'include',
-        body: JSON.stringify({
-          prompt,
-          symbol: symCode,
-          userMessage: userMessage.trim(),
-          analysisType: 'xemarux',
-          aiProvider: 'xemarux',
-          xemaruxModel: selectedXemaruxModel,
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-
-      const data = await resp.json().catch(() => ({}));
-
-      if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
-        if (resp.status === 401) {
-          void aiConfigService.refreshXemaruxStatus();
-        }
-        throw new Error(
-          data?.error ||
-            data?.message ||
-            (resp.status === 402
-              ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
-              : resp.status === 401
-                ? 'API key atau sesi XemaruX tidak valid. Silakan login ulang di Pengaturan AI.'
-                : `XemaruX AI gagal merespons (HTTP ${resp.status}).`)
-        );
-      }
-
-      const { cleanText: xrxCleanText, commands: xrxChartDrawings } =
-        extractAndStripAiChartDrawBlocks(data.response);
-      const finalResponse = ensureMentorPersonaAndTraderName(xrxCleanText, targetTraderName);
-      if (isDegenerateAiResponse(finalResponse)) {
-        throw new Error('Respon XemaruX AI tidak valid atau terlalu singkat.');
       }
 
       aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
-      const resolvedXemaruxModel = String(data.model || selectedXemaruxModel);
       aiConfigService.recordXemaruxCompletionMetadata({
-        model: resolvedXemaruxModel,
-        latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
-        switchToModel: Boolean(data.fallbackFrom && resolvedXemaruxModel !== selectedXemaruxModel),
+        model: resolvedModel,
+        latencyMs,
+        switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
       });
-
       const account: XemaruxAccountInfo | null = data?.xemaruxAccount || null;
       if (account) {
         aiConfigService.applyXemaruxAccount(account);
@@ -2820,19 +2998,33 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         status: true,
         engine: 'xemarux',
         provider: 'xemarux',
-        service:
-          data.service || `Mentor Trading MasterFX (${data.modelName || resolvedXemaruxModel})`,
-        model: resolvedXemaruxModel,
+        service: data.service || `Mentor Trading MasterFX (${data.modelName || resolvedModel})`,
+        model: resolvedModel,
+        modelName: data.modelName || resolvedModel,
         response: finalResponse,
         timestamp: data.timestamp || new Date().toISOString(),
+        latencyMs,
+        promptChars: prompt.length,
+        usage: { promptTokens, completionTokens },
+        fallbackFrom: data.fallbackFrom ? String(data.fallbackFrom) : undefined,
+        fromCache: false,
         xemaruxAccount: account,
-        chartDrawings: xrxChartDrawings.length > 0 ? xrxChartDrawings : undefined,
+        chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
       };
-      aiResponseCache.set(xemaruxCacheKey, { data: xrxSuccess, time: Date.now() });
+      aiResponseCache.set(cacheKey, { data: xrxSuccess, time: Date.now() });
       return xrxSuccess;
     } catch (err: any) {
-      clearTimeout(timeoutId);
+      if (timedOut && !signal?.aborted) {
+        throw createAbortError(
+          `Permintaan ke ${providerLabel} melebihi batas waktu (${Math.round(clientTimeoutMs / 1000)} dtk).`
+        );
+      }
       throw err;
+    } finally {
+      clearTimeout(timeoutId);
+      if (signal) {
+        signal.removeEventListener('abort', onParentAbort);
+      }
     }
   }
 
