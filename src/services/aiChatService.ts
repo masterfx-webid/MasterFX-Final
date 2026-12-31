@@ -38,7 +38,6 @@ import { getSymbolPipInfo } from '../utils/formatters';
 import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
-  DeatcodeBalanceInfo,
   XemaruxAccountInfo,
 } from './aiConfigService';
 import {
@@ -200,7 +199,7 @@ export function humanTf(tfStr?: string, defaultGranularity?: number): string {
 
 export interface AiChatResponse {
   status: boolean;
-  engine?: 'deatcode' | 'xemarux';
+  engine?: 'xemarux';
   provider: string;
   service?: string;
   model?: string;
@@ -216,7 +215,6 @@ export interface AiChatResponse {
   };
   fallbackFrom?: string;
   fromCache?: boolean;
-  deatcodeBalance?: DeatcodeBalanceInfo | null;
   xemaruxAccount?: XemaruxAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
 }
@@ -2865,8 +2863,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
     // Always reserve historySection + closingReminder inside tailBlock so multi-turn memory
     // and Alat Gambar rules are NEVER truncated out regardless of prompt size.
-    const activeProvider = aiConfigService.getState().provider;
-    const isProviderRich = activeProvider === 'deatcode' || activeProvider === 'xemarux';
+    const isProviderRich = true;
     const maxTotalChars = isChartDrawOrEdit
       ? isProviderRich ? 20500 : 15000
       : isProviderRich ? 15500 : 11800;
@@ -2899,7 +2896,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
   }
 
   /**
-   * Send a chat message using the active AI provider configured in AI Settings (Deatcode or XemaruX)
+   * Send a chat message using XemaruX AI configured in AI Settings
    */
   public async sendChatMessage(
     userMessage: string,
@@ -2957,10 +2954,10 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     }
 
     let currentCfg = aiConfigService.getState();
-    let activeProvider = currentCfg.provider;
+    const activeProvider = 'xemarux' as const;
 
     // Ensure session state is restored before failing, respecting abort signal
-    if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
+    if (!currentCfg.xemaruxConnected) {
       emit({
         stage: 'SESSION',
         level: 'info',
@@ -2968,80 +2965,19 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       });
       await raceWithAbort(aiConfigService.restoreXemaruxSession(), signal);
       currentCfg = aiConfigService.getState();
-    } else if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
-      emit({
-        stage: 'SESSION',
-        level: 'info',
-        message: 'Memverifikasi sesi Deatcode...',
-      });
-      await raceWithAbort(aiConfigService.restoreDeatcodeSession(), signal);
-      currentCfg = aiConfigService.getState();
     }
 
     if (signal?.aborted) {
       throw createAbortError();
     }
 
-    // If preferred provider is disconnected, try restoring & switching to the other provider
-    if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
-      if (!currentCfg.deatcodeConnected) {
-        emit({
-          stage: 'SESSION',
-          level: 'warn',
-          message: 'XemaruX terputus, mengecek cadangan Deatcode...',
-        });
-        await raceWithAbort(aiConfigService.restoreDeatcodeSession(), signal);
-        currentCfg = aiConfigService.getState();
-      }
-      if (currentCfg.deatcodeConnected) {
-        activeProvider = 'deatcode';
-        aiConfigService.setProvider('deatcode');
-        emit({
-          stage: 'FALLBACK',
-          level: 'warn',
-          message: 'Otomatis beralih ke provider Deatcode',
-        });
-      }
-    } else if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
-      if (!currentCfg.xemaruxConnected) {
-        emit({
-          stage: 'SESSION',
-          level: 'warn',
-          message: 'Deatcode terputus, mengecek cadangan XemaruX...',
-        });
-        await raceWithAbort(aiConfigService.restoreXemaruxSession(), signal);
-        currentCfg = aiConfigService.getState();
-      }
-      if (currentCfg.xemaruxConnected) {
-        activeProvider = 'xemarux';
-        aiConfigService.setProvider('xemarux');
-        emit({
-          stage: 'FALLBACK',
-          level: 'warn',
-          message: 'Otomatis beralih ke provider XemaruX',
-        });
-      }
-    }
-
-    if (signal?.aborted) {
-      throw createAbortError();
-    }
-
-    if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
+    if (!currentCfg.xemaruxConnected) {
       throw new Error(
-        'Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key Deatcode atau XemaruX Anda.'
-      );
-    }
-    if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
-      throw new Error(
-        'Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key Deatcode atau XemaruX Anda.'
+        'Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key XemaruX Anda.'
       );
     }
 
-    const isDeatcode = activeProvider === 'deatcode';
-    const selectedModel = isDeatcode
-      ? (currentCfg.deatcodeModel || '').trim() || 'claude-sonnet-4.6'
-      : (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-5.5';
+    const selectedModel = (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-4.5';
     const existingCount = Array.isArray(context.existingDrawings) ? context.existingDrawings.length : 0;
     const isFollowUpChartAction =
       isExplicitChartEditRequest(userMessage) ||
@@ -3087,8 +3023,8 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       throw createAbortError();
     }
 
-    const clientTimeoutMs = isDeatcode ? 46_000 : 52_000;
-    const providerLabel = isDeatcode ? 'Deatcode' : 'XemaruX';
+    const clientTimeoutMs = 52_000;
+    const providerLabel = 'XemaruX';
     const controller = new AbortController();
     let timedOut = false;
     const timeoutId = setTimeout(() => {
@@ -3126,9 +3062,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           userMessage: userMessage.trim(),
           analysisType: activeProvider,
           aiProvider: activeProvider,
-          ...(isDeatcode
-            ? { deatcodeModel: selectedModel }
-            : { xemaruxModel: selectedModel }),
+          xemaruxModel: selectedModel,
         }),
         signal: controller.signal,
       });
@@ -3137,19 +3071,13 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
       if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
         if (resp.status === 401) {
-          if (isDeatcode) {
-            void aiConfigService.refreshDeatcodeBalance();
-          } else {
-            void aiConfigService.refreshXemaruxStatus();
-          }
+          void aiConfigService.refreshXemaruxStatus();
         }
         throw new Error(
           data?.error ||
             data?.message ||
             (resp.status === 402
-              ? isDeatcode
-                ? 'Saldo token Deatcode habis. Silakan top up di console.deatcode.com.'
-                : 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
+              ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
               : resp.status === 401
                 ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
                 : `${providerLabel} AI gagal merespons (HTTP ${resp.status}).`)
@@ -3211,41 +3139,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         finalResponse = 'Siap, gambar sudah saya buat langsung di chart.';
       } else if (isDegenerateAiResponse(finalResponse)) {
         throw new Error(`Respon ${providerLabel} AI tidak valid atau terlalu singkat.`);
-      }
-
-      if (isDeatcode) {
-        aiConfigService.applyDeatcodeSessionToken(data?.deatcodeSessionToken);
-        aiConfigService.recordDeatcodeCompletionMetadata({
-          model: resolvedModel,
-          latencyMs,
-          switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
-        });
-        const balance: DeatcodeBalanceInfo | null = data?.deatcodeBalance || null;
-        if (balance) {
-          aiConfigService.applyDeatcodeBalance(balance);
-        } else {
-          void aiConfigService.refreshDeatcodeBalance();
-        }
-
-        const dcSuccess: AiChatResponse = {
-          status: true,
-          engine: 'deatcode',
-          provider: 'deatcode',
-          service: data.service || `Mentor Trading MasterFX (${data.modelName || resolvedModel})`,
-          model: resolvedModel,
-          modelName: data.modelName || resolvedModel,
-          response: finalResponse,
-          timestamp: data.timestamp || new Date().toISOString(),
-          latencyMs,
-          promptChars: prompt.length,
-          usage: { promptTokens, completionTokens },
-          fallbackFrom: data.fallbackFrom ? String(data.fallbackFrom) : undefined,
-          fromCache: false,
-          deatcodeBalance: balance,
-          chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
-        };
-        aiResponseCache.set(cacheKey, { data: dcSuccess, time: Date.now() });
-        return dcSuccess;
       }
 
       aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);

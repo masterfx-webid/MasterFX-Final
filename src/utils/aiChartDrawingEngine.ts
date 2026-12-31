@@ -445,7 +445,7 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  * TABEL & CATATAN: WAJIB taruh di ruang kosong (gunakan "position":"top-left" atau "bottom-left" sesuai bagian "Peta Tata Letak Chart"), JANGAN PERNAH menaruh table/callout/note di tengah candle aktif atau di atas box R:R!`,
     `  * BOX R:R (long_position/short_position): Jika area harga padat atau terdapat >1 setup, set "posAlwaysShowStats":false (tampil box saja) atau "posFontSize":8,"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true agar rapi & tidak menutupi candle. Beri "bar1"/"bar2" berbeda jika lebih dari 1 box R:R agar tidak bertumpuk persis.`,
     `  * HIERARKI LABEL: Label singkat padat (maks 2-4 kata, mis. "H4 Supply", "M5 BOS", "M5 FVG"). Gunakan "fontSize":8-9.5, "hAlign":"right" untuk horizontal/fib dan "hAlign":"left" untuk rectangle agar tidak saling tabrakan.`,
-    `  * ANCHOR CANDLE ASAL AKURAT: Setiap OB/FVG/IFVG/Supply/Demand/BOS/CHoCH/Fib/Channel/Trendline WAJIB memakai "time1" (unix detik asli dari data Full-History/MTF/Indikator) dan/atau "bar1" (-N tepat pada candle asal terjadinya). Zona rectangle aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain.`,
+    `  * ANCHOR CANDLE ASAL AKURAT: Setiap OB/FVG/IFVG/Supply/Demand/BOS/CHoCH/Fib/Channel/Trendline WAJIB memakai "time1" (unix detik asli dari data Full-History/MTF/Indikator) dan/atau "bar1" (-N tepat pada candle asal terjadinya). Zona rectangle, box R:R, dan level Fib aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain (hanya berhenti jika "extendRight":false untuk ilustrasi bebas).`,
     `  * GAYA VISUAL HARMONIS TEMA CANDLE: Semua garis/trendline/ray/fib/panah WAJIB tipis "width":1. Semua box/zona/rectangle/circle/ellipse/triangle WAJIB "showBorder":false dengan fill transparan halus ("fillOpacity":0.10-0.16). JANGAN memaksa warna hex manual oranye/coklat — gunakan "tone" agar warna OTOMATIS mengikuti warna candle aktif trader: "tone":"bull" (warna candle naik), "tone":"bear" (warna candle turun), "tone":"neutral" (tinta netral kontras untuk struktur/BOS/CHoCH/tabel), "tone":"gold" (emas halus HTF/likuiditas), "tone":"violet" (ungu halus Fib/Harmonic/IFVG).`,
     `  * KONSISTENSI & AKURASI WAJIB (CEK SEBELUM EMIT): (1) Status Premium/Discount WAJIB memakai "Active Dealing Range" (swing leg terakhir), BUKAN tertukar dengan rentang all-time! (2) Narasi HTF Bias & skor B/S di tabel WAJIB selaras 100% dengan data MTF & Konfluensi (dilarang menulis "Bear" bila skor menunjukkan mayoritas Bull). (3) Dilarang menggambar Setup Counter-Trend (mis. Short saat CHoCH Bull + Bull FVG fresh kuat) kecuali secara eksplisit diberi alasan sweep/konfirmasi & invalidasi ketat. (4) Untuk zona/level lintas timeframe (mis. H1/H4/D1), selalu sertakan tag TF pada label (mis. "H1 OB", "H4 BSL", "M15 FVG"). (5) Tabel WAJIB tanpa baris kosong dan tanpa tanda koma sebagai pemisah kolom (pakai array "cells" bersih sesuai jumlah "rows"x"cols").`,
     `- Pastikan setiap gambar cocok 100% dengan analisa & angka harga pada jawabanmu.`,
@@ -1658,6 +1658,9 @@ function organizeAiChartDrawingsLayout(
         if (s.points[1] && typeof s.points[1].time === 'number' && posRank > 0) {
           s.points[1].time = s.points[1].time + posRank * granSec * 6;
         }
+        if (typeof s.extendBarsForward === 'number' && s.extendBarsForward > 0 && posRank > 0) {
+          s.extendBarsForward = s.extendBarsForward + posRank * 6;
+        }
       }
       return s;
     }
@@ -1803,11 +1806,6 @@ function normalizeSandboxPrimitive(
     if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
     const t1 = findNearestCandleTime(candles, raw.time1 ?? raw.time, raw.bar1 ?? raw.bar ?? -20, granularity);
     const isForwardShape = resolvedKind === 'zone' || resolvedKind === 'rect';
-    const hasExplicitHistEnd =
-      (typeof raw.bar2 === 'number' && raw.bar2 < -2) ||
-      (candles.length > 0 &&
-        typeof normalizeUnixSec(raw.time2) === 'number' &&
-        normalizeUnixSec(raw.time2)! < Number(candles[candles.length - 1].time) - Math.max(60, granularity || 300) * 2);
     const rawT2 = findNearestCandleTime(
       candles,
       raw.time2,
@@ -1817,9 +1815,9 @@ function normalizeSandboxPrimitive(
     const forwardEdgeT = resolveTimeForOffset(
       candles,
       granularity,
-      Math.max(AI_DRAWING_FORWARD_BARS, typeof raw.bar2 === 'number' ? raw.bar2 : AI_DRAWING_FORWARD_BARS)
+      Math.max(AI_DRAWING_FORWARD_BARS, typeof raw.bar2 === 'number' && raw.bar2 > 0 ? raw.bar2 : AI_DRAWING_FORWARD_BARS)
     );
-    const t2 = isForwardShape && !hasExplicitHistEnd && raw.extendRight !== false
+    const t2 = isForwardShape && raw.extendRight !== false
       ? Math.max(rawT2, forwardEdgeT)
       : rawT2;
     anchors.push({ time: t1, price: p1 });
@@ -1919,10 +1917,7 @@ function convertCommandToPenStroke(
     const hasAnyExtendingRect = normalizedShapes.some(
       (sh) => (sh.kind === 'zone' || sh.kind === 'rect') && sh.extendRight !== false
     );
-    const shouldStayBounded =
-      cmd.extendRight === false ||
-      (typeof cmd.bar2 === 'number' && cmd.bar2 < -2) ||
-      !hasAnyExtendingRect;
+    const shouldStayBounded = cmd.extendRight === false || !hasAnyExtendingRect;
 
     return {
       id: makeStrokeId(symbolId, 'sandbox', idx),
@@ -1946,7 +1941,11 @@ function convertCommandToPenStroke(
       points: boundingPoints,
       extendBarsForward: shouldStayBounded
         ? 0
-        : Math.max(AI_DRAWING_FORWARD_BARS, typeof cmd.bar2 === 'number' ? Math.round(cmd.bar2) : AI_DRAWING_FORWARD_BARS),
+        : Math.max(
+            AI_DRAWING_FORWARD_BARS,
+            typeof cmd.bar2 === 'number' && cmd.bar2 > 0 ? Math.round(cmd.bar2) : AI_DRAWING_FORWARD_BARS
+          ),
+      ...(cmd.extendRight === false ? { aiManuallyBounded: true } : {}),
       sandboxShapes: normalizedShapes,
     };
   }
@@ -1995,9 +1994,13 @@ function convertCommandToPenStroke(
     }
 
     const tStart = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -2, granularity);
-    const rawPosEnd = findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? Math.max(AI_DRAWING_FORWARD_BARS, 14), granularity);
+    const posForwardBars = Math.max(
+      AI_DRAWING_FORWARD_BARS,
+      typeof cmd.bar2 === 'number' && cmd.bar2 > 0 ? Math.round(cmd.bar2) : 14
+    );
+    const rawPosEnd = findNearestCandleTime(candles, cmd.time2, posForwardBars, granularity);
     const minPosEnd = resolveTimeForOffset(candles, granularity, AI_DRAWING_FORWARD_BARS);
-    const tEnd = cmd.bar2 !== undefined && cmd.bar2 < -2 ? rawPosEnd : Math.max(rawPosEnd, minPosEnd);
+    const tEnd = cmd.extendRight === false ? rawPosEnd : Math.max(rawPosEnd, minPosEnd);
 
     const basePosCfg = buildDefaultAiPositionConfig(effectiveDark, candleTheme);
     const hidePosStats = cmd.showLabel === false || cmd.posAlwaysShowStats === false;
@@ -2069,9 +2072,11 @@ function convertCommandToPenStroke(
           ...(cmd.posShowQty !== undefined ? { quantity: cmd.posShowQty } : {}),
         },
       },
+      extendBarsForward: cmd.extendRight === false ? 0 : posForwardBars,
+      ...(cmd.extendRight === false ? { aiManuallyBounded: true } : {}),
       tpPrice: tp,
       slPrice: sl,
-      points: [makePoint(tStart, entry), makePoint(tEnd > tStart ? tEnd : resolveTimeForOffset(candles, granularity, 14), tp)],
+      points: [makePoint(tStart, entry), makePoint(tEnd > tStart ? tEnd : resolveTimeForOffset(candles, granularity, posForwardBars), tp)],
     };
   }
 
@@ -2327,13 +2332,10 @@ function convertCommandToPenStroke(
   if (isBoxLike && Math.abs(p1 - p2) < 1e-10) return null;
 
   const isForwardZone = toolId === 'rectangle' || toolId === 'rotated_rectangle';
+  const isForwardFib =
+    toolId === 'fib_retracement' || toolId === 'fib_extension' || toolId === 'fib_channel';
   const granSec = Math.max(60, granularity || 300);
-  const lastBarTime = candles.length > 0 ? Number(candles[candles.length - 1].time) : 0;
-  const normTime2 = normalizeUnixSec(cmd.time2);
-  const hasExplicitHistoricalEnd =
-    isForwardZone &&
-    ((typeof cmd.bar2 === 'number' && cmd.bar2 < -2) ||
-      (normTime2 !== undefined && lastBarTime > 0 && normTime2 < lastBarTime - granSec * 2));
+  const explicitNoExtend = cmd.extendRight === false;
 
   const t1 = findNearestCandleTime(
     candles,
@@ -2360,7 +2362,7 @@ function convertCommandToPenStroke(
     typeof cmd.bar2 === 'number' && cmd.bar2 > 0 ? Math.round(cmd.bar2) : AI_DRAWING_FORWARD_BARS
   );
   const forwardTargetTime = resolveTimeForOffset(candles, granularity, forwardTargetBars);
-  const t2 = isForwardZone && !hasExplicitHistoricalEnd
+  const t2 = isForwardZone && !explicitNoExtend
     ? Math.max(rawT2, forwardTargetTime)
     : rawT2;
 
@@ -2457,8 +2459,11 @@ function convertCommandToPenStroke(
     textVAlign: cmd.vAlign || 'top',
     extendLeft: typeof cmd.extendLeft === 'boolean' ? cmd.extendLeft : toolId === 'extended_line',
     extendRight: typeof cmd.extendRight === 'boolean' ? cmd.extendRight : toolId === 'ray' || toolId === 'extended_line',
-    ...(isForwardZone
-      ? { extendBarsForward: hasExplicitHistoricalEnd || cmd.extendRight === false ? 0 : forwardTargetBars }
+    ...(isForwardZone || isForwardFib
+      ? {
+          extendBarsForward: explicitNoExtend ? 0 : forwardTargetBars,
+          ...(explicitNoExtend ? { aiManuallyBounded: true } : {}),
+        }
       : {}),
     arrowHead: toolId === 'arrow' || toolId === 'arrow_marker',
     rightArrow: toolId === 'arrow' || toolId === 'arrow_marker',
@@ -3163,19 +3168,51 @@ function applyPatchToStroke(
     next.points[0].time = findNearestCandleTime(candles, cmd.time1, -10, granularity);
   }
   if (next.points.length > 1) {
+    const isPatchForwardTool =
+      next.toolId === 'rectangle' ||
+      next.toolId === 'rotated_rectangle' ||
+      next.toolId === 'long_position' ||
+      next.toolId === 'short_position' ||
+      next.toolId === 'fib_retracement' ||
+      next.toolId === 'fib_extension';
     if (typeof cmd.bar2 === 'number') {
       next.points[next.points.length - 1].time = resolveTimeForOffset(candles, granularity, cmd.bar2);
-      if (next.toolId === 'rectangle' || next.toolId === 'rotated_rectangle') {
-        next.extendBarsForward = cmd.bar2 < -2 ? 0 : Math.max(AI_DRAWING_FORWARD_BARS, Math.round(cmd.bar2));
+      if (isPatchForwardTool) {
+        if (cmd.extendRight === false) {
+          next.extendBarsForward = 0;
+          next.aiManuallyBounded = true;
+        } else {
+          next.extendBarsForward = Math.max(AI_DRAWING_FORWARD_BARS, Math.round(cmd.bar2));
+          next.aiManuallyBounded = false;
+        }
       }
     } else if (typeof cmd.time2 === 'number') {
       const nextT2 = findNearestCandleTime(candles, cmd.time2, 0, granularity);
       next.points[next.points.length - 1].time = nextT2;
-      if (next.toolId === 'rectangle' || next.toolId === 'rotated_rectangle') {
-        const lastT = candles.length > 0 ? Number(candles[candles.length - 1].time) : 0;
-        const g = Math.max(60, granularity || 300);
-        next.extendBarsForward = lastT > 0 && nextT2 < lastT - g * 2 ? 0 : AI_DRAWING_FORWARD_BARS;
+      if (isPatchForwardTool) {
+        if (cmd.extendRight === false) {
+          next.extendBarsForward = 0;
+          next.aiManuallyBounded = true;
+        } else {
+          next.extendBarsForward = Math.max(
+            AI_DRAWING_FORWARD_BARS,
+            typeof next.extendBarsForward === 'number' && next.extendBarsForward > 0
+              ? next.extendBarsForward
+              : AI_DRAWING_FORWARD_BARS
+          );
+          next.aiManuallyBounded = false;
+        }
       }
+    }
+    if (cmd.extendRight === false && isPatchForwardTool) {
+      next.extendBarsForward = 0;
+      next.aiManuallyBounded = true;
+    } else if (cmd.extendRight === true && isPatchForwardTool) {
+      next.aiManuallyBounded = false;
+      next.extendBarsForward =
+        typeof next.extendBarsForward === 'number' && next.extendBarsForward > 0
+          ? next.extendBarsForward
+          : AI_DRAWING_FORWARD_BARS;
     }
   }
 

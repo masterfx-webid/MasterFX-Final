@@ -1,12 +1,11 @@
 import { errorResponse, corsHeadersForRequest } from '../utils';
 import { Env } from '../types';
-import { generateWithDeatcode } from './deatcode';
 import { generateWithXemarux } from './xemarux';
 
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
-export type ActiveAiProvider = 'deatcode' | 'xemarux';
+export type ActiveAiProvider = 'xemarux';
 
 export function isDegenerateAiResponse(raw: string): boolean {
   const text = (raw || '').trim();
@@ -183,30 +182,10 @@ export function cleanPlainText(raw: string): string {
   return text.trim();
 }
 
-function hasSessionHint(req: Request, provider: ActiveAiProvider): boolean {
+function hasXemaruxSessionHint(req: Request): boolean {
   const cookie = req.headers.get('cookie') || '';
-  if (provider === 'deatcode') {
-    const header = (req.headers.get('x-deatcode-session') || '').trim();
-    return Boolean(header) || /\bmfx_dc_session=/.test(cookie);
-  }
   const header = (req.headers.get('x-xemarux-session') || '').trim();
   return Boolean(header) || /\bmfx_xrx_session=/.test(cookie);
-}
-
-function resolvePreferredProvider(
-  req: Request,
-  explicit?: string
-): ActiveAiProvider[] {
-  const raw = (explicit || req.headers.get('x-masterfx-ai-provider') || '')
-    .trim()
-    .toLowerCase();
-  if (raw === 'xemarux') return ['xemarux', 'deatcode'];
-  if (raw === 'deatcode') return ['deatcode', 'xemarux'];
-  // If no explicit provider header, prioritize whichever session cookie/header exists
-  const hasXrx = hasSessionHint(req, 'xemarux');
-  const hasDc = hasSessionHint(req, 'deatcode');
-  if (hasXrx && !hasDc) return ['xemarux', 'deatcode'];
-  return ['deatcode', 'xemarux'];
 }
 
 export type ActiveAiSuccess = {
@@ -221,7 +200,6 @@ export type ActiveAiSuccess = {
   completionTokens?: number;
   sessionToken?: string;
   setCookieHeader?: string;
-  deatcodeBalance?: unknown;
   xemaruxAccount?: unknown;
 };
 
@@ -241,7 +219,6 @@ export async function generateWithActiveAi(
   options: {
     env?: Env;
     preferredProvider?: string;
-    deatcodeModel?: string;
     xemaruxModel?: string;
     allowProviderFallback?: boolean;
   } = {}
@@ -250,105 +227,49 @@ export async function generateWithActiveAi(
   if (!trimmedPrompt) {
     return {
       ok: false,
-      provider: 'deatcode',
+      provider: 'xemarux',
       status: 400,
       error: 'Parameter prompt diperlukan.',
     };
   }
 
-  const order = resolvePreferredProvider(req, options.preferredProvider);
-  const allowFallback = options.allowProviderFallback !== false;
-  const candidates = allowFallback ? order : [order[0]];
-
-  // Fast exit without any upstream call if neither provider has a session cookie or header
-  const withHints = candidates.filter((p) => hasSessionHint(req, p));
-  if (withHints.length === 0) {
-    const primary = order[0];
+  if (!hasXemaruxSessionHint(req)) {
     return {
       ok: false,
-      provider: primary,
+      provider: 'xemarux',
       status: 401,
-      error: `Belum login ${primary === 'xemarux' ? 'XemaruX' : 'Deatcode'}. Buka Pengaturan AI lalu masukkan API key Anda.`,
+      error: 'Belum login XemaruX. Buka Pengaturan AI lalu masukkan API key Anda.',
     };
   }
 
-  let lastFailure: ActiveAiFailure | null = null;
-
-  for (const provider of withHints) {
-    if (provider === 'deatcode') {
-      const dcModel =
-        (options.deatcodeModel || req.headers.get('x-deatcode-model') || '').trim();
-      const dcRes = await generateWithDeatcode(req, trimmedPrompt, dcModel, { env: options.env });
-      if (dcRes.ok) {
-        return {
-          ok: true,
-          provider: 'deatcode',
-          text: dcRes.text,
-          model: dcRes.model,
-          modelName: dcRes.modelName,
-          elapsedMs: dcRes.elapsedMs,
-          fallbackFrom: dcRes.fallbackFrom,
-          promptTokens: dcRes.promptTokens,
-          completionTokens: dcRes.completionTokens,
-          sessionToken: dcRes.sessionToken,
-          setCookieHeader: dcRes.setCookieHeader,
-          deatcodeBalance: dcRes.balance,
-        };
-      }
-      const fail = dcRes as { ok: false; status: number; error: string; setCookieHeader?: string };
-      lastFailure = {
-        ok: false,
-        provider: 'deatcode',
-        status: fail.status,
-        error: fail.error,
-        setCookieHeader: fail.setCookieHeader,
-      };
-      // Only fall back to another connected provider on auth/quota/unavailable errors
-      if (!allowFallback || (fail.status !== 401 && fail.status !== 402 && fail.status < 500)) {
-        break;
-      }
-    } else {
-      const xrxModel =
-        (options.xemaruxModel || req.headers.get('x-xemarux-model') || '').trim();
-      const xrxRes = await generateWithXemarux(req, trimmedPrompt, xrxModel, { env: options.env });
-      if (xrxRes.ok) {
-        return {
-          ok: true,
-          provider: 'xemarux',
-          text: xrxRes.text,
-          model: xrxRes.model,
-          modelName: xrxRes.modelName,
-          elapsedMs: xrxRes.elapsedMs,
-          fallbackFrom: xrxRes.fallbackFrom,
-          promptTokens: xrxRes.promptTokens,
-          completionTokens: xrxRes.completionTokens,
-          sessionToken: xrxRes.sessionToken,
-          setCookieHeader: xrxRes.setCookieHeader,
-          xemaruxAccount: xrxRes.account,
-        };
-      }
-      const fail = xrxRes as { ok: false; status: number; error: string; setCookieHeader?: string };
-      lastFailure = {
-        ok: false,
-        provider: 'xemarux',
-        status: fail.status,
-        error: fail.error,
-        setCookieHeader: fail.setCookieHeader,
-      };
-      if (!allowFallback || (fail.status !== 401 && fail.status !== 402 && fail.status < 500)) {
-        break;
-      }
-    }
+  const xrxModel =
+    (options.xemaruxModel || req.headers.get('x-xemarux-model') || '').trim();
+  const xrxRes = await generateWithXemarux(req, trimmedPrompt, xrxModel, { env: options.env });
+  if (xrxRes.ok) {
+    return {
+      ok: true,
+      provider: 'xemarux',
+      text: xrxRes.text,
+      model: xrxRes.model,
+      modelName: xrxRes.modelName,
+      elapsedMs: xrxRes.elapsedMs,
+      fallbackFrom: xrxRes.fallbackFrom,
+      promptTokens: xrxRes.promptTokens,
+      completionTokens: xrxRes.completionTokens,
+      sessionToken: xrxRes.sessionToken,
+      setCookieHeader: xrxRes.setCookieHeader,
+      xemaruxAccount: xrxRes.account,
+    };
   }
 
-  return (
-    lastFailure || {
-      ok: false,
-      provider: order[0],
-      status: 401,
-      error: 'Belum ada AI yang terhubung. Silakan login di Pengaturan AI.',
-    }
-  );
+  const fail = xrxRes as { ok: false; status: number; error: string; setCookieHeader?: string };
+  return {
+    ok: false,
+    provider: 'xemarux',
+    status: fail.status,
+    error: fail.error,
+    setCookieHeader: fail.setCookieHeader,
+  };
 }
 
 export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<Response> {
@@ -356,8 +277,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     let prompt = '';
     let symbol = '';
     let analysisType = '';
-    let requestedAiProviderParam = '';
-    let requestedDeatcodeModelParam = '';
     let requestedXemaruxModelParam = '';
 
     if (req.method === 'POST') {
@@ -366,10 +285,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         prompt = typeof body?.prompt === 'string' ? body.prompt : '';
         symbol = typeof body?.symbol === 'string' ? body.symbol : '';
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
-        requestedAiProviderParam =
-          typeof body?.aiProvider === 'string' ? body.aiProvider.trim().toLowerCase() : '';
-        requestedDeatcodeModelParam =
-          typeof body?.deatcodeModel === 'string' ? body.deatcodeModel.trim() : '';
         requestedXemaruxModelParam =
           typeof body?.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
       } catch {
@@ -387,21 +302,10 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       return errorResponse('Parameter prompt diperlukan', 400);
     }
 
-    const explicitProvider =
-      requestedAiProviderParam ||
-      (req.headers.get('x-masterfx-ai-provider') || '').trim().toLowerCase();
-
     const aiRes = await generateWithActiveAi(req, prompt.trim(), {
       env,
-      preferredProvider:
-        explicitProvider === 'deatcode' || explicitProvider === 'xemarux'
-          ? explicitProvider
-          : undefined,
-      deatcodeModel: requestedDeatcodeModelParam,
+      preferredProvider: 'xemarux',
       xemaruxModel: requestedXemaruxModelParam,
-      // Honor explicit chat provider selection strictly when user asks directly; allow fallback for auxiliary menus
-      allowProviderFallback:
-        analysisType === 'mindmap' || analysisType === 'macro_catalyst' || !explicitProvider,
     });
 
     if (!aiRes.ok) {
@@ -423,8 +327,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     const cleaned = cleanAiResponseText(aiRes.text) || aiRes.text.trim();
     if (isDegenerateAiResponse(cleaned)) {
-      const label = aiRes.provider === 'xemarux' ? 'XemaruX' : 'Deatcode';
-      return errorResponse(`Respons ${label} AI terlalu singkat. Silakan coba lagi.`, 502);
+      return errorResponse('Respons XemaruX AI terlalu singkat. Silakan coba lagi.', 502);
     }
 
     const okHeaders: Record<string, string> = aiRes.setCookieHeader
@@ -433,8 +336,8 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     const payload: Record<string, unknown> = {
       status: true,
-      engine: aiRes.provider,
-      provider: aiRes.provider,
+      engine: 'xemarux',
+      provider: 'xemarux',
       service: `Mentor Trading MasterFX (${aiRes.modelName})`,
       model: aiRes.model,
       modelName: aiRes.modelName,
@@ -448,15 +351,9 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       symbol,
       analysisType,
       timestamp: new Date().toISOString(),
+      xemaruxAccount: aiRes.xemaruxAccount,
+      ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
     };
-
-    if (aiRes.provider === 'deatcode') {
-      payload.deatcodeBalance = aiRes.deatcodeBalance;
-      if (aiRes.sessionToken) payload.deatcodeSessionToken = aiRes.sessionToken;
-    } else {
-      payload.xemaruxAccount = aiRes.xemaruxAccount;
-      if (aiRes.sessionToken) payload.xemaruxSessionToken = aiRes.sessionToken;
-    }
 
     return new Response(JSON.stringify(payload), {
       status: 200,

@@ -1497,26 +1497,44 @@ class VpsAutoTradeService {
       } else {
         delete syncPayload.billingCycleDays;
       }
-      // When provisioning a fresh VPS and MT is connected, auto-enable auto-trade if desired or preserve user toggle
-      const res = await fetchWithTimeout(
-        '/api/vps/provision',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            host: params.host.trim(),
-            sshPort: params.sshPort,
-            username: params.username.trim(),
-            password: params.password,
-            agentPort: params.agentPort || 3847,
-            syncPayload,
-          }),
-        },
-        VPS_SSH_TIMEOUT_MS
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success || !data?.profile) {
-        const errMsg = data?.error || `Gagal memasang worker di VPS (${res.status}).`;
+      // Retry once on transient non-JSON 503/504 proxy hiccups
+      const requestBody = JSON.stringify({
+        host: params.host.trim(),
+        sshPort: params.sshPort,
+        username: params.username.trim(),
+        password: params.password,
+        agentPort: params.agentPort || 3847,
+        syncPayload,
+      });
+      let res: Response | null = null;
+      let data: any = {};
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
+        res = await fetchWithTimeout(
+          '/api/vps/provision',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: requestBody,
+          },
+          VPS_SSH_TIMEOUT_MS
+        );
+        data = await res.json().catch(() => ({}));
+        const isTransientGateway =
+          (res.status === 503 || res.status === 504) && !data?.error;
+        if (!isTransientGateway || attempt === 1) {
+          break;
+        }
+      }
+      if (!res || !res.ok || !data?.success || !data?.profile) {
+        const statusCode = res?.status ?? 0;
+        const errMsg =
+          data?.error ||
+          (statusCode === 503 || statusCode === 504
+            ? `Server gateway sedang sibuk/timeout (${statusCode}). Silakan coba lagi atau sambungkan dengan Token Agen.`
+            : `Gagal memasang worker di VPS (${statusCode}).`);
         this.error = errMsg;
         this.emit();
         return { success: false, error: errMsg };
@@ -1753,7 +1771,7 @@ class VpsAutoTradeService {
       username: saved.username,
       expiresAtMs: saved.expiresAtMs ?? null,
       billingCycleDays: saved.billingCycleDays ?? null,
-      timeoutMs: saved.reachableExternally === false ? 8000 : VPS_HTTP_TIMEOUT_MS,
+      timeoutMs: saved.reachableExternally === false ? 6000 : 12_000,
     });
   }
 

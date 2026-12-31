@@ -258,7 +258,7 @@ export interface TranslateBatchMeta {
 /**
  * Translate multiple texts using the active AI provider configured in AI Settings:
  * 1. Checks in-memory cache and authentic Indonesian detection
- * 2. Batches missing texts through the active AI provider (Deatcode or XemaruX) when connected
+ * 2. Batches missing texts through the active AI provider (XemaruX) when connected
  * 3. Uses Google Translate GTX as a safety net when no AI session is connected or AI translation fails
  */
 export async function translateTextsWithMeta(

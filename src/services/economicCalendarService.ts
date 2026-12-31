@@ -1207,10 +1207,8 @@ Fokus: Jelaskan apakah data ini di atas atau di bawah ekspektasi, sentimennya te
         symbol: symbol.code,
         analysisType: 'macro_catalyst',
         userMessage: `${event.title} ${event.actual || ''}`,
-        aiProvider: active.provider,
-        ...(active.provider === 'xemarux'
-          ? { xemaruxModel: active.model }
-          : { deatcodeModel: active.model }),
+        aiProvider: 'xemarux',
+        xemaruxModel: active.model,
       }),
       signal: controller.signal,
     }).catch(() => null);
@@ -1228,15 +1226,6 @@ Fokus: Jelaskan apakah data ini di atas atau di bawah ekspektasi, sentimennya te
           });
           if (data.xemaruxAccount) {
             aiConfigService.applyXemaruxAccount(data.xemaruxAccount);
-          }
-        } else if (data.provider === 'deatcode') {
-          aiConfigService.applyDeatcodeSessionToken(data?.deatcodeSessionToken);
-          aiConfigService.recordDeatcodeCompletionMetadata({
-            model: String(data.model || active.model),
-            latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
-          });
-          if (data.deatcodeBalance) {
-            aiConfigService.applyDeatcodeBalance(data.deatcodeBalance);
           }
         }
         const cleanText = cleanMacroDescription(data.response);

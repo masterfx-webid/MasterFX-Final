@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 
 export type AiBrandKey =
-  | 'deatcode'
   | 'xemarux'
   | 'google'
   | 'openai'
@@ -65,7 +64,6 @@ export function resolveAiBrandKey(input?: string | null): AiBrandKey {
   const raw = String(input || '').trim().toLowerCase();
   if (!raw) return 'chat';
 
-  if (raw === 'deatcode' || raw.includes('deatcode')) return 'deatcode';
   if (raw === 'xemarux' || raw.includes('xemarux')) return 'xemarux';
   if (raw === 'all' || raw === 'semua') return 'all';
   if (raw === 'discount' || raw === 'diskon') return 'discount';
@@ -116,88 +114,41 @@ interface AiBrandIconProps {
   inverted?: boolean;
 }
 
-export const DeatcodeBrandIcon: React.FC<{ className?: string; inverted?: boolean }> = ({
-  className = 'w-4 h-4',
-  inverted = false,
-}) => {
-  const strokeColor = inverted ? '#FFFFFF' : '#d97757';
-  const fillColor = inverted ? '#FFFFFF' : '#d97757';
-  const bodyFill = inverted ? 'rgba(255,255,255,0.18)' : '#131722';
-
-  return (
-    <svg
-      viewBox="0 0 100 100"
-      fill="none"
-      className={`${className} shrink-0`}
-      aria-hidden="true"
-    >
-      <g
-        fill="none"
-        stroke={strokeColor}
-        strokeWidth="6.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <line x1="16" y1="50" x2="84" y2="86" strokeWidth="8.5" />
-        <line x1="84" y1="50" x2="16" y2="86" strokeWidth="8.5" />
-        <circle cx="12.5" cy="45" r="4.5" fill={fillColor} stroke="none" />
-        <circle cx="20.5" cy="54" r="4.5" fill={fillColor} stroke="none" />
-        <circle cx="87.5" cy="45" r="4.5" fill={fillColor} stroke="none" />
-        <circle cx="79.5" cy="54" r="4.5" fill={fillColor} stroke="none" />
-        <circle cx="12.5" cy="91" r="4.5" fill={fillColor} stroke="none" />
-        <circle cx="20.5" cy="82" r="4.5" fill={fillColor} stroke="none" />
-        <circle cx="87.5" cy="91" r="4.5" fill={fillColor} stroke="none" />
-        <circle cx="79.5" cy="82" r="4.5" fill={fillColor} stroke="none" />
-        <path
-          fill={bodyFill}
-          d="M27 46 C27 28 37 17 50 17 C63 17 73 28 73 46 C73 54 70 59 65 61 L65 69 C65 73 62 76 58 76 L42 76 C38 76 35 73 35 69 L35 61 C30 59 27 54 27 46 Z"
-        />
-        <ellipse cx="40" cy="45" rx="6.4" ry="8" />
-        <ellipse cx="60" cy="45" rx="6.4" ry="8" />
-        <path d="M50 53 L45 62 Q50 65.5 55 62 Z" />
-      </g>
-    </svg>
-  );
-};
-
 export const XemaruxBrandIcon: React.FC<{ className?: string; inverted?: boolean }> = ({
   className = 'w-4 h-4',
   inverted = false,
 }) => {
-  const strokeColor = inverted ? '#FFFFFF' : '#6366f1';
-  const accentColor = inverted ? '#FFFFFF' : '#ea580c';
-  const bgFill = inverted ? 'rgba(255,255,255,0.18)' : 'rgba(99,102,241,0.12)';
-
   return (
     <svg
-      viewBox="0 0 24 24"
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 32 32"
       fill="none"
       className={`${className} shrink-0`}
       aria-hidden="true"
     >
       <rect
-        x="2.5"
-        y="2.5"
-        width="19"
-        height="19"
-        rx="5.5"
-        fill={bgFill}
-        stroke={strokeColor}
-        strokeWidth="1.6"
+        width="32"
+        height="32"
+        rx="8"
+        fill="#0B0D11"
+        stroke={inverted ? 'rgba(255,255,255,0.28)' : 'none'}
+        strokeWidth={inverted ? '1.5' : '0'}
       />
       <path
-        d="M7.2 7.2 16.8 16.8"
-        stroke={strokeColor}
-        strokeWidth="2.4"
+        d="M7 8L15 16L7 24"
+        stroke="#10B981"
+        strokeWidth="3"
         strokeLinecap="round"
+        strokeLinejoin="round"
       />
       <path
-        d="M16.8 7.2 7.2 16.8"
-        stroke={accentColor}
-        strokeWidth="2.4"
+        d="M25 8L17 16L25 24"
+        stroke="#00FF88"
+        strokeWidth="3"
         strokeLinecap="round"
+        strokeLinejoin="round"
       />
-      <circle cx="12" cy="12" r="1.5" fill={inverted ? '#FFFFFF' : '#131722'} />
+      <circle cx="16" cy="16" r="3" fill="#10B981" />
     </svg>
   );
 };
@@ -211,8 +162,6 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   const cls = `${className} shrink-0`;
 
   switch (key) {
-    case 'deatcode':
-      return <DeatcodeBrandIcon className={className} inverted={inverted} />;
     case 'xemarux':
       return <XemaruxBrandIcon className={className} inverted={inverted} />;
     case 'all':

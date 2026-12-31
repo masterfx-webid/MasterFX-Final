@@ -751,32 +751,111 @@ function attachLatencyAndHostInfo(
   };
 }
 
-async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Array> {
+interface VpsWorkerBundleMeta {
+  raw: Uint8Array | null;
+  gz: Uint8Array | null;
+  sha256: string;
+  mtimeMs: number;
+  size: number;
+  cacheKey: string;
+}
+
+let cachedWorkerBundle: VpsWorkerBundleMeta | null = null;
+
+async function computeSha256Hex(data: Uint8Array): Promise<string> {
+  const buf = new Uint8Array(data.byteLength);
+  buf.set(data);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function gzipBytesWeb(data: Uint8Array): Promise<Uint8Array | null> {
+  try {
+    if (typeof (globalThis as any).CompressionStream !== 'function') return null;
+    const cs = new (globalThis as any).CompressionStream('gzip');
+    const writer = cs.writable.getWriter();
+    void writer.write(data).then(() => writer.close()).catch(() => {});
+    const reader = cs.readable.getReader();
+    const chunks: Uint8Array[] = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) chunks.push(value instanceof Uint8Array ? value : new Uint8Array(value));
+    }
+    return concatUint8Arrays(chunks);
+  } catch {
+    return null;
+  }
+}
+
+async function ensureVpsWorkerBundleMeta(req: Request, env?: Env): Promise<VpsWorkerBundleMeta> {
   if (!isNodeRuntime()) {
+    const gzUrl = new URL('/vps-worker.cjs.gz', req.url).toString();
     const assetUrl = new URL('/vps-worker.cjs', req.url).toString();
-    let res: Response | null = null;
-    if (env?.ASSETS && typeof env.ASSETS.fetch === 'function') {
-      res = await env.ASSETS.fetch(new Request(assetUrl, { method: 'GET' })).catch(() => null);
+    const fetchAsset = async (urlStr: string): Promise<Response | null> => {
+      let r: Response | null = null;
+      if (env?.ASSETS && typeof env.ASSETS.fetch === 'function') {
+        r = await env.ASSETS.fetch(new Request(urlStr, { method: 'GET' })).catch(() => null);
+      }
+      if (!r || !r.ok) {
+        r = await fetch(urlStr, { method: 'GET', signal: AbortSignal.timeout(10_000) }).catch(() => null);
+      }
+      return r && r.ok ? r : null;
+    };
+
+    const cacheKey = new URL(req.url).origin;
+    if (cachedWorkerBundle && cachedWorkerBundle.cacheKey === cacheKey && cachedWorkerBundle.gz) {
+      return cachedWorkerBundle;
     }
-    if (!res || !res.ok) {
-      res = await fetch(assetUrl, { method: 'GET', signal: AbortSignal.timeout(10_000) }).catch(() => null);
+
+    let rawBytes: Uint8Array | null = null;
+    let gzBytes: Uint8Array | null = null;
+
+    const gzRes = await fetchAsset(gzUrl);
+    if (gzRes) {
+      const candidate = new Uint8Array(await gzRes.arrayBuffer());
+      if (candidate.byteLength >= 10_000 && candidate[0] === 0x1f && candidate[1] === 0x8b) {
+        gzBytes = candidate;
+      }
     }
-    if (!res || !res.ok) {
+
+    const rawRes = await fetchAsset(assetUrl);
+    if (rawRes) {
+      const candidate = new Uint8Array(await rawRes.arrayBuffer());
+      const preview = new TextDecoder().decode(candidate.subarray(0, 64)).trimStart();
+      if (candidate.byteLength >= 10_000 && !preview.startsWith('<')) {
+        rawBytes = candidate;
+      }
+    }
+
+    if (!rawBytes && !gzBytes) {
       throw new Error(
         'Bundle worker VPS (/vps-worker.cjs) tidak ditemukan di aset deploy Cloudflare Workers. Pastikan proses build selesai sebelum deploy.'
       );
     }
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    const preview = new TextDecoder().decode(bytes.subarray(0, 64)).trimStart();
-    if (bytes.byteLength < 10_000 || preview.startsWith('<')) {
-      throw new Error('Bundle worker VPS (/vps-worker.cjs) di aset deploy tidak valid.');
+
+    if (!gzBytes && rawBytes) {
+      gzBytes = await gzipBytesWeb(rawBytes);
     }
-    return bytes;
+
+    const sha256 = rawBytes ? await computeSha256Hex(rawBytes) : '';
+    const meta: VpsWorkerBundleMeta = {
+      raw: rawBytes,
+      gz: gzBytes,
+      sha256,
+      mtimeMs: Date.now(),
+      size: rawBytes?.byteLength ?? gzBytes?.byteLength ?? 0,
+      cacheKey,
+    };
+    cachedWorkerBundle = meta;
+    return meta;
   }
 
   const fs = await import(/* @vite-ignore */ 'node:fs/promises');
   const path = await import(/* @vite-ignore */ 'node:path');
+  const zlib = await import(/* @vite-ignore */ 'node:zlib');
   const distPath = path.join(process.cwd(), 'dist', 'vps-worker.cjs');
+  const gzPath = `${distPath}.gz`;
   const entryPath = path.join(process.cwd(), 'src', 'backend', 'vpsWorkerEntry.ts');
   const vpsDir = path.join(process.cwd(), 'src', 'backend', 'vps');
   const sharedSourcePaths = [
@@ -792,6 +871,8 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
   ];
 
   let shouldRebuild = false;
+  let distMtimeMs = 0;
+  let distSize = 0;
   try {
     const [distStat, entryStat, vpsFiles, ...sharedStats] = await Promise.all([
       fs.stat(distPath).catch(() => null),
@@ -799,20 +880,44 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
       fs.readdir(vpsDir).catch(() => [] as string[]),
       ...sharedSourcePaths.map((p) => fs.stat(p).catch(() => null)),
     ]);
+    distMtimeMs = distStat?.mtimeMs ?? 0;
+    distSize = distStat?.size ?? 0;
+
+    // Fast path: reuse in-memory cached bundle if dist/vps-worker.cjs is unchanged and newer than sources
     if (
+      cachedWorkerBundle &&
+      cachedWorkerBundle.cacheKey === distPath &&
+      cachedWorkerBundle.mtimeMs === distMtimeMs &&
+      cachedWorkerBundle.size === distSize &&
+      distStat &&
+      !(entryStat && entryStat.mtimeMs > distStat.mtimeMs) &&
+      !sharedStats.some((st) => st && st.mtimeMs > distStat.mtimeMs)
+    ) {
+      let sourceNewer = false;
+      for (const f of vpsFiles) {
+        if (!f.endsWith('.ts')) continue;
+        const st = await fs.stat(path.join(vpsDir, f)).catch(() => null);
+        if (st && st.mtimeMs > distStat.mtimeMs) {
+          sourceNewer = true;
+          break;
+        }
+      }
+      if (!sourceNewer) {
+        return cachedWorkerBundle;
+      }
+      shouldRebuild = true;
+    } else if (
       !distStat ||
       (entryStat && entryStat.mtimeMs > distStat.mtimeMs) ||
       sharedStats.some((st) => st && st.mtimeMs > distStat.mtimeMs)
     ) {
       shouldRebuild = true;
     } else if (distStat) {
-      for (const f of vpsFiles) {
-        if (!f.endsWith('.ts')) continue;
-        const st = await fs.stat(path.join(vpsDir, f)).catch(() => null);
-        if (st && st.mtimeMs > distStat.mtimeMs) {
-          shouldRebuild = true;
-          break;
-        }
+      const vpsStats = await Promise.all(
+        vpsFiles.filter((f) => f.endsWith('.ts')).map((f) => fs.stat(path.join(vpsDir, f)).catch(() => null))
+      );
+      if (vpsStats.some((st) => st && st.mtimeMs > distStat.mtimeMs)) {
+        shouldRebuild = true;
       }
       if (!shouldRebuild) {
         const existingCode = await fs.readFile(distPath, 'utf8').catch(() => '');
@@ -836,63 +941,93 @@ async function ensureVpsWorkerBundle(req: Request, env?: Env): Promise<Uint8Arra
     shouldRebuild = true;
   }
 
-  if (!shouldRebuild) {
-    return await fs.readFile(distPath);
+  if (shouldRebuild) {
+    // Rebuild minified bundle cleanly with standalone SignalR patch
+    const esbuild = await loadNodeOnlyPackage(['es', 'build']);
+    await fs.mkdir(path.dirname(distPath), { recursive: true });
+    await esbuild.build({
+      entryPoints: [entryPath],
+      bundle: true,
+      minify: true,
+      platform: 'node',
+      format: 'cjs',
+      outfile: distPath,
+      logLevel: 'silent',
+      plugins: [
+        {
+          name: 'masterfx-signalr-standalone',
+          setup(build: any) {
+            build.onLoad({ filter: /[\\/]@microsoft[\\/]signalr[\\/].*\.(js|cjs|mjs)$/ }, async (args: any) => {
+              const raw = await fs.readFile(args.path, 'utf8');
+              let out = raw;
+              out = out.replace(
+                /webSocketModule\s*=\s*requireFunc\(\s*['"]ws['"]\s*\)\s*;/g,
+                'webSocketModule = require("ws");'
+              );
+              out = out.replace(
+                /eventSourceModule\s*=\s*requireFunc\(\s*['"]eventsource['"]\s*\)\s*;/g,
+                'try { eventSourceModule = requireFunc("eventsource"); } catch { eventSourceModule = typeof globalThis !== "undefined" ? globalThis.EventSource : undefined; }'
+              );
+              out = out.replace(
+                /this\._jar\s*=\s*new\s*\(\s*requireFunc\(\s*['"]tough-cookie['"]\s*\)\s*\)\.CookieJar\(\)\s*;/g,
+                'try { this._jar = new (requireFunc("tough-cookie")).CookieJar(); } catch { this._jar = undefined; }'
+              );
+              out = out.replace(
+                /this\._fetchType\s*=\s*requireFunc\(\s*['"]fetch-cookie['"]\s*\)\(this\._fetchType,\s*this\._jar\)\s*;/g,
+                'if (this._jar) { try { this._fetchType = requireFunc("fetch-cookie")(this._fetchType, this._jar); } catch {} }'
+              );
+              out = out.replace(
+                /this\._fetchType\s*=\s*requireFunc\(\s*['"]node-fetch['"]\s*\)\s*;/g,
+                'try { this._fetchType = requireFunc("node-fetch"); } catch { this._fetchType = typeof globalThis !== "undefined" && typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined; }'
+              );
+              out = out.replace(
+                /this\._abortControllerType\s*=\s*requireFunc\(\s*['"]abort-controller['"]\s*\)\s*;/g,
+                'try { this._abortControllerType = requireFunc("abort-controller"); } catch { this._abortControllerType = typeof globalThis !== "undefined" ? globalThis.AbortController : undefined; }'
+              );
+              if (out === raw) return null;
+              return { contents: out, loader: 'js' };
+            });
+          },
+        },
+      ],
+    });
   }
 
-  // In dev mode or if dist bundle is stale/missing/unpatched, bundle cleanly with standalone SignalR patch
-  const esbuild = await loadNodeOnlyPackage(['es', 'build']);
-  await fs.mkdir(path.dirname(distPath), { recursive: true });
-  await esbuild.build({
-    entryPoints: [entryPath],
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    outfile: distPath,
-    logLevel: 'silent',
-    plugins: [
-      {
-        name: 'masterfx-signalr-standalone',
-        setup(build: any) {
-          build.onLoad({ filter: /[\\/]@microsoft[\\/]signalr[\\/].*\.(js|cjs|mjs)$/ }, async (args: any) => {
-            const raw = await fs.readFile(args.path, 'utf8');
-            let out = raw;
-            out = out.replace(
-              /webSocketModule\s*=\s*requireFunc\(\s*['"]ws['"]\s*\)\s*;/g,
-              'webSocketModule = require("ws");'
-            );
-            out = out.replace(
-              /eventSourceModule\s*=\s*requireFunc\(\s*['"]eventsource['"]\s*\)\s*;/g,
-              'try { eventSourceModule = requireFunc("eventsource"); } catch { eventSourceModule = typeof globalThis !== "undefined" ? globalThis.EventSource : undefined; }'
-            );
-            out = out.replace(
-              /this\._jar\s*=\s*new\s*\(\s*requireFunc\(\s*['"]tough-cookie['"]\s*\)\s*\)\.CookieJar\(\)\s*;/g,
-              'try { this._jar = new (requireFunc("tough-cookie")).CookieJar(); } catch { this._jar = undefined; }'
-            );
-            out = out.replace(
-              /this\._fetchType\s*=\s*requireFunc\(\s*['"]fetch-cookie['"]\s*\)\(this\._fetchType,\s*this\._jar\)\s*;/g,
-              'if (this._jar) { try { this._fetchType = requireFunc("fetch-cookie")(this._fetchType, this._jar); } catch {} }'
-            );
-            out = out.replace(
-              /this\._fetchType\s*=\s*requireFunc\(\s*['"]node-fetch['"]\s*\)\s*;/g,
-              'try { this._fetchType = requireFunc("node-fetch"); } catch { this._fetchType = typeof globalThis !== "undefined" && typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined; }'
-            );
-            out = out.replace(
-              /this\._abortControllerType\s*=\s*requireFunc\(\s*['"]abort-controller['"]\s*\)\s*;/g,
-              'try { this._abortControllerType = requireFunc("abort-controller"); } catch { this._abortControllerType = typeof globalThis !== "undefined" ? globalThis.AbortController : undefined; }'
-            );
-            if (out === raw) return null;
-            return { contents: out, loader: 'js' };
-          });
-        },
-      },
-    ],
-  });
-  return await fs.readFile(distPath);
+  const rawBuf = await fs.readFile(distPath);
+  const finalStat = await fs.stat(distPath);
+  let gzBuf: Uint8Array | null = null;
+  if (!shouldRebuild) {
+    const gzStat = await fs.stat(gzPath).catch(() => null);
+    if (gzStat && gzStat.mtimeMs >= finalStat.mtimeMs && gzStat.size > 10_000) {
+      gzBuf = new Uint8Array(await fs.readFile(gzPath));
+    }
+  }
+  if (!gzBuf) {
+    const compressed = zlib.gzipSync(rawBuf, { level: 6 });
+    gzBuf = new Uint8Array(compressed);
+    await fs.writeFile(gzPath, compressed).catch(() => {});
+  }
+  const rawBytes = new Uint8Array(rawBuf);
+  const sha256 = await computeSha256Hex(rawBytes);
+  const meta: VpsWorkerBundleMeta = {
+    raw: rawBytes,
+    gz: gzBuf,
+    sha256,
+    mtimeMs: finalStat.mtimeMs,
+    size: finalStat.size,
+    cacheKey: distPath,
+  };
+  cachedWorkerBundle = meta;
+  return meta;
 }
 
 interface VpsSshSession {
   exec(cmd: string, timeoutMs?: number): Promise<{ code: number; stdout: string; stderr: string }>;
+  execWithStdin(
+    cmd: string,
+    stdinData: Uint8Array,
+    timeoutMs?: number
+  ): Promise<{ code: number; stdout: string; stderr: string }>;
   writeFile(remotePath: string, data: Uint8Array | string, mode?: number): Promise<void>;
   readFile(remotePath: string): Promise<string | null>;
   close(): Promise<void>;
@@ -1001,7 +1136,8 @@ async function connectSshNode(params: {
         port: params.port,
         username: params.username,
         password: params.password,
-        readyTimeout: 16_000,
+        readyTimeout: 12_000,
+        keepaliveInterval: 5000,
       });
     } catch (err) {
       reject(mapSshConnectError(params.host, params.port, err));
@@ -1045,7 +1181,7 @@ async function connectSshNode(params: {
           let stdout = '';
           let stderr = '';
           stream.on('data', (d: Uint8Array) => {
-            if (stdout.length < 32_000) stdout += Buffer.from(d).toString('utf8');
+            if (stdout.length < 64_000) stdout += Buffer.from(d).toString('utf8');
           });
           stream.stderr.on('data', (d: Uint8Array) => {
             if (stderr.length < 32_000) stderr += Buffer.from(d).toString('utf8');
@@ -1057,6 +1193,51 @@ async function connectSshNode(params: {
               resolve({ code: typeof code === 'number' ? code : 0, stdout, stderr });
             }
           });
+        });
+      });
+    },
+    execWithStdin(cmd: string, stdinData: Uint8Array, timeoutMs = 60_000) {
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            reject(new Error(`Timeout mengirim data ke VPS (${Math.round(timeoutMs / 1000)}s)`));
+          }
+        }, timeoutMs);
+
+        conn.exec(cmd, (err: any, stream: any) => {
+          if (err) {
+            clearTimeout(timer);
+            if (!settled) {
+              settled = true;
+              reject(err);
+            }
+            return;
+          }
+          let stdout = '';
+          let stderr = '';
+          stream.on('data', (d: Uint8Array) => {
+            if (stdout.length < 32_000) stdout += Buffer.from(d).toString('utf8');
+          });
+          stream.stderr.on('data', (d: Uint8Array) => {
+            if (stderr.length < 32_000) stderr += Buffer.from(d).toString('utf8');
+          });
+          stream.on('error', (streamErr: any) => {
+            clearTimeout(timer);
+            if (!settled) {
+              settled = true;
+              reject(streamErr);
+            }
+          });
+          stream.on('close', (code: number) => {
+            clearTimeout(timer);
+            if (!settled) {
+              settled = true;
+              resolve({ code: typeof code === 'number' ? code : 0, stdout, stderr });
+            }
+          });
+          stream.end(Buffer.from(stdinData));
         });
       });
     },
@@ -1139,6 +1320,24 @@ async function connectSshCloudflare(params: {
         stdout: res.stdout || '',
         stderr: res.stderr || '',
       };
+    },
+    async execWithStdin(cmd: string, stdinData: Uint8Array, timeoutMs = 60_000) {
+      const remoteTmp = `/tmp/mfx_stdin_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.bin`;
+      const sftp = await getSftp();
+      await sftp.put(remoteTmp, stdinData, { permissions: 0o600 });
+      try {
+        const res = await client.exec(`${cmd} < '${remoteTmp}'`, {
+          maxOutputBytes: 32_000,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        return {
+          code: typeof res.exitStatus === 'number' ? res.exitStatus : 0,
+          stdout: res.stdout || '',
+          stderr: res.stderr || '',
+        };
+      } finally {
+        await client.exec(`rm -f '${remoteTmp}'`, { signal: AbortSignal.timeout(5000) }).catch(() => {});
+      }
     },
     async writeFile(remotePath: string, data: Uint8Array | string, mode = 0o600) {
       const sftp = await getSftp();
@@ -1643,41 +1842,96 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
     }
 
     const syncPayload = (body.syncPayload || {}) as Partial<VpsSyncPayload>;
-    const workerBundle = await ensureVpsWorkerBundle(req, env);
+    const hostInfoPromise = resolveVpsHostNetworkInfo(hostCheck.host).catch(() => null);
 
-    session = await connectSsh({
-      host: hostCheck.host,
-      port: sshPort,
-      username,
-      password,
-    });
+    // Run worker bundle preparation and SSH connection in parallel for zero delay
+    const [workerMeta, connectedSession] = await Promise.all([
+      ensureVpsWorkerBundleMeta(req, env),
+      connectSsh({
+        host: hostCheck.host,
+        port: sshPort,
+        username,
+        password,
+      }),
+    ]);
+    session = connectedSession;
 
-    // 1. Check Node.js >= 20 and curl on VPS; install Node 22 LTS if needed (root/sudo)
-    const nodeCheck = await session.exec(
-      `node -e "const v=parseInt(process.versions.node.split('.')[0],10); console.log(v>=20?'OK':'OLD')" 2>/dev/null || echo "MISSING"`,
-      15_000
-    );
+    const isRoot = username === 'root';
+    const sysPrefix = isRoot ? '' : 'sudo -n ';
 
-    if (!nodeCheck.stdout.includes('OK')) {
-      if (username !== 'root') {
-        const sudoCheck = await session.exec('sudo -n true 2>/dev/null && echo SUDO_OK || echo NO_SUDO', 8000);
-        if (!sudoCheck.stdout.includes('SUDO_OK')) {
-          return jsonResponse(
-            {
-              success: false,
-              error: 'Node.js >= 20 belum terpasang di VPS dan user SSH bukan root. Gunakan user root agar pemasangan otomatis berjalan.',
-            },
-            400,
-            'no-store'
-          );
-        }
-      }
-      const prefix = username === 'root' ? '' : 'sudo -n ';
+    // 1. Single-shot preflight probe: checks Node >= 20, gzip, sudo, install dir,
+    //    existing worker SHA-256, systemd port, service health, OS age, and existing state.json
+    const preflightScript = [
+      `NODE_BIN="$(command -v node 2>/dev/null || ls -1 /root/.nvm/versions/node/*/bin/node 2>/dev/null | tail -n1 || true)"`,
+      `NODE_OK=0`,
+      `if [ -n "$NODE_BIN" ]; then "$NODE_BIN" -e "process.exit(parseInt(process.versions.node.split('.')[0],10)>=20?0:1)" 2>/dev/null && NODE_OK=1 || true; fi`,
+      `HAS_GZIP=0; command -v gzip >/dev/null 2>&1 && HAS_GZIP=1 || true`,
+      `HAS_SUDO=0`,
+      isRoot
+        ? `HAS_SUDO=1`
+        : `sudo -n true 2>/dev/null && HAS_SUDO=1 || true`,
+      `if [ "$HAS_SUDO" = "1" ]; then`,
+      isRoot
+        ? `  mkdir -p ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR} 2>/dev/null || true`
+        : `  sudo -n mkdir -p ${INSTALL_DIR} && sudo -n chown ${username}:${username} ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR} 2>/dev/null || true`,
+      `fi`,
+      `WORKER_SHA=""`,
+      `if [ -f "${INSTALL_DIR}/vps-worker.cjs" ] && command -v sha256sum >/dev/null 2>&1; then WORKER_SHA="$(sha256sum "${INSTALL_DIR}/vps-worker.cjs" 2>/dev/null | awk '{print $1}')"; fi`,
+      `UNIT_PORT=""`,
+      `UNIT_FILE="/etc/systemd/system/${SERVICE_NAME}.service"`,
+      `if [ -f "$UNIT_FILE" ]; then UNIT_PORT="$(sed -n 's/^Environment=PORT=\\([0-9]*\\).*/\\1/p' "$UNIT_FILE" | head -n1)"; fi`,
+      `SVC_ACTIVE="$(systemctl is-active ${SERVICE_NAME} 2>/dev/null || echo inactive)"`,
+      `HEALTH_OK=0`,
+      `if command -v curl >/dev/null 2>&1 && curl -fsS --noproxy '*' --max-time 2 "http://127.0.0.1:${agentPort}/health" >/dev/null 2>&1; then HEALTH_OK=1; fi`,
+      `if [ "$HEALTH_OK" = "0" ] && [ -n "$NODE_BIN" ]; then "$NODE_BIN" -e "const h=require('http');const r=h.get({host:'127.0.0.1',port:${agentPort},path:'/health',timeout:1500},s=>{s.resume();process.exit(s.statusCode===200?0:1)});r.on('timeout',()=>{r.destroy();process.exit(1)});r.on('error',()=>process.exit(1));" >/dev/null 2>&1 && HEALTH_OK=1 || true; fi`,
+      `FW_OK=1`,
+      `if command -v ufw >/dev/null 2>&1 && ${sysPrefix}ufw status 2>/dev/null | grep -qi active; then ${sysPrefix}ufw status 2>/dev/null | grep -qE "(^|[[:space:]])${agentPort}(/tcp)?([[:space:]]|$)" || FW_OK=0; fi`,
+      `META_B64=""`,
+      `if [ -f "${INSTALL_DIR}/state.json" ] && [ -n "$NODE_BIN" ]; then META_B64="$("$NODE_BIN" -e "const fs=require('fs');try{const s=JSON.parse(fs.readFileSync('${INSTALL_DIR}/state.json','utf8'))||{};const m={agentToken:s.agentToken,userId:s.userId,expiresAtMs:s.expiresAtMs,billingCycleDays:s.billingCycleDays,lastClientConfigSeq:s.lastClientConfigSeq,mtAccountNumber:s.mtCredentials?.accountNumber||null,hasMtPassword:Boolean(s.mtCredentials?.password)};console.log(Buffer.from(JSON.stringify(m)).toString('base64'))}catch{}" 2>/dev/null || true)"; fi`,
+      `OS_INST=""`,
+      `if [ -n "$NODE_BIN" ]; then OS_INST="$("$NODE_BIN" -e "const fs=require('fs');const ps=['/var/log/installer','/etc/machine-id','/etc/ssh/ssh_host_ed25519_key','/'];let e=null;for(const p of ps){try{const s=fs.statSync(p);for(const t of [s.birthtimeMs,s.ctimeMs,s.mtimeMs]){if(t>1514764800000&&t<=Date.now()&&(e===null||t<e))e=Math.round(t)}}catch{}}console.log(e||'')" 2>/dev/null || true)"; fi`,
+      `printf '__MFX_PROBE__:%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\\n' "$NODE_OK" "$NODE_BIN" "$HAS_GZIP" "$HAS_SUDO" "$WORKER_SHA" "$UNIT_PORT" "$SVC_ACTIVE" "$HEALTH_OK" "$FW_OK" "$OS_INST" "$META_B64"`,
+    ].join('\n');
+
+    const probeRes = await session.exec(`bash -s <<'MFXEOF'\n${preflightScript}\nMFXEOF`, 20_000);
+    const probeLine = (probeRes.stdout || '')
+      .split('\n')
+      .find((line) => line.startsWith('__MFX_PROBE__:'));
+    const probeParts = probeLine ? probeLine.slice('__MFX_PROBE__:'.length).trim().split('|') : [];
+
+    let nodeOk = probeParts[0] === '1';
+    let nodeBin = (probeParts[1] || '').trim() || '/usr/bin/node';
+    const hasGzip = probeParts[2] === '1';
+    const hasSudo = isRoot || probeParts[3] === '1';
+    const existingWorkerSha = (probeParts[4] || '').trim().toLowerCase();
+    const existingUnitPort = Number(probeParts[5] || 0) || 0;
+    const serviceActive = (probeParts[6] || '').trim() === 'active';
+    const healthAlreadyOk = probeParts[7] === '1';
+    const fwAlreadyOk = probeParts[8] !== '0';
+    let sshOsInstalledAtMs: number | null = (() => {
+      const n = Number(probeParts[9] || '');
+      return Number.isFinite(n) && n > 1_514_764_800_000 ? Math.round(n) : null;
+    })();
+    const existingMetaB64 = probeParts.slice(10).join('|').trim();
+
+    if (!hasSudo) {
+      return jsonResponse(
+        {
+          success: false,
+          error: 'Gunakan username root (atau akun dengan akses sudo) untuk mendaftarkan layanan VPS 24/7.',
+        },
+        400,
+        'no-store'
+      );
+    }
+
+    // Install Node.js 22 LTS only when missing or older than v20
+    if (!nodeOk) {
       const installNodeCmd = [
-        `${prefix}apt-get update -y`,
-        `${prefix}apt-get install -y curl ca-certificates gnupg`,
-        `curl -fsSL https://deb.nodesource.com/setup_22.x | ${prefix}bash -`,
-        `${prefix}apt-get install -y nodejs`,
+        `${sysPrefix}apt-get update -y`,
+        `${sysPrefix}apt-get install -y curl ca-certificates gnupg`,
+        `curl -fsSL https://deb.nodesource.com/setup_22.x | ${sysPrefix}bash -`,
+        `${sysPrefix}apt-get install -y nodejs`,
       ].join(' && ');
 
       const installOut = await session.exec(
@@ -1694,45 +1948,23 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
           'no-store'
         );
       }
+      const binRes = await session.exec(`command -v node || echo /usr/bin/node`, 5000);
+      nodeBin = (binRes.stdout || '').trim().split('\n')[0] || '/usr/bin/node';
+      nodeOk = true;
     }
 
-    // 2. Ensure install directory exists (system-wide for root or sudo)
-    const isRoot = username === 'root';
-    const hasSudo =
-      isRoot ||
-      (await session.exec('sudo -n true 2>/dev/null && echo OK || echo NO', 5000)).stdout.includes('OK');
-    if (!hasSudo) {
-      return jsonResponse(
-        {
-          success: false,
-          error: 'Gunakan username root (atau akun dengan akses sudo) untuk mendaftarkan layanan VPS 24/7.',
-        },
-        400,
-        'no-store'
-      );
-    }
-
-    const prepDirCmd = isRoot
-      ? `mkdir -p ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR}`
-      : `sudo -n mkdir -p ${INSTALL_DIR} && sudo -n chown ${username}:${username} ${INSTALL_DIR} && chmod 700 ${INSTALL_DIR}`;
-    await session.exec(prepDirCmd, 10_000);
-
-    // 3. Upload standalone worker + merged state.json via SFTP
-    await session.writeFile(`${INSTALL_DIR}/vps-worker.cjs`, workerBundle, 0o700);
-
-    let existingState: any = {};
-    const existingRaw = await session.readFile(`${INSTALL_DIR}/state.json`);
-    if (existingRaw) {
+    let existingMeta: any = {};
+    if (existingMetaB64) {
       try {
-        existingState = JSON.parse(existingRaw) || {};
+        existingMeta = JSON.parse(decodeBase64Utf8(existingMetaB64)) || {};
       } catch {
-        existingState = {};
+        existingMeta = {};
       }
     }
 
     const agentToken =
-      typeof existingState.agentToken === 'string' && existingState.agentToken.length >= 32
-        ? existingState.agentToken
+      typeof existingMeta.agentToken === 'string' && existingMeta.agentToken.length >= 32
+        ? existingMeta.agentToken
         : generateAgentToken();
 
     const resolvedExpiresAtMs =
@@ -1742,10 +1974,10 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
             Number.isFinite(syncPayload.expiresAtMs) &&
             syncPayload.expiresAtMs > 0
           ? Math.round(syncPayload.expiresAtMs)
-          : typeof existingState.expiresAtMs === 'number' &&
-              Number.isFinite(existingState.expiresAtMs) &&
-              existingState.expiresAtMs > 0
-            ? Math.round(existingState.expiresAtMs)
+          : typeof existingMeta.expiresAtMs === 'number' &&
+              Number.isFinite(existingMeta.expiresAtMs) &&
+              existingMeta.expiresAtMs > 0
+            ? Math.round(existingMeta.expiresAtMs)
             : null;
 
     const resolvedBillingCycleDays =
@@ -1755,10 +1987,10 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
             Number.isFinite(syncPayload.billingCycleDays) &&
             syncPayload.billingCycleDays >= 1
           ? Math.min(3650, Math.round(syncPayload.billingCycleDays))
-          : typeof existingState.billingCycleDays === 'number' &&
-              Number.isFinite(existingState.billingCycleDays) &&
-              existingState.billingCycleDays >= 1
-            ? Math.min(3650, Math.round(existingState.billingCycleDays))
+          : typeof existingMeta.billingCycleDays === 'number' &&
+              Number.isFinite(existingMeta.billingCycleDays) &&
+              existingMeta.billingCycleDays >= 1
+            ? Math.min(3650, Math.round(existingMeta.billingCycleDays))
             : null;
 
     const incomingProvisionSeq =
@@ -1768,86 +2000,119 @@ export async function handleVpsProvision(req: Request, env?: Env): Promise<Respo
         ? Math.round(syncPayload.clientConfigSeq)
         : 0;
     const existingProvisionSeq =
-      typeof existingState.lastClientConfigSeq === 'number' &&
-      Number.isFinite(existingState.lastClientConfigSeq) &&
-      existingState.lastClientConfigSeq > 0
-        ? Math.round(existingState.lastClientConfigSeq)
+      typeof existingMeta.lastClientConfigSeq === 'number' &&
+      Number.isFinite(existingMeta.lastClientConfigSeq) &&
+      existingMeta.lastClientConfigSeq > 0
+        ? Math.round(existingMeta.lastClientConfigSeq)
         : 0;
 
-    const mergedState = {
+    const effectiveUserId = syncPayload.userId || existingMeta.userId || 'default';
+    const statePatch = {
       agentToken,
-      userId: syncPayload.userId || existingState.userId || 'default',
+      userId: effectiveUserId,
       _provisionedSyncAtMs: Date.now(),
       hasUserConfig: true,
       lastClientConfigSeq: Math.max(existingProvisionSeq, incomingProvisionSeq),
-      autoTradeConfig: syncPayload.autoTradeConfig ?? existingState.autoTradeConfig ?? {
-        enabled: true,
-        armedAtSec: Math.floor(Date.now() / 1000),
-        lotSize: 0.01,
-        slEnabled: true,
-        autoCloseOnSignalEnd: true,
-        autoCloseOnOppositeSignal: true,
-      },
-      signalScope: syncPayload.signalScope ?? existingState.signalScope ?? {
-        symbolIds: ['bq_XAUUSD'],
-      },
-      slTpConfig: syncPayload.slTpConfig ?? existingState.slTpConfig,
-      indicatorConfig: syncPayload.indicatorConfig ?? existingState.indicatorConfig,
-      smcSettings: syncPayload.smcSettings ?? existingState.smcSettings,
-      activeChart: syncPayload.activeChart ?? existingState.activeChart ?? null,
-      mtCredentials: syncPayload.mtCredentials?.accountNumber
-        ? {
-            ...syncPayload.mtCredentials,
-            password:
-              syncPayload.mtCredentials.password ||
-              (existingState.mtCredentials?.accountNumber === syncPayload.mtCredentials.accountNumber
-                ? existingState.mtCredentials.password
-                : ''),
-          }
-        : existingState.mtCredentials ?? null,
+      autoTradeConfig: syncPayload.autoTradeConfig,
+      signalScope: syncPayload.signalScope,
+      slTpConfig: syncPayload.slTpConfig,
+      indicatorConfig: syncPayload.indicatorConfig,
+      smcSettings: syncPayload.smcSettings,
+      activeChart: syncPayload.activeChart,
+      mtCredentials: syncPayload.mtCredentials?.accountNumber ? syncPayload.mtCredentials : undefined,
       expiresAtMs: resolvedExpiresAtMs,
       billingCycleDays: resolvedBillingCycleDays,
-      records: Array.isArray(existingState.records) ? existingState.records : [],
-      logs: Array.isArray(existingState.logs) ? existingState.logs : [],
-      users:
-        existingState.users && typeof existingState.users === 'object'
-          ? Object.fromEntries(
-              Object.entries(existingState.users).map(([k, v]: [string, any]) => {
-                if (
-                  syncPayload.userId &&
-                  k !== syncPayload.userId &&
-                  v &&
-                  typeof v === 'object' &&
-                  v.autoTradeConfig?.enabled
-                ) {
-                  return [
-                    k,
-                    {
-                      ...v,
-                      autoTradeConfig: {
-                        ...v.autoTradeConfig,
-                        enabled: false,
-                        armedAtSec: null,
-                      },
-                    },
-                  ];
-                }
-                return [k, v];
-              })
-            )
-          : undefined,
     };
 
-    await session.writeFile(`${INSTALL_DIR}/state.json`, JSON.stringify(mergedState, null, 2), 0o600);
-    await session.exec(
-      `chmod 700 ${INSTALL_DIR}/vps-worker.cjs && chmod 600 ${INSTALL_DIR}/state.json`,
-      5000
+    const workerMatches = Boolean(
+      workerMeta.sha256 && existingWorkerSha && existingWorkerSha === workerMeta.sha256
     );
+    const sameActiveService = workerMatches && serviceActive && healthAlreadyOk && existingUnitPort === agentPort;
 
-    const nodeBinRes = await session.exec('command -v node', 5000);
-    const nodeBin = (nodeBinRes.stdout || '').trim().split('\n')[0] || '/usr/bin/node';
+    let externalStatus: any = null;
+    let reachableExternally = false;
+    let extLatencyMs: number | null = null;
 
-    const serviceUnit = `[Unit]
+    if (sameActiveService) {
+      // ZERO-DOWNTIME FAST PATH: Worker binary already matches SHA-256 and is healthy on the target port.
+      // Skip bundle upload, systemd rewrite, daemon-reload, and service restart — just sync config via loopback!
+      if (!fwAlreadyOk) {
+        await session
+          .exec(
+            `if command -v ufw >/dev/null 2>&1 && ${sysPrefix}ufw status 2>/dev/null | grep -qi active; then ${sysPrefix}ufw allow ${agentPort}/tcp >/dev/null 2>&1 || true; fi`,
+            6000
+          )
+          .catch(() => {});
+      }
+      const syncBodyBytes = new TextEncoder().encode(
+        JSON.stringify({
+          ...syncPayload,
+          userId: effectiveUserId,
+          expiresAtMs: resolvedExpiresAtMs,
+          billingCycleDays: resolvedBillingCycleDays,
+          ...(syncPayload.mtCredentials?.accountNumber ? { mtCredentials: syncPayload.mtCredentials } : {}),
+        })
+      );
+      const fastSyncRes = await session.execWithStdin(
+        `"${nodeBin}" -e "const fs=require('fs'),h=require('http');const b=fs.readFileSync(0);const r=h.request({host:'127.0.0.1',port:${agentPort},path:'/api/vps/sync?userId=${encodeURIComponent(effectiveUserId)}',method:'POST',headers:{Authorization:'Bearer ${agentToken}','Content-Type':'application/json','Content-Length':b.length},timeout:4500},s=>{let d='';s.on('data',c=>d+=c);s.on('end',()=>{console.log('__MFX_STATUS__:'+d);process.exit(0)})});r.on('error',()=>process.exit(1));r.on('timeout',()=>{r.destroy();process.exit(1)});r.write(b);r.end();"`,
+        syncBodyBytes,
+        10_000
+      );
+      const statusLine = (fastSyncRes.stdout || '')
+        .split('\n')
+        .find((l) => l.startsWith('__MFX_STATUS__:'));
+      if (statusLine) {
+        try {
+          const parsed = JSON.parse(statusLine.slice('__MFX_STATUS__:'.length).trim());
+          if (parsed && parsed.ok) externalStatus = parsed;
+        } catch {
+          externalStatus = null;
+        }
+      }
+    } else {
+      // Upload minified gzipped worker bundle (~340 KB) in one single fast stream
+      const uploadWorkerFast = async () => {
+        if (hasGzip && workerMeta.gz) {
+          const gzRes = await session!.execWithStdin(
+            `gzip -dc > '${INSTALL_DIR}/vps-worker.cjs.tmp' && mv -f '${INSTALL_DIR}/vps-worker.cjs.tmp' '${INSTALL_DIR}/vps-worker.cjs' && chmod 700 '${INSTALL_DIR}/vps-worker.cjs'`,
+            workerMeta.gz,
+            45_000
+          );
+          if (gzRes.code === 0) return;
+        }
+        if (workerMeta.raw) {
+          await session!.writeFile(`${INSTALL_DIR}/vps-worker.cjs`, workerMeta.raw, 0o700);
+          return;
+        }
+        throw new Error('Bundle worker VPS tidak tersedia untuk diunggah.');
+      };
+
+      const mergeStateScript = `
+const fs=require("fs");
+const p="${INSTALL_DIR}/state.json";
+const patch=JSON.parse(fs.readFileSync(0,"utf8"));
+let ex={};
+try{ex=JSON.parse(fs.readFileSync(p,"utf8"))||{};}catch{}
+const mt=patch.mtCredentials&&patch.mtCredentials.accountNumber?{...patch.mtCredentials,password:patch.mtCredentials.password||(ex.mtCredentials&&ex.mtCredentials.accountNumber===patch.mtCredentials.accountNumber?ex.mtCredentials.password:"")}:(ex.mtCredentials??null);
+const users=ex.users&&typeof ex.users==="object"?Object.fromEntries(Object.entries(ex.users).map(([k,v])=>{if(patch.userId&&k!==patch.userId&&v&&typeof v==="object"&&v.autoTradeConfig&&v.autoTradeConfig.enabled){return[k,{...v,autoTradeConfig:{...v.autoTradeConfig,enabled:false,armedAtSec:null}}];}return[k,v];})):undefined;
+const out={agentToken:patch.agentToken,userId:patch.userId||ex.userId||"default",_provisionedSyncAtMs:patch._provisionedSyncAtMs,hasUserConfig:true,lastClientConfigSeq:Math.max(Number(ex.lastClientConfigSeq)||0,Number(patch.lastClientConfigSeq)||0),autoTradeConfig:patch.autoTradeConfig??ex.autoTradeConfig??{enabled:true,armedAtSec:Math.floor(Date.now()/1000),lotSize:0.01,slEnabled:true,autoCloseOnSignalEnd:true,autoCloseOnOppositeSignal:true},signalScope:patch.signalScope??ex.signalScope??{symbolIds:["bq_XAUUSD"]},slTpConfig:patch.slTpConfig??ex.slTpConfig,indicatorConfig:patch.indicatorConfig??ex.indicatorConfig,smcSettings:patch.smcSettings??ex.smcSettings,activeChart:patch.activeChart??ex.activeChart??null,mtCredentials:mt,expiresAtMs:patch.expiresAtMs===null?null:(patch.expiresAtMs??ex.expiresAtMs??null),billingCycleDays:patch.billingCycleDays===null?null:(patch.billingCycleDays??ex.billingCycleDays??null),records:Array.isArray(ex.records)?ex.records:[],logs:Array.isArray(ex.logs)?ex.logs:[],...(users?{users}:{})};
+fs.writeFileSync(p+".tmp",JSON.stringify(out,null,2),{mode:0o600});
+fs.renameSync(p+".tmp",p);
+fs.chmodSync(p,0o600);
+`.trim();
+
+      const uploadAndMergeState = async () => {
+        const res = await session!.execWithStdin(
+          `"${nodeBin}" -e '${mergeStateScript.replace(/'/g, "'\\''")}'`,
+          new TextEncoder().encode(JSON.stringify(statePatch)),
+          15_000
+        );
+        if (res.code !== 0) {
+          throw new Error(`Gagal menyimpan state.json di VPS: ${(res.stderr || res.stdout).slice(0, 180)}`);
+        }
+      };
+
+      const serviceUnit = `[Unit]
 Description=MasterFX 24/7 MetaTrader Auto-Trade Worker
 After=network-online.target
 Wants=network-online.target
@@ -1873,131 +2138,111 @@ SyslogIdentifier=masterfx-autotrade
 WantedBy=multi-user.target
 `;
 
-    if (isRoot) {
-      await session.writeFile(`/etc/systemd/system/${SERVICE_NAME}.service`, serviceUnit, 0o644);
-      await session.exec(`chmod 644 /etc/systemd/system/${SERVICE_NAME}.service`, 5000);
-    } else {
-      await session.writeFile(`${INSTALL_DIR}/${SERVICE_NAME}.service`, serviceUnit, 0o644);
-      await session.exec(
-        `sudo -n mv ${INSTALL_DIR}/${SERVICE_NAME}.service /etc/systemd/system/${SERVICE_NAME}.service && sudo -n chmod 644 /etc/systemd/system/${SERVICE_NAME}.service`,
-        10_000
-      );
+      if (!workerMatches) {
+        await Promise.all([uploadWorkerFast(), uploadAndMergeState()]);
+      } else {
+        await uploadAndMergeState();
+      }
+
+      const unitB64 = encodeUtf8Base64(serviceUnit);
+      const unitChanged = existingUnitPort !== agentPort || !serviceActive;
+
+      // Single-shot finalize: systemd unit + firewall + restart + fast 250ms health poll + status JSON
+      const finalizeScript = [
+        `set -e`,
+        `UNIT_PATH="/etc/systemd/system/${SERVICE_NAME}.service"`,
+        `NEED_RELOAD=${unitChanged ? 1 : 0}`,
+        `NEW_UNIT_SUM="$(printf '%s' '${unitB64}' | base64 -d | sha256sum 2>/dev/null | awk '{print $1}')"`,
+        `CUR_UNIT_SUM="$([ -f "$UNIT_PATH" ] && sha256sum "$UNIT_PATH" 2>/dev/null | awk '{print $1}' || true)"`,
+        `if [ "$NEW_UNIT_SUM" != "$CUR_UNIT_SUM" ] || [ ! -f "$UNIT_PATH" ]; then`,
+        `  printf '%s' '${unitB64}' | base64 -d > '${INSTALL_DIR}/${SERVICE_NAME}.service.tmp'`,
+        isRoot
+          ? `  mv -f '${INSTALL_DIR}/${SERVICE_NAME}.service.tmp' "$UNIT_PATH" && chmod 644 "$UNIT_PATH"`
+          : `  sudo -n mv -f '${INSTALL_DIR}/${SERVICE_NAME}.service.tmp' "$UNIT_PATH" && sudo -n chmod 644 "$UNIT_PATH"`,
+        `  NEED_RELOAD=1`,
+        `fi`,
+        fwAlreadyOk
+          ? `:`
+          : [
+              `if command -v ufw >/dev/null 2>&1 && ${sysPrefix}ufw status 2>/dev/null | grep -qi active; then ${sysPrefix}ufw allow ${agentPort}/tcp >/dev/null 2>&1 || true; fi`,
+              `if command -v firewall-cmd >/dev/null 2>&1 && ${sysPrefix}systemctl is-active --quiet firewalld 2>/dev/null; then ${sysPrefix}firewall-cmd --add-port=${agentPort}/tcp >/dev/null 2>&1 || true; ${sysPrefix}firewall-cmd --permanent --add-port=${agentPort}/tcp >/dev/null 2>&1 || true; fi`,
+              `if command -v iptables >/dev/null 2>&1; then (${sysPrefix}iptables -C INPUT -p tcp --dport ${agentPort} -j ACCEPT >/dev/null 2>&1 || ${sysPrefix}iptables -I INPUT 1 -p tcp --dport ${agentPort} -j ACCEPT >/dev/null 2>&1 || true); fi`,
+              `if command -v ip6tables >/dev/null 2>&1; then (${sysPrefix}ip6tables -C INPUT -p tcp --dport ${agentPort} -j ACCEPT >/dev/null 2>&1 || ${sysPrefix}ip6tables -I INPUT 1 -p tcp --dport ${agentPort} -j ACCEPT >/dev/null 2>&1 || true); fi`,
+              `if ! command -v iptables >/dev/null 2>&1 && command -v nft >/dev/null 2>&1 && ${sysPrefix}nft list chain inet filter input >/dev/null 2>&1; then ${sysPrefix}nft add rule inet filter input tcp dport ${agentPort} accept >/dev/null 2>&1 || true; fi`,
+            ].join('\n'),
+        `if [ "$NEED_RELOAD" = "1" ]; then ${sysPrefix}systemctl daemon-reload; ${sysPrefix}systemctl enable ${SERVICE_NAME} >/dev/null 2>&1 || true; fi`,
+        `${sysPrefix}systemctl restart ${SERVICE_NAME}`,
+        `HEALTH_OK=0`,
+        `for i in $(seq 1 40); do`,
+        `  if command -v curl >/dev/null 2>&1 && curl -fsS --noproxy '*' --max-time 2 "http://127.0.0.1:${agentPort}/health" >/dev/null 2>&1; then HEALTH_OK=1; break; fi`,
+        `  if "${nodeBin}" -e "const h=require('http');const r=h.get({host:'127.0.0.1',port:${agentPort},path:'/health',timeout:1500},s=>{s.resume();process.exit(s.statusCode===200?0:1)});r.on('timeout',()=>{r.destroy();process.exit(1)});r.on('error',()=>process.exit(1));" >/dev/null 2>&1; then HEALTH_OK=1; break; fi`,
+        `  sleep 0.25`,
+        `done`,
+        `if [ "$HEALTH_OK" != "1" ]; then`,
+        `  echo "__MFX_HEALTH_FAIL__"`,
+        `  ${sysPrefix}systemctl is-active ${SERVICE_NAME} 2>/dev/null || true`,
+        `  ${sysPrefix}journalctl -u ${SERVICE_NAME} -n 20 --no-pager 2>/dev/null || true`,
+        `  exit 2`,
+        `fi`,
+        `echo "__MFX_HEALTH_OK__"`,
+        `if command -v curl >/dev/null 2>&1; then`,
+        `  STATUS_JSON="$(curl -fsS --noproxy '*' --max-time 3 -H 'Authorization: Bearer ${agentToken}' 'http://127.0.0.1:${agentPort}/api/vps/status?userId=${encodeURIComponent(effectiveUserId)}' 2>/dev/null || true)"`,
+        `  if [ -n "$STATUS_JSON" ]; then echo "__MFX_STATUS__:$STATUS_JSON"; fi`,
+        `fi`,
+      ].join('\n');
+
+      const finalizeRes = await session.exec(`bash -s <<'MFXEOF'\n${finalizeScript}\nMFXEOF`, 45_000);
+      if (!finalizeRes.stdout.includes('__MFX_HEALTH_OK__')) {
+        const detail = (finalizeRes.stdout || finalizeRes.stderr || '').slice(-600);
+        return jsonResponse(
+          {
+            success: false,
+            error: `Worker terpasang tetapi belum merespons di VPS. Log: ${detail}`,
+          },
+          500,
+          'no-store'
+        );
+      }
+
+      const statusLine = (finalizeRes.stdout || '')
+        .split('\n')
+        .find((l) => l.startsWith('__MFX_STATUS__:'));
+      if (statusLine) {
+        try {
+          const parsed = JSON.parse(statusLine.slice('__MFX_STATUS__:'.length).trim());
+          if (parsed && parsed.ok) externalStatus = parsed;
+        } catch {
+          externalStatus = null;
+        }
+      }
     }
 
-    // 4. Open firewall ports (ufw / firewalld / iptables / ip6tables / nftables) & start systemd service
-    const sysPrefix = isRoot ? '' : 'sudo -n ';
-    const fwOpenScript = [
-      `if command -v ufw >/dev/null 2>&1 && ${sysPrefix}ufw status 2>/dev/null | grep -qi active; then ${sysPrefix}ufw allow ${agentPort}/tcp >/dev/null 2>&1 || true; fi`,
-      `if command -v firewall-cmd >/dev/null 2>&1 && ${sysPrefix}systemctl is-active --quiet firewalld 2>/dev/null; then ${sysPrefix}firewall-cmd --add-port=${agentPort}/tcp >/dev/null 2>&1 || true; ${sysPrefix}firewall-cmd --permanent --add-port=${agentPort}/tcp >/dev/null 2>&1 || true; fi`,
-      `if command -v iptables >/dev/null 2>&1; then (${sysPrefix}iptables -C INPUT -p tcp --dport ${agentPort} -j ACCEPT >/dev/null 2>&1 || ${sysPrefix}iptables -I INPUT 1 -p tcp --dport ${agentPort} -j ACCEPT >/dev/null 2>&1 || true); fi`,
-      `if command -v ip6tables >/dev/null 2>&1; then (${sysPrefix}ip6tables -C INPUT -p tcp --dport ${agentPort} -j ACCEPT >/dev/null 2>&1 || ${sysPrefix}ip6tables -I INPUT 1 -p tcp --dport ${agentPort} -j ACCEPT >/dev/null 2>&1 || true); fi`,
-      `if ! command -v iptables >/dev/null 2>&1 && command -v nft >/dev/null 2>&1 && ${sysPrefix}nft list chain inet filter input >/dev/null 2>&1; then ${sysPrefix}nft add rule inet filter input tcp dport ${agentPort} accept >/dev/null 2>&1 || true; fi`,
-    ].join('; ');
-    await session.exec(`bash -lc '${fwOpenScript}'`, 12_000);
-
-    const startRes = await session.exec(
-      `${sysPrefix}systemctl daemon-reload && ${sysPrefix}systemctl enable ${SERVICE_NAME} && ${sysPrefix}systemctl restart ${SERVICE_NAME}`,
-      25_000
-    );
-    if (startRes.code !== 0) {
-      return jsonResponse(
-        {
-          success: false,
-          error: `Service gagal dijalankan di VPS: ${(startRes.stderr || startRes.stdout).slice(0, 220)}`,
-        },
-        500,
-        'no-store'
-      );
-    }
-
-    // 5. Verify local worker health inside SSH (bounded timeout + proxy-bypass + Node fallback for 1-vCPU VPS startup)
-    const healthProbeScript = [
-      `for i in $(seq 1 20); do`,
-      `  if command -v curl >/dev/null 2>&1 && curl -fsS --noproxy '*' --max-time 3 "http://127.0.0.1:${agentPort}/health" >/dev/null 2>&1; then echo HEALTH_OK; break; fi`,
-      `  if "${nodeBin}" -e "const h=require('http');const r=h.get({host:'127.0.0.1',port:${agentPort},path:'/health',timeout:2500},s=>{s.resume();process.exit(s.statusCode===200?0:1)});r.on('timeout',()=>{r.destroy();process.exit(1)});r.on('error',()=>process.exit(1));" >/dev/null 2>&1; then echo HEALTH_OK; break; fi`,
-      `  sleep 1`,
-      `done`,
-    ].join('\n');
-    const healthInside = await session.exec(`bash -s <<'MFXEOF'\n${healthProbeScript}\nMFXEOF`, 35_000);
-    if (!healthInside.stdout.includes('HEALTH_OK')) {
-      const diagRes = await session.exec(
-        `${sysPrefix}systemctl is-active ${SERVICE_NAME} 2>/dev/null || true; ${sysPrefix}journalctl -u ${SERVICE_NAME} -n 20 --no-pager 2>/dev/null || true`,
-        8000
-      );
-      return jsonResponse(
-        {
-          success: false,
-          error: `Worker terpasang tetapi belum merespons di VPS. Log: ${diagRes.stdout.slice(-600)}`,
-        },
-        500,
-        'no-store'
-      );
-    }
-
-    // 6. Probe OS install timestamp over SSH + external status reachability & network metadata
-    let sshOsInstalledAtMs: number | null = null;
+    // Quick external reachability check (single fast probe, 2.8s max)
     try {
-      const osAgeRes = await session.exec(
-        `node -e "const fs=require('fs');const ps=['/var/log/installer','/etc/machine-id','/etc/ssh/ssh_host_ed25519_key','/'];let e=null;for(const p of ps){try{const s=fs.statSync(p);for(const t of [s.birthtimeMs,s.ctimeMs,s.mtimeMs]){if(t>1514764800000&&t<=Date.now()&&(e===null||t<e))e=Math.round(t)}}catch{}}console.log(e||'')" 2>/dev/null || true`,
-        5000
-      );
-      const parsedTs = Number((osAgeRes.stdout || '').trim().split('\n')[0]);
-      if (Number.isFinite(parsedTs) && parsedTs > 1_514_764_800_000) {
-        sshOsInstalledAtMs = Math.round(parsedTs);
+      const t0 = Date.now();
+      const extRes = await vpsAgentHttpRequest({
+        host: hostCheck.host,
+        port: agentPort,
+        path: `/api/vps/status?userId=${encodeURIComponent(effectiveUserId)}`,
+        method: 'GET',
+        agentToken,
+        timeoutMs: 2800,
+      });
+      extLatencyMs = Math.max(1, Date.now() - t0);
+      if (extRes.ok) {
+        externalStatus = JSON.parse(extRes.text);
+        reachableExternally = true;
       }
     } catch {
-      sshOsInstalledAtMs = null;
+      reachableExternally = false;
     }
 
-    let externalStatus: any = null;
-    let reachableExternally = false;
-    let extLatencyMs: number | null = null;
-    const hostInfoPromise = resolveVpsHostNetworkInfo(hostCheck.host).catch(() => null);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        if (attempt > 0) {
-          await new Promise((r) => setTimeout(r, 700));
-        }
-        const t0 = Date.now();
-        const extRes = await vpsAgentHttpRequest({
-          host: hostCheck.host,
-          port: agentPort,
-          path: `/api/vps/status?userId=${encodeURIComponent(mergedState.userId)}`,
-          method: 'GET',
-          agentToken,
-          timeoutMs: 5500,
-        });
-        extLatencyMs = Math.max(1, Date.now() - t0);
-        if (extRes.ok) {
-          externalStatus = JSON.parse(extRes.text);
-          reachableExternally = true;
-          break;
-        }
-      } catch {
-        reachableExternally = false;
-      }
-    }
-
-    // If external agent port is blocked (NAT VPS / provider firewall), read initial status via local SSH loopback
-    if (!externalStatus) {
-      try {
-        const localRes = await session.exec(
-          `curl -fsS --noproxy '*' --max-time 5 -H "Authorization: Bearer ${agentToken}" "http://127.0.0.1:${agentPort}/api/vps/status?userId=${encodeURIComponent(mergedState.userId)}" 2>/dev/null || true`,
-          10_000
-        );
-        const rawJson = (localRes.stdout || '').trim();
-        if (rawJson.startsWith('{')) {
-          const parsedLocal = JSON.parse(rawJson);
-          if (parsedLocal && parsedLocal.ok) {
-            externalStatus = parsedLocal;
-          }
-        }
-      } catch {
-        // ignore local SSH status fallback failure
-      }
-    }
-
-    const hostInfo = await hostInfoPromise;
+    const hostInfo = await Promise.race([
+      hostInfoPromise,
+      new Promise<VpsHostNetworkInfo | null>((resolve) =>
+        setTimeout(() => resolve(hostInfoCache.get(hostCheck.host.toLowerCase())?.value ?? null), 350)
+      ),
+    ]);
     if (externalStatus) {
       externalStatus = attachLatencyAndHostInfo(externalStatus, hostInfo, extLatencyMs);
     }
@@ -2012,6 +2257,7 @@ WantedBy=multi-user.target
     return jsonResponse(
       {
         success: true,
+        fastPath: sameActiveService,
         profile: {
           host: hostCheck.host,
           sshPort,
@@ -2153,7 +2399,7 @@ async function proxyVpsRequest(
       : null;
 
     const [hostInfo, probedTelemetry] = await Promise.all([
-      shouldAttachHostInfo ? raceQuick(hostInfoPromise, 1200, cachedHostInfo) : Promise.resolve(null),
+      shouldAttachHostInfo ? raceQuick(hostInfoPromise, 450, cachedHostInfo) : Promise.resolve(null),
       targetPath === '/api/vps/status' && parsed?.ok && !parsed?.systemTelemetry
         ? raceQuick(
             probeRemoteVpsTelemetry({
@@ -2161,7 +2407,7 @@ async function proxyVpsRequest(
               port: agentPort,
               agentToken,
             }).catch(() => null),
-            2000,
+            500,
             null
           )
         : Promise.resolve(null),

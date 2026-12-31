@@ -20,6 +20,17 @@ export interface XemaruxModelMeta {
   maxOutput: number;
   free: boolean;
   blurb: string;
+  plans?: string[];
+  minPlan?: string;
+}
+
+interface InternalXemaruxModelMeta extends XemaruxModelMeta {
+  usable: boolean;
+  locked: boolean;
+  unlimitedAllowed: boolean | null;
+  paidOnly: boolean | null;
+  allowedPlans: string[];
+  requiredPlan: string;
 }
 
 export interface XemaruxAccountInfo {
@@ -30,9 +41,12 @@ export interface XemaruxAccountInfo {
   limitTokens: number | null;
   rateRp: number | null;
   plan: string;
+  planType?: 'free' | 'token' | 'unlimited' | 'unknown';
   email: string;
   username: string;
   hasPaid: boolean;
+  allowedModels?: string[];
+  excludedModels?: string[];
   checkedAt: number;
 }
 
@@ -56,7 +70,8 @@ interface XemaruxUsageSessionEntry {
 
 interface XemaruxCatalogSnapshot {
   gatewayUrl: string;
-  models: XemaruxModelMeta[];
+  models: InternalXemaruxModelMeta[];
+  rawTotalModels: number;
   fetchedAt: number;
   source: 'live' | 'cache' | 'fallback';
 }
@@ -114,10 +129,10 @@ const XEMARUX_BACKUP_PREFERRED_IDS = [
   'deepseek-chat',
 ];
 
-const XEMARUX_FALLBACK_MODELS: XemaruxModelMeta[] = [
+const XEMARUX_FALLBACK_MODELS: InternalXemaruxModelMeta[] = [
   {
-    id: 'claude-sonnet-5.5',
-    name: 'Claude Sonnet 5.5',
+    id: 'claude-sonnet-4.5',
+    name: 'Claude Sonnet 4.5',
     vendor: 'Anthropic',
     apiType: 'chat-completions',
     tier: 'balanced',
@@ -127,6 +142,12 @@ const XEMARUX_FALLBACK_MODELS: XemaruxModelMeta[] = [
     maxOutput: 8192,
     free: false,
     blurb: 'Model rekomendasi XemaruX AI (daftar lengkap dimuat otomatis setelah login).',
+    usable: true,
+    locked: false,
+    unlimitedAllowed: null,
+    paidOnly: null,
+    allowedPlans: [],
+    requiredPlan: '',
   },
 ];
 
@@ -137,6 +158,21 @@ const MASTERFX_MENTOR_SYSTEM_PROMPT =
 const xemaruxUsageCache = new Map<string, XemaruxUsageSessionEntry[]>();
 const xemaruxCatalogBySession = new Map<string, XemaruxCatalogSnapshot>();
 const xemaruxModelHealth = new Map<string, XemaruxModelHealthState>();
+const xemaruxForbiddenBySession = new Map<string, Set<string>>();
+
+function markXemaruxModelForbidden(sessionId: string | undefined, modelId: string) {
+  if (!sessionId || !modelId) return;
+  let set = xemaruxForbiddenBySession.get(sessionId);
+  if (!set) {
+    set = new Set<string>();
+    xemaruxForbiddenBySession.set(sessionId, set);
+  }
+  set.add(modelId.trim().toLowerCase());
+}
+
+function getXemaruxForbiddenSet(sessionId?: string): Set<string> | undefined {
+  return sessionId ? xemaruxForbiddenBySession.get(sessionId) : undefined;
+}
 
 function isHttpsRequest(req: Request): boolean {
   const proto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
@@ -221,12 +257,10 @@ async function deriveXemaruxCryptoKey(env?: Env): Promise<CryptoKey | null> {
     const entropy = [
       env?.XEMARUX_SESSION_SECRET,
       env?.AI_SESSION_SECRET,
-      env?.DEATCODE_SESSION_SECRET,
       env?.JOURNAL_SESSION_SECRET,
       env?.VPS_CREDENTIAL_SECRET,
       procEnv?.XEMARUX_SESSION_SECRET,
       procEnv?.AI_SESSION_SECRET,
-      procEnv?.DEATCODE_SESSION_SECRET,
       procEnv?.JOURNAL_SESSION_SECRET,
       procEnv?.VPS_CREDENTIAL_SECRET,
       'mfx-xemarux-session-v1',
@@ -446,6 +480,7 @@ async function saveUsageLogs(
 async function deleteSessionCaches(sessionId: string): Promise<void> {
   xemaruxUsageCache.delete(sessionId);
   xemaruxCatalogBySession.delete(sessionId);
+  xemaruxForbiddenBySession.delete(sessionId);
   const cache = getEdgeCache();
   if (!cache) return;
   try {
@@ -586,7 +621,7 @@ function inferVendorFromModel(id: string, ownedBy?: string): string {
   if (/(glm|zhipu|chatglm)/i.test(raw)) return 'Zhipu GLM';
   if (/(kimi|moonshot)/i.test(raw)) return 'Moonshot';
   if (/minimax/i.test(raw)) return 'MiniMax';
-  if (ownedBy && ownedBy.trim() && !/^(system|xemarux|custom|default)$/i.test(ownedBy.trim())) {
+  if (ownedBy && ownedBy.trim() && !/^(system|xemarux|custom|default|router|gateway|proxy|auto|unknown)$/i.test(ownedBy.trim())) {
     return ownedBy.trim();
   }
   return 'XemaruX';
@@ -648,7 +683,173 @@ function pickString(...candidates: unknown[]): string {
   return '';
 }
 
-function normalizeModelEntry(raw: any): XemaruxModelMeta | null {
+const NON_CHAT_MODEL_PATTERN =
+  /(?:^|[-_/.])(?:embed|embedding|embeddings|rerank|reranker|moderation|omni-moderation|whisper|tts|stt|transcribe|transcription|speech|audio|voice|music|lyria|suno|udio|dall-?e|imagen|flux|midjourney|sora|veo|kling|runway|wan|seedream|seedance|stable-diffusion|sdxl|sd3|bge|ocr|vision-only|image-gen|video-gen|img2img|txt2img|txt2vid)(?:$|[-_/.])/i;
+
+const UNAVAILABLE_STATUS_PATTERN =
+  /\b(?:disabled|inactive|offline|unavailable|deprecated|retired|sunset|maintenance|down|error|locked|restricted|coming[_ -]?soon|closed|archived|suspended|blocked)\b/i;
+
+function normalizePlanToken(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]+/g, ' ');
+}
+
+function inferAccountPlanType(
+  apiKey: string,
+  planText: string,
+  hasPaid: boolean,
+  tokens: number | null,
+  balanceUsd: number | null,
+  rupiah: number | null
+): 'free' | 'token' | 'unlimited' | 'unknown' {
+  const keyLower = (apiKey || '').trim().toLowerCase();
+  const planLower = normalizePlanToken(planText);
+  if (keyLower.startsWith('sk-unli') || /\b(?:unli|unlimited|flat)\b/.test(planLower)) {
+    return 'unlimited';
+  }
+  if (/\b(?:free|gratis|trial|bansos)\b/.test(planLower) && !hasPaid) {
+    return 'free';
+  }
+  if (
+    keyLower.startsWith('sk-rou') ||
+    hasPaid ||
+    (tokens !== null && tokens > 0) ||
+    (balanceUsd !== null && balanceUsd > 0) ||
+    (rupiah !== null && rupiah > 0) ||
+    /\b(?:starter|payg|token|pro|scale|reseller|paid|premium|plus|popular|pack)\b/.test(planLower)
+  ) {
+    return 'token';
+  }
+  if (!hasPaid && (tokens === 0 || balanceUsd === 0 || rupiah === 0)) {
+    return 'free';
+  }
+  return 'unknown';
+}
+
+function toStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => {
+      if (typeof item === 'string') return item.trim();
+      if (item && typeof item === 'object') {
+        const id = (item as any).id ?? (item as any).model ?? (item as any).name;
+        if (typeof id === 'string') return id.trim();
+      }
+      return '';
+    })
+    .filter(Boolean);
+}
+
+function parsePlanRank(planToken: string): number {
+  const p = normalizePlanToken(planToken);
+  if (!p) return 0;
+  if (/\b(?:free|gratis|trial|bansos)\b/.test(p)) return 1;
+  if (/\b(?:starter|basic|lite|unli|unlimited)\b/.test(p)) return 2;
+  if (/\b(?:100m|250m|500m|standard|payg|token|paid|plus)\b/.test(p)) return 3;
+  if (/\b(?:popular|1b|scale|2\.5b|pro)\b/.test(p)) return 4;
+  if (/\b(?:reseller|enterprise|6b|max|team)\b/.test(p)) return 5;
+  return 0;
+}
+
+function isModelUsableRaw(raw: any, id: string): boolean {
+  if (!raw || typeof raw !== 'object') return !NON_CHAT_MODEL_PATTERN.test(id);
+
+  // Explicit negative usability flags
+  const falseMeansUnavailable = [
+    raw.available,
+    raw.enabled,
+    raw.active,
+    raw.allowed,
+    raw.accessible,
+    raw.usable,
+    raw.can_use,
+    raw.in_plan,
+    raw.included,
+    raw.is_active,
+    raw.is_available,
+    raw.is_enabled,
+    raw.is_allowed,
+    raw.is_accessible,
+    raw.supports_chat,
+  ];
+  if (falseMeansUnavailable.some((v) => v === false)) return false;
+
+  // Explicit positive blocking flags
+  const trueMeansUnavailable = [
+    raw.deprecated,
+    raw.disabled,
+    raw.offline,
+    raw.maintenance,
+    raw.hidden,
+    raw.retired,
+    raw.sunset,
+    raw.is_deprecated,
+    raw.is_disabled,
+    raw.is_hidden,
+    raw.requires_upgrade,
+    raw.upgrade_required,
+  ];
+  if (trueMeansUnavailable.some((v) => v === true)) return false;
+
+  // Explicit status / health strings
+  const statusStr = pickString(raw.status, raw.state, raw.health, raw.availability);
+  if (statusStr && UNAVAILABLE_STATUS_PATTERN.test(statusStr)) return false;
+
+  // Check api_type / type / category / modality / capabilities
+  const typeText = [
+    raw.api_type,
+    raw.type,
+    raw.category,
+    raw.model_type,
+    raw.task,
+    raw.modality,
+    raw.output_modality,
+  ]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join(' ')
+    .toLowerCase();
+
+  if (
+    typeText &&
+    /\b(?:image|video|audio|speech|tts|stt|whisper|embed|embedding|rerank|moderation|music|voice|transcribe|ocr)\b/.test(
+      typeText
+    ) &&
+    !/\b(?:chat|completion|completions|text|llm|language|messages|responses|code|coding|reasoning)\b/.test(
+      typeText
+    )
+  ) {
+    return false;
+  }
+
+  // Check supported_endpoints / endpoints if explicitly restricted without chat
+  const endpoints = Array.isArray(raw.supported_endpoints)
+    ? raw.supported_endpoints
+    : Array.isArray(raw.endpoints)
+      ? raw.endpoints
+      : null;
+  if (endpoints && endpoints.length > 0) {
+    const joined = endpoints.map((e: any) => String(e || '').toLowerCase()).join(' ');
+    const supportsChat = /chat|completions|messages|responses/.test(joined);
+    if (!supportsChat) return false;
+  }
+
+  // Check output_modalities if explicitly non-text only
+  if (Array.isArray(raw.output_modalities) && raw.output_modalities.length > 0) {
+    const hasText = raw.output_modalities.some((m: any) =>
+      /\btext\b/i.test(String(m || ''))
+    );
+    if (!hasText) return false;
+  }
+
+  // Fallback check on model ID for well-known non-chat media/utility models
+  if (NON_CHAT_MODEL_PATTERN.test(id)) return false;
+
+  return true;
+}
+
+function normalizeModelEntry(raw: any): InternalXemaruxModelMeta | null {
   const id = sanitizeModelId(raw?.id || raw?.model || raw?.name);
   if (!id) return null;
   const ownedBy = typeof raw?.owned_by === 'string' ? raw.owned_by : typeof raw?.vendor === 'string' ? raw.vendor : '';
@@ -656,6 +857,50 @@ function normalizeModelEntry(raw: any): XemaruxModelMeta | null {
   const priceOutput = pickNumber(raw?.price_output, raw?.pricing?.completion, raw?.output_price, raw?.pricing?.output) ?? 0;
   const maxInput = pickNumber(raw?.max_input, raw?.context_length, raw?.context_window, raw?.input_token_limit) ?? 0;
   const maxOutput = pickNumber(raw?.max_output, raw?.max_completion_tokens, raw?.output_token_limit) ?? 0;
+  const multiplier = pickNumber(raw?.multiplier, raw?.rate_multiplier, raw?.token_multiplier);
+  const idLooksFree = /(?:^|[-_/.])(?:free|bansos|gratis)(?:$|[-_/.])/i.test(id);
+  const isFree = Boolean(
+    raw?.free === true ||
+      raw?.is_free === true ||
+      raw?.bansos === true ||
+      multiplier === 0 ||
+      idLooksFree
+  );
+
+  const allowedPlans = [
+    ...toStringArray(raw?.plans),
+    ...toStringArray(raw?.allowed_plans),
+    ...toStringArray(raw?.eligible_plans),
+  ].map(normalizePlanToken);
+
+  const requiredPlan = normalizePlanToken(
+    pickString(raw?.min_plan, raw?.required_plan, raw?.plan_required, raw?.access_tier)
+  );
+
+  const unlimitedAllowed =
+    typeof raw?.unlimited === 'boolean'
+      ? raw.unlimited
+      : typeof raw?.allow_unlimited === 'boolean'
+        ? raw.allow_unlimited
+        : typeof raw?.in_unlimited === 'boolean'
+          ? raw.in_unlimited
+          : typeof raw?.supports_unlimited === 'boolean'
+            ? raw.supports_unlimited
+            : null;
+
+  const paidOnly =
+    typeof raw?.paid_only === 'boolean'
+      ? raw.paid_only
+      : typeof raw?.requires_paid === 'boolean'
+        ? raw.requires_paid
+        : null;
+
+  const locked = Boolean(
+    raw?.locked === true ||
+      raw?.is_locked === true ||
+      raw?.has_access === false ||
+      raw?.access === false
+  );
 
   return {
     id,
@@ -667,9 +912,128 @@ function normalizeModelEntry(raw: any): XemaruxModelMeta | null {
     priceOutput: priceOutput > 0 && priceOutput < 0.01 && raw?.pricing?.completion ? priceOutput * 1_000_000 : priceOutput,
     maxInput: Math.max(0, Math.round(maxInput)),
     maxOutput: Math.max(0, Math.round(maxOutput)),
-    free: Boolean(raw?.free || (priceInput === 0 && priceOutput === 0 && raw?.is_free)),
+    free: isFree,
     blurb: typeof raw?.blurb === 'string' ? raw.blurb.trim() : typeof raw?.description === 'string' ? raw.description.trim() : '',
+    ...(allowedPlans.length > 0 ? { plans: allowedPlans } : {}),
+    ...(requiredPlan ? { minPlan: requiredPlan } : {}),
+    usable: isModelUsableRaw(raw, id),
+    locked,
+    unlimitedAllowed,
+    paidOnly,
+    allowedPlans,
+    requiredPlan,
   };
+}
+
+function toPublicModelMeta(m: InternalXemaruxModelMeta): XemaruxModelMeta {
+  return {
+    id: m.id,
+    name: m.name,
+    vendor: m.vendor,
+    apiType: m.apiType,
+    tier: m.tier,
+    priceInput: m.priceInput,
+    priceOutput: m.priceOutput,
+    maxInput: m.maxInput,
+    maxOutput: m.maxOutput,
+    free: m.free,
+    blurb: m.blurb,
+    ...(m.plans ? { plans: m.plans } : {}),
+    ...(m.minPlan ? { minPlan: m.minPlan } : {}),
+  };
+}
+
+function filterModelsForAccount(
+  models: InternalXemaruxModelMeta[],
+  account: XemaruxAccountInfo | null,
+  apiKey: string,
+  forbiddenIds?: Set<string>
+): XemaruxModelMeta[] {
+  const allowSet =
+    account?.allowedModels && account.allowedModels.length > 0
+      ? new Set(account.allowedModels.map((id) => id.trim().toLowerCase()))
+      : null;
+  const excludeSet =
+    account?.excludedModels && account.excludedModels.length > 0
+      ? new Set(account.excludedModels.map((id) => id.trim().toLowerCase()))
+      : null;
+
+  const planText = account?.plan || '';
+  const planType =
+    account?.planType ||
+    inferAccountPlanType(
+      apiKey,
+      planText,
+      Boolean(account?.hasPaid),
+      account?.tokens ?? null,
+      account?.balanceUsd ?? null,
+      account?.rupiah ?? null
+    );
+  const accountPlanNorm = normalizePlanToken(planText);
+  const accountRank = parsePlanRank(accountPlanNorm || (planType === 'token' ? 'token' : planType));
+
+  const filtered = models.filter((m) => {
+    const idLower = m.id.toLowerCase();
+
+    // 1. Must be usable chat-capable & not locked/disabled/deprecated
+    if (!m.usable || m.locked) return false;
+
+    // 2. Skip models explicitly rejected (403/404) for this session
+    if (forbiddenIds && forbiddenIds.has(idLower)) return false;
+
+    // 3. Respect explicit account allowlist / denylist from /v1/me
+    if (allowSet && !allowSet.has(idLower)) return false;
+    if (excludeSet && excludeSet.has(idLower)) return false;
+
+    // 4. Unlimited coding key filtering
+    if (planType === 'unlimited') {
+      if (m.unlimitedAllowed === false) return false;
+      if (m.allowedPlans.length > 0) {
+        const allowsUnli = m.allowedPlans.some((p) =>
+          /\b(?:unli|unlimited|all|any|flat)\b/.test(p)
+        );
+        if (!allowsUnli) return false;
+      }
+    }
+
+    // 5. Free / unpaid account filtering (only allow free/bansos models)
+    if (planType === 'free') {
+      if (m.paidOnly === true) return false;
+      if (!m.free && (m.priceInput > 0 || m.priceOutput > 0)) return false;
+      if (m.allowedPlans.length > 0) {
+        const allowsFree = m.allowedPlans.some((p) =>
+          /\b(?:free|gratis|trial|bansos|all|any)\b/.test(p)
+        );
+        if (!allowsFree) return false;
+      }
+      if (m.requiredPlan && !/\b(?:free|gratis|trial|bansos)\b/.test(m.requiredPlan)) {
+        return false;
+      }
+    }
+
+    // 6. Explicit model plan list / minimum plan check
+    if (accountPlanNorm && m.allowedPlans.length > 0) {
+      const exactOrAll = m.allowedPlans.some(
+        (p) =>
+          p === 'all' ||
+          p === 'any' ||
+          p === accountPlanNorm ||
+          accountPlanNorm.includes(p) ||
+          p.includes(accountPlanNorm) ||
+          (planType === 'token' && /\b(?:payg|token|paid|starter|pro|standard)\b/.test(p))
+      );
+      if (!exactOrAll) return false;
+    }
+
+    if (m.requiredPlan && accountRank > 0) {
+      const reqRank = parsePlanRank(m.requiredPlan);
+      if (reqRank > 0 && accountRank < reqRank) return false;
+    }
+
+    return true;
+  });
+
+  return filtered.map(toPublicModelMeta);
 }
 
 export async function fetchXemaruxModelsWithKey(
@@ -731,7 +1095,7 @@ export async function fetchXemaruxModelsWithKey(
           : [];
 
     const seen = new Set<string>();
-    const models: XemaruxModelMeta[] = [];
+    const models: InternalXemaruxModelMeta[] = [];
     for (const item of rawList) {
       const normalized = normalizeModelEntry(item);
       if (normalized && !seen.has(normalized.id)) {
@@ -743,6 +1107,7 @@ export async function fetchXemaruxModelsWithKey(
     const snapshot: XemaruxCatalogSnapshot = {
       gatewayUrl,
       models: models.length > 0 ? models : XEMARUX_FALLBACK_MODELS,
+      rawTotalModels: rawList.length > 0 ? rawList.length : XEMARUX_FALLBACK_MODELS.length,
       fetchedAt: Date.now(),
       source: models.length > 0 ? 'live' : 'fallback',
     };
@@ -874,9 +1239,13 @@ export async function fetchXemaruxAccount(
     const plan = pickString(
       userObj?.plan,
       root?.plan,
+      userObj?.plan_name,
+      root?.plan_name,
       userObj?.tier,
       root?.tier,
-      root?.subscription?.plan
+      root?.subscription?.plan,
+      root?.subscription?.name,
+      root?.key_type
     );
     const email = pickString(userObj?.email, root?.email);
     const username = pickString(
@@ -886,12 +1255,36 @@ export async function fetchXemaruxAccount(
       root?.name,
       root?.key_name
     );
-    const hasPaid = Boolean(
-      userObj?.has_paid ??
-        root?.has_paid ??
-        (balanceUsd !== null && balanceUsd > 0) ??
-        (rupiah !== null && rupiah > 0) ??
-        (tokens !== null && tokens > 0)
+    const allowedModels = toStringArray(
+      root?.allowed_models ??
+        userObj?.allowed_models ??
+        root?.available_models ??
+        root?.plan_models ??
+        root?.accessible_models ??
+        root?.subscription?.models ??
+        root?.models
+    );
+    const excludedModels = toStringArray(
+      root?.excluded_models ?? root?.blocked_models ?? userObj?.blocked_models
+    );
+    const hasPaidRaw = userObj?.has_paid ?? root?.has_paid ?? root?.is_paid;
+    const hasPaid =
+      typeof hasPaidRaw === 'boolean'
+        ? hasPaidRaw
+        : Boolean(
+            (balanceUsd !== null && balanceUsd > 0) ||
+              (rupiah !== null && rupiah > 0) ||
+              (tokens !== null && tokens > 0) ||
+              apiKey.trim().toLowerCase().startsWith('sk-unli')
+          );
+
+    const planType = inferAccountPlanType(
+      apiKey,
+      plan,
+      hasPaid,
+      tokens,
+      balanceUsd,
+      rupiah
     );
 
     return {
@@ -904,9 +1297,12 @@ export async function fetchXemaruxAccount(
         limitTokens: limitTokens !== null ? Math.max(0, Math.round(limitTokens)) : null,
         rateRp: rateRp !== null && rateRp > 0 ? rateRp : null,
         plan,
+        planType,
         email,
         username,
         hasPaid,
+        ...(allowedModels.length > 0 ? { allowedModels } : {}),
+        ...(excludedModels.length > 0 ? { excludedModels } : {}),
         checkedAt: Date.now(),
       },
     };
@@ -937,6 +1333,7 @@ export async function handleXemaruxModels(
   const session = await resolveSessionFromRequest(req, env, false);
 
   if (!session) {
+    const publicFallback = XEMARUX_FALLBACK_MODELS.map(toPublicModelMeta);
     return buildXemaruxJsonResponse(req, {
       status: true,
       source: 'fallback',
@@ -944,21 +1341,29 @@ export async function handleXemaruxModels(
       fetchedAt: Date.now(),
       consoleUrl: XEMARUX_CONSOLE_URL,
       gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
-      totalModels: XEMARUX_FALLBACK_MODELS.length,
-      models: XEMARUX_FALLBACK_MODELS,
+      totalModels: publicFallback.length,
+      rawTotalModels: publicFallback.length,
+      models: publicFallback,
     });
   }
 
-  const res = await fetchXemaruxModelsWithKey(
-    session.record.apiKey,
-    session.record.sessionId,
-    force
-  );
+  const [res, accountRes] = await Promise.all([
+    fetchXemaruxModelsWithKey(session.record.apiKey, session.record.sessionId, force),
+    force || !session.record.lastAccount
+      ? fetchXemaruxAccount(session.record.apiKey, 5000)
+      : Promise.resolve(null),
+  ]);
+
+  if (accountRes && accountRes.ok) {
+    session.record.lastAccount = accountRes.account;
+  }
+
   if (!res.ok) {
     const fail = res as { ok: false; status: number; error: string };
     const cached = xemaruxCatalogBySession.get(session.record.sessionId);
     if (fail.status === 401) {
       await deleteSessionCaches(session.record.sessionId);
+      xemaruxForbiddenBySession.delete(session.record.sessionId);
       return buildXemaruxJsonResponse(
         req,
         {
@@ -969,13 +1374,20 @@ export async function handleXemaruxModels(
           consoleUrl: XEMARUX_CONSOLE_URL,
           gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
           totalModels: 0,
+          rawTotalModels: 0,
           models: [],
         },
         401,
         { 'Set-Cookie': buildClearSessionCookieHeader(req) }
       );
     }
-    const fallbackList = cached?.models || XEMARUX_FALLBACK_MODELS;
+    const baseList = cached?.models || XEMARUX_FALLBACK_MODELS;
+    const filteredList = filterModelsForAccount(
+      baseList,
+      session.record.lastAccount,
+      session.record.apiKey,
+      getXemaruxForbiddenSet(session.record.sessionId)
+    );
     return buildXemaruxJsonResponse(req, {
       status: true,
       source: cached ? 'cache' : 'fallback',
@@ -983,10 +1395,18 @@ export async function handleXemaruxModels(
       fetchedAt: cached?.fetchedAt || Date.now(),
       consoleUrl: XEMARUX_CONSOLE_URL,
       gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
-      totalModels: fallbackList.length,
-      models: fallbackList,
+      totalModels: filteredList.length,
+      rawTotalModels: cached?.rawTotalModels || baseList.length,
+      models: filteredList,
     });
   }
+
+  const filteredModels = filterModelsForAccount(
+    res.snapshot.models,
+    session.record.lastAccount,
+    session.record.apiKey,
+    getXemaruxForbiddenSet(session.record.sessionId)
+  );
 
   return buildXemaruxJsonResponse(req, {
     status: true,
@@ -994,8 +1414,9 @@ export async function handleXemaruxModels(
     fetchedAt: res.snapshot.fetchedAt,
     consoleUrl: XEMARUX_CONSOLE_URL,
     gatewayUrl: res.snapshot.gatewayUrl,
-    totalModels: res.snapshot.models.length,
-    models: res.snapshot.models,
+    totalModels: filteredModels.length,
+    rawTotalModels: res.snapshot.rawTotalModels,
+    models: filteredModels,
   });
 }
 
@@ -1060,6 +1481,12 @@ export async function handleXemaruxLogin(req: Request, env?: Env): Promise<Respo
     extraHeaders['Set-Cookie'] = sealed.setCookieHeader;
   }
 
+  const filteredModels = filterModelsForAccount(
+    modelsRes.snapshot.models,
+    account,
+    apiKey
+  );
+
   return buildXemaruxJsonResponse(
     req,
     {
@@ -1069,7 +1496,8 @@ export async function handleXemaruxLogin(req: Request, env?: Env): Promise<Respo
       sessionToken: sealed.sessionToken,
       maskedKey,
       account,
-      models: modelsRes.snapshot.models,
+      models: filteredModels,
+      rawTotalModels: modelsRes.snapshot.rawTotalModels,
       catalogSource: modelsRes.snapshot.source,
       catalogFetchedAt: modelsRes.snapshot.fetchedAt,
       consoleUrl: XEMARUX_CONSOLE_URL,
@@ -1133,6 +1561,14 @@ export async function handleXemaruxStatus(req: Request, env?: Env): Promise<Resp
   }
 
   const refreshed = await reSealSessionResponseHeaders(req, session.record, env);
+  const filteredModels = modelsRes.ok
+    ? filterModelsForAccount(
+        modelsRes.snapshot.models,
+        session.record.lastAccount,
+        session.record.apiKey,
+        getXemaruxForbiddenSet(session.record.sessionId)
+      )
+    : undefined;
   return buildXemaruxJsonResponse(
     req,
     {
@@ -1141,7 +1577,8 @@ export async function handleXemaruxStatus(req: Request, env?: Env): Promise<Resp
       sessionToken: refreshed.sessionToken || session.token,
       maskedKey: session.record.maskedKey,
       account: session.record.lastAccount,
-      models: modelsRes.ok ? modelsRes.snapshot.models : undefined,
+      models: filteredModels,
+      rawTotalModels: modelsRes.ok ? modelsRes.snapshot.rawTotalModels : undefined,
       catalogSource: modelsRes.ok ? modelsRes.snapshot.source : undefined,
       catalogFetchedAt: modelsRes.ok ? modelsRes.snapshot.fetchedAt : undefined,
       warning: modelsFail ? modelsFail.error : undefined,
@@ -1211,9 +1648,15 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
     });
   }
 
+  const filteredModels = filterModelsForAccount(
+    res.snapshot.models,
+    session.record.lastAccount,
+    session.record.apiKey,
+    getXemaruxForbiddenSet(session.record.sessionId)
+  );
   const found =
     !requestedModel ||
-    res.snapshot.models.some((m) => m.id === requestedModel);
+    filteredModels.some((m) => m.id === requestedModel);
   if (found) {
     recordXemaruxModelSuccess(targetModel, latencyMs);
   } else {
@@ -1542,24 +1985,35 @@ export async function handleXemaruxUsage(
 
 function buildXemaruxCandidateModels(
   catalog: XemaruxCatalogSnapshot,
-  requestedModelId: string
+  requestedModelId: string,
+  account: XemaruxAccountInfo | null,
+  apiKey: string,
+  sessionId?: string
 ): XemaruxModelMeta[] {
+  const eligible = filterModelsForAccount(
+    catalog.models,
+    account,
+    apiKey,
+    getXemaruxForbiddenSet(sessionId)
+  );
+  const pool = eligible.length > 0 ? eligible : catalog.models.map(toPublicModelMeta);
   const byId = new Map<string, XemaruxModelMeta>();
-  for (const m of catalog.models) byId.set(m.id, m);
+  for (const m of pool) byId.set(m.id, m);
 
-  const primary: XemaruxModelMeta = byId.get(requestedModelId) || {
-    id: requestedModelId,
-    name: formatModelDisplayName(requestedModelId),
-    vendor: inferVendorFromModel(requestedModelId),
-    apiType: 'chat-completions',
-    tier: inferTierFromModel(requestedModelId),
-    priceInput: 0,
-    priceOutput: 0,
-    maxInput: 0,
-    maxOutput: 0,
-    free: false,
-    blurb: '',
-  };
+  const primary: XemaruxModelMeta = byId.get(requestedModelId) ||
+    pool[0] || {
+      id: requestedModelId,
+      name: formatModelDisplayName(requestedModelId),
+      vendor: inferVendorFromModel(requestedModelId),
+      apiType: 'chat-completions',
+      tier: inferTierFromModel(requestedModelId),
+      priceInput: 0,
+      priceOutput: 0,
+      maxInput: 0,
+      maxOutput: 0,
+      free: false,
+      blurb: '',
+    };
 
   const backups: XemaruxModelMeta[] = [];
   const seen = new Set<string>([primary.id]);
@@ -1576,7 +2030,7 @@ function buildXemaruxCandidateModels(
     addBackup(byId.get(id));
   }
 
-  const healthyCatalog = catalog.models
+  const healthyCatalog = pool
     .filter((m) => !seen.has(m.id) && !isXemaruxModelCoolingDown(m.id, nowMs))
     .sort((a, b) => {
       const latA = xemaruxModelHealth.get(a.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
@@ -1955,18 +2409,32 @@ export async function generateWithXemarux(
       : cachedCatalog || {
           gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
           models: XEMARUX_FALLBACK_MODELS,
+          rawTotalModels: XEMARUX_FALLBACK_MODELS.length,
           fetchedAt: Date.now(),
           source: 'fallback',
         };
   }
 
   const safeRequested = sanitizeModelId(requestedModel);
+  const eligible = filterModelsForAccount(
+    catalog.models,
+    session.record.lastAccount,
+    session.record.apiKey,
+    getXemaruxForbiddenSet(session.record.sessionId)
+  );
+  const defaultPool = eligible.length > 0 ? eligible : catalog.models;
   const defaultModelId =
-    catalog.models.find((m) => m.tier === 'balanced')?.id ||
-    catalog.models[0]?.id ||
+    defaultPool.find((m) => m.tier === 'balanced')?.id ||
+    defaultPool[0]?.id ||
     XEMARUX_DEFAULT_MODEL;
   const primaryModelId = safeRequested || defaultModelId;
-  const candidateModels = buildXemaruxCandidateModels(catalog, primaryModelId);
+  const candidateModels = buildXemaruxCandidateModels(
+    catalog,
+    primaryModelId,
+    session.record.lastAccount,
+    session.record.apiKey,
+    session.record.sessionId
+  );
   const systemPrompt = (options.systemPrompt || MASTERFX_MENTOR_SYSTEM_PROMPT).trim();
 
   let lastError: { status: number; error: string } = {
@@ -2060,6 +2528,9 @@ export async function generateWithXemarux(
         };
       }
       return { ok: false, status: fail.status, error: fail.error };
+    }
+    if (fail.status === 403 || fail.status === 404) {
+      markXemaruxModelForbidden(session.record.sessionId, candidate.id);
     }
     if (!fail.retryable || req.signal?.aborted) {
       return { ok: false, status: fail.status, error: fail.error };
