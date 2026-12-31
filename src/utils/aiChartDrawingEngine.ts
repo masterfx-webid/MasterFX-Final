@@ -325,9 +325,11 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  5) Geometris & Bebas (16): brush, highlighter, arrow_marker, arrow, arrow_up, arrow_down, rectangle, rotated_rectangle (3 pts), path, circle, ellipse, polyline, triangle (3 pts), arc (3 pts), curve, double_curve (3 pts)`,
     `  6) Anotasi (11): text, anchored_text, note, price_note, pin, table (pakai "rows","cols","cells":[...],"position":"top-left"|"bottom-left"|"top-right"|"bottom-right"), callout, comment, price_label, signpost, flag`,
     `- ATURAN TATA LETAK RAPI & ANTI-TUMPUK (WAJIB):`,
-    `  * TABEL & CATATAN: WAJIB taruh di ruang kosong (gunakan "position":"top-left" atau "bottom-left" sesuai bagian "Peta Tata Letak Chart"), JANGAN PERNAH menaruh table/callout/note di tengah candle aktif atau di atas box R:R!`,
+    `  * ANTI-HALUSINASI IFVG/FVG/OB: HANYA gambar IFVG, FVG, OB, BOS, CHoCH, EQH/EQL yang BENAR-BENAR ada pada data terverifikasi Full-History/MTF/Indikator! JIKA IFVG kosong atau bertanda HIST-LUAR-LAYAR, JANGAN gambar zona IFVG fiktif. Untuk level dari TF lain, wajib tulis prefix TF (mis. "H4 Bear OB", "H1 Bear FVG").`,
+    `  * TABEL SINYAL PROFESIONAL: Taruh di ruang kosong ("position":"top-left"|"bottom-left"), JANGAN taruh di tengah candle atau di atas box R:R. WAJIB isi "rows","cols","cells" dengan baris 0 sebagai HEADER pendek, tiap sel terpisah rapi (DILARANG menggabungkan label & nilai pakai koma dalam 1 sel!), dan TANPA baris/sel kosong. Warna teks otomatis mengikuti tema candle (hijau bull, merah bear, netral label)! Contoh: {"tool":"table","position":"bottom-left","rows":4,"cols":3,"cells":["TF / Info","Arah / Nilai","Status","H1-D1 Bias","Bearish","Kuat","M15 Bias","CHoCH Bull","Counter","Entry Area","3546-3552","Demand"]}.`,
+    `  * ANTI-TABRAKAN LABEL & HARGA: Jauhkan label BSL/SSL dari sisi kanan sumbu harga aktif (pakai "hAlign":"left" atau teks singkat seperti "BSL 3579.58"). Jangan taruh teks "Bull FVG" di atas area box R:R — taruh "hAlign":"left" di tepi kiri gap. Letakkan label OB di tepi zona bawah/atas agar tidak tertimpa sumbu wick candle.`,
     `  * BOX R:R (long_position/short_position): Jika area harga padat atau terdapat >1 setup, set "posAlwaysShowStats":false (tampil box saja) atau "posFontSize":8,"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true agar rapi & tidak menutupi candle. Beri "bar1"/"bar2" berbeda jika lebih dari 1 box R:R agar tidak bertumpuk persis.`,
-    `  * HIERARKI LABEL: Label singkat padat (maks 2-4 kata, mis. "H4 Supply", "M5 BOS", "M5 FVG"). Gunakan "fontSize":8-9.5, "hAlign":"right" untuk horizontal/fib dan "hAlign":"left" untuk rectangle agar tidak saling tabrakan.`,
+    `  * HIERARKI LABEL: Label singkat padat (maks 2-4 kata, mis. "H4 Supply", "M15 BOS", "M15 FVG"). Gunakan "fontSize":8-9.5.`,
     `  * ANCHOR CANDLE ASAL AKURAT: Setiap OB/FVG/IFVG/Supply/Demand/BOS/CHoCH/Fib/Channel/Trendline WAJIB memakai "time1" (unix detik asli dari data Full-History/MTF/Indikator) dan/atau "bar1" (-N tepat pada candle asal terjadinya). Zona rectangle aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain.`,
     `  * GAYA VISUAL: Semua garis/trendline/ray/fib/panah WAJIB tipis "width":1. Semua box/zona/rectangle/circle/ellipse/triangle WAJIB "showBorder":false dengan fill transparan halus ("fillOpacity":0.10-0.16). Warna harmonis: "tone":"bull" (hijau/teal), "tone":"bear" (merah/rose), "tone":"gold" (emas HTF/likuiditas), "tone":"violet" (ungu Fib/Harmonic/FVG khusus), "tone":"neutral" (oranye struktur/BOS/info).`,
     `- Pastikan setiap gambar cocok 100% dengan analisa & angka harga pada jawabanmu.`,
@@ -578,6 +580,23 @@ export function diagnoseExistingDrawingsQuality(
         p0.price <= max24 + span60 * 0.08;
       if (nearActiveTime || inActivePrice) {
         issues.push(`Tabel "${s.labelText || s.id}" berpotensi menutupi candle aktif (sarankan geser ke "top-left" atau "bottom-left")`);
+      }
+      if (s.toolId === 'table' && s.annotationConfig) {
+        const tc = Math.max(1, s.annotationConfig.tableCols || 2);
+        const tr = Math.max(1, s.annotationConfig.tableRows || 2);
+        const cells = Array.isArray(s.annotationConfig.tableCells) ? s.annotationConfig.tableCells : [];
+        let emptyRows = 0;
+        let commaPacked = 0;
+        for (let r = 0; r < tr; r++) {
+          const rowSlice = cells.slice(r * tc, r * tc + tc).map((v) => String(v || '').trim());
+          if (rowSlice.every((v) => !v)) emptyRows++;
+          else if (rowSlice.some((v) => /^[^,|]{2,18},[^,|]{2,}$/.test(v))) commaPacked++;
+        }
+        if (emptyRows > 0 || commaPacked > 0) {
+          issues.push(
+            `Tabel "${s.labelText || s.id}" kurang rapi (${emptyRows > 0 ? `${emptyRows} baris kosong` : ''}${emptyRows > 0 && commaPacked > 0 ? ', ' : ''}${commaPacked > 0 ? 'ada sel tergabung koma' : ''}) — perbaiki dengan "action":"modify"`
+          );
+        }
       }
       for (const box of posBoxes) {
         const bp = box.points?.[0]?.price;
@@ -1986,44 +2005,118 @@ function convertCommandToPenStroke(
       : findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -4, granularity);
     const isTwoPointAnnotation = toolId === 'price_note' || toolId === 'callout';
 
-    // Build table annotation config from explicit rows/cols/cells or pipe/newline-delimited label
+    // Build clean, normalized table annotation config (no blank rows, splits comma-packed cells)
     let annotationConfig = undefined;
     if (toolId === 'table') {
       let tableRows = typeof cmd.rows === 'number' && cmd.rows >= 1 ? Math.min(8, Math.round(cmd.rows)) : 0;
       let tableCols = typeof cmd.cols === 'number' && cmd.cols >= 1 ? Math.min(6, Math.round(cmd.cols)) : 0;
-      let tableCells: string[] = Array.isArray(cmd.cells) ? cmd.cells.slice(0, 48) : [];
+      let rawCells: string[] = Array.isArray(cmd.cells)
+        ? cmd.cells.slice(0, 48).map((c) => String(c ?? '').trim())
+        : [];
 
-      if (tableCells.length === 0 && labelText) {
-        const parsedLines = labelText
+      let matrix: string[][] = [];
+      if (rawCells.length > 0) {
+        const declaredCols = tableCols > 0 ? tableCols : 2;
+        const declaredRows = tableRows > 0 ? tableRows : Math.ceil(rawCells.length / declaredCols);
+        for (let r = 0; r < declaredRows; r++) {
+          const row: string[] = [];
+          for (let c = 0; c < declaredCols; c++) {
+            row.push(rawCells[r * declaredCols + c] ?? '');
+          }
+          matrix.push(row);
+        }
+      } else if (labelText) {
+        matrix = labelText
           .split(/\n|;/)
           .map((line) => line.split('|').map((c) => c.trim()))
           .filter((row) => row.some(Boolean));
-        if (parsedLines.length > 0) {
-          tableRows = Math.min(8, parsedLines.length);
-          tableCols = Math.min(6, Math.max(2, ...parsedLines.map((r) => r.length)));
-          const flat: string[] = [];
-          for (let r = 0; r < tableRows; r++) {
-            for (let c = 0; c < tableCols; c++) {
-              flat.push(parsedLines[r]?.[c] || '');
+      }
+
+      // Auto-repair comma-packed cells like ["M15 Bias,CHoCH Bull", "HTF Bias,Bear H1-D1"]
+      const isKvCommaCell = (val: string) => {
+        if (!val.includes(',')) return false;
+        const idx = val.indexOf(',');
+        const left = val.slice(0, idx).trim();
+        const right = val.slice(idx + 1).trim();
+        if (!left || !right || left.length > 22) return false;
+        // Skip formatted decimal/thousands numbers like "3,568.20"
+        if (/^\d+$/.test(left) && /^\d/.test(right)) return false;
+        return true;
+      };
+
+      const nonEmptyMatrix = matrix.filter((r) => r.some((cell) => cell.trim().length > 0));
+      if (nonEmptyMatrix.length > 0) {
+        const kvExpanded: string[][] = [];
+        let allKvPairs = true;
+        let sawAnyComma = false;
+        for (const row of nonEmptyMatrix) {
+          const filled = row.map((v) => v.trim()).filter(Boolean);
+          if (filled.every((v) => isKvCommaCell(v))) {
+            sawAnyComma = true;
+            for (const v of filled) {
+              const idx = v.indexOf(',');
+              kvExpanded.push([v.slice(0, idx).trim(), v.slice(idx + 1).trim()]);
             }
+          } else {
+            allKvPairs = false;
+            break;
           }
-          tableCells = flat;
+        }
+        if (allKvPairs && sawAnyComma && kvExpanded.length > 0) {
+          matrix = [['Parameter', 'Nilai'], ...kvExpanded];
+        } else {
+          // Handle single row cells where column 1 is empty and column 0 contains "Label,Value"
+          matrix = nonEmptyMatrix.map((row) => {
+            const filledCount = row.filter((v) => v.trim().length > 0).length;
+            if (filledCount === 1 && row.length >= 2 && isKvCommaCell(row[0])) {
+              const idx = row[0].indexOf(',');
+              return [row[0].slice(0, idx).trim(), row[0].slice(idx + 1).trim(), ...row.slice(2)];
+            }
+            return row;
+          });
+        }
+      } else {
+        matrix = [];
+      }
+
+      // Drop completely empty rows & empty trailing columns
+      matrix = matrix.filter((row) => row.some((v) => v.trim().length > 0));
+      let maxUsedCol = 0;
+      for (const row of matrix) {
+        for (let c = row.length - 1; c >= 0; c--) {
+          if (row[c] && row[c].trim().length > 0) {
+            maxUsedCol = Math.max(maxUsedCol, c + 1);
+            break;
+          }
         }
       }
 
-      if (tableRows === 0) tableRows = tableCells.length > 0 ? Math.max(1, Math.min(8, Math.ceil(tableCells.length / (tableCols || 2)))) : 2;
-      if (tableCols === 0) tableCols = 2;
+      if (matrix.length > 0) {
+        tableRows = Math.min(8, matrix.length);
+        tableCols = Math.min(6, Math.max(2, maxUsedCol || tableCols || 2));
+        const flat: string[] = [];
+        for (let r = 0; r < tableRows; r++) {
+          for (let c = 0; c < tableCols; c++) {
+            flat.push((matrix[r]?.[c] || '').trim());
+          }
+        }
+        rawCells = flat;
+      } else {
+        tableRows = 1;
+        tableCols = 2;
+        rawCells = ['Status', 'Siap'];
+      }
 
       annotationConfig = normalizeAnnotationConfig(
         {
           tableRows,
           tableCols,
-          tableCells,
+          tableCells: rawCells,
           ...(cmd.tableAlign ? { tableAlign: cmd.tableAlign } : {}),
           textBgEnabled: true,
-          textBgColor: cmd.tableBgColor || (isDark ? '#161b26' : '#ffffff'),
-          textBgOpacity: typeof cmd.tableBgOpacity === 'number' ? Math.max(0.25, Math.min(1, cmd.tableBgOpacity)) : 0.94,
-          textBorderColor: cmd.tableBorderColor || (isDark ? '#363a45' : '#e2e8f0'),
+          textBgColor: cmd.tableBgColor || (isDark ? '#111827' : '#ffffff'),
+          textBgOpacity: typeof cmd.tableBgOpacity === 'number' ? Math.max(0.45, Math.min(1, cmd.tableBgOpacity)) : 0.96,
+          textBorderColor: cmd.tableBorderColor || (isDark ? '#334155' : '#cbd5e1'),
         },
         'table'
       );
@@ -2051,10 +2144,18 @@ function convertCommandToPenStroke(
       lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.95,
       showLabel: Boolean(labelText) || toolId === 'price_label' || toolId === 'table',
       labelText,
-      textColor: cmd.textColor || (toolId === 'price_label' || toolId === 'price_note' || toolId === 'comment' || toolId === 'signpost' ? '#ffffff' : color),
+      textColor:
+        cmd.textColor ||
+        (toolId === 'table'
+          ? isDark
+            ? '#e2e8f0'
+            : '#0f172a'
+          : toolId === 'price_label' || toolId === 'price_note' || toolId === 'comment' || toolId === 'signpost'
+            ? '#ffffff'
+            : color),
       fillColor,
       fillOpacity: typeof cmd.fillOpacity === 'number' ? cmd.fillOpacity : 0.16,
-      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
+      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : toolId === 'table' ? 9 : 9.5,
       textBold: cmd.bold !== false,
       ...(annotationConfig ? { annotationConfig } : {}),
       points: isTwoPointAnnotation
