@@ -237,13 +237,16 @@ export function computeRobotPerformanceMetrics(
   const bounds = getPeriodBoundsSec(period, nowDate);
   const filteredSignals = signals.filter((sig) => {
     if (period === 'all') return true;
-    const entryRef =
-      sig.createdAtSec && sig.createdAtSec > 0
-        ? sig.createdAtSec
-        : sig.closedAtSec && sig.closedAtSec > 0
-          ? sig.closedAtSec
-          : 0;
-    return entryRef >= bounds.startSec && entryRef <= bounds.endSec;
+    if (period === 'today' && !sig.isClosed) return true;
+    const dateRef =
+      sig.isClosed && sig.closedAtSec && sig.closedAtSec > 0
+        ? sig.closedAtSec
+        : sig.createdAtSec && sig.createdAtSec > 0
+          ? sig.createdAtSec
+          : sig.closedAtSec && sig.closedAtSec > 0
+            ? sig.closedAtSec
+            : 0;
+    return dateRef >= bounds.startSec && dateRef <= bounds.endSec;
   });
 
   const closedChronological: AutoSignalItem[] = [];

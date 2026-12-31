@@ -1862,7 +1862,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
 
     const nowMs = Date.now();
     const isInitial = !rt.lastHistoryBackfillAtMs;
-    if (!options?.force && !isInitial && nowMs - (rt.lastHistoryBackfillAtMs || 0) < 3 * 60_000) {
+    if (!options?.force && !isInitial && nowMs - (rt.lastHistoryBackfillAtMs || 0) < 45_000) {
       if (changedCount > 0) this.emit('userUpdated', uid);
       return;
     }
@@ -1876,8 +1876,8 @@ export class VpsAutoTradeEngine extends EventEmitter {
         'GET'
       ).catch(() => null);
       if (!ordersRes?.success || !Array.isArray(ordersRes.trades)) {
-        // Retry in 30s if transient fetch failure
-        rt.lastHistoryBackfillAtMs = nowMs - (3 * 60_000 - 30_000);
+        // Retry in 15s if transient fetch failure
+        rt.lastHistoryBackfillAtMs = nowMs - (45_000 - 15_000);
         if (changedCount > 0) this.emit('userUpdated', uid);
         return;
       }
@@ -2014,7 +2014,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
         this.emit('userUpdated', uid);
       }
     } catch {
-      rt.lastHistoryBackfillAtMs = nowMs - (3 * 60_000 - 30_000);
+      rt.lastHistoryBackfillAtMs = nowMs - (45_000 - 15_000);
     }
   }
 
@@ -2098,6 +2098,7 @@ export class VpsAutoTradeEngine extends EventEmitter {
     }
 
     if (changed) {
+      rt.lastHistoryBackfillAtMs = 0;
       this.emit('userUpdated', uid);
     }
   }

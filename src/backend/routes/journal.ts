@@ -1681,7 +1681,10 @@ function resolveTradeComment(item: any): string {
     item?.comment,
     item?.positionComment,
     item?.openComment,
+    item?.openDealComment,
+    item?.entryComment,
     item?.orderComment,
+    item?.closeComment,
   ];
   if (Array.isArray(item?.deals)) {
     for (const d of item.deals) {

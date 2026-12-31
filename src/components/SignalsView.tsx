@@ -64,6 +64,7 @@ import {
   resolveBrokerOrderMultiTpLevels,
 } from '../services/autoSignalEngine';
 import {
+  isBotOrderComment,
   isBrokerTradeConsistentWithSignal,
   isRecordScopedToSignalAndAccount,
   isVerifiedVpsRobotRecord,
@@ -434,15 +435,17 @@ function isOrderInPeriodBounds(
   includeActive: boolean = false
 ): boolean {
   if (includeActive && !sig.isClosed) return true;
-  // Filter by order entry time (the exact timestamp displayed on every order card)
-  // so yesterday's trades never leak into "ROBOT HARI INI" even if closed after midnight.
-  const entryRef =
-    sig.createdAtSec && sig.createdAtSec > 0
-      ? sig.createdAtSec
-      : sig.closedAtSec && sig.closedAtSec > 0
-        ? sig.closedAtSec
-        : 0;
-  return entryRef >= bounds.startSec && entryRef <= bounds.endSec;
+  // Match Akun tab ("Hari ini") calendar grouping: use close time for closed orders,
+  // falling back to entry time so overnight trades closed today match MetaTrader history.
+  const dateRef =
+    sig.isClosed && sig.closedAtSec && sig.closedAtSec > 0
+      ? sig.closedAtSec
+      : sig.createdAtSec && sig.createdAtSec > 0
+        ? sig.createdAtSec
+        : sig.closedAtSec && sig.closedAtSec > 0
+          ? sig.closedAtSec
+          : 0;
+  return dateRef >= bounds.startSec && dateRef <= bounds.endSec;
 }
 
 function formatReasonDescription(reason: string): string {
@@ -1501,7 +1504,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       if (!isVerifiedVpsRobotRecord(r)) continue;
       const recAccount = String(r.accountNumber || '').trim();
       if (!recAccount || recAccount !== activeAccount) continue;
-      if (activePlatform && r.platform && r.platform !== activePlatform) continue;
+      if (
+        activePlatform &&
+        r.platform &&
+        String(r.platform).trim().toLowerCase() !== String(activePlatform).trim().toLowerCase()
+      ) {
+        continue;
+      }
       const k = makeKey(r);
       const existing = deduped.get(k);
       if (!existing || isBetterRecord(r, existing)) {
@@ -1600,25 +1609,36 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     return undefined;
   };
 
-  // Build authentic Robot History strictly from MT5 robot orders persisted in the VPS database (never from candle history scan)
+  // Build authentic Robot History from VPS-persisted records enriched AND merged with
+  // live MetaTrader orders carrying verified MasterFX robot comments (MFX_/MFXVPS_).
+  // Manual trades and external EAs are strictly excluded.
   const robotMtHistoryData = useMemo(() => {
     const accRef = resolveActiveMtAccountRef();
     const activeAccount = accRef?.accountNumber || '';
     const activePlatform = accRef?.platform || '';
-    if (!isVpsConnected || !activeAccount) {
+    if (!activeAccount) {
       return { signals: [] as AutoSignalItem[], metaBySignalId: new Map<string, RobotMtOrderMeta>() };
     }
+    const normalizedActivePlatform = String(activePlatform || '').trim().toLowerCase();
 
-    const accountScopedRecords = combinedAutoRecords.filter((r) => {
-      if (r.status !== 'ordered' && r.status !== 'closed') return false;
-      if (!isVerifiedVpsRobotRecord(r)) return false;
-      const t = r.ticket !== undefined && r.ticket !== null ? String(r.ticket).trim() : '';
-      if (!t || t === '0' || t.startsWith('opt_')) return false;
-      const recAccount = String(r.accountNumber || '').trim();
-      if (!recAccount || recAccount !== activeAccount) return false;
-      if (activePlatform && r.platform && r.platform !== activePlatform) return false;
-      return true;
-    });
+    const accountScopedRecords = isVpsConnected
+      ? combinedAutoRecords.filter((r) => {
+          if (r.status !== 'ordered' && r.status !== 'closed') return false;
+          if (!isVerifiedVpsRobotRecord(r)) return false;
+          const t = r.ticket !== undefined && r.ticket !== null ? String(r.ticket).trim() : '';
+          if (!t || t === '0' || t.startsWith('opt_')) return false;
+          const recAccount = String(r.accountNumber || '').trim();
+          if (!recAccount || recAccount !== activeAccount) return false;
+          if (
+            normalizedActivePlatform &&
+            r.platform &&
+            String(r.platform).trim().toLowerCase() !== normalizedActivePlatform
+          ) {
+            return false;
+          }
+          return true;
+        })
+      : [];
 
     const recordsByTicket = new Map<string, MtAutoTradeRecord>();
     for (const rec of accountScopedRecords) {
@@ -1643,24 +1663,39 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       }
     }
 
-    // Index live MT orders by ticket strictly to ENRICH VPS-persisted robot records (never injecting non-VPS orders)
+    // Index live MT orders by ticket to enrich VPS records and include verified MFX_/MFXVPS_
+    // robot orders that haven't synced into the VPS snapshot yet.
     const mtOpenByTicket = new Map<string, (typeof mtOpenTrades)[number]>();
     const mtPendingByTicket = new Map<string, (typeof mtPendingOrders)[number]>();
     const mtClosedByTicket = new Map<string, (typeof mtClosedTrades)[number]>();
-    if (mtSession) {
+    const allTickets = new Set<string>(recordsByTicket.keys());
+    const sessionMatchesAccount =
+      Boolean(mtSession?.accountNumber) &&
+      String(mtSession?.accountNumber).trim() === activeAccount;
+    if (sessionMatchesAccount) {
       for (const tr of mtOpenTrades) {
         const t = String(tr.ticket).trim();
         if (!t || t === '0' || t.startsWith('opt_')) continue;
         mtOpenByTicket.set(t, tr);
+        if (!allTickets.has(t) && isBotOrderComment(tr.comment)) {
+          allTickets.add(t);
+        }
       }
       for (const ord of mtPendingOrders) {
         const t = String(ord.ticket).trim();
         if (!t || t === '0' || t.startsWith('opt_')) continue;
         mtPendingByTicket.set(t, ord);
+        if (!allTickets.has(t) && isBotOrderComment(ord.comment)) {
+          allTickets.add(t);
+        }
       }
       for (const tr of mtClosedTrades) {
         const t = String(tr.ticket).trim();
-        if (t) mtClosedByTicket.set(t, tr);
+        if (!t || t === '0' || t.startsWith('opt_')) continue;
+        mtClosedByTicket.set(t, tr);
+        if (!allTickets.has(t) && isBotOrderComment(tr.comment)) {
+          allTickets.add(t);
+        }
       }
     }
 
@@ -1672,7 +1707,8 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     const signals: AutoSignalItem[] = [];
     const metaBySignalId = new Map<string, RobotMtOrderMeta>();
 
-    for (const [ticket, rec] of recordsByTicket.entries()) {
+    for (const ticket of allTickets) {
+      const rec = recordsByTicket.get(ticket);
       const liveOpen = mtOpenByTicket.get(ticket);
       const livePending = mtPendingByTicket.get(ticket);
       const liveClosed = mtClosedByTicket.get(ticket);
@@ -1681,7 +1717,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         ? 'active'
         : livePending
           ? 'pending'
-          : rec.status === 'closed' || liveClosed
+          : rec?.status === 'closed' || liveClosed
             ? 'closed'
             : 'active';
 
@@ -1689,15 +1725,17 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         ? 'mt_open'
         : livePending
           ? 'mt_pending'
-          : 'vps_record';
+          : rec
+            ? 'vps_record'
+            : 'mt_closed';
 
       const effectiveComment = String(
-        liveOpen?.comment || livePending?.comment || rec.closeComment || liveClosed?.comment || rec.comment || ''
+        liveOpen?.comment || livePending?.comment || rec?.closeComment || liveClosed?.comment || rec?.comment || ''
       ).trim();
-      const parsedComment = parseBotOrderComment(rec.comment || effectiveComment);
+      const parsedComment = parseBotOrderComment(rec?.comment || effectiveComment);
 
       const brokerSym = String(
-        liveOpen?.symbol || livePending?.symbol || liveClosed?.symbol || rec.brokerSymbol || rec.symbolCode || ''
+        liveOpen?.symbol || livePending?.symbol || liveClosed?.symbol || rec?.brokerSymbol || rec?.symbolCode || ''
       ).trim();
       const matchedSym =
         (brokerAccountSymbols.length > 0 ? findAnySymbol(brokerSym, brokerAccountSymbols) : undefined) ||
@@ -1710,79 +1748,86 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         (symUp.includes('JPY') ? 3 : /XAU|XAG|GOLD|BTC|ETH|US30|NAS|SPX/.test(symUp) ? 2 : 5);
       const pipSize = matchedSym?.pipSize;
 
-      const sideRaw = String(liveOpen?.type || livePending?.side || liveClosed?.type || rec.side || '').toUpperCase();
+      const sideRaw = String(liveOpen?.type || livePending?.side || liveClosed?.type || rec?.side || '').toUpperCase();
       const side: 'BUY' | 'SELL' =
-        sideRaw.includes('SELL') || parsedComment?.side === 'SELL' || rec.side === 'SELL' ? 'SELL' : 'BUY';
+        sideRaw.includes('SELL') || parsedComment?.side === 'SELL' || rec?.side === 'SELL' ? 'SELL' : 'BUY';
       const isBuy = side === 'BUY';
 
-      const timeframeLabel = parsedComment?.timeframeLabel || rec.timeframeLabel || 'M5';
+      const timeframeLabel = parsedComment?.timeframeLabel || rec?.timeframeLabel || 'M5';
       const timeframeSec = parseTimeframeLabelToSec(timeframeLabel);
       const primaryIndicator: AutoSignalIndicatorKey =
-        parsedComment?.indicatorKey || rec.primaryIndicator || 'bbma';
+        parsedComment?.indicatorKey || rec?.primaryIndicator || 'bbma';
 
       const openTimeSec =
-        (rec.openTimeMs && rec.openTimeMs > 0 ? Math.floor(rec.openTimeMs / 1000) : undefined) ??
+        (rec?.openTimeMs && rec.openTimeMs > 0 ? Math.floor(rec.openTimeMs / 1000) : undefined) ??
         parseTradeTimeSec(liveOpen?.openTime ?? livePending?.openTime ?? liveClosed?.openTime)?.sec ??
-        (rec.createdAtMs && rec.createdAtMs > 0 ? Math.floor(rec.createdAtMs / 1000) : Math.floor(Date.now() / 1000));
+        (rec?.createdAtMs && rec.createdAtMs > 0 ? Math.floor(rec.createdAtMs / 1000) : Math.floor(Date.now() / 1000));
 
       const closeTimeSec =
         orderState === 'closed'
-          ? (rec.closedAtMs && rec.closedAtMs > 0 ? Math.floor(rec.closedAtMs / 1000) : undefined) ??
-            parseTradeTimeSec(liveClosed?.closeTime)?.sec ??
+          ? parseTradeTimeSec(liveClosed?.closeTime)?.sec ??
+            (rec?.closedAtMs && rec.closedAtMs > 0 ? Math.floor(rec.closedAtMs / 1000) : undefined) ??
             openTimeSec
           : undefined;
 
       const openPrice =
         (typeof liveOpen?.openPrice === 'number' && liveOpen.openPrice > 0 ? liveOpen.openPrice : undefined) ??
         (typeof livePending?.openPrice === 'number' && livePending.openPrice > 0 ? livePending.openPrice : undefined) ??
-        (typeof rec.entryPrice === 'number' && rec.entryPrice > 0 ? rec.entryPrice : undefined) ??
+        (typeof rec?.entryPrice === 'number' && rec.entryPrice > 0 ? rec.entryPrice : undefined) ??
         (typeof liveClosed?.openPrice === 'number' && liveClosed.openPrice > 0 ? liveClosed.openPrice : 0);
 
       const slPrice =
         (typeof liveOpen?.stopLoss === 'number' && liveOpen.stopLoss > 0 ? liveOpen.stopLoss : undefined) ??
         (typeof livePending?.stopLoss === 'number' && livePending.stopLoss > 0 ? livePending.stopLoss : undefined) ??
-        (typeof rec.stopLoss === 'number' && rec.stopLoss > 0 ? rec.stopLoss : undefined) ??
+        (typeof rec?.stopLoss === 'number' && rec.stopLoss > 0 ? rec.stopLoss : undefined) ??
         (typeof liveClosed?.stopLoss === 'number' && liveClosed.stopLoss > 0 ? liveClosed.stopLoss : 0);
 
       const tpPrice =
         (typeof liveOpen?.takeProfit === 'number' && liveOpen.takeProfit > 0 ? liveOpen.takeProfit : undefined) ??
         (typeof livePending?.takeProfit === 'number' && livePending.takeProfit > 0 ? livePending.takeProfit : undefined) ??
-        (typeof rec.takeProfit === 'number' && rec.takeProfit > 0 ? rec.takeProfit : undefined) ??
+        (typeof rec?.takeProfit === 'number' && rec.takeProfit > 0 ? rec.takeProfit : undefined) ??
         (typeof liveClosed?.takeProfit === 'number' && liveClosed.takeProfit > 0 ? liveClosed.takeProfit : 0);
 
       const closePrice =
         orderState === 'closed'
-          ? (typeof rec.closePrice === 'number' && rec.closePrice > 0 ? rec.closePrice : undefined) ??
+          ? (typeof rec?.closePrice === 'number' && rec.closePrice > 0 ? rec.closePrice : undefined) ??
             (typeof liveClosed?.closePrice === 'number' && liveClosed.closePrice > 0 ? liveClosed.closePrice : undefined)
           : undefined;
 
-      const lots = Number(liveOpen?.lots || livePending?.lots || rec.lots || liveClosed?.lots || 0);
+      const lots = Number(liveOpen?.lots || livePending?.lots || rec?.lots || liveClosed?.lots || 0);
+
+      const liveClosedNet =
+        typeof liveClosed?.netProfit === 'number' && Number.isFinite(liveClosed.netProfit)
+          ? liveClosed.netProfit
+          : undefined;
+      const recClosedNet =
+        typeof rec?.netProfit === 'number' && Number.isFinite(rec.netProfit)
+          ? rec.netProfit
+          : typeof rec?.profit === 'number' && Number.isFinite(rec.profit)
+            ? Number((rec.profit + (rec.commission ?? 0) + (rec.swap ?? 0)).toFixed(2))
+            : undefined;
 
       const netProfit =
         orderState === 'active'
           ? typeof liveOpen?.netProfit === 'number'
             ? liveOpen.netProfit
-            : typeof rec.netProfit === 'number'
+            : typeof rec?.netProfit === 'number'
               ? rec.netProfit
-              : rec.profit
+              : rec?.profit
           : orderState === 'closed'
-            ? typeof rec.netProfit === 'number'
-              ? rec.netProfit
-              : typeof rec.profit === 'number'
-                ? Number((rec.profit + (rec.commission ?? 0) + (rec.swap ?? 0)).toFixed(2))
-                : typeof liveClosed?.netProfit === 'number'
-                  ? liveClosed.netProfit
-                  : undefined
+            ? liveClosedNet !== undefined && (recClosedNet === undefined || (Math.abs(recClosedNet) < 0.001 && Math.abs(liveClosedNet) > 0.001))
+              ? liveClosedNet
+              : recClosedNet ?? liveClosedNet
             : undefined;
 
       const commission =
         orderState === 'active'
-          ? liveOpen?.commission ?? rec.commission
-          : rec.commission ?? liveClosed?.commission;
+          ? liveOpen?.commission ?? rec?.commission
+          : liveClosed?.commission ?? rec?.commission;
       const swap =
         orderState === 'active'
-          ? liveOpen?.swap ?? rec.swap
-          : rec.swap ?? liveClosed?.swap;
+          ? liveOpen?.swap ?? rec?.swap
+          : liveClosed?.swap ?? rec?.swap;
 
       let refCloseOrLivePrice = 0;
       if (orderState === 'closed' && typeof closePrice === 'number' && closePrice > 0) {
@@ -1849,10 +1894,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         status = 'RUNNING';
       } else if (orderState === 'pending') {
         status = 'PENDING';
-      } else if (rec.closedReason === 'tp' || isTpComment) {
+      } else if (rec?.closedReason === 'tp' || isTpComment) {
         status = 'TP1';
         closedReason = 'tp';
-      } else if (rec.closedReason === 'be') {
+      } else if (rec?.closedReason === 'be') {
         if (hasBrokerNet) {
           if (netProfit > 0.05) {
             status = 'TP1';
@@ -1868,7 +1913,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           status = resultPips > 0.5 ? 'TP1' : resultPips < -0.5 ? 'SL' : 'RUNNING';
           closedReason = 'be';
         }
-      } else if (rec.closedReason === 'sl' || isSlComment) {
+      } else if (rec?.closedReason === 'sl' || isSlComment) {
         if (hasBrokerNet) {
           if (netProfit > 0.05) {
             status = 'TP1';
@@ -1896,7 +1941,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
 
       const itemId = `mt_robot_${ticket}`;
       const isClosed = orderState === 'closed';
-      const linkedSignal = rec.signalId ? signalsById.get(rec.signalId) : undefined;
+      const linkedSignal = rec?.signalId ? signalsById.get(rec.signalId) : undefined;
       const stratSlTp = getStrategySlTpConfig(
         snapshot.indicatorConfig,
         primaryIndicator,
@@ -1960,10 +2005,10 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
           linkedSignal?.reasons && linkedSignal.reasons.length > 0
             ? linkedSignal.reasons
             : [
-                rec.note ||
+                rec?.note ||
                   (effectiveComment
-                    ? `Order VPS MetaTrader #${ticket} (${effectiveComment})`
-                    : `Order VPS MetaTrader #${ticket}`),
+                    ? `Order Robot MetaTrader #${ticket} (${effectiveComment})`
+                    : `Order Robot MetaTrader #${ticket}`),
               ],
         status,
         activatedAtSec: openTimeSec,
@@ -1993,9 +2038,9 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
         comment: effectiveComment || undefined,
         source,
         orderState,
-        accountNumber: activeAccount || rec.accountNumber,
-        platform: activePlatform || rec.platform,
-        linkedSignalId: rec.signalId,
+        accountNumber: activeAccount || rec?.accountNumber,
+        platform: activePlatform || rec?.platform,
+        linkedSignalId: rec?.signalId,
       });
     }
 
@@ -2541,7 +2586,7 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       const matchingToday = robotMtHistorySignals.filter(
         (sig) =>
           sig.primaryIndicator === key &&
-          isOrderInPeriodBounds(sig, todayBounds, false)
+          isOrderInPeriodBounds(sig, todayBounds, true)
       );
 
       const stats = autoSignalService.computeStats(matchingToday);
@@ -3093,13 +3138,13 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
     mtQuoteTickSeq,
   ]);
 
-  // Main Screen: "ROBOT HARI INI" strictly shows real MetaTrader robot orders opened today (local time)
+  // Main Screen: "ROBOT HARI INI" shows real MetaTrader robot orders active today or closed today (matches Akun tab)
   const mainTodayFiltered = useMemo(() => {
     if (!isActive || (screen !== 'main' && screen !== 'settings')) {
       return [];
     }
     const todayBounds = getTodayBoundsSec();
-    return robotMtHistorySignals.filter((sig) => isOrderInPeriodBounds(sig, todayBounds, false));
+    return robotMtHistorySignals.filter((sig) => isOrderInPeriodBounds(sig, todayBounds, true));
   }, [isActive, screen, robotMtHistorySignals, todayDayKey]);
 
   const todayStats = useMemo(() => {
@@ -3127,7 +3172,12 @@ export const SignalsView: React.FC<SignalsViewProps> = ({
       .sort((a, b) => b.createdAtSec - a.createdAtSec);
     const closedOnes = mainTodayFiltered
       .filter((s) => s.isClosed)
-      .sort((a, b) => b.createdAtSec - a.createdAtSec);
+      .sort((a, b) => {
+        const ta = a.closedAtSec ?? a.createdAtSec;
+        const tb = b.closedAtSec ?? b.createdAtSec;
+        if (tb !== ta) return tb - ta;
+        return b.createdAtSec - a.createdAtSec;
+      });
     return [...activeOnes, ...closedOnes];
   }, [isActive, screen, mainTodayFiltered]);
 
