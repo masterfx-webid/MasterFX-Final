@@ -720,6 +720,8 @@ export default function App() {
 
   const handleApplyAiChartDrawings = useCallback(
     (symbolId: string, strokes: PenStroke[], options?: { animate?: boolean }) => {
+      setIsAiAnalysisOpen(false);
+      setActiveTab('chart');
       if (penHistoryActionsRef.current?.replaceAiPlanStrokes) {
         penHistoryActionsRef.current.replaceAiPlanStrokes(symbolId, strokes, {
           animate: options?.animate !== false,
@@ -747,6 +749,8 @@ export default function App() {
       nextStrokes: PenStroke[],
       options?: { animateIds?: string[]; label?: string }
     ) => {
+      setIsAiAnalysisOpen(false);
+      setActiveTab('chart');
       if (penHistoryActionsRef.current?.applyAllPenStrokes) {
         penHistoryActionsRef.current.applyAllPenStrokes(symbolId, nextStrokes, options);
         return;

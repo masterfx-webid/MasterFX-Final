@@ -38,7 +38,6 @@ import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from 
 import {
   applyAiDrawingMutations,
   buildAiChartPenStrokes,
-  isExplicitChartDrawRequest,
   isExplicitChartEditRequest,
   parseDirectDrawingEditFromUserMessage,
   stripAiChartDrawBlocks,
@@ -760,7 +759,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
         let appliedDrawCount = 0;
         let appliedDrawLabels: string[] = [];
-        let shouldRevealChart = isExplicitChartDrawRequest(query);
+        let startPendingChartAnimation: (() => void) | null = null;
 
         if (
           mutationCommands.length > 0 &&
@@ -779,17 +778,26 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           });
           if (mutResult.changed) {
             const animIds = [...mutResult.modifiedIds, ...mutResult.addedIds];
-            onApplyAllChartDrawings(targetSymbolId, mutResult.nextStrokes, {
-              animateIds: animIds,
-              label:
-                mutResult.summaryLabels.length > 0
-                  ? `AI: ${mutResult.summaryLabels.slice(0, 2).join(', ')}`
-                  : 'Modifikasi Gambar oleh AI',
-            });
+            const mutationLabel =
+              mutResult.summaryLabels.length > 0
+                ? `AI: ${mutResult.summaryLabels.slice(0, 2).join(', ')}`
+                : 'Modifikasi Gambar oleh AI';
+            if (animIds.length > 0) {
+              startPendingChartAnimation = () => {
+                onApplyAllChartDrawings(targetSymbolId, mutResult.nextStrokes, {
+                  animateIds: animIds,
+                  label: mutationLabel,
+                });
+              };
+            } else {
+              onApplyAllChartDrawings(targetSymbolId, mutResult.nextStrokes, {
+                animateIds: animIds,
+                label: mutationLabel,
+              });
+            }
             appliedDrawCount =
               mutResult.modifiedIds.length + mutResult.addedIds.length + mutResult.deletedCount;
             appliedDrawLabels = mutResult.summaryLabels;
-            shouldRevealChart = true;
           }
         } else if (response.chartDrawings && response.chartDrawings.length > 0) {
           const chartDrawResult = buildAiChartPenStrokes({
@@ -802,7 +810,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           });
 
           if (chartDrawResult.strokes.length > 0 && onApplyAiChartDrawings) {
-            onApplyAiChartDrawings(targetSymbolId, chartDrawResult.strokes, { animate: true });
+            startPendingChartAnimation = () => {
+              onApplyAiChartDrawings(targetSymbolId, chartDrawResult.strokes, { animate: true });
+            };
             appliedDrawCount = chartDrawResult.strokes.length;
             appliedDrawLabels = chartDrawResult.summaryLabels;
           }
@@ -838,13 +848,16 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         );
         setIsLoading(false);
 
-        // If user explicitly asked AI to draw or modify chart tools, smoothly reveal the chart
-        // while keeping Mentor voice playback active in the background.
-        if (appliedDrawCount > 0 && shouldRevealChart) {
-          setTimeout(() => {
-            onClose();
-            onReplayAiChartDrawings?.(targetSymbolId);
-          }, 120);
+        // Close the AI popup whenever the AI draws or modifies the chart so the user can watch
+        // the live drawing process unobstructed while Mentor voice playback continues in background.
+        if (appliedDrawCount > 0) {
+          onClose();
+          if (startPendingChartAnimation) {
+            const runDraw = startPendingChartAnimation;
+            setTimeout(() => {
+              runDraw();
+            }, 140);
+          }
         }
 
         setSpeakingMessageId(placeholderId);
@@ -908,7 +921,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       traderName,
       onApplyAiChartDrawings,
       onApplyAllChartDrawings,
-      onReplayAiChartDrawings,
       existingPenStrokes,
       selectedPenStrokeId,
       onClose,
