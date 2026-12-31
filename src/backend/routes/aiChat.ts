@@ -289,11 +289,9 @@ interface AiStreamJob {
   subscribers: Set<() => void>;
 }
 
-const AI_STREAM_JOB_MAX_COUNT = 40;
-const AI_STREAM_JOB_TTL_MS = 3 * 60_000;
-const AI_STREAM_JOB_MAX_AGE_MS = 10 * 60_000;
-const AI_STREAM_JOB_MAX_EVENTS = 8000;
-const AI_STREAM_LEG_MS = 22_000;
+const AI_STREAM_JOB_MAX_COUNT = 200;
+const AI_STREAM_JOB_TTL_MS = 5 * 60_000;
+const AI_STREAM_JOB_MAX_AGE_MS = 30 * 60_000;
 const AI_STREAM_PING_MS = 4_000;
 
 const aiStreamJobs = new Map<string, AiStreamJob>();
@@ -358,23 +356,18 @@ function pruneAiStreamJobs(): void {
     }
   }
   if (aiStreamJobs.size >= AI_STREAM_JOB_MAX_COUNT) {
-    const sorted = Array.from(aiStreamJobs.values()).sort((a, b) => a.createdAt - b.createdAt);
-    while (aiStreamJobs.size >= AI_STREAM_JOB_MAX_COUNT && sorted.length > 0) {
-      const oldest = sorted.shift()!;
-      if (!oldest.done) {
-        try {
-          oldest.abortController.abort();
-        } catch {}
-      }
+    // Only evict already-finished jobs — never kill an active running AI stream
+    const finished = Array.from(aiStreamJobs.values())
+      .filter((j) => j.done)
+      .sort((a, b) => (a.finishedAt || a.createdAt) - (b.finishedAt || b.createdAt));
+    while (aiStreamJobs.size >= AI_STREAM_JOB_MAX_COUNT && finished.length > 0) {
+      const oldest = finished.shift()!;
       aiStreamJobs.delete(oldest.id);
     }
   }
 }
 
 function pushJobEvent(job: AiStreamJob, payload: Record<string, unknown>): void {
-  if (job.events.length >= AI_STREAM_JOB_MAX_EVENTS && payload.type !== 'done' && payload.type !== 'error') {
-    return;
-  }
   const seq = job.nextSeq++;
   job.events.push({ seq, data: { ...payload, seq } });
   for (const notify of Array.from(job.subscribers)) {
@@ -421,7 +414,6 @@ function createJobSseResponse(req: Request, job: AiStreamJob, afterSeq: number):
       let closed = false;
       let cursor = Math.max(0, afterSeq);
       let pingTimer: ReturnType<typeof setInterval> | null = null;
-      let rotateTimer: ReturnType<typeof setTimeout> | null = null;
 
       const sendRaw = (raw: string) => {
         if (closed) return;
@@ -466,10 +458,6 @@ function createJobSseResponse(req: Request, job: AiStreamJob, afterSeq: number):
           clearInterval(pingTimer);
           pingTimer = null;
         }
-        if (rotateTimer) {
-          clearTimeout(rotateTimer);
-          rotateTimer = null;
-        }
         req.signal?.removeEventListener('abort', onReqAbort);
         try {
           controller.close();
@@ -485,21 +473,12 @@ function createJobSseResponse(req: Request, job: AiStreamJob, afterSeq: number):
       flushPending();
       if (closed) return;
 
-      // Ensure at least one immediate byte even when resuming while waiting on upstream
+      // Keep the single SSE connection alive continuously with zero forced rotation/cutoff
       sendEvent({ type: 'ping', jobId: job.id, lastSeq: cursor });
 
       pingTimer = setInterval(() => {
         sendEvent({ type: 'ping', jobId: job.id, lastSeq: cursor });
       }, AI_STREAM_PING_MS);
-
-      // Cleanly rotate SSE leg before reverse-proxy HTTP timeouts cut the socket abruptly
-      rotateTimer = setTimeout(() => {
-        flushPending();
-        if (!closed && !job.done) {
-          sendEvent({ type: 'continue', jobId: job.id, lastSeq: cursor });
-          cleanup();
-        }
-      }, AI_STREAM_LEG_MS);
     },
   });
 

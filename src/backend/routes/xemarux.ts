@@ -2096,11 +2096,11 @@ function buildXemaruxCandidateModels(
     });
 
   for (const m of healthyCatalog) {
-    if (backups.length >= 2) break;
+    if (backups.length >= 5) break;
     addBackup(m);
   }
 
-  return [primary, ...backups.slice(0, 2)];
+  return [primary, ...backups.slice(0, 5)];
 }
 
 function stripThinkingTags(raw: string): string {
@@ -2647,12 +2647,33 @@ async function callXemaruxCompletionStream(params: {
   let reasoningLen = 0;
   let upstreamStreamError = '';
   let finishReason = '';
-  const idleTimeoutMs = isReasoningModel ? 45_000 : 32_000;
+  const idleTimeoutMs = isReasoningModel ? 120_000 : 90_000;
+
+  const readUpstreamErrorDetail = async (resp: Response): Promise<string> => {
+    try {
+      const raw = await resp.text();
+      if (!raw) return '';
+      try {
+        const parsed = JSON.parse(raw);
+        const msg =
+          parsed?.error?.message ||
+          (typeof parsed?.error === 'string' ? parsed.error : '') ||
+          parsed?.message ||
+          '';
+        return String(msg || '').trim().slice(0, 260);
+      } catch {
+        return raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+      }
+    } catch {
+      return '';
+    }
+  };
 
   const attempt = async (
     useSystemRole: boolean,
     includeTemperature: boolean,
-    includeStreamOptions = true
+    includeStreamOptions = true,
+    useStream = true
   ) => {
     if (parentSignal?.aborted) {
       const abortErr = new Error('Permintaan dibatalkan oleh klien.');
@@ -2692,9 +2713,9 @@ async function callXemaruxCompletionStream(params: {
     const body: Record<string, any> = {
       model: model.id,
       messages,
-      stream: true,
+      stream: useStream,
     };
-    if (includeStreamOptions) {
+    if (useStream && includeStreamOptions) {
       body.stream_options = { include_usage: true };
     }
     if (includeTemperature && !isReasoningModel) {
@@ -2718,7 +2739,7 @@ async function callXemaruxCompletionStream(params: {
           Authorization: `Bearer ${apiKey}`,
           'x-api-key': apiKey,
           'Content-Type': 'application/json',
-          Accept: 'text/event-stream, application/json',
+          Accept: useStream ? 'text/event-stream, application/json' : 'application/json',
         },
         body: JSON.stringify(body),
         signal: controller.signal,
@@ -2741,13 +2762,14 @@ async function callXemaruxCompletionStream(params: {
   let out = await attempt(
     caps.supportsSystemRole,
     caps.supportsTemperature,
-    !quirk?.dropStreamOptions
+    !quirk?.dropStreamOptions,
+    true
   );
   if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
     out.cleanupTimers();
     const idLower = model.id.toLowerCase();
-    // Learn gateway/model quirk so future calls succeed on the first round-trip
-    out = await attempt(caps.supportsSystemRole, false, false);
+    // 1) Drop stream_options & temperature
+    out = await attempt(caps.supportsSystemRole, false, false, true);
     if ('res' in out && out.res.ok) {
       learnedModelQuirks.set(idLower, {
         ...quirk,
@@ -2757,7 +2779,8 @@ async function callXemaruxCompletionStream(params: {
       });
     } else if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
       out.cleanupTimers();
-      out = await attempt(false, false, false);
+      // 2) Drop system role as well
+      out = await attempt(false, false, false, true);
       if ('res' in out && out.res.ok) {
         learnedModelQuirks.set(idLower, {
           dropStreamOptions: true,
@@ -2765,6 +2788,10 @@ async function callXemaruxCompletionStream(params: {
           dropSystemRole: true,
           updatedAt: Date.now(),
         });
+      } else if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
+        out.cleanupTimers();
+        // 3) Final compatibility attempt without stream:true (for non-streaming router models)
+        out = await attempt(false, false, false, false);
       }
     }
   }
@@ -2808,18 +2835,22 @@ async function callXemaruxCompletionStream(params: {
     };
   }
   if (res.status === 403) {
+    const detail = await readUpstreamErrorDetail(res);
     cleanupTimers();
     recordXemaruxModelFailure(model.id, 120_000);
     return {
       ok: false,
       status: 403,
-      error: 'Akses model XemaruX ditolak untuk API key ini.',
+      error: detail
+        ? `Akses model "${model.id}" ditolak: ${detail}`
+        : `Akses model XemaruX "${model.id}" ditolak untuk API key ini.`,
       retryable: true,
       emittedAny,
     };
   }
   const bansosExhausted = (res.headers.get('x-bansos-exhausted') || '').toLowerCase() === 'true';
   if (res.status === 404 || res.status === 429 || res.status >= 500 || bansosExhausted) {
+    const detail = await readUpstreamErrorDetail(res);
     cleanupTimers();
     recordXemaruxModelFailure(model.id, res.status === 429 || bansosExhausted ? 45_000 : 90_000);
     return {
@@ -2830,19 +2861,25 @@ async function callXemaruxCompletionStream(params: {
         : res.status === 404
           ? `Model XemaruX "${model.id}" tidak tersedia.`
           : res.status === 429
-            ? 'Batas permintaan XemaruX tercapai sementara. Coba lagi sebentar.'
-            : `Server XemaruX gagal merespons (HTTP ${res.status}).`,
+            ? detail || 'Batas permintaan XemaruX tercapai sementara. Mencoba model lain.'
+            : detail
+              ? `Server XemaruX (${model.id}) error HTTP ${res.status}: ${detail}`
+              : `Server XemaruX gagal merespons (HTTP ${res.status}).`,
       retryable: true,
       emittedAny,
     };
   }
   if (!res.ok) {
+    const detail = await readUpstreamErrorDetail(res);
     cleanupTimers();
+    recordXemaruxModelFailure(model.id, 45_000);
     return {
       ok: false,
       status: res.status,
-      error: `Server XemaruX gagal merespons (HTTP ${res.status}).`,
-      retryable: false,
+      error: detail
+        ? `Model "${model.id}" (HTTP ${res.status}): ${detail}`
+        : `Server XemaruX gagal merespons (HTTP ${res.status}).`,
+      retryable: true,
       emittedAny,
     };
   }
@@ -3018,7 +3055,7 @@ async function callXemaruxCompletionStream(params: {
       if (done) break;
       resetIdleTimer();
       const decoded = decoder.decode(value, { stream: true });
-      if (rawFallbackBuf.length < 256_000) rawFallbackBuf += decoded;
+      if (rawFallbackBuf.length < 2_000_000) rawFallbackBuf += decoded;
       buffer += decoded;
       let nlIdx = buffer.indexOf('\n');
       while (nlIdx !== -1) {
@@ -3224,8 +3261,8 @@ export async function streamWithXemarux(
       prompt,
       systemPrompt,
       parentSignal: activeSignal,
-      firstTokenTimeoutMs: i === 0 ? 25_000 : 15_000,
-      totalTimeoutMs: 150_000,
+      firstTokenTimeoutMs: i === 0 ? 60_000 : 35_000,
+      totalTimeoutMs: 600_000,
       onTextDelta: options.onTextDelta,
       onReasoningDelta: options.onReasoningDelta,
     });

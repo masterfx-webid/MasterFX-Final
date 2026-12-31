@@ -3094,7 +3094,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     }
 
     const wantStream = Boolean(options?.onStreamChunk);
-    const clientTimeoutMs = wantStream ? 35_000 : 52_000;
+    const clientTimeoutMs = wantStream ? 95_000 : 90_000;
     const providerLabel = 'XemaruX';
     const controller = new AbortController();
     let timedOut = false;
@@ -3173,25 +3173,28 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       let data: any = {};
 
       if (resp.ok && wantStream && contentType.includes('text/event-stream') && resp.body) {
-        // Resumable real-time SSE streaming: seamlessly rotates/reconnects across proxy cutoffs
+        // Uninterrupted SSE streaming with transparent resume & partial-output salvage
         let lastSeq = 0;
         let streamError: { status?: number; message?: string } | null = null;
         let donePayload: any = null;
         let currentResp: Response = resp;
         let reconnectAttempts = 0;
-        const maxReconnects = 14;
+        const maxReconnects = 20;
+        let accumulatedStreamText = '';
+        let resolvedStreamModel = selectedModel;
+        let resolvedStreamModelName = selectedModel;
 
         const handleSseLine = (rawLine: string) => {
           const clean = rawLine.trim();
           if (!clean) return;
           if (clean.startsWith(':')) {
-            resetIdleTimer(30_000);
+            resetIdleTimer(90_000);
             return;
           }
           if (!clean.startsWith('data:')) return;
           const payloadStr = clean.slice(5).trim();
           if (!payloadStr || payloadStr === '[DONE]') return;
-          resetIdleTimer(30_000);
+          resetIdleTimer(90_000);
           try {
             const evt = JSON.parse(payloadStr);
             if (evt?.jobId && typeof evt.jobId === 'string') {
@@ -3214,9 +3217,14 @@ ${buildAiChartDrawPromptInstruction(true)}`;
               return;
             }
             if (evt?.type === 'model' && evt.model) {
+              resolvedStreamModel = String(evt.model);
+              resolvedStreamModelName = evt.modelName ? String(evt.modelName) : resolvedStreamModel;
+              if (evt.fallbackFrom) {
+                accumulatedStreamText = '';
+              }
               options?.onStreamChunk?.({
                 type: 'model',
-                model: String(evt.model),
+                model: resolvedStreamModel,
                 modelName: evt.modelName ? String(evt.modelName) : undefined,
                 fallbackFrom: evt.fallbackFrom ? String(evt.fallbackFrom) : undefined,
               });
@@ -3234,6 +3242,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
             } else if (evt?.type === 'reasoning' && typeof evt.delta === 'string') {
               options?.onStreamChunk?.({ type: 'reasoning', delta: evt.delta });
             } else if (evt?.type === 'delta' && typeof evt.delta === 'string') {
+              accumulatedStreamText += evt.delta;
               options?.onStreamChunk?.({ type: 'text', delta: evt.delta });
             } else if (evt?.type === 'error') {
               streamError = { status: evt.status, message: evt.message };
@@ -3247,7 +3256,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
         const consumeLeg = async (legResp: Response): Promise<void> => {
           if (!legResp.body) return;
-          resetIdleTimer(30_000);
+          resetIdleTimer(90_000);
           const reader = legResp.body.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
@@ -3286,7 +3295,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           reconnectAttempts < maxReconnects
         ) {
           reconnectAttempts += 1;
-          // Brief pause only if the previous leg died unexpectedly rather than rotating cleanly
           const backoffMs = Math.min(800, 60 + reconnectAttempts * 40);
           await new Promise<void>((resolve) => {
             const t = setTimeout(resolve, backoffMs);
@@ -3299,7 +3307,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           if (signal?.aborted || controller.signal.aborted) break;
 
           timedOut = false;
-          resetIdleTimer(30_000);
+          resetIdleTimer(90_000);
           const resumeUrl = `/api/ai/chat/stream?jobId=${encodeURIComponent(activeJobId)}&after=${lastSeq}`;
           let nextResp: Response | null = null;
           try {
@@ -3318,6 +3326,22 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           }
 
           if (nextResp.status === 404 || nextResp.status === 403 || nextResp.status === 401) {
+            // If we already received meaningful streamed content before proxy/isolate reset, salvage it cleanly!
+            if (nextResp.status === 404 && accumulatedStreamText.trim().length >= 80) {
+              donePayload = {
+                type: 'done',
+                status: true,
+                engine: 'xemarux',
+                provider: 'xemarux',
+                service: `Mentor Trading MasterFX (${resolvedStreamModelName})`,
+                model: resolvedStreamModel,
+                modelName: resolvedStreamModelName,
+                latencyMs: Math.max(1, Date.now() - dispatchStart),
+                response: accumulatedStreamText.trim(),
+                usage: {},
+              };
+              break;
+            }
             const errJson = await nextResp.json().catch(() => ({}));
             streamError = {
               status: nextResp.status,
@@ -3340,7 +3364,22 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           throw new Error(errInfo.message || `${providerLabel} AI gagal merespons.`);
         }
         if (!donePayload) {
-          throw new Error(`Aliran respons ${providerLabel} AI terputus sebelum selesai. Silakan coba lagi.`);
+          if (accumulatedStreamText.trim().length >= 80) {
+            donePayload = {
+              type: 'done',
+              status: true,
+              engine: 'xemarux',
+              provider: 'xemarux',
+              service: `Mentor Trading MasterFX (${resolvedStreamModelName})`,
+              model: resolvedStreamModel,
+              modelName: resolvedStreamModelName,
+              latencyMs: Math.max(1, Date.now() - dispatchStart),
+              response: accumulatedStreamText.trim(),
+              usage: {},
+            };
+          } else {
+            throw new Error(`Aliran respons ${providerLabel} AI terputus sebelum selesai. Silakan coba lagi.`);
+          }
         }
         data = donePayload;
       } else {
