@@ -1751,7 +1751,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         showWidth
                         showLineStyle
                         disabled={fibCfg.trendLineEnabled === false}
-                        value={fibCfg.trendLineColor || '#737373'}
+                        value={fibCfg.trendLineColor || '#f97316'}
                         width={fibCfg.trendLineWidth ?? 1}
                         lineStyle={fibCfg.trendLineStyle || 'DASHED'}
                         title="Garis tren Fib"
@@ -1778,7 +1778,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       showOpacity={false}
                       showWidth
                       showLineStyle
-                      value={fibCfg.useOneColor ? fibCfg.oneColor || '#64748b' : draft.color || '#64748b'}
+                      value={fibCfg.useOneColor ? fibCfg.oneColor || '#ea580c' : draft.color || '#ea580c'}
                       width={fibCfg.lineWidth ?? draft.width ?? 1}
                       lineStyle={fibCfg.lineStyle || 'SOLID'}
                       title="Gaya garis level Fib"
@@ -1922,7 +1922,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       allowMultiColorReset
                       isOneColorActive={Boolean(fibCfg.useOneColor)}
                       onToggleMultiColor={() => updateFibConfig({ useOneColor: false })}
-                      value={fibCfg.oneColor || '#64748b'}
+                      value={fibCfg.oneColor || '#ea580c'}
                       onChange={(c) => updateFibConfig({ useOneColor: true, oneColor: c })}
                       title="Pilih satu warna untuk semua level"
                       modalTitle="WARNA TUNGGAL FIB"
@@ -2749,7 +2749,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     allowMultiColorReset
                     isOneColorActive={Boolean(pitchforkCfg.useOneColor)}
                     onToggleMultiColor={() => updatePitchforkConfig({ useOneColor: false })}
-                    value={pitchforkCfg.oneColor || '#64748b'}
+                    value={pitchforkCfg.oneColor || '#ea580c'}
                     onChange={(c) => updatePitchforkConfig({ useOneColor: true, oneColor: c })}
                     title="Pilih satu warna untuk semua garis"
                     modalTitle="WARNA TUNGGAL PITCHFORK"
@@ -2966,7 +2966,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       allowMultiColorReset
                       isOneColorActive={Boolean(fibTimeCfg.useOneColor)}
                       onToggleMultiColor={() => updateFibTimeConfig({ useOneColor: false })}
-                      value={fibTimeCfg.oneColor || '#64748b'}
+                      value={fibTimeCfg.oneColor || '#ea580c'}
                       onChange={(c) => updateFibTimeConfig({ useOneColor: true, oneColor: c })}
                       title="Pilih satu warna"
                       modalTitle="WARNA TUNGGAL"
@@ -3240,7 +3240,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       allowMultiColorReset
                       isOneColorActive={Boolean(fibSpeedFanCfg.useOneColor)}
                       onToggleMultiColor={() => updateFibSpeedFanConfig({ useOneColor: false })}
-                      value={fibSpeedFanCfg.oneColor || '#64748b'}
+                      value={fibSpeedFanCfg.oneColor || '#ea580c'}
                       onChange={(c) => updateFibSpeedFanConfig({ useOneColor: true, oneColor: c })}
                       title="Pilih satu warna"
                       modalTitle="WARNA TUNGGAL"
@@ -3462,7 +3462,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     allowMultiColorReset
                     isOneColorActive={Boolean(fibGeoShapeCfg.useOneColor)}
                     onToggleMultiColor={() => updateFibGeoShapeConfig({ useOneColor: false })}
-                    value={fibGeoShapeCfg.oneColor || '#64748b'}
+                    value={fibGeoShapeCfg.oneColor || '#ea580c'}
                     onChange={(c) => updateFibGeoShapeConfig({ useOneColor: true, oneColor: c })}
                     title="Pilih satu warna"
                     modalTitle="WARNA TUNGGAL"
@@ -3562,7 +3562,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     showOpacity
                     showWidth
                     showLineStyle
-                    value={draft.color || '#64748b'}
+                    value={draft.color || '#ea580c'}
                     opacity={draft.lineOpacity ?? 1}
                     width={draft.width || 1}
                     lineStyle={draft.lineStyle || 'SOLID'}
@@ -3822,7 +3822,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       allowMultiColorReset
                       isOneColorActive={Boolean(gannBoxCfg.useOneColor)}
                       onToggleMultiColor={() => updateGannBoxConfig({ useOneColor: false })}
-                      value={gannBoxCfg.oneColor || '#64748b'}
+                      value={gannBoxCfg.oneColor || '#ea580c'}
                       onChange={(c) => updateGannBoxConfig({ useOneColor: true, oneColor: c })}
                       title="Pilih satu warna"
                       modalTitle="WARNA TUNGGAL"
@@ -3966,7 +3966,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         allowMultiColorReset
                         isOneColorActive={Boolean(gannSquareCfg.useOneColor)}
                         onToggleMultiColor={() => updateGannSquareConfig({ useOneColor: false })}
-                        value={gannSquareCfg.oneColor || '#64748b'}
+                        value={gannSquareCfg.oneColor || '#ea580c'}
                         onChange={(c) => updateGannSquareConfig({ useOneColor: true, oneColor: c })}
                         title="Pilih satu warna"
                         modalTitle="WARNA TUNGGAL"
@@ -4154,7 +4154,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     allowMultiColorReset
                     isOneColorActive={Boolean(gannFanCfg.useOneColor)}
                     onToggleMultiColor={() => updateGannFanConfig({ useOneColor: false })}
-                    value={gannFanCfg.oneColor || '#64748b'}
+                    value={gannFanCfg.oneColor || '#ea580c'}
                     onChange={(c) => updateGannFanConfig({ useOneColor: true, oneColor: c })}
                     title="Pilih satu warna"
                     modalTitle="WARNA TUNGGAL"

@@ -2074,42 +2074,59 @@ export function isStrokeVisibleForGranularity(
   return months >= vis.monthsMin && months <= vis.monthsMax;
 }
 
+export const DEFAULT_DRAWING_ACCENT_COLOR = '#ea580c';
+export const DEFAULT_DRAWING_SECONDARY_COLOR = '#f97316';
+export const DEFAULT_DRAWING_BULL_COLOR = '#089981';
+export const DEFAULT_DRAWING_BEAR_COLOR = '#f23645';
+
+export function resolveDefaultToolColor(
+  toolId?: string,
+  palette?: { bullColor?: string; bearColor?: string; accentColor?: string }
+): string {
+  const bull = palette?.bullColor || DEFAULT_DRAWING_BULL_COLOR;
+  const bear = palette?.bearColor || DEFAULT_DRAWING_BEAR_COLOR;
+  const accent = palette?.accentColor || DEFAULT_DRAWING_ACCENT_COLOR;
+  if (toolId === 'long_position' || toolId === 'arrow_up') return bull;
+  if (toolId === 'short_position' || toolId === 'arrow_down') return bear;
+  return accent;
+}
+
 export const DEFAULT_ENGINE_FIB_CONFIG: PenFibConfig = {
   levels: [
-    { ratio: 0, enabled: true, color: '#64748b' },
-    { ratio: 0.236, enabled: false, color: '#94a3b8' },
-    { ratio: 0.382, enabled: false, color: '#94a3b8' },
+    { ratio: 0, enabled: true, color: '#ea580c' },
+    { ratio: 0.236, enabled: false, color: '#f97316' },
+    { ratio: 0.382, enabled: false, color: '#f97316' },
     { ratio: 0.5, enabled: true, color: '#089981' },
-    { ratio: 0.618, enabled: true, color: '#64748b' },
-    { ratio: 0.705, enabled: true, color: '#eb440f' },
-    { ratio: 0.786, enabled: true, color: '#64748b' },
-    { ratio: 1, enabled: true, color: '#64748b' },
+    { ratio: 0.618, enabled: true, color: '#ea580c' },
+    { ratio: 0.705, enabled: true, color: '#f23645' },
+    { ratio: 0.786, enabled: true, color: '#ea580c' },
+    { ratio: 1, enabled: true, color: '#ea580c' },
     { ratio: -0.272, enabled: false, color: '#089981' },
-    { ratio: -0.618, enabled: false, color: '#64748b' },
-    { ratio: 1.272, enabled: false, color: '#94a3b8' },
-    { ratio: 1.414, enabled: false, color: '#94a3b8' },
-    { ratio: 1.618, enabled: false, color: '#64748b' },
-    { ratio: 2, enabled: false, color: '#94a3b8' },
-    { ratio: 2.272, enabled: false, color: '#94a3b8' },
-    { ratio: 2.414, enabled: false, color: '#94a3b8' },
-    { ratio: 2.618, enabled: false, color: '#94a3b8' },
-    { ratio: 3, enabled: false, color: '#94a3b8' },
-    { ratio: 3.272, enabled: false, color: '#94a3b8' },
-    { ratio: 3.618, enabled: false, color: '#94a3b8' },
-    { ratio: 4, enabled: false, color: '#94a3b8' },
-    { ratio: 4.236, enabled: false, color: '#94a3b8' },
-    { ratio: 4.414, enabled: false, color: '#94a3b8' },
-    { ratio: 4.618, enabled: false, color: '#94a3b8' },
+    { ratio: -0.618, enabled: false, color: '#f23645' },
+    { ratio: 1.272, enabled: false, color: '#f97316' },
+    { ratio: 1.414, enabled: false, color: '#f97316' },
+    { ratio: 1.618, enabled: false, color: '#f23645' },
+    { ratio: 2, enabled: false, color: '#f97316' },
+    { ratio: 2.272, enabled: false, color: '#f97316' },
+    { ratio: 2.414, enabled: false, color: '#f97316' },
+    { ratio: 2.618, enabled: false, color: '#f97316' },
+    { ratio: 3, enabled: false, color: '#f97316' },
+    { ratio: 3.272, enabled: false, color: '#f97316' },
+    { ratio: 3.618, enabled: false, color: '#f97316' },
+    { ratio: 4, enabled: false, color: '#f97316' },
+    { ratio: 4.236, enabled: false, color: '#f97316' },
+    { ratio: 4.414, enabled: false, color: '#f97316' },
+    { ratio: 4.618, enabled: false, color: '#f97316' },
   ],
   lineStyle: 'SOLID',
   lineWidth: 1,
   showPrices: true,
   trendLineEnabled: true,
-  trendLineColor: '#94a3b8',
+  trendLineColor: '#f97316',
   trendLineStyle: 'DASHED',
   trendLineWidth: 1,
   useOneColor: false,
-  oneColor: '#64748b',
+  oneColor: '#ea580c',
   showBackground: false,
   backgroundOpacity: 0.08,
   reverse: false,
@@ -2137,7 +2154,7 @@ export function normalizeFibConfig(cfg?: PenFibConfig | null): PenFibConfig {
     ? cfg.levels.map((l, idx) => ({
         ratio: Number.isFinite(l.ratio) ? l.ratio : DEFAULT_ENGINE_FIB_CONFIG.levels[idx]?.ratio ?? 0,
         enabled: Boolean(l.enabled),
-        color: l.color || DEFAULT_ENGINE_FIB_CONFIG.levels[idx]?.color || '#64748b',
+        color: l.color || DEFAULT_ENGINE_FIB_CONFIG.levels[idx]?.color || DEFAULT_DRAWING_ACCENT_COLOR,
       }))
     : baseLevels.map((defLvl) => {
         const found = cfg.levels.find((l) => Math.abs(l.ratio - defLvl.ratio) < 0.0001);
@@ -2191,16 +2208,16 @@ export function normalizeFibConfig(cfg?: PenFibConfig | null): PenFibConfig {
 
 export const DEFAULT_CHANNEL_CONFIG: ChannelConfig = {
   levels: [
-    { ratio: -0.25, enabled: false, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-    { ratio: 0, enabled: true, fixed: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-    { ratio: 0.25, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-    { ratio: 0.5, enabled: true, color: '#94a3b8', width: 1, lineStyle: 'DASHED' },
-    { ratio: 0.75, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-    { ratio: 1, enabled: true, fixed: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-    { ratio: 1.25, enabled: false, color: '#64748b', width: 1, lineStyle: 'SOLID' },
+    { ratio: -0.25, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+    { ratio: 0, enabled: true, fixed: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+    { ratio: 0.25, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+    { ratio: 0.5, enabled: true, color: '#f97316', width: 1, lineStyle: 'DASHED' },
+    { ratio: 0.75, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+    { ratio: 1, enabled: true, fixed: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+    { ratio: 1.25, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
   ],
   showBackground: true,
-  backgroundColor: '#64748b',
+  backgroundColor: '#ea580c',
   backgroundOpacity: 0.08,
 };
 
@@ -2241,16 +2258,16 @@ export const DEFAULT_REGRESSION_CONFIG: RegressionTrendConfig = {
   useLowerDeviation: true,
   source: 'close',
   showBase: true,
-  baseColor: '#eb440f',
+  baseColor: '#ea580c',
   baseWidth: 1,
   baseLineStyle: 'DASHED',
   showUp: true,
-  upColor: '#64748b',
+  upColor: '#089981',
   upWidth: 1,
   upLineStyle: 'SOLID',
   upFillOpacity: 0.08,
   showDown: true,
-  downColor: '#64748b',
+  downColor: '#f23645',
   downWidth: 1,
   downLineStyle: 'SOLID',
   downFillOpacity: 0.08,
@@ -2318,15 +2335,15 @@ export function getDefaultPitchforkStyle(toolId?: string): PitchforkStyleType {
 }
 
 export const DEFAULT_PITCHFORK_LEVELS: PitchforkLevelConfig[] = [
-  { ratio: 0.25, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 0.382, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.25, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.382, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
   { ratio: 0.5, enabled: true, color: '#089981', width: 1, lineStyle: 'DASHED' },
-  { ratio: 0.618, enabled: false, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 0.75, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1.5, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1.75, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 2, enabled: false, color: '#64748b', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.618, enabled: false, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.75, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1.5, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1.75, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 2, enabled: false, color: '#f23645', width: 1, lineStyle: 'SOLID' },
 ];
 
 export function normalizePitchforkConfig(
@@ -2349,12 +2366,12 @@ export function normalizePitchforkConfig(
       : baseLevels;
   return {
     extendLines: typeof cfg?.extendLines === 'boolean' ? cfg.extendLines : false,
-    medianColor: cfg?.medianColor || '#eb440f',
+    medianColor: cfg?.medianColor || DEFAULT_DRAWING_ACCENT_COLOR,
     medianWidth: typeof cfg?.medianWidth === 'number' ? cfg.medianWidth : 1,
     medianLineStyle: cfg?.medianLineStyle ?? 'SOLID',
     levels,
     useOneColor: typeof cfg?.useOneColor === 'boolean' ? cfg.useOneColor : false,
-    oneColor: cfg?.oneColor || '#64748b',
+    oneColor: cfg?.oneColor || DEFAULT_DRAWING_ACCENT_COLOR,
     showBackground: typeof cfg?.showBackground === 'boolean' ? cfg.showBackground : false,
     backgroundOpacity:
       typeof cfg?.backgroundOpacity === 'number' ? cfg.backgroundOpacity : 0.08,
@@ -2400,31 +2417,31 @@ function mergeSimpleLevels(
 }
 
 export const DEFAULT_FIB_TIMEZONE_LEVELS: StyledRatioLevel[] = [
-  { ratio: 0, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 2, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 3, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 5, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 8, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 13, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 21, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 34, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 55, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 89, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 2, enabled: true, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 3, enabled: true, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 5, enabled: true, color: '#089981', width: 1, lineStyle: 'SOLID' },
+  { ratio: 8, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 13, enabled: true, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 21, enabled: true, color: '#089981', width: 1, lineStyle: 'SOLID' },
+  { ratio: 34, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 55, enabled: true, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 89, enabled: true, color: '#f23645', width: 1, lineStyle: 'SOLID' },
 ];
 
 export const DEFAULT_FIB_TREND_TIME_LEVELS: StyledRatioLevel[] = [
-  { ratio: 0, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 0.382, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.382, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
   { ratio: 0.5, enabled: true, color: '#089981', width: 1, lineStyle: 'SOLID' },
-  { ratio: 0.618, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1.382, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1.618, enabled: true, color: '#eb440f', width: 1, lineStyle: 'SOLID' },
-  { ratio: 2, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 2.382, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 2.618, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 3, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.618, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1.382, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1.618, enabled: true, color: '#f23645', width: 1, lineStyle: 'SOLID' },
+  { ratio: 2, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 2.382, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 2.618, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 3, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
 ];
 
 export function normalizeFibTimeConfig(
@@ -2435,12 +2452,12 @@ export function normalizeFibTimeConfig(
   const defLevels = isTimezone ? DEFAULT_FIB_TIMEZONE_LEVELS : DEFAULT_FIB_TREND_TIME_LEVELS;
   return {
     trendLineEnabled: typeof cfg?.trendLineEnabled === 'boolean' ? cfg.trendLineEnabled : true,
-    trendLineColor: cfg?.trendLineColor || '#94a3b8',
+    trendLineColor: cfg?.trendLineColor || DEFAULT_DRAWING_SECONDARY_COLOR,
     trendLineWidth: typeof cfg?.trendLineWidth === 'number' ? cfg.trendLineWidth : 1,
     trendLineStyle: cfg?.trendLineStyle ?? 'DASHED',
     levels: mergeStyledLevels(defLevels, cfg?.levels),
     useOneColor: typeof cfg?.useOneColor === 'boolean' ? cfg.useOneColor : false,
-    oneColor: cfg?.oneColor || '#64748b',
+    oneColor: cfg?.oneColor || DEFAULT_DRAWING_ACCENT_COLOR,
     showBackground:
       typeof cfg?.showBackground === 'boolean' ? cfg.showBackground : false,
     backgroundOpacity: typeof cfg?.backgroundOpacity === 'number' ? cfg.backgroundOpacity : 0.08,
@@ -2451,23 +2468,23 @@ export function normalizeFibTimeConfig(
 }
 
 export const DEFAULT_FIB_SPEED_FAN_PRICE_LEVELS: SimpleColorLevel[] = [
-  { ratio: 0, enabled: true, color: '#64748b' },
-  { ratio: 0.236, enabled: false, color: '#94a3b8' },
-  { ratio: 0.382, enabled: false, color: '#94a3b8' },
+  { ratio: 0, enabled: true, color: '#ea580c' },
+  { ratio: 0.236, enabled: false, color: '#f97316' },
+  { ratio: 0.382, enabled: false, color: '#f97316' },
   { ratio: 0.5, enabled: true, color: '#089981' },
-  { ratio: 0.618, enabled: true, color: '#64748b' },
-  { ratio: 0.75, enabled: true, color: '#eb440f' },
-  { ratio: 1, enabled: true, color: '#64748b' },
+  { ratio: 0.618, enabled: true, color: '#ea580c' },
+  { ratio: 0.75, enabled: true, color: '#f23645' },
+  { ratio: 1, enabled: true, color: '#ea580c' },
 ];
 
 export const DEFAULT_FIB_SPEED_FAN_TIME_LEVELS: SimpleColorLevel[] = [
-  { ratio: 0, enabled: false, color: '#64748b' },
-  { ratio: 0.25, enabled: false, color: '#64748b' },
-  { ratio: 0.382, enabled: false, color: '#64748b' },
+  { ratio: 0, enabled: false, color: '#ea580c' },
+  { ratio: 0.25, enabled: false, color: '#f97316' },
+  { ratio: 0.382, enabled: false, color: '#f97316' },
   { ratio: 0.5, enabled: false, color: '#089981' },
-  { ratio: 0.618, enabled: false, color: '#64748b' },
-  { ratio: 0.75, enabled: false, color: '#eb440f' },
-  { ratio: 1, enabled: false, color: '#64748b' },
+  { ratio: 0.618, enabled: false, color: '#ea580c' },
+  { ratio: 0.75, enabled: false, color: '#f23645' },
+  { ratio: 1, enabled: false, color: '#ea580c' },
 ];
 
 export function normalizeFibSpeedFanConfig(
@@ -2481,11 +2498,11 @@ export function normalizeFibSpeedFanConfig(
     topLabels: typeof cfg?.topLabels === 'boolean' ? cfg.topLabels : true,
     bottomLabels: typeof cfg?.bottomLabels === 'boolean' ? cfg.bottomLabels : true,
     useOneColor: typeof cfg?.useOneColor === 'boolean' ? cfg.useOneColor : false,
-    oneColor: cfg?.oneColor || '#64748b',
+    oneColor: cfg?.oneColor || DEFAULT_DRAWING_ACCENT_COLOR,
     showBackground: typeof cfg?.showBackground === 'boolean' ? cfg.showBackground : false,
     backgroundOpacity: typeof cfg?.backgroundOpacity === 'number' ? cfg.backgroundOpacity : 0.08,
     showGrid: typeof cfg?.showGrid === 'boolean' ? cfg.showGrid : true,
-    gridColor: cfg?.gridColor || '#94a3b8',
+    gridColor: cfg?.gridColor || DEFAULT_DRAWING_SECONDARY_COLOR,
     gridWidth: typeof cfg?.gridWidth === 'number' ? cfg.gridWidth : 1,
     gridLineStyle: cfg?.gridLineStyle ?? 'DASHED',
     reverse: typeof cfg?.reverse === 'boolean' ? cfg.reverse : false,
@@ -2493,31 +2510,31 @@ export function normalizeFibSpeedFanConfig(
 }
 
 export const DEFAULT_FIB_GEO_SHAPE_LEVELS: StyledRatioLevel[] = [
-  { ratio: 0.236, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 0.382, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.236, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.382, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
   { ratio: 0.5, enabled: true, color: '#089981', width: 1, lineStyle: 'SOLID' },
-  { ratio: 0.618, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 0.786, enabled: true, color: '#eb440f', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1.618, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 2.618, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 3.618, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 4.236, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 4.618, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.618, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.786, enabled: true, color: '#f23645', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1.618, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 2.618, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 3.618, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 4.236, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 4.618, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
 ];
 
 export const DEFAULT_FIB_WEDGE_LEVELS: StyledRatioLevel[] = [
-  { ratio: 0.236, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 0.382, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.236, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.382, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
   { ratio: 0.5, enabled: true, color: '#089981', width: 1, lineStyle: 'SOLID' },
-  { ratio: 0.618, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 0.786, enabled: true, color: '#eb440f', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID' },
-  { ratio: 1.618, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 2.618, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 3.618, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 4.236, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
-  { ratio: 4.618, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.618, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 0.786, enabled: true, color: '#f23645', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID' },
+  { ratio: 1.618, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 2.618, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 3.618, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 4.236, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
+  { ratio: 4.618, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID' },
 ];
 
 export function normalizeFibGeoShapeConfig(
@@ -2528,12 +2545,12 @@ export function normalizeFibGeoShapeConfig(
   const defLevels = isWedge ? DEFAULT_FIB_WEDGE_LEVELS : DEFAULT_FIB_GEO_SHAPE_LEVELS;
   return {
     trendLineEnabled: typeof cfg?.trendLineEnabled === 'boolean' ? cfg.trendLineEnabled : true,
-    trendLineColor: cfg?.trendLineColor || '#94a3b8',
+    trendLineColor: cfg?.trendLineColor || DEFAULT_DRAWING_SECONDARY_COLOR,
     trendLineWidth: typeof cfg?.trendLineWidth === 'number' ? cfg.trendLineWidth : 1,
     trendLineStyle: cfg?.trendLineStyle ?? (isWedge ? 'SOLID' : 'DASHED'),
     levels: mergeStyledLevels(defLevels, cfg?.levels),
     useOneColor: typeof cfg?.useOneColor === 'boolean' ? cfg.useOneColor : false,
-    oneColor: cfg?.oneColor || '#64748b',
+    oneColor: cfg?.oneColor || DEFAULT_DRAWING_ACCENT_COLOR,
     showBackground: typeof cfg?.showBackground === 'boolean' ? cfg.showBackground : false,
     backgroundOpacity: typeof cfg?.backgroundOpacity === 'number' ? cfg.backgroundOpacity : 0.08,
     showLevels: typeof cfg?.showLevels === 'boolean' ? cfg.showLevels : true,
@@ -2549,13 +2566,13 @@ export function normalizeFibSpiralConfig(cfg?: Partial<FibSpiralConfig> | null):
 }
 
 export const DEFAULT_GANN_BOX_LEVELS: SimpleColorLevel[] = [
-  { ratio: 0, enabled: true, color: '#64748b' },
-  { ratio: 0.25, enabled: false, color: '#94a3b8' },
-  { ratio: 0.382, enabled: false, color: '#94a3b8' },
+  { ratio: 0, enabled: true, color: '#ea580c' },
+  { ratio: 0.25, enabled: false, color: '#f97316' },
+  { ratio: 0.382, enabled: false, color: '#f97316' },
   { ratio: 0.5, enabled: true, color: '#089981' },
-  { ratio: 0.618, enabled: true, color: '#64748b' },
-  { ratio: 0.75, enabled: true, color: '#eb440f' },
-  { ratio: 1, enabled: true, color: '#64748b' },
+  { ratio: 0.618, enabled: true, color: '#ea580c' },
+  { ratio: 0.75, enabled: true, color: '#f23645' },
+  { ratio: 1, enabled: true, color: '#ea580c' },
 ];
 
 export function normalizeGannBoxConfig(cfg?: Partial<GannBoxConfig> | null): GannBoxConfig {
@@ -2569,48 +2586,48 @@ export function normalizeGannBoxConfig(cfg?: Partial<GannBoxConfig> | null): Gan
     showBackground: typeof cfg?.showBackground === 'boolean' ? cfg.showBackground : false,
     backgroundOpacity: typeof cfg?.backgroundOpacity === 'number' ? cfg.backgroundOpacity : 0.08,
     useOneColor: typeof cfg?.useOneColor === 'boolean' ? cfg.useOneColor : false,
-    oneColor: cfg?.oneColor || '#64748b',
+    oneColor: cfg?.oneColor || DEFAULT_DRAWING_ACCENT_COLOR,
     showAngles: typeof cfg?.showAngles === 'boolean' ? cfg.showAngles : false,
-    anglesColor: cfg?.anglesColor || '#94a3b8',
+    anglesColor: cfg?.anglesColor || DEFAULT_DRAWING_SECONDARY_COLOR,
     reverse: typeof cfg?.reverse === 'boolean' ? cfg.reverse : false,
   };
 }
 
 export const DEFAULT_GANN_SQUARE_LEVELS: StyledRatioLevel[] = [
-  { ratio: 0, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID', label: '0' },
-  { ratio: 1, enabled: true, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1' },
-  { ratio: 2, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID', label: '2' },
+  { ratio: 0, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID', label: '0' },
+  { ratio: 1, enabled: true, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '1' },
+  { ratio: 2, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID', label: '2' },
   { ratio: 3, enabled: true, color: '#089981', width: 1, lineStyle: 'SOLID', label: '3' },
-  { ratio: 4, enabled: true, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '4' },
-  { ratio: 5, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID', label: '5' },
+  { ratio: 4, enabled: true, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '4' },
+  { ratio: 5, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID', label: '5' },
 ];
 
 export const DEFAULT_GANN_SQUARE_FANS: StyledRatioLevel[] = [
-  { ratio: 8, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '8x1' },
-  { ratio: 5, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '5x1' },
-  { ratio: 4, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '4x1' },
-  { ratio: 3, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '3x1' },
-  { ratio: 2, enabled: true, color: '#64748b', width: 1, lineStyle: 'DASHED', label: '2x1' },
-  { ratio: 1, enabled: true, color: '#eb440f', width: 1, lineStyle: 'SOLID', label: '1x1' },
+  { ratio: 8, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '8x1' },
+  { ratio: 5, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '5x1' },
+  { ratio: 4, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '4x1' },
+  { ratio: 3, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '3x1' },
+  { ratio: 2, enabled: true, color: '#f23645', width: 1, lineStyle: 'DASHED', label: '2x1' },
+  { ratio: 1, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID', label: '1x1' },
   { ratio: 0.5, enabled: true, color: '#089981', width: 1, lineStyle: 'DASHED', label: '1x2' },
-  { ratio: 1 / 3, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1x3' },
-  { ratio: 0.25, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1x4' },
-  { ratio: 0.2, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1x5' },
-  { ratio: 0.125, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1x8' },
+  { ratio: 1 / 3, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '1x3' },
+  { ratio: 0.25, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '1x4' },
+  { ratio: 0.2, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '1x5' },
+  { ratio: 0.125, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '1x8' },
 ];
 
 export const DEFAULT_GANN_SQUARE_ARCS: StyledRatioLevel[] = [
-  { ratio: 1, enabled: true, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1x0' },
-  { ratio: 1, enabled: true, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1x1' },
-  { ratio: 1.5, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1.5x0' },
-  { ratio: 2, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID', label: '2x0' },
-  { ratio: 2, enabled: false, color: '#64748b', width: 1, lineStyle: 'SOLID', label: '2x1' },
+  { ratio: 1, enabled: true, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '1x0' },
+  { ratio: 1, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID', label: '1x1' },
+  { ratio: 1.5, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '1.5x0' },
+  { ratio: 2, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID', label: '2x0' },
+  { ratio: 2, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '2x1' },
   { ratio: 3, enabled: true, color: '#089981', width: 1, lineStyle: 'SOLID', label: '3x0' },
   { ratio: 3, enabled: false, color: '#089981', width: 1, lineStyle: 'SOLID', label: '3x1' },
-  { ratio: 4, enabled: false, color: '#64748b', width: 1, lineStyle: 'SOLID', label: '4x0' },
-  { ratio: 4, enabled: false, color: '#64748b', width: 1, lineStyle: 'SOLID', label: '4x1' },
-  { ratio: 5, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID', label: '5x0' },
-  { ratio: 5, enabled: false, color: '#64748b', width: 1, lineStyle: 'SOLID', label: '5x1' },
+  { ratio: 4, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '4x0' },
+  { ratio: 4, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '4x1' },
+  { ratio: 5, enabled: true, color: '#f23645', width: 1, lineStyle: 'SOLID', label: '5x0' },
+  { ratio: 5, enabled: false, color: '#f23645', width: 1, lineStyle: 'SOLID', label: '5x1' },
 ];
 
 export function normalizeGannSquareConfig(cfg?: Partial<GannSquareConfig> | null): GannSquareConfig {
@@ -2619,7 +2636,7 @@ export function normalizeGannSquareConfig(cfg?: Partial<GannSquareConfig> | null
     fans: mergeStyledLevels(DEFAULT_GANN_SQUARE_FANS, cfg?.fans),
     arcs: mergeStyledLevels(DEFAULT_GANN_SQUARE_ARCS, cfg?.arcs),
     useOneColor: typeof cfg?.useOneColor === 'boolean' ? cfg.useOneColor : false,
-    oneColor: cfg?.oneColor || '#64748b',
+    oneColor: cfg?.oneColor || DEFAULT_DRAWING_ACCENT_COLOR,
     showBackground: typeof cfg?.showBackground === 'boolean' ? cfg.showBackground : false,
     backgroundOpacity: typeof cfg?.backgroundOpacity === 'number' ? cfg.backgroundOpacity : 0.08,
     reverse: Boolean(cfg?.reverse),
@@ -2636,22 +2653,22 @@ export function normalizeGannSquareConfig(cfg?: Partial<GannSquareConfig> | null
 }
 
 export const DEFAULT_GANN_FAN_ANGLES: StyledRatioLevel[] = [
-  { ratio: 0.125, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1/8' },
-  { ratio: 0.25, enabled: true, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1/4' },
-  { ratio: 1 / 3, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '1/3' },
+  { ratio: 0.125, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '1/8' },
+  { ratio: 0.25, enabled: true, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '1/4' },
+  { ratio: 1 / 3, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '1/3' },
   { ratio: 0.5, enabled: true, color: '#089981', width: 1, lineStyle: 'SOLID', label: '1/2' },
-  { ratio: 1, enabled: true, color: '#eb440f', width: 1, lineStyle: 'SOLID', label: '1/1' },
-  { ratio: 2, enabled: true, color: '#64748b', width: 1, lineStyle: 'SOLID', label: '2/1' },
-  { ratio: 3, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '3/1' },
-  { ratio: 4, enabled: true, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '4/1' },
-  { ratio: 8, enabled: false, color: '#94a3b8', width: 1, lineStyle: 'SOLID', label: '8/1' },
+  { ratio: 1, enabled: true, color: '#ea580c', width: 1, lineStyle: 'SOLID', label: '1/1' },
+  { ratio: 2, enabled: true, color: '#f23645', width: 1, lineStyle: 'SOLID', label: '2/1' },
+  { ratio: 3, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '3/1' },
+  { ratio: 4, enabled: true, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '4/1' },
+  { ratio: 8, enabled: false, color: '#f97316', width: 1, lineStyle: 'SOLID', label: '8/1' },
 ];
 
 export function normalizeGannFanConfig(cfg?: Partial<GannFanConfig> | null): GannFanConfig {
   return {
     angles: mergeStyledLevels(DEFAULT_GANN_FAN_ANGLES, cfg?.angles),
     useOneColor: typeof cfg?.useOneColor === 'boolean' ? cfg.useOneColor : false,
-    oneColor: cfg?.oneColor || '#64748b',
+    oneColor: cfg?.oneColor || DEFAULT_DRAWING_ACCENT_COLOR,
     showBackground: typeof cfg?.showBackground === 'boolean' ? cfg.showBackground : false,
     backgroundOpacity: typeof cfg?.backgroundOpacity === 'number' ? cfg.backgroundOpacity : 0.08,
     showLabels: typeof cfg?.showLabels === 'boolean' ? cfg.showLabels : true,
@@ -2769,18 +2786,18 @@ export function normalizePositionToolConfig(
 export function normalizeForecastConfig(cfg?: Partial<ForecastConfig> | null): ForecastConfig {
   return {
     sourceTextColor: cfg?.sourceTextColor || '#ffffff',
-    sourceBgColor: cfg?.sourceBgColor || '#131722',
+    sourceBgColor: cfg?.sourceBgColor || DEFAULT_DRAWING_ACCENT_COLOR,
     sourceBgOpacity: typeof cfg?.sourceBgOpacity === 'number' ? cfg.sourceBgOpacity : 0.9,
-    sourceBorderColor: cfg?.sourceBorderColor || '#525866',
+    sourceBorderColor: cfg?.sourceBorderColor || DEFAULT_DRAWING_ACCENT_COLOR,
     targetTextColor: cfg?.targetTextColor || '#ffffff',
-    targetBgColor: cfg?.targetBgColor || '#64748b',
+    targetBgColor: cfg?.targetBgColor || DEFAULT_DRAWING_SECONDARY_COLOR,
     targetBgOpacity: typeof cfg?.targetBgOpacity === 'number' ? cfg.targetBgOpacity : 0.88,
-    targetBorderColor: cfg?.targetBorderColor || '#64748b',
+    targetBorderColor: cfg?.targetBorderColor || DEFAULT_DRAWING_SECONDARY_COLOR,
     successTextColor: cfg?.successTextColor || '#ffffff',
-    successBgColor: cfg?.successBgColor || '#089981',
+    successBgColor: cfg?.successBgColor || DEFAULT_DRAWING_BULL_COLOR,
     successBgOpacity: typeof cfg?.successBgOpacity === 'number' ? cfg.successBgOpacity : 0.88,
     failTextColor: cfg?.failTextColor || '#ffffff',
-    failBgColor: cfg?.failBgColor || '#f23645',
+    failBgColor: cfg?.failBgColor || DEFAULT_DRAWING_BEAR_COLOR,
     failBgOpacity: typeof cfg?.failBgOpacity === 'number' ? cfg.failBgOpacity : 0.88,
   };
 }
@@ -2800,19 +2817,19 @@ export function normalizeGhostFeedConfig(cfg?: Partial<GhostFeedConfig> | null):
     bullColor: cfg?.bullColor || '#80cbc4',
     bearColor: cfg?.bearColor || '#ef9a9a',
     showBorders: typeof cfg?.showBorders === 'boolean' ? cfg.showBorders : true,
-    bullBorderColor: cfg?.bullBorderColor || '#089981',
-    bearBorderColor: cfg?.bearBorderColor || '#f23645',
+    bullBorderColor: cfg?.bullBorderColor || DEFAULT_DRAWING_BULL_COLOR,
+    bearBorderColor: cfg?.bearBorderColor || DEFAULT_DRAWING_BEAR_COLOR,
     showWicks: typeof cfg?.showWicks === 'boolean' ? cfg.showWicks : true,
-    wickColor: cfg?.wickColor || '#64748b',
+    wickColor: cfg?.wickColor || DEFAULT_DRAWING_SECONDARY_COLOR,
     transparency: typeof cfg?.transparency === 'number' ? cfg.transparency : 0.5,
   };
 }
 
 export function normalizeSectorConfig(cfg?: Partial<SectorConfig> | null): SectorConfig {
   return {
-    fill1Color: cfg?.fill1Color || '#64748b',
+    fill1Color: cfg?.fill1Color || DEFAULT_DRAWING_BULL_COLOR,
     fill1Opacity: typeof cfg?.fill1Opacity === 'number' ? cfg.fill1Opacity : 0.1,
-    fill2Color: cfg?.fill2Color || '#eb440f',
+    fill2Color: cfg?.fill2Color || DEFAULT_DRAWING_ACCENT_COLOR,
     fill2Opacity: typeof cfg?.fill2Opacity === 'number' ? cfg.fill2Opacity : 0.1,
   };
 }
@@ -2827,34 +2844,34 @@ export function normalizeAnchoredVwapConfig(cfg?: Partial<AnchoredVwapConfig> | 
     band3Enabled: Boolean(cfg?.band3Enabled),
     band3Mult: typeof cfg?.band3Mult === 'number' && Number.isFinite(cfg.band3Mult) ? cfg.band3Mult : 3,
     source: cfg?.source || 'hlc3',
-    vwapColor: cfg?.vwapColor || '#eb440f',
+    vwapColor: cfg?.vwapColor || DEFAULT_DRAWING_ACCENT_COLOR,
     vwapWidth: typeof cfg?.vwapWidth === 'number' ? cfg.vwapWidth : 1,
     vwapLineStyle: cfg?.vwapLineStyle || 'SOLID',
     lowerBand1Enabled: typeof cfg?.lowerBand1Enabled === 'boolean' ? cfg.lowerBand1Enabled : true,
-    lowerBand1Color: cfg?.lowerBand1Color || '#64748b',
+    lowerBand1Color: cfg?.lowerBand1Color || DEFAULT_DRAWING_SECONDARY_COLOR,
     lowerBand1Width: typeof cfg?.lowerBand1Width === 'number' ? cfg.lowerBand1Width : 1,
     lowerBand1Style: cfg?.lowerBand1Style || 'DASHED',
     upperBand1Enabled: typeof cfg?.upperBand1Enabled === 'boolean' ? cfg.upperBand1Enabled : true,
-    upperBand1Color: cfg?.upperBand1Color || '#64748b',
+    upperBand1Color: cfg?.upperBand1Color || DEFAULT_DRAWING_SECONDARY_COLOR,
     upperBand1Width: typeof cfg?.upperBand1Width === 'number' ? cfg.upperBand1Width : 1,
     upperBand1Style: cfg?.upperBand1Style || 'DASHED',
     bg1Enabled: typeof cfg?.bg1Enabled === 'boolean' ? cfg.bg1Enabled : true,
-    bg1Color: cfg?.bg1Color || '#64748b',
+    bg1Color: cfg?.bg1Color || DEFAULT_DRAWING_ACCENT_COLOR,
     bg1Opacity: typeof cfg?.bg1Opacity === 'number' ? cfg.bg1Opacity : 0.05,
     lowerBand2Enabled: typeof cfg?.lowerBand2Enabled === 'boolean' ? cfg.lowerBand2Enabled : true,
-    lowerBand2Color: cfg?.lowerBand2Color || '#94a3b8',
+    lowerBand2Color: cfg?.lowerBand2Color || '#fb923c',
     lowerBand2Width: typeof cfg?.lowerBand2Width === 'number' ? cfg.lowerBand2Width : 1,
     lowerBand2Style: cfg?.lowerBand2Style || 'DOTTED',
     upperBand2Enabled: typeof cfg?.upperBand2Enabled === 'boolean' ? cfg.upperBand2Enabled : true,
-    upperBand2Color: cfg?.upperBand2Color || '#94a3b8',
+    upperBand2Color: cfg?.upperBand2Color || '#fb923c',
     upperBand2Width: typeof cfg?.upperBand2Width === 'number' ? cfg.upperBand2Width : 1,
     upperBand2Style: cfg?.upperBand2Style || 'DOTTED',
     lowerBand3Enabled: typeof cfg?.lowerBand3Enabled === 'boolean' ? cfg.lowerBand3Enabled : true,
-    lowerBand3Color: cfg?.lowerBand3Color || '#089981',
+    lowerBand3Color: cfg?.lowerBand3Color || DEFAULT_DRAWING_BULL_COLOR,
     lowerBand3Width: typeof cfg?.lowerBand3Width === 'number' ? cfg.lowerBand3Width : 1,
     lowerBand3Style: cfg?.lowerBand3Style || 'DOTTED',
     upperBand3Enabled: typeof cfg?.upperBand3Enabled === 'boolean' ? cfg.upperBand3Enabled : true,
-    upperBand3Color: cfg?.upperBand3Color || '#089981',
+    upperBand3Color: cfg?.upperBand3Color || DEFAULT_DRAWING_BULL_COLOR,
     upperBand3Width: typeof cfg?.upperBand3Width === 'number' ? cfg.upperBand3Width : 1,
     upperBand3Style: cfg?.upperBand3Style || 'DOTTED',
     showPriceLabels: typeof cfg?.showPriceLabels === 'boolean' ? cfg.showPriceLabels : true,
@@ -2874,7 +2891,7 @@ export function normalizeVolumeProfileConfig(
     extendRight: Boolean(cfg?.extendRight),
     showProfile: typeof cfg?.showProfile === 'boolean' ? cfg.showProfile : true,
     showValues: typeof cfg?.showValues === 'boolean' ? cfg.showValues : false,
-    valuesColor: cfg?.valuesColor || '#64748b',
+    valuesColor: cfg?.valuesColor || DEFAULT_DRAWING_ACCENT_COLOR,
     widthPercent:
       typeof cfg?.widthPercent === 'number' && Number.isFinite(cfg.widthPercent)
         ? cfg.widthPercent
@@ -2882,35 +2899,35 @@ export function normalizeVolumeProfileConfig(
           ? 26
           : 46,
     placement: cfg?.placement || (isAvp ? 'right' : 'left'),
-    upVolumeColor: cfg?.upVolumeColor || '#089981',
+    upVolumeColor: cfg?.upVolumeColor || DEFAULT_DRAWING_BULL_COLOR,
     upVolumeOpacity: typeof cfg?.upVolumeOpacity === 'number' ? cfg.upVolumeOpacity : (isAvp ? 0.35 : 0.42),
-    downVolumeColor: cfg?.downVolumeColor || '#f23645',
+    downVolumeColor: cfg?.downVolumeColor || DEFAULT_DRAWING_BEAR_COLOR,
     downVolumeOpacity: typeof cfg?.downVolumeOpacity === 'number' ? cfg.downVolumeOpacity : (isAvp ? 0.35 : 0.42),
-    vaUpColor: cfg?.vaUpColor || '#089981',
+    vaUpColor: cfg?.vaUpColor || DEFAULT_DRAWING_BULL_COLOR,
     vaUpOpacity: typeof cfg?.vaUpOpacity === 'number' ? cfg.vaUpOpacity : (isAvp ? 0.6 : 0.42),
-    vaDownColor: cfg?.vaDownColor || '#f23645',
+    vaDownColor: cfg?.vaDownColor || DEFAULT_DRAWING_BEAR_COLOR,
     vaDownOpacity: typeof cfg?.vaDownOpacity === 'number' ? cfg.vaDownOpacity : (isAvp ? 0.6 : 0.42),
     showVah: typeof cfg?.showVah === 'boolean' ? cfg.showVah : isAvp,
-    vahColor: cfg?.vahColor || '#64748b',
+    vahColor: cfg?.vahColor || DEFAULT_DRAWING_BULL_COLOR,
     vahWidth: typeof cfg?.vahWidth === 'number' ? cfg.vahWidth : 1,
     vahStyle: cfg?.vahStyle || 'DASHED',
     showVal: typeof cfg?.showVal === 'boolean' ? cfg.showVal : isAvp,
-    valColor: cfg?.valColor || '#64748b',
+    valColor: cfg?.valColor || DEFAULT_DRAWING_BEAR_COLOR,
     valWidth: typeof cfg?.valWidth === 'number' ? cfg.valWidth : 1,
     valStyle: cfg?.valStyle || 'DASHED',
     showPoc: typeof cfg?.showPoc === 'boolean' ? cfg.showPoc : true,
-    pocColor: cfg?.pocColor || (isAvp ? '#eb440f' : '#1e222d'),
+    pocColor: cfg?.pocColor || DEFAULT_DRAWING_ACCENT_COLOR,
     pocWidth: typeof cfg?.pocWidth === 'number' ? cfg.pocWidth : (isAvp ? 1 : 2.1),
     pocStyle: cfg?.pocStyle || 'SOLID',
     showDevPoc: typeof cfg?.showDevPoc === 'boolean' ? cfg.showDevPoc : false,
-    devPocColor: cfg?.devPocColor || '#64748b',
+    devPocColor: cfg?.devPocColor || DEFAULT_DRAWING_ACCENT_COLOR,
     devPocWidth: typeof cfg?.devPocWidth === 'number' ? cfg.devPocWidth : 1,
     devPocStyle: cfg?.devPocStyle || 'SOLID',
     showDevVa: typeof cfg?.showDevVa === 'boolean' ? cfg.showDevVa : false,
-    devVaColor: cfg?.devVaColor || '#94a3b8',
+    devVaColor: cfg?.devVaColor || DEFAULT_DRAWING_SECONDARY_COLOR,
     devVaWidth: typeof cfg?.devVaWidth === 'number' ? cfg.devVaWidth : 1,
     devVaStyle: cfg?.devVaStyle || 'SOLID',
-    histogramBoxColor: cfg?.histogramBoxColor || '#64748b',
+    histogramBoxColor: cfg?.histogramBoxColor || DEFAULT_DRAWING_ACCENT_COLOR,
     histogramBoxOpacity:
       typeof cfg?.histogramBoxOpacity === 'number' ? cfg.histogramBoxOpacity : (isAvp ? 0.05 : 0.075),
     showPriceScaleLabel: typeof cfg?.showPriceScaleLabel === 'boolean' ? cfg.showPriceScaleLabel : true,
@@ -2920,11 +2937,11 @@ export function normalizeVolumeProfileConfig(
 export function normalizeRangeToolConfig(cfg?: Partial<RangeToolConfig> | null): RangeToolConfig {
   return {
     showBorder: Boolean(cfg?.showBorder),
-    borderColor: cfg?.borderColor || '#64748b',
+    borderColor: cfg?.borderColor || DEFAULT_DRAWING_ACCENT_COLOR,
     borderWidth: typeof cfg?.borderWidth === 'number' ? cfg.borderWidth : 1,
     borderLineStyle: cfg?.borderLineStyle || 'SOLID',
     labelBgEnabled: typeof cfg?.labelBgEnabled === 'boolean' ? cfg.labelBgEnabled : true,
-    labelBgColor: cfg?.labelBgColor || '#131722',
+    labelBgColor: cfg?.labelBgColor || DEFAULT_DRAWING_ACCENT_COLOR,
     labelBgOpacity: typeof cfg?.labelBgOpacity === 'number' ? cfg.labelBgOpacity : 0.9,
   };
 }
@@ -2958,7 +2975,7 @@ export function normalizeAnnotationConfig(
       (isCallout || isTable || isNote
         ? '#ffffff'
         : isPriceLabel || isPriceNote || isComment || isSignpost
-          ? '#131722'
+          ? DEFAULT_DRAWING_ACCENT_COLOR
           : '#ffffff'),
     textBgOpacity:
       typeof cfg?.textBgOpacity === 'number'
@@ -2975,14 +2992,13 @@ export function normalizeAnnotationConfig(
     textBorderColor:
       cfg?.textBorderColor ||
       (isPriceLabel || isPriceNote || isComment || isSignpost
-        ? '#525866'
+        ? DEFAULT_DRAWING_ACCENT_COLOR
         : '#e0e3eb'),
     textBorderWidth: typeof cfg?.textBorderWidth === 'number' ? cfg.textBorderWidth : 1,
     textBorderStyle: cfg?.textBorderStyle || 'SOLID',
     textWrap: Boolean(cfg?.textWrap),
     lineColor:
-      cfg?.lineColor ||
-      (isNote || isSignpost ? '#64748b' : '#525866'),
+      cfg?.lineColor || DEFAULT_DRAWING_ACCENT_COLOR,
     pinEmoji: Boolean(cfg?.pinEmoji),
     emoji: cfg?.emoji || '🙂',
     tableRows: defaultRows,
@@ -3694,37 +3710,33 @@ export function applyLastToolStyleToStroke(
       stroke.toolId === 'path' ||
       stroke.toolId === 'brush' ||
       stroke.toolId === 'arrow_marker'
-        ? '#64748b'
+        ? DEFAULT_DRAWING_ACCENT_COLOR
         : stroke.toolId === 'anchored_vwap' ||
             stroke.toolId === 'pin' ||
             stroke.toolId === 'flag' ||
             stroke.toolId === 'highlighter' ||
             stroke.toolId === 'arrow'
-          ? '#eb440f'
-          : stroke.toolId === 'arrow_up'
-            ? '#089981'
-            : stroke.toolId === 'arrow_down'
-              ? '#f23645'
-              : stroke.toolId === 'long_position'
-                ? '#089981'
-                : stroke.toolId === 'short_position'
-                  ? '#f23645'
-                  : stroke.toolId === 'callout' ||
-                      stroke.toolId === 'note' ||
-                      stroke.toolId === 'table' ||
-                      stroke.toolId === 'signpost' ||
-                      stroke.toolId === 'price_label' ||
-                      stroke.toolId === 'price_note' ||
-                      stroke.toolId === 'comment' ||
-                      stroke.toolId === 'anchored_text' ||
-                      stroke.toolId === 'text'
-                    ? '#525866'
-                    : stroke.color || '#64748b',
+          ? DEFAULT_DRAWING_ACCENT_COLOR
+          : stroke.toolId === 'arrow_up' || stroke.toolId === 'long_position'
+            ? (stroke.color && stroke.color !== '#64748b' && stroke.color !== '#737373' && stroke.color !== '#131722' ? stroke.color : DEFAULT_DRAWING_BULL_COLOR)
+            : stroke.toolId === 'arrow_down' || stroke.toolId === 'short_position'
+              ? (stroke.color && stroke.color !== '#64748b' && stroke.color !== '#737373' && stroke.color !== '#131722' ? stroke.color : DEFAULT_DRAWING_BEAR_COLOR)
+              : stroke.toolId === 'callout' ||
+                  stroke.toolId === 'note' ||
+                  stroke.toolId === 'table' ||
+                  stroke.toolId === 'signpost' ||
+                  stroke.toolId === 'price_label' ||
+                  stroke.toolId === 'price_note' ||
+                  stroke.toolId === 'comment' ||
+                  stroke.toolId === 'anchored_text' ||
+                  stroke.toolId === 'text'
+                ? DEFAULT_DRAWING_ACCENT_COLOR
+                : stroke.color || DEFAULT_DRAWING_ACCENT_COLOR,
     fillColor:
       stroke.fillColor ??
       (stroke.toolId === 'time_cycles' ||
       ['price_range', 'date_range', 'date_price_range', 'rectangle', 'rotated_rectangle', 'triangle', 'circle', 'ellipse', 'arc', 'polyline', 'arrow_marker', 'xabcd', 'cypher', 'head_shoulders', 'abcd', 'triangle_pattern', 'three_drives'].includes(stroke.toolId || '')
-        ? '#64748b'
+        ? DEFAULT_DRAWING_ACCENT_COLOR
         : undefined),
     fillOpacity:
       typeof stroke.fillOpacity === 'number'
@@ -3752,9 +3764,11 @@ export function applyLastToolStyleToStroke(
       stroke.toolId === 'price_note' ||
       stroke.toolId === 'signpost'
         ? '#ffffff'
-        : ['callout', 'table', 'note', 'text', 'anchored_text', 'pin'].includes(stroke.toolId || '')
-          ? '#131722'
-          : undefined),
+        : stroke.toolId === 'text' || stroke.toolId === 'anchored_text'
+          ? DEFAULT_DRAWING_ACCENT_COLOR
+          : ['callout', 'table', 'note', 'pin'].includes(stroke.toolId || '')
+            ? '#131722'
+            : undefined),
     fontSize:
       typeof stroke.fontSize === 'number'
         ? stroke.fontSize
@@ -3974,20 +3988,7 @@ export function resetStrokeStyleToDefault(stroke: EnginePenStroke): EnginePenStr
   const defaultStatsMode: 'hidden' | 'show' | 'selected' =
     id === 'info_line' || id === 'trend_angle' ? 'show' : 'hidden';
 
-  const defaultColor =
-    id === 'anchored_vwap' || id === 'pin' || id === 'flag' || id === 'highlighter' || id === 'arrow'
-      ? '#eb440f'
-      : id === 'arrow_up'
-        ? '#089981'
-        : id === 'arrow_down'
-          ? '#f23645'
-          : id === 'long_position'
-            ? '#089981'
-            : id === 'short_position'
-              ? '#f23645'
-              : id === 'callout' || id === 'note' || id === 'table' || id === 'signpost' || id === 'price_label' || id === 'price_note' || id === 'comment' || id === 'anchored_text' || id === 'text'
-                ? '#525866'
-                : '#64748b';
+  const defaultColor = resolveDefaultToolColor(id);
 
   return {
     ...stroke,
@@ -3999,7 +4000,7 @@ export function resetStrokeStyleToDefault(stroke: EnginePenStroke): EnginePenStr
     fillColor:
       id === 'time_cycles' ||
       ['price_range', 'date_range', 'date_price_range', 'rectangle', 'rotated_rectangle', 'triangle', 'circle', 'ellipse', 'arc', 'polyline', 'arrow_marker', 'xabcd', 'cypher', 'head_shoulders', 'abcd', 'triangle_pattern', 'three_drives'].includes(id)
-        ? '#64748b'
+        ? DEFAULT_DRAWING_ACCENT_COLOR
         : undefined,
     fillOpacity: defaultFillOpacity,
     fillEnabled: true,
@@ -4033,9 +4034,11 @@ export function resetStrokeStyleToDefault(stroke: EnginePenStroke): EnginePenStr
     textColor:
       id === 'comment' || id === 'price_label' || id === 'price_note' || id === 'signpost'
         ? '#ffffff'
-        : ['callout', 'table', 'note', 'text', 'anchored_text', 'pin'].includes(id)
-          ? '#131722'
-          : undefined,
+        : id === 'text' || id === 'anchored_text'
+          ? DEFAULT_DRAWING_ACCENT_COLOR
+          : ['callout', 'table', 'note', 'pin'].includes(id)
+            ? '#131722'
+            : undefined,
     fontSize:
       ['note', 'callout', 'comment'].includes(id)
         ? 10

@@ -197,6 +197,11 @@ import {
   isStrokeStyleAtDefault,
   StrokeControlHandle,
   TEXT_ANNOTATION_TOOLS as ENGINE_TEXT_ANNOTATION_TOOLS,
+  DEFAULT_DRAWING_ACCENT_COLOR,
+  DEFAULT_DRAWING_SECONDARY_COLOR,
+  DEFAULT_DRAWING_BULL_COLOR,
+  DEFAULT_DRAWING_BEAR_COLOR,
+  resolveDefaultToolColor,
 } from '../utils/drawingToolsEngine';
 
 export type { PenFibLevel, PenFibConfig, PenLineStyle };
@@ -2104,8 +2109,27 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         return true;
       }
     });
-    const [penColor] = useState<string>('#64748b');
+    const [penColor] = useState<string>(DEFAULT_DRAWING_ACCENT_COLOR);
     const [penWidth] = useState<number>(1);
+    const getThemeCandlePalette = useCallback(() => {
+      const s = chartSettingsRef.current;
+      return {
+        bullColor: s.bullishBodyColor || DEFAULT_DRAWING_BULL_COLOR,
+        bearColor: s.bearishBodyColor || DEFAULT_DRAWING_BEAR_COLOR,
+        accentColor: DEFAULT_DRAWING_ACCENT_COLOR,
+      };
+    }, []);
+    const getThemeDefaultDrawingColor = useCallback(
+      (toolId?: string) => resolveDefaultToolColor(toolId, getThemeCandlePalette()),
+      [getThemeCandlePalette]
+    );
+    const buildThemePositionConfig = useCallback(() => {
+      const { bullColor, bearColor } = getThemeCandlePalette();
+      return normalizePositionToolConfig({
+        targetFillColor: bullColor,
+        stopFillColor: bearColor,
+      });
+    }, [getThemeCandlePalette]);
     const ensurePenWidth1pxMigrated = () => {
       try {
         const MIGRATION_KEY = 'masterfx_pen_width_1px_migrated_v1';
@@ -2221,9 +2245,359 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         localStorage.setItem(MIGRATION_KEY, '1');
       } catch {}
     };
+    const ensureDrawingColorsThemeMigrated = () => {
+      try {
+        const MIGRATION_KEY = 'masterfx_drawing_colors_theme_v1';
+        if (localStorage.getItem(MIGRATION_KEY) === '1') return;
+        const bullColor = chartSettingsRef.current.bullishBodyColor || DEFAULT_DRAWING_BULL_COLOR;
+        const bearColor = chartSettingsRef.current.bearishBodyColor || DEFAULT_DRAWING_BEAR_COLOR;
+        const accent = DEFAULT_DRAWING_ACCENT_COLOR;
+        const secondary = DEFAULT_DRAWING_SECONDARY_COLOR;
+        const legacyNeutral = new Set([
+          '#000000',
+          '#131722',
+          '#1e222d',
+          '#334155',
+          '#525866',
+          '#64748b',
+          '#737373',
+          '#94a3b8',
+        ]);
+        const isLegacy = (c: unknown): c is string =>
+          typeof c === 'string' && legacyNeutral.has(c.trim().toLowerCase());
+        const upgradeLevelArr = (arr: any, mapFn?: (lvl: any) => string) => {
+          if (!Array.isArray(arr)) return { arr, changed: false };
+          let changed = false;
+          const next = arr.map((lvl: any) => {
+            if (!lvl || !isLegacy(lvl.color)) return lvl;
+            changed = true;
+            return { ...lvl, color: mapFn ? mapFn(lvl) : accent };
+          });
+          return { arr: next, changed };
+        };
+        const upgradeColorKeys = (
+          obj: any,
+          mapping: Record<string, string>
+        ): { obj: any; changed: boolean } => {
+          if (!obj || typeof obj !== 'object') return { obj, changed: false };
+          let changed = false;
+          let next = obj;
+          for (const [k, target] of Object.entries(mapping)) {
+            if (isLegacy(obj[k])) {
+              if (!changed) next = { ...obj };
+              next[k] = target;
+              changed = true;
+            }
+          }
+          return { obj: next, changed };
+        };
+        const upgradeStyleObject = (target: any, toolId?: string): { obj: any; changed: boolean } => {
+          if (!target || typeof target !== 'object') return { obj: target, changed: false };
+          let changed = false;
+          const next: any = { ...target };
+          const defaultToolCol = resolveDefaultToolColor(toolId, {
+            bullColor,
+            bearColor,
+            accentColor: accent,
+          });
+          if (isLegacy(next.color)) {
+            next.color = defaultToolCol;
+            changed = true;
+          }
+          if (isLegacy(next.fillColor)) {
+            next.fillColor = accent;
+            changed = true;
+          }
+          if ((toolId === 'text' || toolId === 'anchored_text') && isLegacy(next.textColor)) {
+            next.textColor = accent;
+            changed = true;
+          }
+          if (next.fibConfig) {
+            const c = upgradeColorKeys(next.fibConfig, {
+              trendLineColor: secondary,
+              oneColor: accent,
+            });
+            const lv = upgradeLevelArr(c.obj.levels, (l) =>
+              Math.abs(l.ratio - 0.5) < 0.001
+                ? bullColor
+                : l.ratio === 0 || Math.abs(l.ratio - 0.618) < 0.001 || Math.abs(l.ratio - 0.786) < 0.001 || l.ratio === 1
+                  ? accent
+                  : Math.abs(l.ratio + 0.618) < 0.001 || Math.abs(l.ratio - 1.618) < 0.001
+                    ? bearColor
+                    : secondary
+            );
+            if (c.changed || lv.changed) {
+              next.fibConfig = { ...c.obj, levels: lv.arr };
+              changed = true;
+            }
+          }
+          if (next.channelConfig) {
+            const c = upgradeColorKeys(next.channelConfig, { backgroundColor: accent });
+            const lv = upgradeLevelArr(c.obj.levels, (l) =>
+              l.ratio === 0 || l.ratio === 1 ? accent : secondary
+            );
+            if (c.changed || lv.changed) {
+              next.channelConfig = { ...c.obj, levels: lv.arr };
+              changed = true;
+            }
+          }
+          if (next.regressionConfig) {
+            const c = upgradeColorKeys(next.regressionConfig, {
+              baseColor: accent,
+              upColor: bullColor,
+              downColor: bearColor,
+            });
+            if (c.changed) {
+              next.regressionConfig = c.obj;
+              changed = true;
+            }
+          }
+          if (next.pitchforkConfig) {
+            const c = upgradeColorKeys(next.pitchforkConfig, {
+              medianColor: accent,
+              oneColor: accent,
+            });
+            const lv = upgradeLevelArr(c.obj.levels, (l) =>
+              l.ratio === 0.5 ? bullColor : l.ratio === 1 || Math.abs(l.ratio - 0.618) < 0.001 ? accent : secondary
+            );
+            if (c.changed || lv.changed) {
+              next.pitchforkConfig = { ...c.obj, levels: lv.arr };
+              changed = true;
+            }
+          }
+          if (next.fibTimeConfig) {
+            const c = upgradeColorKeys(next.fibTimeConfig, {
+              trendLineColor: secondary,
+              oneColor: accent,
+            });
+            const lv = upgradeLevelArr(c.obj.levels, (l) =>
+              l.ratio === 0.5 ? bullColor : l.ratio === 0 || l.ratio === 1 || Math.abs(l.ratio - 0.618) < 0.001 ? accent : secondary
+            );
+            if (c.changed || lv.changed) {
+              next.fibTimeConfig = { ...c.obj, levels: lv.arr };
+              changed = true;
+            }
+          }
+          if (next.fibSpeedFanConfig) {
+            const c = upgradeColorKeys(next.fibSpeedFanConfig, {
+              oneColor: accent,
+              gridColor: secondary,
+            });
+            const pl = upgradeLevelArr(c.obj.priceLevels, (l) =>
+              l.ratio === 0.5 ? bullColor : l.ratio === 0 || l.ratio === 1 || Math.abs(l.ratio - 0.618) < 0.001 ? accent : secondary
+            );
+            const tl = upgradeLevelArr(c.obj.timeLevels, (l) =>
+              l.ratio === 0.5 ? bullColor : l.ratio === 0 || l.ratio === 1 || Math.abs(l.ratio - 0.618) < 0.001 ? accent : secondary
+            );
+            if (c.changed || pl.changed || tl.changed) {
+              next.fibSpeedFanConfig = { ...c.obj, priceLevels: pl.arr, timeLevels: tl.arr };
+              changed = true;
+            }
+          }
+          if (next.fibGeoShapeConfig) {
+            const c = upgradeColorKeys(next.fibGeoShapeConfig, {
+              trendLineColor: secondary,
+              oneColor: accent,
+            });
+            const lv = upgradeLevelArr(c.obj.levels, (l) =>
+              l.ratio === 0.5 ? bullColor : l.ratio === 1 || Math.abs(l.ratio - 0.618) < 0.001 ? accent : secondary
+            );
+            if (c.changed || lv.changed) {
+              next.fibGeoShapeConfig = { ...c.obj, levels: lv.arr };
+              changed = true;
+            }
+          }
+          if (next.gannBoxConfig) {
+            const c = upgradeColorKeys(next.gannBoxConfig, {
+              oneColor: accent,
+              anglesColor: secondary,
+            });
+            const pl = upgradeLevelArr(c.obj.priceLevels, (l) =>
+              l.ratio === 0.5 ? bullColor : l.ratio === 0 || l.ratio === 1 || Math.abs(l.ratio - 0.618) < 0.001 ? accent : secondary
+            );
+            const tl = upgradeLevelArr(c.obj.timeLevels, (l) =>
+              l.ratio === 0.5 ? bullColor : l.ratio === 0 || l.ratio === 1 || Math.abs(l.ratio - 0.618) < 0.001 ? accent : secondary
+            );
+            if (c.changed || pl.changed || tl.changed) {
+              next.gannBoxConfig = { ...c.obj, priceLevels: pl.arr, timeLevels: tl.arr };
+              changed = true;
+            }
+          }
+          if (next.gannSquareConfig) {
+            const c = upgradeColorKeys(next.gannSquareConfig, { oneColor: accent });
+            const lv = upgradeLevelArr(c.obj.levels, (l) => (l.ratio === 3 ? bullColor : accent));
+            const fn = upgradeLevelArr(c.obj.fans, (l) => (l.ratio === 0.5 ? bullColor : l.ratio === 1 ? accent : secondary));
+            const ar = upgradeLevelArr(c.obj.arcs, (l) => (l.ratio === 3 ? bullColor : accent));
+            if (c.changed || lv.changed || fn.changed || ar.changed) {
+              next.gannSquareConfig = { ...c.obj, levels: lv.arr, fans: fn.arr, arcs: ar.arr };
+              changed = true;
+            }
+          }
+          if (next.gannFanConfig) {
+            const c = upgradeColorKeys(next.gannFanConfig, { oneColor: accent });
+            const an = upgradeLevelArr(c.obj.angles, (l) => (l.ratio === 0.5 ? bullColor : l.ratio === 1 ? accent : secondary));
+            if (c.changed || an.changed) {
+              next.gannFanConfig = { ...c.obj, angles: an.arr };
+              changed = true;
+            }
+          }
+          if (next.forecastConfig) {
+            const c = upgradeColorKeys(next.forecastConfig, {
+              sourceBgColor: accent,
+              sourceBorderColor: accent,
+              targetBgColor: secondary,
+              targetBorderColor: secondary,
+            });
+            if (c.changed) {
+              next.forecastConfig = c.obj;
+              changed = true;
+            }
+          }
+          if (next.ghostFeedConfig) {
+            const c = upgradeColorKeys(next.ghostFeedConfig, { wickColor: secondary });
+            if (c.changed) {
+              next.ghostFeedConfig = c.obj;
+              changed = true;
+            }
+          }
+          if (next.sectorConfig) {
+            const c = upgradeColorKeys(next.sectorConfig, { fill1Color: bullColor });
+            if (c.changed) {
+              next.sectorConfig = c.obj;
+              changed = true;
+            }
+          }
+          if (next.anchoredVwapConfig) {
+            const c = upgradeColorKeys(next.anchoredVwapConfig, {
+              lowerBand1Color: secondary,
+              upperBand1Color: secondary,
+              bg1Color: accent,
+              lowerBand2Color: '#fb923c',
+              upperBand2Color: '#fb923c',
+            });
+            if (c.changed) {
+              next.anchoredVwapConfig = c.obj;
+              changed = true;
+            }
+          }
+          if (next.volumeProfileConfig) {
+            const c = upgradeColorKeys(next.volumeProfileConfig, {
+              valuesColor: accent,
+              vahColor: bullColor,
+              valColor: bearColor,
+              pocColor: accent,
+              devPocColor: accent,
+              devVaColor: secondary,
+              histogramBoxColor: accent,
+            });
+            if (c.changed) {
+              next.volumeProfileConfig = c.obj;
+              changed = true;
+            }
+          }
+          if (next.rangeConfig) {
+            const c = upgradeColorKeys(next.rangeConfig, {
+              borderColor: accent,
+              labelBgColor: accent,
+            });
+            if (c.changed) {
+              next.rangeConfig = c.obj;
+              changed = true;
+            }
+          }
+          if (next.annotationConfig) {
+            const isDarkPill =
+              toolId === 'price_label' ||
+              toolId === 'price_note' ||
+              toolId === 'comment' ||
+              toolId === 'signpost';
+            const c = upgradeColorKeys(next.annotationConfig, {
+              ...(isDarkPill ? { textBgColor: accent, textBorderColor: accent } : {}),
+              lineColor: accent,
+            });
+            if (c.changed) {
+              next.annotationConfig = c.obj;
+              changed = true;
+            }
+          }
+          if (Array.isArray(next.sandboxShapes)) {
+            let shChanged = false;
+            const nextShapes = next.sandboxShapes.map((sh: any) => {
+              if (!sh || typeof sh !== 'object') return sh;
+              const c = upgradeColorKeys(sh, { color: accent, fillColor: accent });
+              if (c.changed) shChanged = true;
+              return c.obj;
+            });
+            if (shChanged) {
+              next.sandboxShapes = nextShapes;
+              changed = true;
+            }
+          }
+          return { obj: next, changed };
+        };
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (!key || !key.startsWith('masterfx_pen_doodles_')) continue;
+          const raw = localStorage.getItem(key);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) continue;
+          let changed = false;
+          const updated = parsed.map((stroke: PenStroke) => {
+            const res = upgradeStyleObject(stroke, stroke?.toolId);
+            if (res.changed) changed = true;
+            return res.obj;
+          });
+          if (changed) localStorage.setItem(key, JSON.stringify(updated));
+        }
+        const lastRaw = localStorage.getItem('masterfx_drawing_last_styles_v2');
+        if (lastRaw) {
+          const parsed = JSON.parse(lastRaw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            let changed = false;
+            const nextMap: Record<string, any> = {};
+            for (const [scopeKey, style] of Object.entries(parsed)) {
+              const res = upgradeStyleObject(style, scopeKey);
+              if (res.changed) changed = true;
+              nextMap[scopeKey] = res.obj;
+            }
+            if (changed) {
+              localStorage.setItem('masterfx_drawing_last_styles_v2', JSON.stringify(nextMap));
+            }
+          }
+        }
+        const tplRaw = localStorage.getItem('masterfx_drawing_templates_v1');
+        if (tplRaw) {
+          const tplParsed = JSON.parse(tplRaw);
+          if (Array.isArray(tplParsed)) {
+            let changed = false;
+            const nextTpls = tplParsed.map((tpl: any) => {
+              if (!tpl?.style) return tpl;
+              const res = upgradeStyleObject(tpl.style, tpl.toolId || tpl.toolScope);
+              if (!res.changed) return tpl;
+              changed = true;
+              return { ...tpl, style: res.obj };
+            });
+            if (changed) {
+              localStorage.setItem('masterfx_drawing_templates_v1', JSON.stringify(nextTpls));
+            }
+          }
+        }
+        const fibRaw = localStorage.getItem('masterfx_pen_fib_config_v2');
+        if (fibRaw) {
+          const fibParsed = JSON.parse(fibRaw);
+          const wrapped = upgradeStyleObject({ fibConfig: fibParsed }, 'fib_retracement');
+          if (wrapped.changed) {
+            localStorage.setItem('masterfx_pen_fib_config_v2', JSON.stringify(wrapped.obj.fibConfig));
+          }
+        }
+        localStorage.setItem(MIGRATION_KEY, '1');
+      } catch {}
+    };
     const [penStrokes, setPenStrokes] = useState<PenStroke[]>(() => {
       ensurePenWidth1pxMigrated();
       ensureAiDrawingsProfessionalStyleMigrated();
+      ensureDrawingColorsThemeMigrated();
       try {
         const saved = localStorage.getItem(`masterfx_pen_doodles_${symbolInfo.id}`);
         if (saved) {
@@ -2839,7 +3213,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const isDarkChart =
         chartSettingsRef.current.theme === 'dark' || chartSettingsRef.current.theme === 'black';
       const resolveInk = (col?: string): string => {
-        const raw = col || '#64748b';
+        const raw = col || DEFAULT_DRAWING_ACCENT_COLOR;
         const c = raw.toLowerCase();
         if (isDarkChart && (c === '#131722' || c === '#131722')) return '#d4d4d4';
         if (!isDarkChart && isColorLight(c)) return '#131722';
@@ -3620,7 +3994,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         ctx.globalAlpha = activeLineAlpha;
         ctx.setLineDash(strokeDash);
-        ctx.strokeStyle = resolveInk(stroke.color || '#737373');
+        ctx.strokeStyle = resolveInk(stroke.color || getThemeDefaultDrawingColor(toolId));
         ctx.lineWidth = strokeLw.width;
         ctx.beginPath();
         ctx.moveTo(geo.xLeft, geo.entryY);
@@ -4293,7 +4667,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'signpost') {
-          const postCol = stroke.color || '#131722';
+          const postCol = stroke.color || DEFAULT_DRAWING_ACCENT_COLOR;
           const txt = `${annCfg.pinEmoji && annCfg.emoji ? `${annCfg.emoji} ` : ''}${stroke.labelText?.trim() || 'Tanda Petunjuk'}`;
           const fz = stroke.fontSize ?? 9.5;
           const timeAxisInset = bottomOverlayInsetRef.current > 0 ? bottomOverlayInsetRef.current + 26 : 26;
@@ -4333,7 +4707,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'note') {
-          const lineCol = resolveInk(annCfg.lineColor || stroke.color || '#64748b');
+          const lineCol = resolveInk(annCfg.lineColor || stroke.color || DEFAULT_DRAWING_ACCENT_COLOR);
           const topX = cx + 8;
           const topY = cy - 34;
           const rawTxt = stroke.labelText?.trim() || '';
@@ -4382,8 +4756,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'price_note') {
-          const lineCol = resolveInk(annCfg.lineColor || stroke.color || '#64748b');
-          const bgCol = annCfg.textBgColor || stroke.fillColor || '#131722';
+          const lineCol = resolveInk(annCfg.lineColor || stroke.color || DEFAULT_DRAWING_ACCENT_COLOR);
+          const bgCol = annCfg.textBgColor || stroke.fillColor || DEFAULT_DRAWING_ACCENT_COLOR;
           const hasSecond =
             screenPoints.length >= 2 &&
             Math.hypot(screenPoints[1].x - pt.x, screenPoints[1].y - pt.y) >= 3;
@@ -4433,8 +4807,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'price_label') {
-          const lineCol = resolveInk(annCfg.textBorderColor || stroke.color || '#64748b');
-          const bgCol = annCfg.textBgColor || stroke.fillColor || '#131722';
+          const lineCol = resolveInk(annCfg.textBorderColor || stroke.color || DEFAULT_DRAWING_ACCENT_COLOR);
+          const bgCol = annCfg.textBgColor || stroke.fillColor || DEFAULT_DRAWING_ACCENT_COLOR;
           const txt = priceStr || stroke.labelText?.trim() || 'Harga';
           const fz = stroke.fontSize ?? 9.5;
           ctx.save();
@@ -4575,7 +4949,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'comment') {
-          const bgCol = annCfg.textBgColor || '#131722';
+          const bgCol = annCfg.textBgColor || DEFAULT_DRAWING_ACCENT_COLOR;
           const rawTxt = stroke.labelText?.trim() || '';
           const txt = rawTxt || 'Komentar';
           const fz = stroke.fontSize ?? 10;
@@ -4785,14 +5159,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
           ctx.save();
           ctx.fillStyle = isDarkChart ? '#1e222d' : '#ffffff';
-          ctx.strokeStyle = isSelected ? '#ea580c' : '#64748b';
+          ctx.strokeStyle = isSelected ? '#ea580c' : DEFAULT_DRAWING_ACCENT_COLOR;
           ctx.lineWidth = 1;
           ctx.setLineDash([4, 3]);
           traceRoundedRect(boxX, boxY, boxW, boxH, 2);
           ctx.fill();
           ctx.stroke();
           ctx.setLineDash([]);
-          ctx.fillStyle = '#64748b';
+          ctx.fillStyle = DEFAULT_DRAWING_ACCENT_COLOR;
           ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -5219,7 +5593,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               yL: yL0 + baseDy * lvl.ratio,
               yR: yR0 + baseDy * lvl.ratio,
               lvlPrice: hasChPrices ? p0Price! + (p2Price! - p0Price!) * lvl.ratio : null,
-              color: fcCfg.useOneColor ? resolveInk(fcCfg.oneColor || stroke.color || '#64748b') : resolveInk(lvl.color || stroke.color),
+              color: fcCfg.useOneColor ? resolveInk(fcCfg.oneColor || stroke.color || DEFAULT_DRAWING_ACCENT_COLOR) : resolveInk(lvl.color || stroke.color),
             }))
             .sort((a, b) => a.lvl.ratio - b.lvl.ratio);
 
@@ -6095,7 +6469,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const gbCfg = normalizeGannBoxConfig(stroke.gannBoxConfig);
           if (gbCfg.showBackground && gbCfg.backgroundOpacity > 0) {
             ctx.save();
-            ctx.fillStyle = gbCfg.useOneColor ? gbCfg.oneColor : stroke.fillColor || '#64748b';
+            ctx.fillStyle = gbCfg.useOneColor ? gbCfg.oneColor : stroke.fillColor || DEFAULT_DRAWING_ACCENT_COLOR;
             ctx.globalAlpha = Math.max(0.02, Math.min(0.45, gbCfg.backgroundOpacity * 0.4));
             ctx.fillRect(crispBox.x, crispBox.y, crispBox.w, crispBox.h);
             ctx.restore();
@@ -6181,7 +6555,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const gsCfg = normalizeGannSquareConfig(stroke.gannSquareConfig);
           if (gsCfg.showBackground && gsCfg.backgroundOpacity > 0) {
             ctx.save();
-            ctx.fillStyle = gsCfg.useOneColor ? gsCfg.oneColor : stroke.fillColor || '#64748b';
+            ctx.fillStyle = gsCfg.useOneColor ? gsCfg.oneColor : stroke.fillColor || DEFAULT_DRAWING_ACCENT_COLOR;
             ctx.globalAlpha = Math.max(0.02, Math.min(0.45, gsCfg.backgroundOpacity * 0.4));
             ctx.fillRect(crispBox.x, crispBox.y, crispBox.w, crispBox.h);
             ctx.restore();
@@ -6491,7 +6865,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           );
 
           const hasCustomBoxColor = Boolean(
-            rawVp?.histogramBoxColor && rawVp.histogramBoxColor.toLowerCase() !== '#64748b'
+            rawVp?.histogramBoxColor &&
+              rawVp.histogramBoxColor.toLowerCase() !== '#64748b' &&
+              rawVp.histogramBoxColor.toLowerCase() !== DEFAULT_DRAWING_ACCENT_COLOR
           );
           const hasCustomBoxOpacity =
             typeof rawVp?.histogramBoxOpacity === 'number' &&
@@ -7339,7 +7715,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const anchorLw = tlWidth < 1 ? snapHairlineWidth(tlWidth, activeDpr) : snapLineWidth(tlWidth, activeDpr);
           const tlDash = lineStyleToDash(cfg.trendLineStyle || 'DASHED', tlWidth);
           ctx.save();
-          ctx.strokeStyle = cfg.trendLineColor || '#737373';
+          ctx.strokeStyle = cfg.trendLineColor || DEFAULT_DRAWING_SECONDARY_COLOR;
           ctx.lineWidth = anchorLw.width;
           ctx.globalAlpha = 0.85;
           ctx.setLineDash(tlDash);
@@ -7361,7 +7737,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const isReversed = Boolean(cfg.reverse);
         const isLogFib = Boolean(cfg.logScale);
         const resolveLevelColor = (lvl: PenFibLevel) =>
-          cfg.useOneColor ? resolveInk(cfg.oneColor || stroke.color || '#64748b') : resolveInk(lvl.color || stroke.color);
+          cfg.useOneColor ? resolveInk(cfg.oneColor || stroke.color || DEFAULT_DRAWING_ACCENT_COLOR) : resolveInk(lvl.color || stroke.color);
 
         const computedLevels: Array<{
           lvl: PenFibLevel;
@@ -9074,7 +9450,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             if (pB1) {
               pB1.textContent = formatPrice(posGeo.entryPrice, dec);
               pB1.style.top = `${Math.round(clampAxisY(posGeo.entryY))}px`;
-              pB1.style.backgroundColor = selStroke.color || '#737373';
+              pB1.style.backgroundColor = selStroke.color || getThemeDefaultDrawingColor(selStroke.toolId);
               pB1.style.display = 'flex';
             }
             if (pB2) {
@@ -9810,7 +10186,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const draft = currentPenStrokeRef.current;
       const baseFinished: PenStroke = {
         id: draft?.id || `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        color: draft?.color || penColor,
+        color: draft?.color || getThemeDefaultDrawingColor(draft?.toolId || activeDrawingToolId),
         width: draft?.width || penWidth,
         type: draft?.type || penDrawType,
         toolId: draft?.toolId || activeDrawingToolId,
@@ -9828,7 +10204,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             loadLastToolStyle(baseFinished.toolId, baseFinished.type)
           );
       commitNewPenStroke(finished);
-    }, [activeDrawingToolId, commitNewPenStroke, penColor, penDrawType, penWidth, renderPenCanvas, setIsPenMode]);
+    }, [activeDrawingToolId, commitNewPenStroke, getThemeDefaultDrawingColor, penDrawType, penWidth, renderPenCanvas, setIsPenMode]);
 
     const handleCancelActiveDrawing = useCallback(() => {
       penPlacedPointsRef.current = [];
@@ -9877,7 +10253,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const activePointerId = e.pointerId;
         const baseFreehandStroke: PenStroke = {
           id: `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          color: penColor,
+          color: getThemeDefaultDrawingColor(activeDrawingToolId),
           width: activeDrawingToolId === 'highlighter' ? 5 : penWidth,
           fillOpacity: activeDrawingToolId === 'highlighter' ? 0.25 : undefined,
           type: 'free',
@@ -10038,7 +10414,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         applyLastToolStyleToStroke(
           {
             id: existingId || `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            color: spec.isPositionTool ? '#737373' : penColor,
+            color: getThemeDefaultDrawingColor(activeDrawingToolId),
             width: spec.isPositionTool ? 1 : penWidth,
             type: penDrawType,
             toolId: activeDrawingToolId,
@@ -10046,7 +10422,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               activeDrawingToolId === 'path' ||
               (penDrawType === 'arrow' ? penArrowEnabled : false),
             fibConfig: spec.supportsFib ? JSON.parse(JSON.stringify(penFibConfig)) : undefined,
-            positionConfig: spec.isPositionTool ? normalizePositionToolConfig(undefined) : undefined,
+            positionConfig: spec.isPositionTool ? buildThemePositionConfig() : undefined,
             showPriceLabels: spec.isPositionTool ? true : undefined,
             tpPrice: tpPrice ?? null,
             slPrice: slPrice ?? null,
@@ -10460,7 +10836,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           currentPenStrokeRef.current = applyLastToolStyleToStroke(
             {
               id: `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              color: penColor,
+              color: getThemeDefaultDrawingColor(activeDrawingToolId),
               width: penWidth,
               type: penDrawType,
               toolId: activeDrawingToolId,
@@ -10499,12 +10875,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         currentPenStrokeRef.current = applyLastToolStyleToStroke(
           {
             id: currentPenStrokeRef.current?.id || `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            color: spec.isPositionTool ? '#737373' : penColor,
+            color: getThemeDefaultDrawingColor(activeDrawingToolId),
             width: spec.isPositionTool ? 1 : penWidth,
             type: penDrawType,
             toolId: activeDrawingToolId,
             arrowHead: penDrawType === 'arrow' ? penArrowEnabled : false,
-            positionConfig: spec.isPositionTool ? normalizePositionToolConfig(undefined) : undefined,
+            positionConfig: spec.isPositionTool ? buildThemePositionConfig() : undefined,
             showPriceLabels: spec.isPositionTool ? true : undefined,
             tpPrice,
             slPrice,

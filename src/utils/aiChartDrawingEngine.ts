@@ -252,7 +252,7 @@ function getToneColor(tone: AiDrawingTone | undefined, isDark: boolean): string 
       return isDark ? '#a78bfa' : '#7c3aed';
     case 'neutral':
     default:
-      return isDark ? '#60a5fa' : '#334155';
+      return isDark ? '#f97316' : '#ea580c';
   }
 }
 
@@ -268,7 +268,7 @@ function getToneFillColor(tone: AiDrawingTone | undefined, isDark: boolean): str
       return isDark ? '#8b5cf6' : '#7c3aed';
     case 'neutral':
     default:
-      return isDark ? '#3b82f6' : '#64748b';
+      return isDark ? '#f97316' : '#ea580c';
   }
 }
 
@@ -295,7 +295,7 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  * Anotasi: text, anchored_text, note, price_note, pin, table, callout, comment, price_label, signpost, flag`,
     `- Untuk multi-titik (channel/pitchfork/harmonic/elliott/brush/highlighter/path/polyline/triangle/curve): pakai "pts":[{"price":...,"time":...,"bar":-N},...].`,
     `- ANCHOR CANDLE ASAL WAJIB AKURAT: Setiap rectangle (OB/FVG/IFVG/Supply/Demand), trendline, horizontal_ray (BOS/CHoCH), fib, atau channel WAJIB memakai "time1" (unix detik asli dari data Full-History/Indikator di atas) dan/atau "bar1" (-N tepat pada candle asal terjadinya setup di seluruh history). DILARANG asal menaruh di beberapa candle terakhir (-5/-10/-20) jika asalnya di masa lalu!`,
-    `- GAYA PROFESIONAL: Semua garis/trendline/ray/fib/panah WAJIB tipis "width": 1. Semua box/zona/rectangle/OB/FVG/IFVG/circle/ellipse/triangle/area WAJIB tanpa garis tepi "showBorder": false dengan fill transparan yang halus.`,
+    `- GAYA PROFESIONAL: Semua garis/trendline/ray/fib/panah WAJIB tipis "width": 1. Semua box/zona/rectangle/OB/FVG/IFVG/circle/ellipse/triangle/area WAJIB tanpa garis tepi "showBorder": false dengan fill transparan yang halus. Warna default mengikuti tema candle ("tone":"bull" untuk bullish, "tone":"bear" untuk bearish) atau orange brand (#ea580c) untuk netral — JANGAN pakai hitam/abu gelap kecuali trader memintanya.`,
     `- Gunakan "ai_sandbox" HANYA jika tidak ada satupun alat di atas maupun brush/highlighter/path yang memadai.`,
     editHint,
   ]
@@ -1309,7 +1309,7 @@ function convertCommandToPenStroke(
       lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.95,
       showLabel: Boolean(labelText) || toolId === 'price_label',
       labelText,
-      textColor: cmd.textColor || (isDark ? '#e5e5e5' : '#131722'),
+      textColor: cmd.textColor || (toolId === 'price_label' || toolId === 'price_note' || toolId === 'comment' || toolId === 'signpost' ? '#ffffff' : color),
       fillColor,
       fillOpacity: typeof cmd.fillOpacity === 'number' ? cmd.fillOpacity : 0.16,
       fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
