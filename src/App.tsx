@@ -768,10 +768,11 @@ export default function App() {
   );
 
   const handleReplayAiChartDrawings = useCallback((symbolId: string) => {
+    setIsAiAnalysisOpen(false);
     setActiveTab('chart');
-    setTimeout(() => {
+    window.setTimeout(() => {
       penHistoryActionsRef.current?.replayAiDrawAnimation?.(symbolId);
-    }, 80);
+    }, 160);
   }, []);
 
   const handleClearAiExecutionPlan = useCallback((symbolId: string) => {

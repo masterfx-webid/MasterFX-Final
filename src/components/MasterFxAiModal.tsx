@@ -641,13 +641,30 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     const symbolKey = `masterfx_ai_chat_${currentSymbol.id}`;
     try {
       if (messages.length > 0) {
-        const serialized = JSON.stringify(messages.slice(-30));
+        const recent = messages.slice(-30);
+        const serialized = JSON.stringify(recent);
+        const compactSerialized = JSON.stringify(
+          recent.map(({ chartDrawStrokes: _omit, ...rest }) => rest)
+        );
         try {
           localStorage.setItem(symbolKey, serialized);
         } catch {
-          // fallback if localStorage quota reached
+          // Fallback if localStorage quota reached — keep compact chartDrawRaw for Chart (N) restore
+          try {
+            localStorage.setItem(symbolKey, compactSerialized);
+          } catch {
+            // ignore
+          }
         }
-        sessionStorage.setItem(symbolKey, serialized);
+        try {
+          sessionStorage.setItem(symbolKey, serialized);
+        } catch {
+          try {
+            sessionStorage.setItem(symbolKey, compactSerialized);
+          } catch {
+            // ignore
+          }
+        }
       } else {
         localStorage.removeItem(symbolKey);
         sessionStorage.removeItem(symbolKey);
@@ -862,6 +879,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     ...m,
                     chartDrawCount: uniqueNew.length,
                     chartDrawLabels: pending.summaryLabels.length > 0 ? pending.summaryLabels : undefined,
+                    chartDrawStrokes: uniqueNew,
                   }
                 : m
             )
@@ -875,7 +893,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   ? `AI +${uniqueNew.length}: ${pending.summaryLabels.slice(0, 2).join(', ')}`
                   : `AI: +${uniqueNew.length} gambar baru`,
             });
-          }, 120);
+          }, 140);
           return;
         }
         if (action === 'replace' && onApplyAiChartDrawings) {
@@ -886,6 +904,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     ...m,
                     chartDrawCount: pending.newStrokes.length,
                     chartDrawLabels: pending.summaryLabels.length > 0 ? pending.summaryLabels : undefined,
+                    chartDrawStrokes: pending.newStrokes,
                   }
                 : m
             )
@@ -893,11 +912,105 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           onClose();
           window.setTimeout(() => {
             onApplyAiChartDrawings(pending.symbolId, pending.newStrokes, { animate: true });
-          }, 120);
+          }, 140);
         }
       }
     },
     [pendingDrawingConfirm, existingPenStrokes, onApplyAllChartDrawings, onApplyAiChartDrawings, onClose, setMessages]
+  );
+
+  // Restore & draw a message's exact chart diagram when pressing "Chart (N)" in History
+  const handleShowMessageChartDrawings = useCallback(
+    (msg: ChatMessage) => {
+      const targetSymbolId = currentSymbol.id;
+      const savedStrokes = Array.isArray(msg.chartDrawStrokes)
+        ? (msg.chartDrawStrokes as PenStroke[]).filter(
+            (s) => s && typeof s === 'object' && Array.isArray(s.points)
+          )
+        : [];
+
+      let strokesToDraw: PenStroke[] = savedStrokes.map((s) => ({
+        ...s,
+        hidden: false,
+      }));
+
+      // If compact storage omitted full strokes, rebuild fresh from saved raw AI commands
+      if (strokesToDraw.length === 0 && Array.isArray(msg.chartDrawRaw) && msg.chartDrawRaw.length > 0) {
+        try {
+          const isDarkUi =
+            typeof document !== 'undefined' &&
+            document.documentElement.classList.contains('dark');
+          const activeCandleTheme = resolveAiCandleThemePalette(chartSettings, isDarkUi);
+          const rebuilt = buildAiChartPenStrokes({
+            symbolId: targetSymbolId,
+            granularity,
+            referencePrice: livePrice && livePrice > 0 ? livePrice : candles[candles.length - 1]?.close || 0,
+            rawCommands: msg.chartDrawRaw,
+            candles,
+            isDarkTheme: activeCandleTheme.isDark,
+            candleTheme: activeCandleTheme,
+            existingStrokes: existingPenStrokes,
+          });
+          if (rebuilt.strokes.length > 0) {
+            strokesToDraw = rebuilt.strokes.map((s) => ({ ...s, hidden: false }));
+          }
+        } catch {
+          // fall through to replay
+        }
+      }
+
+      if (strokesToDraw.length > 0) {
+        const allAiPlanIds = strokesToDraw.every(
+          (s) => typeof s.id === 'string' && s.id.startsWith('ai_plan_')
+        );
+        onClose();
+        window.setTimeout(() => {
+          if (allAiPlanIds && onApplyAiChartDrawings) {
+            onApplyAiChartDrawings(targetSymbolId, strokesToDraw, { animate: true });
+            return;
+          }
+          if (onApplyAllChartDrawings) {
+            const byId = new Map<string, PenStroke>();
+            for (const s of existingPenStrokes) {
+              byId.set(s.id, s);
+            }
+            for (const s of strokesToDraw) {
+              byId.set(s.id, s);
+            }
+            const nextStrokes = Array.from(byId.values());
+            const animateIds = strokesToDraw.map((s) => s.id);
+            onApplyAllChartDrawings(targetSymbolId, nextStrokes, {
+              animateIds,
+              label:
+                msg.chartDrawLabels && msg.chartDrawLabels.length > 0
+                  ? `AI: ${msg.chartDrawLabels.slice(0, 2).join(', ')}`
+                  : 'Tampilkan Gambar Analisa AI',
+            });
+            return;
+          }
+          onReplayAiChartDrawings?.(targetSymbolId);
+        }, 160);
+        return;
+      }
+
+      // Legacy message fallback: replay/unhide any AI drawing currently on chart or storage
+      if (onReplayAiChartDrawings) {
+        onClose();
+        onReplayAiChartDrawings(targetSymbolId);
+      }
+    },
+    [
+      currentSymbol.id,
+      chartSettings,
+      granularity,
+      livePrice,
+      candles,
+      existingPenStrokes,
+      onApplyAiChartDrawings,
+      onApplyAllChartDrawings,
+      onReplayAiChartDrawings,
+      onClose,
+    ]
   );
 
   // Copy text to clipboard
@@ -1146,6 +1259,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
         let appliedDrawCount = 0;
         let appliedDrawLabels: string[] = [];
+        let savedDrawStrokes: PenStroke[] | undefined;
+        const savedDrawRaw =
+          response.chartDrawings && response.chartDrawings.length > 0
+            ? response.chartDrawings
+            : undefined;
         let startPendingChartAnimation: (() => void) | null = null;
         let awaitingDrawingConfirm = false;
 
@@ -1209,6 +1327,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               appliedDrawCount =
                 mutResult.modifiedIds.length + mutResult.addedIds.length + mutResult.deletedCount;
               appliedDrawLabels = mutResult.summaryLabels;
+              const touchedIdSet = new Set(animIds);
+              const touchedStrokes = mutResult.nextStrokes.filter((s) => touchedIdSet.has(s.id));
+              if (touchedStrokes.length > 0) {
+                savedDrawStrokes = touchedStrokes;
+              }
             }
           }
         } else if (response.chartDrawings && response.chartDrawings.length > 0) {
@@ -1224,6 +1347,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           });
 
           if (chartDrawResult.strokes.length > 0) {
+            savedDrawStrokes = chartDrawResult.strokes;
             if (existingPenStrokes.length > 0 && onApplyAllChartDrawings) {
               // Never silently overwrite previous drawings — ask inline: Append / Replace / Cancel
               awaitingDrawingConfirm = true;
@@ -1281,6 +1405,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   model: response.model,
                   chartDrawCount: appliedDrawCount > 0 ? appliedDrawCount : undefined,
                   chartDrawLabels: appliedDrawLabels.length > 0 ? appliedDrawLabels : undefined,
+                  chartDrawStrokes: savedDrawStrokes && savedDrawStrokes.length > 0 ? savedDrawStrokes : undefined,
+                  chartDrawRaw: savedDrawRaw,
                 }
               : m
           )
@@ -2161,24 +2287,31 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                               </div>
 
                               <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0 ml-auto">
-                                {!msg.isTyping && (msg.chartDrawCount || 0) > 0 && onReplayAiChartDrawings && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      onClose();
-                                      onReplayAiChartDrawings(currentSymbol.id);
-                                    }}
-                                    className="h-6.5 flex items-center gap-1 px-2.5 rounded-full border text-[10.5px] font-mono-num font-bold leading-none transition-all cursor-pointer fintech-pill-inactive text-[#0d9488] dark:text-[#2dd4bf] hover:text-[#ea580c] dark:hover:text-[#fb923c] active:scale-95"
-                                    title={
-                                      msg.chartDrawLabels?.length
-                                        ? `Lihat gambar di chart: ${msg.chartDrawLabels.join(', ')}`
-                                        : 'Putar ulang animasi gambar AI di chart'
-                                    }
-                                  >
-                                    <PenTool className="w-3 h-3 shrink-0" />
-                                    <span>Chart ({msg.chartDrawCount})</span>
-                                  </button>
-                                )}
+                                {!msg.isTyping &&
+                                  ((msg.chartDrawCount || 0) > 0 ||
+                                    (Array.isArray(msg.chartDrawStrokes) && msg.chartDrawStrokes.length > 0) ||
+                                    (Array.isArray(msg.chartDrawRaw) && msg.chartDrawRaw.length > 0)) &&
+                                  (onApplyAiChartDrawings || onApplyAllChartDrawings || onReplayAiChartDrawings) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleShowMessageChartDrawings(msg)}
+                                      className="h-6.5 flex items-center gap-1 px-2.5 rounded-full border text-[10.5px] font-mono-num font-bold leading-none transition-all cursor-pointer fintech-pill-inactive text-[#0d9488] dark:text-[#2dd4bf] hover:text-[#ea580c] dark:hover:text-[#fb923c] active:scale-95"
+                                      title={
+                                        msg.chartDrawLabels?.length
+                                          ? `Gambar ke chart: ${msg.chartDrawLabels.join(', ')}`
+                                          : 'Gambar & tampilkan hasil AI di chart'
+                                      }
+                                    >
+                                      <PenTool className="w-3 h-3 shrink-0" />
+                                      <span>
+                                        Chart (
+                                        {msg.chartDrawCount ||
+                                          (Array.isArray(msg.chartDrawStrokes) ? msg.chartDrawStrokes.length : 0) ||
+                                          (Array.isArray(msg.chartDrawRaw) ? msg.chartDrawRaw.length : 1)}
+                                        )
+                                      </span>
+                                    </button>
+                                  )}
                                 {textToDisplay && textToDisplay.length > 0 && (
                                   <button
                                     type="button"

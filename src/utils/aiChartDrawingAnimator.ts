@@ -39,6 +39,383 @@ export interface AiScreenAnchor {
   isPoint?: boolean;
 }
 
+export interface AiCameraBounds {
+  fromLogical: number;
+  toLogical: number;
+  minPrice: number;
+  maxPrice: number;
+}
+
+export type AiCameraActionLabel =
+  | 'Geser Kiri'
+  | 'Geser Kanan'
+  | 'Zoom In'
+  | 'Zoom Out'
+  | 'Skala'
+  | 'Overview';
+
+export interface AiCameraKeyframe {
+  startMs: number;
+  endMs: number;
+  fromLogical: number;
+  toLogical: number;
+  minPrice: number;
+  maxPrice: number;
+  actionLabel: AiCameraActionLabel;
+  isOverview?: boolean;
+}
+
+export interface AiCameraPlan {
+  active: boolean;
+  cancelled: boolean;
+  symbolId: string;
+  initialFromLogical: number;
+  initialToLogical: number;
+  initialMinPrice: number;
+  initialMaxPrice: number;
+  keyframes: AiCameraKeyframe[];
+  overviewBounds: AiCameraBounds;
+  totalCameraDurationMs: number;
+}
+
+export interface AiCameraSample {
+  fromLogical: number;
+  toLogical: number;
+  minPrice: number;
+  maxPrice: number;
+  actionLabel: AiCameraActionLabel | null;
+  isOverview: boolean;
+  isDone: boolean;
+}
+
+function padPriceBounds(minP: number, maxP: number, topPadRatio = 0.24, bottomPadRatio = 0.17) {
+  const safeMin = Number.isFinite(minP) ? minP : 0;
+  const safeMax = Number.isFinite(maxP) ? maxP : safeMin + 1;
+  const rawSpan = Math.max(Math.abs(safeMax - safeMin), Math.abs(safeMax) * 0.0012, 1e-6);
+  return {
+    minPrice: safeMin - rawSpan * bottomPadRatio,
+    maxPrice: safeMax + rawSpan * topPadRatio,
+  };
+}
+
+function classifyCameraAction(
+  prevFrom: number,
+  prevTo: number,
+  nextFrom: number,
+  nextTo: number,
+  isOverview: boolean
+): AiCameraActionLabel {
+  if (isOverview) return 'Overview';
+  const prevSpan = Math.max(1, prevTo - prevFrom);
+  const nextSpan = Math.max(1, nextTo - nextFrom);
+  const prevCenter = (prevFrom + prevTo) / 2;
+  const nextCenter = (nextFrom + nextTo) / 2;
+  const shift = nextCenter - prevCenter;
+  const ratio = nextSpan / prevSpan;
+
+  if (Math.abs(shift) > prevSpan * 0.22) {
+    return shift < 0 ? 'Geser Kiri' : 'Geser Kanan';
+  }
+  if (ratio < 0.78) return 'Zoom In';
+  if (ratio > 1.28) return 'Zoom Out';
+  return 'Skala';
+}
+
+/**
+ * Builds a smooth, pro-trader camera choreography synchronized with the AI drawing timeline:
+ * - Pans left/right to reach distant off-screen swing anchors
+ * - Tracks wide strokes (polylines, channels, BOS levels) from origin to completion
+ * - Zooms in on tight zones/breaks and zooms out smoothly to frame the full structure
+ * - Adapts vertical price scale cleanly so distant highs/lows & labels clear mobile headers
+ * - Ends with a calm zoom-to-fit Overview shot showing the entire completed mapping
+ */
+export function buildAiCameraPlan(params: {
+  anim: AiDrawingAnimationState;
+  initialRange: { from: number; to: number };
+  initialPriceBounds: { minPrice: number; maxPrice: number };
+  itemBoundsList: Array<AiCameraBounds | null>;
+  candleCount: number;
+  containerWidth: number;
+  getCandlePriceBounds: (fromLogical: number, toLogical: number) => { minPrice: number; maxPrice: number } | null;
+}): AiCameraPlan | null {
+  const {
+    anim,
+    initialRange,
+    initialPriceBounds,
+    itemBoundsList,
+    candleCount,
+    containerWidth,
+    getCandlePriceBounds,
+  } = params;
+
+  const validBounds = itemBoundsList.filter((b): b is AiCameraBounds => b !== null);
+  if (validBounds.length === 0 || anim.items.length === 0) return null;
+
+  const minBars = containerWidth < 480 ? 22 : 30;
+  const maxBars = Math.max(minBars + 10, Math.min(candleCount + 28, containerWidth < 480 ? 135 : 210));
+  const clampLogicalWindow = (rawFrom: number, rawTo: number) => {
+    let from = rawFrom;
+    let to = rawTo;
+    let span = Math.max(minBars, Math.min(maxBars, to - from));
+    const center = (from + to) / 2;
+    from = center - span / 2;
+    to = center + span / 2;
+    // Keep within reasonable candle + projection bounds
+    const maxRight = candleCount + 26;
+    const minLeft = -6;
+    if (to > maxRight) {
+      from -= to - maxRight;
+      to = maxRight;
+    }
+    if (from < minLeft) {
+      to += minLeft - from;
+      from = minLeft;
+    }
+    if (to > maxRight) to = maxRight;
+    span = Math.max(minBars, to - from);
+    return { from, to: from + span };
+  };
+
+  const mergeWithCandles = (from: number, to: number, dMin: number, dMax: number) => {
+    const cBounds = getCandlePriceBounds(Math.floor(from), Math.ceil(to));
+    const mergedMin = cBounds ? Math.min(dMin, cBounds.minPrice) : dMin;
+    const mergedMax = cBounds ? Math.max(dMax, cBounds.maxPrice) : dMax;
+    return padPriceBounds(mergedMin, mergedMax);
+  };
+
+  // Full mapping overview bounds across all drawing anchors
+  let ovFrom = Infinity;
+  let ovTo = -Infinity;
+  let ovMinP = Infinity;
+  let ovMaxP = -Infinity;
+  for (const b of validBounds) {
+    ovFrom = Math.min(ovFrom, b.fromLogical);
+    ovTo = Math.max(ovTo, b.toLogical);
+    ovMinP = Math.min(ovMinP, b.minPrice);
+    ovMaxP = Math.max(ovMaxP, b.maxPrice);
+  }
+  const ovRawSpan = Math.max(14, ovTo - ovFrom);
+  const ovWindow = clampLogicalWindow(
+    ovFrom - Math.max(4, ovRawSpan * 0.14),
+    Math.max(ovTo + Math.max(6, ovRawSpan * 0.2), candleCount + 4)
+  );
+  // Keep full right margin reasonable if drawing is purely historical
+  const ovFinalWindow =
+    ovTo < candleCount - 35
+      ? clampLogicalWindow(ovFrom - Math.max(4, ovRawSpan * 0.16), ovTo + Math.max(8, ovRawSpan * 0.22))
+      : ovWindow;
+  const ovPrices = mergeWithCandles(ovFinalWindow.from, ovFinalWindow.to, ovMinP, ovMaxP);
+
+  const overviewBounds: AiCameraBounds = {
+    fromLogical: ovFinalWindow.from,
+    toLogical: ovFinalWindow.to,
+    minPrice: ovPrices.minPrice,
+    maxPrice: ovPrices.maxPrice,
+  };
+
+  const keyframes: AiCameraKeyframe[] = [];
+  let prevFrom = initialRange.from;
+  let prevTo = initialRange.to;
+  let prevMinP = initialPriceBounds.minPrice;
+  let prevMaxP = initialPriceBounds.maxPrice;
+
+  // Step through drawing items and generate smooth follow-hand camera moves
+  for (let i = 0; i < anim.items.length; i++) {
+    const item = anim.items[i];
+    const b = itemBoundsList[i];
+    if (!b) continue;
+
+    const itemSpan = Math.max(1, b.toLogical - b.fromLogical);
+    const currentSpan = Math.max(1, prevTo - prevFrom);
+    const leftMargin = currentSpan * 0.1;
+    const rightMargin = currentSpan * 0.12;
+    const isFarOutHoriz =
+      b.fromLogical < prevFrom + leftMargin * 0.4 ||
+      b.toLogical > prevTo - rightMargin * 0.4 ||
+      b.fromLogical < prevFrom ||
+      b.toLogical > prevTo;
+    const currentPSpan = Math.max(1e-6, prevMaxP - prevMinP);
+    const isFarOutVert =
+      b.minPrice < prevMinP + currentPSpan * 0.08 ||
+      b.maxPrice > prevMaxP - currentPSpan * 0.12;
+    const isTooWide = itemSpan > currentSpan * 0.86;
+    const isTightFocusCandidate =
+      i > 0 && itemSpan < currentSpan * 0.28 && (item.stroke.toolId !== 'ai_sandbox' || itemSpan >= 3);
+
+    // Wide multi-bar stroke: track smoothly from left origin -> right completion like a manual hand
+    if (itemSpan > Math.max(24, minBars * 0.85) && item.durationMs >= 500) {
+      const originWin = clampLogicalWindow(
+        b.fromLogical - Math.max(6, minBars * 0.28),
+        b.fromLogical + Math.max(minBars * 1.15, 28)
+      );
+      const originPrices = mergeWithCandles(originWin.from, originWin.to, b.minPrice, b.maxPrice);
+      const startMove = Math.max(0, item.startDelayMs - 220);
+      const midMs = item.startDelayMs + Math.round(item.durationMs * 0.34);
+
+      if (midMs > startMove + 120) {
+        keyframes.push({
+          startMs: startMove,
+          endMs: midMs,
+          fromLogical: originWin.from,
+          toLogical: originWin.to,
+          minPrice: originPrices.minPrice,
+          maxPrice: originPrices.maxPrice,
+          actionLabel: classifyCameraAction(prevFrom, prevTo, originWin.from, originWin.to, false),
+        });
+        prevFrom = originWin.from;
+        prevTo = originWin.to;
+        prevMinP = originPrices.minPrice;
+        prevMaxP = originPrices.maxPrice;
+      }
+
+      const endWin = clampLogicalWindow(
+        b.toLogical - Math.max(minBars * 0.72, 18),
+        b.toLogical + Math.max(10, minBars * 0.38)
+      );
+      const endPrices = mergeWithCandles(endWin.from, endWin.to, b.minPrice, b.maxPrice);
+      const panEnd = item.startDelayMs + item.durationMs;
+      if (panEnd > midMs + 140) {
+        keyframes.push({
+          startMs: midMs,
+          endMs: panEnd,
+          fromLogical: endWin.from,
+          toLogical: endWin.to,
+          minPrice: endPrices.minPrice,
+          maxPrice: endPrices.maxPrice,
+          actionLabel: classifyCameraAction(prevFrom, prevTo, endWin.from, endWin.to, false),
+        });
+        prevFrom = endWin.from;
+        prevTo = endWin.to;
+        prevMinP = endPrices.minPrice;
+        prevMaxP = endPrices.maxPrice;
+      }
+      continue;
+    }
+
+    if (!isFarOutHoriz && !isFarOutVert && !isTooWide && !isTightFocusCandidate) {
+      continue;
+    }
+
+    // Focus comfortably around this anchor / zone / break
+    const desiredSpan = isTooWide
+      ? Math.max(minBars, itemSpan * 1.42)
+      : isTightFocusCandidate
+        ? Math.max(minBars, Math.min(currentSpan * 0.72, itemSpan * 2.8 + 14))
+        : Math.max(minBars, Math.min(maxBars, Math.max(currentSpan, itemSpan * 1.55)));
+    const center = (b.fromLogical + b.toLogical) / 2;
+    const focusWin = clampLogicalWindow(center - desiredSpan / 2, center + desiredSpan / 2);
+    const focusPrices = mergeWithCandles(focusWin.from, focusWin.to, b.minPrice, b.maxPrice);
+
+    const kfStart = Math.max(
+      keyframes.length > 0 ? keyframes[keyframes.length - 1].endMs : 0,
+      Math.max(0, item.startDelayMs - 240)
+    );
+    const kfEnd = Math.max(kfStart + 360, item.startDelayMs + Math.min(item.durationMs * 0.65, 620));
+
+    keyframes.push({
+      startMs: kfStart,
+      endMs: kfEnd,
+      fromLogical: focusWin.from,
+      toLogical: focusWin.to,
+      minPrice: focusPrices.minPrice,
+      maxPrice: focusPrices.maxPrice,
+      actionLabel: classifyCameraAction(prevFrom, prevTo, focusWin.from, focusWin.to, false),
+    });
+    prevFrom = focusWin.from;
+    prevTo = focusWin.to;
+    prevMinP = focusPrices.minPrice;
+    prevMaxP = focusPrices.maxPrice;
+  }
+
+  // Grand finale: smooth Zoom-to-Fit Overview showing the ENTIRE completed mapping cleanly
+  const overviewStart = Math.max(
+    keyframes.length > 0 ? keyframes[keyframes.length - 1].endMs + 40 : anim.totalDurationMs,
+    anim.totalDurationMs + 40
+  );
+  const overviewDuration = 760;
+  keyframes.push({
+    startMs: overviewStart,
+    endMs: overviewStart + overviewDuration,
+    fromLogical: overviewBounds.fromLogical,
+    toLogical: overviewBounds.toLogical,
+    minPrice: overviewBounds.minPrice,
+    maxPrice: overviewBounds.maxPrice,
+    actionLabel: 'Overview',
+    isOverview: true,
+  });
+
+  return {
+    active: true,
+    cancelled: false,
+    symbolId: anim.symbolId,
+    initialFromLogical: initialRange.from,
+    initialToLogical: initialRange.to,
+    initialMinPrice: initialPriceBounds.minPrice,
+    initialMaxPrice: initialPriceBounds.maxPrice,
+    keyframes,
+    overviewBounds,
+    totalCameraDurationMs: overviewStart + overviewDuration,
+  };
+}
+
+/**
+ * Evaluates the smoothly interpolated chart camera frame at `nowMs`.
+ */
+export function evaluateAiCameraFrame(
+  plan: AiCameraPlan,
+  nowMs: number,
+  startedAtMs: number
+): AiCameraSample | null {
+  if (!plan.active || plan.cancelled || plan.keyframes.length === 0) return null;
+  const elapsed = Math.max(0, nowMs - startedAtMs);
+
+  let fromA = plan.initialFromLogical;
+  let toA = plan.initialToLogical;
+  let minPA = plan.initialMinPrice;
+  let maxPA = plan.initialMaxPrice;
+
+  for (let i = 0; i < plan.keyframes.length; i++) {
+    const kf = plan.keyframes[i];
+    if (elapsed < kf.startMs) {
+      return {
+        fromLogical: fromA,
+        toLogical: toA,
+        minPrice: minPA,
+        maxPrice: maxPA,
+        actionLabel: null,
+        isOverview: false,
+        isDone: false,
+      };
+    }
+    if (elapsed <= kf.endMs) {
+      const t = easeInOutCubic((elapsed - kf.startMs) / Math.max(1, kf.endMs - kf.startMs));
+      return {
+        fromLogical: fromA + (kf.fromLogical - fromA) * t,
+        toLogical: toA + (kf.toLogical - toA) * t,
+        minPrice: minPA + (kf.minPrice - minPA) * t,
+        maxPrice: maxPA + (kf.maxPrice - maxPA) * t,
+        actionLabel: kf.actionLabel,
+        isOverview: Boolean(kf.isOverview),
+        isDone: false,
+      };
+    }
+    fromA = kf.fromLogical;
+    toA = kf.toLogical;
+    minPA = kf.minPrice;
+    maxPA = kf.maxPrice;
+  }
+
+  return {
+    fromLogical: fromA,
+    toLogical: toA,
+    minPrice: minPA,
+    maxPrice: maxPA,
+    actionLabel: 'Overview',
+    isOverview: true,
+    isDone: true,
+  };
+}
+
 function easeInOutCubic(t: number): number {
   const c = Math.max(0, Math.min(1, t));
   return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
@@ -419,6 +796,7 @@ export interface RenderAiAnimationFrameParams {
   chartDrawHeight: number;
   isDark: boolean;
   particles: AiSparkParticle[];
+  cameraActionLabel?: AiCameraActionLabel | null;
   resolvePointScreen: (stroke: PenStroke, ptIndex: number) => { x: number; y: number } | null;
   resolvePriceY: (price: number) => number | null;
   resolveSandboxShapeAnchor?: (
@@ -440,6 +818,7 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     chartDrawHeight,
     isDark,
     particles,
+    cameraActionLabel,
     resolvePointScreen,
     resolvePriceY,
     resolveSandboxShapeAnchor,
@@ -664,13 +1043,24 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
   }
 
   if (cursorX !== null && cursorY !== null) {
+    const displayLabel =
+      cameraActionLabel && cameraActionLabel !== 'Overview'
+        ? cameraActionLabel === 'Geser Kiri' ||
+          cameraActionLabel === 'Geser Kanan' ||
+          cameraActionLabel === 'Zoom In' ||
+          cameraActionLabel === 'Zoom Out'
+          ? `${cameraActionLabel} · ${cursorLabel}`
+          : cursorLabel
+        : cameraActionLabel === 'Overview' && isFadingOut
+          ? 'Overview'
+          : cursorLabel;
     drawAiCursorPointer(
       ctx,
       cursorX,
       cursorY,
       cursorAngle,
       cursorColor,
-      cursorLabel,
+      displayLabel,
       fadeAlpha,
       isDark,
       chartDrawWidth,

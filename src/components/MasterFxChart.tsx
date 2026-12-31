@@ -114,9 +114,14 @@ import {
 } from './DrawingToolsBottomModal';
 import { FavoriteDrawingToolsBar } from './FavoriteDrawingToolsBar';
 import {
+  AiCameraActionLabel,
+  AiCameraBounds,
+  AiCameraPlan,
   AiDrawingAnimationState,
   AiSparkParticle,
+  buildAiCameraPlan,
   createAiDrawingAnimationState,
+  evaluateAiCameraFrame,
   getAiAnimSandboxShapeProgress,
   getAiAnimStrokeProgress,
   renderAiDrawingAnimationOverlay,
@@ -2680,6 +2685,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     });
     const penStrokesRef = useRef<PenStroke[]>(penStrokes);
     const aiDrawingAnimRef = useRef<AiDrawingAnimationState | null>(null);
+    const aiCameraPlanRef = useRef<AiCameraPlan | null>(null);
+    const aiCameraActionLabelRef = useRef<AiCameraActionLabel | null>(null);
     const aiSparkParticlesRef = useRef<AiSparkParticle[]>([]);
     const aiDrawingRafRef = useRef<number | null>(null);
     useEffect(() => {
@@ -10170,6 +10177,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           chartDrawHeight: height,
           isDark: isDarkAi,
           particles: aiSparkParticlesRef.current,
+          cameraActionLabel: aiCameraActionLabelRef.current,
           resolvePointScreen: (stroke, ptIndex) => {
             const pt = stroke.points[ptIndex];
             if (!pt) return null;
@@ -10238,6 +10246,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         });
         if (!stillRunning) {
           aiDrawingAnimRef.current = null;
+          if (!aiCameraPlanRef.current || aiCameraPlanRef.current.cancelled) {
+            aiCameraActionLabelRef.current = null;
+          }
         }
       }
 
@@ -12695,21 +12706,192 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           aiDrawingRafRef.current = null;
         }
         aiSparkParticlesRef.current = [];
+        aiCameraPlanRef.current = null;
+        aiCameraActionLabelRef.current = null;
         if (aiStrokes.length === 0 || targetSymbolId !== symbolInfoRef.current.id) {
           aiDrawingAnimRef.current = null;
           return;
         }
-        aiDrawingAnimRef.current = createAiDrawingAnimationState(
+
+        const startedAtMs = performance.now();
+        const animState = createAiDrawingAnimationState(
           targetSymbolId,
           aiStrokes,
-          performance.now()
+          startedAtMs
         );
+        aiDrawingAnimRef.current = animState;
+
+        // Build synchronized full-chart camera choreography (pan, zoom in/out, vertical scale, overview)
+        const chart = chartRef.current;
+        const activeCandles =
+          sanitizedCandlesRef.current.length > 0
+            ? sanitizedCandlesRef.current
+            : candlesRef.current;
+        if (chart && activeCandles.length > 0) {
+          try {
+            const timeScale = chart.timeScale();
+            const currentRange = timeScale.getVisibleLogicalRange();
+            const gran = granularityRef.current > 0 ? granularityRef.current : 60;
+            const firstCandle = activeCandles[0];
+            const lastCandle = activeCandles[activeCandles.length - 1];
+
+            const resolveLogical = (pt: { time?: number | null; logical?: number | null }): number | null => {
+              if (typeof pt.logical === 'number' && Number.isFinite(pt.logical)) {
+                return pt.logical;
+              }
+              if (typeof pt.time !== 'number' || !Number.isFinite(pt.time) || pt.time <= 0) {
+                return null;
+              }
+              if (pt.time <= firstCandle.time) {
+                return -(firstCandle.time - pt.time) / gran;
+              }
+              if (pt.time >= lastCandle.time) {
+                return activeCandles.length - 1 + (pt.time - lastCandle.time) / gran;
+              }
+              // Binary search nearest candle index
+              let lo = 0;
+              let hi = activeCandles.length - 1;
+              while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                const mt = activeCandles[mid].time;
+                if (mt === pt.time) return mid;
+                if (mt < pt.time) lo = mid + 1;
+                else hi = mid - 1;
+              }
+              const i0 = Math.max(0, hi);
+              const i1 = Math.min(activeCandles.length - 1, lo);
+              if (i0 === i1) return i0;
+              const t0 = activeCandles[i0].time;
+              const t1 = activeCandles[i1].time;
+              const frac = t1 > t0 ? (pt.time - t0) / (t1 - t0) : 0;
+              return i0 + frac;
+            };
+
+            const getCandlePriceBounds = (fromL: number, toL: number) => {
+              const sIdx = Math.max(0, Math.floor(fromL));
+              const eIdx = Math.min(activeCandles.length - 1, Math.ceil(toL));
+              if (eIdx < sIdx) return null;
+              let mn = Infinity;
+              let mx = -Infinity;
+              for (let i = sIdx; i <= eIdx; i++) {
+                const c = activeCandles[i];
+                if (Number.isFinite(c.low) && c.low < mn) mn = c.low;
+                if (Number.isFinite(c.high) && c.high > mx) mx = c.high;
+              }
+              if (!Number.isFinite(mn) || !Number.isFinite(mx) || mx < mn) return null;
+              return { minPrice: mn, maxPrice: mx };
+            };
+
+            const itemBoundsList: Array<AiCameraBounds | null> = animState.items.map((item) => {
+              const st = item.stroke;
+              let pts: Array<{ time?: number | null; price?: number | null; logical?: number | null }> = [];
+              if (
+                typeof item.sandboxShapeIndex === 'number' &&
+                Array.isArray(st.sandboxShapes) &&
+                st.sandboxShapes[item.sandboxShapeIndex]
+              ) {
+                pts = st.sandboxShapes[item.sandboxShapeIndex].points || [];
+              } else {
+                pts = st.points || [];
+              }
+              let minL = Infinity;
+              let maxL = -Infinity;
+              let minP = Infinity;
+              let maxP = -Infinity;
+              for (const p of pts) {
+                const l = resolveLogical(p);
+                if (l !== null && Number.isFinite(l)) {
+                  minL = Math.min(minL, l);
+                  maxL = Math.max(maxL, l);
+                }
+                if (typeof p.price === 'number' && Number.isFinite(p.price) && p.price > 0) {
+                  minP = Math.min(minP, p.price);
+                  maxP = Math.max(maxP, p.price);
+                }
+              }
+              if (!Number.isFinite(minL) || !Number.isFinite(minP)) return null;
+              return {
+                fromLogical: minL,
+                toLogical: maxL,
+                minPrice: minP,
+                maxPrice: maxP,
+              };
+            });
+
+            if (currentRange) {
+              const initPBounds = getCandlePriceBounds(currentRange.from, currentRange.to) || {
+                minPrice: lastCandle.low,
+                maxPrice: lastCandle.high,
+              };
+              const containerW = containerRef.current?.clientWidth || 380;
+              const plan = buildAiCameraPlan({
+                anim: animState,
+                initialRange: { from: currentRange.from, to: currentRange.to },
+                initialPriceBounds: initPBounds,
+                itemBoundsList,
+                candleCount: activeCandles.length,
+                containerWidth: containerW,
+                getCandlePriceBounds,
+              });
+              if (plan) {
+                aiCameraPlanRef.current = plan;
+                hasUserAdjustedZoomRef.current = true;
+              }
+            }
+          } catch {
+            // Gracefully animate without camera move if chart API unavailable
+          }
+        }
+
         const tick = () => {
+          const nowMs = performance.now();
+          let cameraStillMoving = false;
+          const plan = aiCameraPlanRef.current;
+
+          if (plan && plan.active && !plan.cancelled && plan.symbolId === symbolInfoRef.current.id) {
+            const sample = evaluateAiCameraFrame(plan, nowMs, animState.startedAtMs);
+            const liveChart = chartRef.current;
+            if (sample && liveChart) {
+              try {
+                const nextRange = {
+                  from: sample.fromLogical,
+                  to: sample.toLogical,
+                };
+                liveChart.timeScale().setVisibleLogicalRange(nextRange);
+                userVisibleLogicalRangeRef.current = nextRange;
+                if (
+                  Number.isFinite(sample.minPrice) &&
+                  Number.isFinite(sample.maxPrice) &&
+                  sample.maxPrice > sample.minPrice
+                ) {
+                  liveChart.priceScale('right').setVisibleRange({
+                    from: sample.minPrice,
+                    to: sample.maxPrice,
+                  });
+                }
+                aiCameraActionLabelRef.current = sample.actionLabel;
+                if (sample.isDone) {
+                  plan.active = false;
+                  aiCameraPlanRef.current = null;
+                  aiCameraActionLabelRef.current = null;
+                } else {
+                  cameraStillMoving = true;
+                }
+              } catch {
+                plan.cancelled = true;
+                aiCameraPlanRef.current = null;
+                aiCameraActionLabelRef.current = null;
+              }
+            }
+          }
+
           renderPenCanvasRef.current?.();
-          if (aiDrawingAnimRef.current?.active) {
+
+          if (aiDrawingAnimRef.current?.active || cameraStillMoving) {
             aiDrawingRafRef.current = requestAnimationFrame(tick);
           } else {
             aiDrawingRafRef.current = null;
+            aiCameraActionLabelRef.current = null;
           }
         };
         aiDrawingRafRef.current = requestAnimationFrame(tick);
@@ -12721,19 +12903,49 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       (targetSymbolId?: string) => {
         const activeId = targetSymbolId || symbolInfoRef.current.id;
         if (activeId !== symbolInfoRef.current.id) return;
+        const isAiStroke = (s: PenStroke) =>
+          (typeof s.id === 'string' && s.id.startsWith('ai_plan_')) || s.toolId === 'ai_sandbox';
+
+        let pool = penStrokesRef.current;
+        if (!pool.some(isAiStroke)) {
+          // Recover from localStorage if state wasn't hydrated yet
+          try {
+            const raw = localStorage.getItem(`masterfx_pen_doodles_${activeId}`);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed) && parsed.some(isAiStroke)) {
+                pool = parsed;
+                penStrokesRef.current = parsed;
+                setPenStrokes(parsed);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
         const lastIds = aiDrawingAnimRef.current?.items?.map((it) => it.stroke.id) || [];
-        const matchedLast = lastIds.length > 0
-          ? penStrokesRef.current.filter((s) => lastIds.includes(s.id))
-          : [];
-        const aiStrokes = matchedLast.length > 0
-          ? matchedLast
-          : penStrokesRef.current.filter(
-              (s) => typeof s.id === 'string' && s.id.startsWith('ai_plan_')
-            );
+        const matchedLast =
+          lastIds.length > 0 ? pool.filter((s) => lastIds.includes(s.id)) : [];
+        let aiStrokes =
+          matchedLast.length > 0 ? matchedLast : pool.filter(isAiStroke);
         if (aiStrokes.length === 0) return;
+
+        // Unhide any hidden AI strokes before replaying so the user always sees them drawn
+        if (aiStrokes.some((s) => s.hidden)) {
+          const targetIdSet = new Set(aiStrokes.map((s) => s.id));
+          const unhidden = pool.map((s) =>
+            targetIdSet.has(s.id) && s.hidden ? { ...s, hidden: false } : s
+          );
+          penStrokesRef.current = unhidden;
+          setPenStrokes(unhidden);
+          persistPenStrokes(unhidden);
+          aiStrokes = unhidden.filter((s) => targetIdSet.has(s.id));
+        }
+
         startAiDrawAnimation(activeId, aiStrokes);
       },
-      [startAiDrawAnimation]
+      [persistPenStrokes, startAiDrawAnimation]
     );
 
     const handleApplyAllPenStrokes = useCallback(
@@ -13881,6 +14093,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       };
 
       const handlePointerDown = (e: PointerEvent) => {
+        if (aiCameraPlanRef.current) {
+          aiCameraPlanRef.current.cancelled = true;
+          aiCameraPlanRef.current = null;
+          aiCameraActionLabelRef.current = null;
+        }
         isUserDraggingRef.current = true;
         lastUserInteractAtMsRef.current = Date.now();
         if (verticalSettleRaf !== null) {
@@ -13945,6 +14162,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
         isUserDraggingRef.current = true;
         lastUserInteractAtMsRef.current = Date.now();
+        if (aiCameraPlanRef.current) {
+          aiCameraPlanRef.current.cancelled = true;
+          aiCameraPlanRef.current = null;
+          aiCameraActionLabelRef.current = null;
+        }
         if (te.touches.length >= 2) {
           hasUserAdjustedZoomRef.current = true;
           if (selectedStrokeIdRef.current && isDrawingToolbarVisibleRef.current) {
@@ -14080,6 +14302,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       };
 
       const handleWheel = (e: WheelEvent) => {
+        if (aiCameraPlanRef.current) {
+          aiCameraPlanRef.current.cancelled = true;
+          aiCameraPlanRef.current = null;
+          aiCameraActionLabelRef.current = null;
+        }
         lastUserInteractAtMsRef.current = Date.now();
         if (Math.abs(e.deltaY) > 0 || e.ctrlKey) {
           hasUserAdjustedZoomRef.current = true;

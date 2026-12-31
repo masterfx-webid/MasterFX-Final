@@ -231,6 +231,8 @@ export interface ChatMessage {
   model?: string;
   chartDrawCount?: number;
   chartDrawLabels?: string[];
+  chartDrawStrokes?: unknown[];
+  chartDrawRaw?: RawAiChartDrawingCommand[];
 }
 
 export interface JournalMarketContextData {
