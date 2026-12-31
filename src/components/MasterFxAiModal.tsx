@@ -411,7 +411,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     ): AiTracePipelineStep[] => {
       const setState = (key: AiTraceStepKey, state: AiTraceStepState) => ({ key, state });
       const updates: Partial<Record<AiTraceStepKey, AiTraceStepState>> = {};
-      if (stage === 'INIT' || stage === 'SCAN') {
+      if (stage === 'INIT' || stage === 'SCAN' || stage === 'WEB') {
         updates.context = 'active';
       } else if (stage === 'CONTEXT') {
         updates.context = 'done';
@@ -424,7 +424,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         updates.context = 'done';
         updates.prompt = 'done';
         updates.api = 'done';
-      } else if (stage === 'DISPATCH' || stage === 'RETRY' || stage === 'FALLBACK') {
+      } else if (
+        stage === 'DISPATCH' ||
+        stage === 'STREAM' ||
+        stage === 'RETRY' ||
+        stage === 'FALLBACK'
+      ) {
         updates.context = 'done';
         updates.prompt = 'done';
         updates.api = 'active';
@@ -472,6 +477,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       if (!isMountedRef.current) return;
       const ev: AiTraceEvent = {
         id: `${runId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        ...(payload.replaceKey ? { replaceKey: payload.replaceKey } : {}),
         time: Date.now(),
         stage: payload.stage,
         level: payload.level,
@@ -482,6 +488,21 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         prev.map((run) => {
           if (run.id !== runId) return run;
           const nextStatus = options?.status || run.status;
+          let nextEvents: AiTraceEvent[];
+          if (payload.replaceKey) {
+            const existingIdx = run.events.findIndex((item) => item.replaceKey === payload.replaceKey);
+            if (existingIdx >= 0) {
+              nextEvents = run.events.slice();
+              nextEvents[existingIdx] = {
+                ...ev,
+                id: run.events[existingIdx].id,
+              };
+            } else {
+              nextEvents = [...run.events, ev].slice(-80);
+            }
+          } else {
+            nextEvents = [...run.events, ev].slice(-80);
+          }
           return {
             ...run,
             status: nextStatus,
@@ -501,7 +522,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             fallbackFrom: payload.meta?.fallbackFrom || run.fallbackFrom,
             fromCache: payload.meta?.fromCache !== undefined ? payload.meta.fromCache : run.fromCache,
             steps: applyTraceStageToSteps(run.steps, payload.stage, options?.status),
-            events: [...run.events, ev].slice(-80),
+            events: nextEvents,
           };
         })
       );

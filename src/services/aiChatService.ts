@@ -3085,15 +3085,8 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       throw createAbortError();
     }
 
-    const clientTimeoutMs = 52_000;
     const providerLabel = 'XemaruX';
     const controller = new AbortController();
-    let timedOut = false;
-    const timeoutId = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, clientTimeoutMs);
-
     const onParentAbort = () => controller.abort();
     if (signal) {
       signal.addEventListener('abort', onParentAbort, { once: true });
@@ -3103,8 +3096,8 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     emit({
       stage: 'DISPATCH',
       level: 'info',
-      message: `Mengirim ke ${providerLabel} (${selectedModel})`,
-      detail: `Batas waktu ${Math.round(clientTimeoutMs / 1000)} dtk`,
+      message: `Menghubungkan ke ${providerLabel} (${selectedModel})`,
+      detail: 'Streaming live • tanpa batas waktu',
       meta: {
         provider: activeProvider,
         model: selectedModel,
@@ -3116,6 +3109,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         method: 'POST',
         headers: aiConfigService.getRequestHeaders({
           'X-MasterFX-AI-Provider': activeProvider,
+          Accept: 'text/event-stream, application/json',
         }),
         credentials: 'include',
         body: JSON.stringify({
@@ -3125,11 +3119,96 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           analysisType: activeProvider,
           aiProvider: activeProvider,
           xemaruxModel: selectedModel,
+          stream: true,
         }),
         signal: controller.signal,
       });
 
-      const data = await resp.json().catch(() => ({}));
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      let data: any = {};
+      let streamedTraceSeen = false;
+
+      if (resp.ok && contentType.includes('text/event-stream') && resp.body) {
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let streamErrMessage = '';
+        let streamErrStatus = 502;
+
+        const handleFrame = (rawFrame: string) => {
+          const lines = rawFrame.split(/\r?\n/);
+          let eventName = 'message';
+          const dataLines: string[] = [];
+          for (const line of lines) {
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+          if (dataLines.length === 0) return;
+          const payloadStr = dataLines.join('\n');
+          let parsed: any;
+          try {
+            parsed = JSON.parse(payloadStr);
+          } catch {
+            return;
+          }
+
+          if (eventName === 'trace') {
+            streamedTraceSeen = true;
+            if (parsed?.stage && parsed?.message) {
+              emit({
+                stage: parsed.stage,
+                level: parsed.level || 'info',
+                message: String(parsed.message),
+                detail: typeof parsed.detail === 'string' ? parsed.detail : undefined,
+                ...(typeof parsed.replaceKey === 'string' ? { replaceKey: parsed.replaceKey } : {}),
+                ...(parsed.meta ? { meta: parsed.meta } : {}),
+              });
+            }
+          } else if (eventName === 'final') {
+            data = parsed;
+          } else if (eventName === 'error') {
+            streamErrStatus = Number(parsed?.httpStatus) || 502;
+            streamErrMessage = String(parsed?.message || parsed?.error || '');
+          }
+        };
+
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split(/\r?\n\r?\n/);
+            buffer = parts.pop() || '';
+            for (const part of parts) {
+              if (part.trim()) handleFrame(part);
+            }
+          }
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            for (const part of buffer.split(/\r?\n\r?\n/)) {
+              if (part.trim()) handleFrame(part);
+            }
+          }
+        } finally {
+          try {
+            reader.releaseLock();
+          } catch {
+            // ignore
+          }
+        }
+
+        if (streamErrMessage && data?.status !== true) {
+          if (streamErrStatus === 401) {
+            void aiConfigService.refreshXemaruxStatus();
+          }
+          throw new Error(streamErrMessage);
+        }
+      } else {
+        data = await resp.json().catch(() => ({}));
+      }
 
       if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
         if (resp.status === 401) {
@@ -3151,6 +3230,10 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         typeof data.latencyMs === 'number' && Number.isFinite(data.latencyMs)
           ? data.latencyMs
           : Math.max(1, Date.now() - dispatchStart);
+      const ttfbMs =
+        typeof data.ttfbMs === 'number' && Number.isFinite(data.ttfbMs)
+          ? data.ttfbMs
+          : undefined;
       const promptTokens =
         typeof data?.usage?.promptTokens === 'number' && Number.isFinite(data.usage.promptTokens)
           ? data.usage.promptTokens
@@ -3160,7 +3243,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           ? data.usage.completionTokens
           : undefined;
 
-      if (data.fallbackFrom && resolvedModel !== selectedModel) {
+      if (!streamedTraceSeen && data.fallbackFrom && resolvedModel !== selectedModel) {
         emit({
           stage: 'FALLBACK',
           level: 'warn',
@@ -3174,7 +3257,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         });
       }
 
-      if (Array.isArray(data?.liveResearch?.sources) && data.liveResearch.sources.length > 0) {
+      if (!streamedTraceSeen && Array.isArray(data?.liveResearch?.sources) && data.liveResearch.sources.length > 0) {
         const srcs = data.liveResearch.sources as Array<{
           source?: string;
           title?: string;
@@ -3190,12 +3273,12 @@ ${buildAiChartDrawPromptInstruction(true)}`;
             ? `${Math.round(data.liveResearch.elapsedMs)} ms`
             : '';
         emit({
-          stage: 'SCAN',
+          stage: 'WEB',
           level: 'success',
-          message: `Riset web live: ${srcs.length} referensi (${sourceNames || 'Web'})`,
+          message: `Referensi web live: ${srcs.length} sumber (${sourceNames || 'Web'})`,
           detail: [
-            scrapedCount > 0 ? `${scrapedCount} halaman di-scrape penuh` : 'ringkasan pencarian live',
-            data.liveResearch.fromCache ? 'cache riset 5 mnt' : rMs,
+            scrapedCount > 0 ? `${scrapedCount} artikel penuh` : 'pencarian live',
+            data.liveResearch.fromCache ? 'cache 5 mnt' : rMs,
             data.liveResearch.query ? `query: "${String(data.liveResearch.query).slice(0, 60)}"` : '',
           ]
             .filter(Boolean)
@@ -3206,9 +3289,10 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       emit({
         stage: 'PARSE',
         level: 'info',
-        message: 'Memproses respons & perintah gambar chart',
+        message: 'Memvalidasi respons & perintah gambar chart',
         detail: [
           `${data.response.length.toLocaleString('id-ID')} char`,
+          ttfbMs !== undefined ? `TTFB ${ttfbMs.toLocaleString('id-ID')} ms` : '',
           `${latencyMs.toLocaleString('id-ID')} ms`,
           promptTokens || completionTokens
             ? `Token ${promptTokens || 0} in / ${completionTokens || 0} out`
@@ -3241,9 +3325,9 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       const account: XemaruxAccountInfo | null = data?.xemaruxAccount || null;
       if (account) {
         aiConfigService.applyXemaruxAccount(account);
-      } else {
-        void aiConfigService.refreshXemaruxStatus();
       }
+      // Always refresh live account usage in background without delaying chart drawing
+      void aiConfigService.refreshXemaruxStatus();
 
       const xrxSuccess: AiChatResponse = {
         status: true,
@@ -3264,15 +3348,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       };
       aiResponseCache.set(cacheKey, { data: xrxSuccess, time: Date.now() });
       return xrxSuccess;
-    } catch (err: any) {
-      if (timedOut && !signal?.aborted) {
-        throw createAbortError(
-          `Permintaan ke ${providerLabel} melebihi batas waktu (${Math.round(clientTimeoutMs / 1000)} dtk).`
-        );
-      }
-      throw err;
     } finally {
-      clearTimeout(timeoutId);
       if (signal) {
         signal.removeEventListener('abort', onParentAbort);
       }

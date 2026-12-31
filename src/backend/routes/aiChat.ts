@@ -200,6 +200,7 @@ export type ActiveAiSuccess = {
   model: string;
   modelName: string;
   elapsedMs: number;
+  ttfbMs?: number;
   fallbackFrom?: string;
   promptTokens?: number;
   completionTokens?: number;
@@ -226,6 +227,8 @@ export async function generateWithActiveAi(
     preferredProvider?: string;
     xemaruxModel?: string;
     allowProviderFallback?: boolean;
+    onProgress?: (event: import('./xemarux').XemaruxProgressEvent) => void;
+    signal?: AbortSignal;
   } = {}
 ): Promise<ActiveAiResult> {
   const trimmedPrompt = (prompt || '').trim();
@@ -249,7 +252,11 @@ export async function generateWithActiveAi(
 
   const xrxModel =
     (options.xemaruxModel || req.headers.get('x-xemarux-model') || '').trim();
-  const xrxRes = await generateWithXemarux(req, trimmedPrompt, xrxModel, { env: options.env });
+  const xrxRes = await generateWithXemarux(req, trimmedPrompt, xrxModel, {
+    env: options.env,
+    onProgress: options.onProgress,
+    signal: options.signal,
+  });
   if (xrxRes.ok) {
     return {
       ok: true,
@@ -258,6 +265,7 @@ export async function generateWithActiveAi(
       model: xrxRes.model,
       modelName: xrxRes.modelName,
       elapsedMs: xrxRes.elapsedMs,
+      ttfbMs: xrxRes.ttfbMs,
       fallbackFrom: xrxRes.fallbackFrom,
       promptTokens: xrxRes.promptTokens,
       completionTokens: xrxRes.completionTokens,
@@ -277,6 +285,26 @@ export async function generateWithActiveAi(
   };
 }
 
+function formatSseFrame(event: string, data: unknown): Uint8Array {
+  const encoder = new TextEncoder();
+  return encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+function buildLiveResearchMeta(liveResearch: LiveStrategyResearchResult | null) {
+  if (!liveResearch || liveResearch.sources.length === 0) return undefined;
+  return {
+    query: liveResearch.query,
+    elapsedMs: liveResearch.elapsedMs,
+    fromCache: liveResearch.fromCache,
+    sources: liveResearch.sources.map((s) => ({
+      source: s.source,
+      title: s.title,
+      url: s.url,
+      scrapedFullPage: s.scrapedFullPage,
+    })),
+  };
+}
+
 export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<Response> {
   try {
     let prompt = '';
@@ -284,6 +312,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     let symbol = '';
     let analysisType = '';
     let requestedXemaruxModelParam = '';
+    let wantStream = (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream');
 
     if (req.method === 'POST') {
       try {
@@ -294,6 +323,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
         requestedXemaruxModelParam =
           typeof body?.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
+        if (body?.stream === true) wantStream = true;
       } catch {
         // Fallback to query params
       }
@@ -310,9 +340,178 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       return errorResponse('Parameter prompt diperlukan', 400);
     }
 
-    // Live multi-source web scraping for trading strategy methodology & visual conventions
-    let liveResearch: LiveStrategyResearchResult | null = null;
     const researchTarget = userMessage || prompt.slice(0, 400);
+
+    // Real-time SSE mode: streams live web scraping, model dispatch, tokens, retries & fallbacks
+    if (wantStream) {
+      const abortCtrl = new AbortController();
+      const onReqAbort = () => abortCtrl.abort();
+      req.signal?.addEventListener('abort', onReqAbort, { once: true });
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          let closed = false;
+          const sendEvent = (eventName: string, data: unknown) => {
+            if (closed) return;
+            try {
+              controller.enqueue(formatSseFrame(eventName, data));
+            } catch {
+              closed = true;
+            }
+          };
+          const closeStream = () => {
+            if (closed) return;
+            closed = true;
+            req.signal?.removeEventListener('abort', onReqAbort);
+            try {
+              controller.close();
+            } catch {
+              // ignore
+            }
+          };
+
+          (async () => {
+            try {
+              let liveResearch: LiveStrategyResearchResult | null = null;
+              if (shouldRunLiveStrategyResearch(researchTarget)) {
+                sendEvent('trace', {
+                  stage: 'WEB',
+                  level: 'info',
+                  replaceKey: 'live-web-research',
+                  message: 'Mencari & scraping referensi strategi web live...',
+                  detail: 'Sumber: LuxAlgo, HowToTrade, LiteFinance, TradingView, DuckDuckGo',
+                });
+                try {
+                  liveResearch = await fetchLiveStrategyReferences(researchTarget, symbol || undefined);
+                } catch {
+                  liveResearch = null;
+                }
+                if (liveResearch && liveResearch.sources.length > 0) {
+                  const srcNames = Array.from(new Set(liveResearch.sources.map((s) => s.source))).join(', ');
+                  const fullCount = liveResearch.sources.filter((s) => s.scrapedFullPage).length;
+                  const topTitles = liveResearch.sources
+                    .slice(0, 3)
+                    .map((s) => `[${s.source}] ${s.title}`)
+                    .join(' • ');
+                  sendEvent('trace', {
+                    stage: 'WEB',
+                    level: 'success',
+                    replaceKey: 'live-web-research',
+                    message: `Referensi web live siap: ${liveResearch.sources.length} sumber (${srcNames})`,
+                    detail: [
+                      fullCount > 0 ? `${fullCount} artikel penuh` : 'pencarian live',
+                      liveResearch.fromCache ? 'cache 5 mnt' : `${liveResearch.elapsedMs} ms`,
+                      topTitles,
+                    ]
+                      .filter(Boolean)
+                      .join(' • '),
+                  });
+                } else {
+                  sendEvent('trace', {
+                    stage: 'WEB',
+                    level: 'warn',
+                    replaceKey: 'live-web-research',
+                    message: 'Tidak ada halaman referensi tambahan ditemukan',
+                    detail: 'Lanjut memakai data candle & kontrak visual chart.',
+                  });
+                }
+              }
+
+              if (abortCtrl.signal.aborted) {
+                closeStream();
+                return;
+              }
+
+              const effectivePrompt =
+                liveResearch && liveResearch.promptBlock
+                  ? `${prompt.trim()}\n\n${liveResearch.promptBlock}`
+                  : prompt.trim();
+
+              const aiRes = await generateWithActiveAi(req, effectivePrompt, {
+                env,
+                preferredProvider: 'xemarux',
+                xemaruxModel: requestedXemaruxModelParam,
+                signal: abortCtrl.signal,
+                onProgress: (ev) => sendEvent('trace', ev),
+              });
+
+              if (!aiRes.ok) {
+                const fail = aiRes as ActiveAiFailure;
+                sendEvent('error', {
+                  status: 'error',
+                  httpStatus: fail.status,
+                  provider: fail.provider,
+                  message: fail.error,
+                });
+                closeStream();
+                return;
+              }
+
+              const cleaned = cleanAiResponseText(aiRes.text) || aiRes.text.trim();
+              if (isDegenerateAiResponse(cleaned)) {
+                sendEvent('error', {
+                  status: 'error',
+                  httpStatus: 502,
+                  provider: 'xemarux',
+                  message: 'Respons XemaruX AI terlalu singkat. Silakan coba lagi.',
+                });
+                closeStream();
+                return;
+              }
+
+              const liveResearchMeta = buildLiveResearchMeta(liveResearch);
+              sendEvent('final', {
+                status: true,
+                engine: 'xemarux',
+                provider: 'xemarux',
+                service: `Mentor Trading MasterFX (${aiRes.modelName})`,
+                model: aiRes.model,
+                modelName: aiRes.modelName,
+                ...(aiRes.fallbackFrom ? { fallbackFrom: aiRes.fallbackFrom } : {}),
+                latencyMs: aiRes.elapsedMs,
+                ...(aiRes.ttfbMs !== undefined ? { ttfbMs: aiRes.ttfbMs } : {}),
+                response: cleaned,
+                usage: {
+                  promptTokens: aiRes.promptTokens,
+                  completionTokens: aiRes.completionTokens,
+                },
+                symbol,
+                analysisType,
+                timestamp: new Date().toISOString(),
+                xemaruxAccount: aiRes.xemaruxAccount,
+                ...(liveResearchMeta ? { liveResearch: liveResearchMeta } : {}),
+                ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
+              });
+              closeStream();
+            } catch (err: any) {
+              sendEvent('error', {
+                status: 'error',
+                httpStatus: 500,
+                provider: 'xemarux',
+                message: `Error komunikasi AI: ${err?.message || 'Koneksi gagal'}`,
+              });
+              closeStream();
+            }
+          })();
+        },
+        cancel() {
+          abortCtrl.abort();
+          req.signal?.removeEventListener('abort', onReqAbort);
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          ...corsHeadersForRequest(req, 'text/event-stream; charset=utf-8'),
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no',
+        },
+      });
+    }
+
+    // Standard JSON mode (backward compatible)
+    let liveResearch: LiveStrategyResearchResult | null = null;
     if (shouldRunLiveStrategyResearch(researchTarget)) {
       try {
         liveResearch = await fetchLiveStrategyReferences(researchTarget, symbol || undefined);
@@ -357,6 +556,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     const okHeaders: Record<string, string> = aiRes.setCookieHeader
       ? { 'Set-Cookie': aiRes.setCookieHeader }
       : {};
+    const liveResearchMeta = buildLiveResearchMeta(liveResearch);
 
     const payload: Record<string, unknown> = {
       status: true,
@@ -367,6 +567,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       modelName: aiRes.modelName,
       ...(aiRes.fallbackFrom ? { fallbackFrom: aiRes.fallbackFrom } : {}),
       latencyMs: aiRes.elapsedMs,
+      ...(aiRes.ttfbMs !== undefined ? { ttfbMs: aiRes.ttfbMs } : {}),
       response: cleaned,
       usage: {
         promptTokens: aiRes.promptTokens,
@@ -376,21 +577,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       analysisType,
       timestamp: new Date().toISOString(),
       xemaruxAccount: aiRes.xemaruxAccount,
-      ...(liveResearch && liveResearch.sources.length > 0
-        ? {
-            liveResearch: {
-              query: liveResearch.query,
-              elapsedMs: liveResearch.elapsedMs,
-              fromCache: liveResearch.fromCache,
-              sources: liveResearch.sources.map((s) => ({
-                source: s.source,
-                title: s.title,
-                url: s.url,
-                scrapedFullPage: s.scrapedFullPage,
-              })),
-            },
-          }
-        : {}),
+      ...(liveResearchMeta ? { liveResearch: liveResearchMeta } : {}),
       ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
     };
 

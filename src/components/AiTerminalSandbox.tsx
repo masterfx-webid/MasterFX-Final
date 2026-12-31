@@ -20,10 +20,12 @@ export interface AiTerminalSandboxProps {
 const STAGE_TEXT_COLOR: Record<AiTraceStage, string> = {
   INIT: 'text-[#525252] dark:text-[#9ca3af]',
   SCAN: 'text-[#525252] dark:text-[#9ca3af]',
+  WEB: 'text-[#0284c7] dark:text-[#38bdf8]',
   CONTEXT: 'text-[#525252] dark:text-[#9ca3af]',
   SESSION: 'text-[#525252] dark:text-[#9ca3af]',
   CACHE: 'text-[#059669] dark:text-[#34d399]',
   DISPATCH: 'text-[#ea580c] dark:text-[#fb923c]',
+  STREAM: 'text-[#0d9488] dark:text-[#2dd4bf]',
   RETRY: 'text-[#d97706] dark:text-[#fbbf24]',
   FALLBACK: 'text-[#d97706] dark:text-[#fbbf24]',
   PARSE: 'text-[#0f766e] dark:text-[#5eead4]',
@@ -225,11 +227,30 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
                     </div>
                   ))}
 
-                  {run.status === 'running' && (
-                    <div className="text-[10.5px] text-[#ea580c] dark:text-[#fb923c] animate-pulse pt-0.5">
-                      Menunggu respons ({formatDuration(elapsedMs)})...
-                    </div>
-                  )}
+                  {run.status === 'running' && (() => {
+                    const lastEv = run.events.length > 0 ? run.events[run.events.length - 1] : null;
+                    const activeStageLabel =
+                      lastEv?.stage === 'STREAM'
+                        ? 'AI sedang menulis respons'
+                        : lastEv?.stage === 'WEB'
+                          ? 'Mengumpulkan referensi web live'
+                          : lastEv?.stage === 'RETRY' || lastEv?.stage === 'FALLBACK'
+                            ? 'Beralih ke model cadangan'
+                            : lastEv?.stage === 'PARSE'
+                              ? 'Memvalidasi output & perintah chart'
+                              : lastEv?.stage === 'DRAW'
+                                ? 'Menggambar objek ke chart'
+                                : 'Menjalankan inferensi model';
+                    return (
+                      <div className="flex items-center gap-1.5 text-[10px] text-[#525252] dark:text-[#9ca3af] pt-0.5 tabular-nums">
+                        <span className="inline-block w-1.5 h-3 bg-[#ea580c] dark:bg-[#fb923c] animate-pulse" />
+                        <span className="font-semibold text-[#131722] dark:text-[#e5e5e5]">
+                          {activeStageLabel}
+                        </span>
+                        <span>· {formatDuration(elapsedMs)}</span>
+                      </div>
+                    );
+                  })()}
 
                   {run.status === 'error' && run.errorMessage && (
                     <div className="text-[10.5px] text-[#dc2626] dark:text-[#f87171] pt-0.5 break-words [overflow-wrap:anywhere]">

@@ -1,10 +1,12 @@
 export type AiTraceStage =
   | 'INIT'
-  | 'CONTEXT'
   | 'SCAN'
+  | 'WEB'
+  | 'CONTEXT'
   | 'SESSION'
   | 'CACHE'
   | 'DISPATCH'
+  | 'STREAM'
   | 'RETRY'
   | 'FALLBACK'
   | 'PARSE'
@@ -30,6 +32,7 @@ export interface AiTracePipelineStep {
 
 export interface AiTraceEvent {
   id: string;
+  replaceKey?: string;
   time: number;
   stage: AiTraceStage;
   level: AiTraceLevel;
@@ -42,6 +45,7 @@ export interface AiTraceCallbackPayload {
   level: AiTraceLevel;
   message: string;
   detail?: string;
+  replaceKey?: string;
   meta?: {
     promptChars?: number;
     candleCount?: number;
