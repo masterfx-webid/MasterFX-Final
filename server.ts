@@ -72,26 +72,41 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
   const contentType = webRes.headers.get('content-type') || '';
   if (contentType.includes('text/event-stream') && webRes.body) {
     expressRes.setHeader('Cache-Control', 'no-cache, no-transform');
+    expressRes.setHeader('Content-Encoding', 'identity');
     expressRes.setHeader('X-Accel-Buffering', 'no');
     if (typeof expressRes.flushHeaders === 'function') {
       expressRes.flushHeaders();
     }
     const reader = webRes.body.getReader();
+    let streamFinished = false;
     const onClose = () => {
-      reader.cancel().catch(() => {});
+      if (!streamFinished && !expressRes.writableFinished && expressRes.destroyed) {
+        reader.cancel().catch(() => {});
+      }
     };
     expressRes.on('close', onClose);
     try {
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          streamFinished = true;
+          break;
+        }
         if (value && value.byteLength > 0 && !expressRes.writableEnded) {
           expressRes.write(Buffer.from(value));
+          if (typeof (expressRes as any).flush === 'function') {
+            try {
+              (expressRes as any).flush();
+            } catch {
+              // ignore flush errors
+            }
+          }
         }
       }
     } catch {
       // client closed or stream aborted
     } finally {
+      streamFinished = true;
       expressRes.off('close', onClose);
       if (!expressRes.writableEnded) {
         expressRes.end();
@@ -330,7 +345,7 @@ Sitemap: ${baseUrl}/sitemap.xml
   app.all('/api/*', async (req, res) => {
     const controller = new AbortController();
     const onResClose = () => {
-      if (!res.writableEnded) {
+      if (!res.writableEnded && !res.writableFinished && res.destroyed) {
         controller.abort();
       }
     };

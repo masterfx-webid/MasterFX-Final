@@ -232,7 +232,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     if (check.ok) {
       setSuccessMsg(`Model XemaruX aktif: ${model.name} (${AI_MODEL_READY_MESSAGE}).`);
     } else {
-      setErrorMsg(`Model ${model.name} tidak tersedia untuk paket/API key Anda.`);
+      setErrorMsg(check.error || `Model ${model.name} tidak tersedia untuk paket/API key Anda.`);
     }
   };
 
@@ -368,7 +368,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
           <span>{AI_MODEL_READY_MESSAGE}</span>
           {entry.latencyMs ? (
             <span className="font-mono-num text-[10.5px] opacity-75">
-              · {(entry.latencyMs / 1000).toFixed(1)}d
+              · {entry.latencyMs < 1000 ? `${Math.round(entry.latencyMs)} ms` : `${(entry.latencyMs / 1000).toFixed(1)}d`}
             </span>
           ) : null}
         </span>

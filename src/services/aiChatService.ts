@@ -3129,6 +3129,9 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       const contentType = (resp.headers.get('content-type') || '').toLowerCase();
       let data: any = {};
       let streamedTraceSeen = false;
+      let effectiveStatus = resp.status;
+      let effectiveOk = resp.ok;
+      let sseClosedPrematurely = false;
 
       if (resp.ok && contentType.includes('text/event-stream') && resp.body) {
         const reader = resp.body.getReader();
@@ -3136,12 +3139,15 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         let buffer = '';
         let streamErrMessage = '';
         let streamErrStatus = 502;
+        let seenFinal = false;
+        let seenError = false;
 
         const handleFrame = (rawFrame: string) => {
           const lines = rawFrame.split(/\r?\n/);
           let eventName = 'message';
           const dataLines: string[] = [];
           for (const line of lines) {
+            if (!line || line.startsWith(':')) continue;
             if (line.startsWith('event:')) {
               eventName = line.slice(6).trim();
             } else if (line.startsWith('data:')) {
@@ -3150,6 +3156,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           }
           if (dataLines.length === 0) return;
           const payloadStr = dataLines.join('\n');
+          if (!payloadStr || payloadStr === '[DONE]') return;
           let parsed: any;
           try {
             parsed = JSON.parse(payloadStr);
@@ -3169,9 +3176,11 @@ ${buildAiChartDrawPromptInstruction(true)}`;
                 ...(parsed.meta ? { meta: parsed.meta } : {}),
               });
             }
-          } else if (eventName === 'final') {
+          } else if (eventName === 'final' || (eventName === 'message' && parsed?.status === true && typeof parsed?.response === 'string')) {
+            seenFinal = true;
             data = parsed;
-          } else if (eventName === 'error') {
+          } else if (eventName === 'error' || (eventName === 'message' && parsed?.status === 'error')) {
+            seenError = true;
             streamErrStatus = Number(parsed?.httpStatus) || 502;
             streamErrMessage = String(parsed?.message || parsed?.error || '');
           }
@@ -3194,6 +3203,11 @@ ${buildAiChartDrawPromptInstruction(true)}`;
               if (part.trim()) handleFrame(part);
             }
           }
+        } catch (readErr: any) {
+          if (controller.signal.aborted || readErr?.name === 'AbortError') {
+            throw createAbortError();
+          }
+          sseClosedPrematurely = true;
         } finally {
           try {
             reader.releaseLock();
@@ -3202,28 +3216,72 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           }
         }
 
-        if (streamErrMessage && data?.status !== true) {
+        if ((seenError || streamErrMessage) && data?.status !== true) {
           if (streamErrStatus === 401) {
             void aiConfigService.refreshXemaruxStatus();
           }
-          throw new Error(streamErrMessage);
+          throw new Error(
+            streamErrMessage ||
+              `Permintaan ke ${providerLabel} gagal (HTTP ${streamErrStatus}).`
+          );
+        }
+
+        if (!seenFinal && !seenError) {
+          sseClosedPrematurely = true;
         }
       } else {
         data = await resp.json().catch(() => ({}));
       }
 
-      if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
-        if (resp.status === 401) {
+      // Auto-recover seamlessly if a reverse proxy/browser dropped the SSE stream with HTTP 200 before final payload
+      if (sseClosedPrematurely && !controller.signal.aborted) {
+        emit({
+          stage: 'RETRY',
+          level: 'warn',
+          message: 'Stream terputus sebelum selesai, beralih ke mode JSON...',
+          detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel})`,
+          meta: {
+            provider: activeProvider,
+            model: selectedModel,
+          },
+        });
+        const jsonResp = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders({
+            'X-MasterFX-AI-Provider': activeProvider,
+            Accept: 'application/json',
+          }),
+          credentials: 'include',
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: activeProvider,
+            aiProvider: activeProvider,
+            xemaruxModel: selectedModel,
+            stream: false,
+          }),
+          signal: controller.signal,
+        });
+        effectiveStatus = jsonResp.status;
+        effectiveOk = jsonResp.ok;
+        data = await jsonResp.json().catch(() => ({}));
+      }
+
+      if (!effectiveOk || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
+        if (effectiveStatus === 401) {
           void aiConfigService.refreshXemaruxStatus();
         }
         throw new Error(
           data?.error ||
             data?.message ||
-            (resp.status === 402
+            (effectiveStatus === 402
               ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
-              : resp.status === 401
+              : effectiveStatus === 401
                 ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
-                : `${providerLabel} AI gagal merespons (HTTP ${resp.status}).`)
+                : sseClosedPrematurely
+                  ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus}). Silakan coba lagi.`
+                  : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}).`)
         );
       }
 

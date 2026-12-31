@@ -285,9 +285,19 @@ export async function generateWithActiveAi(
   };
 }
 
+const sseEncoder = new TextEncoder();
+
 function formatSseFrame(event: string, data: unknown): Uint8Array {
-  const encoder = new TextEncoder();
-  return encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  let serialized = '{}';
+  try {
+    serialized = JSON.stringify(data);
+  } catch {
+    serialized = JSON.stringify({
+      status: 'error',
+      message: 'Gagal menyusun data respons streaming.',
+    });
+  }
+  return sseEncoder.encode(`event: ${event}\ndata: ${serialized}\n\n`);
 }
 
 function buildLiveResearchMeta(liveResearch: LiveStrategyResearchResult | null) {
@@ -350,21 +360,34 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       const abortCtrl = new AbortController();
       const onReqAbort = () => abortCtrl.abort();
       req.signal?.addEventListener('abort', onReqAbort, { once: true });
+      let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+      const clearKeepAlive = () => {
+        if (keepAliveTimer) {
+          clearInterval(keepAliveTimer);
+          keepAliveTimer = null;
+        }
+      };
 
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           let closed = false;
+          let terminalSent = false;
           const sendEvent = (eventName: string, data: unknown) => {
             if (closed) return;
             try {
               controller.enqueue(formatSseFrame(eventName, data));
+              if (eventName === 'final' || eventName === 'error') {
+                terminalSent = true;
+              }
             } catch {
               closed = true;
+              clearKeepAlive();
             }
           };
           const closeStream = () => {
             if (closed) return;
             closed = true;
+            clearKeepAlive();
             req.signal?.removeEventListener('abort', onReqAbort);
             try {
               controller.close();
@@ -372,6 +395,19 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               // ignore
             }
           };
+
+          keepAliveTimer = setInterval(() => {
+            if (closed) {
+              clearKeepAlive();
+              return;
+            }
+            try {
+              controller.enqueue(sseEncoder.encode(': ping\n\n'));
+            } catch {
+              closed = true;
+              clearKeepAlive();
+            }
+          }, 10_000);
 
           (async () => {
             try {
@@ -390,13 +426,17 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                     symbol || undefined,
                     (prog) => {
                       if (prog.phase === 'done') return;
-                      sendEvent('trace', {
-                        stage: 'WEB',
-                        level: 'info',
-                        replaceKey: 'live-web-research',
-                        message: prog.message,
-                        detail: prog.detail,
-                      });
+                      try {
+                        sendEvent('trace', {
+                          stage: 'WEB',
+                          level: 'info',
+                          replaceKey: 'live-web-research',
+                          message: prog.message,
+                          detail: prog.detail,
+                        });
+                      } catch {
+                        // never break live search on trace emit failure
+                      }
                     }
                   );
                 } catch {
@@ -448,7 +488,13 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                 preferredProvider: 'xemarux',
                 xemaruxModel: requestedXemaruxModelParam,
                 signal: abortCtrl.signal,
-                onProgress: (ev) => sendEvent('trace', ev),
+                onProgress: (ev) => {
+                  try {
+                    sendEvent('trace', ev);
+                  } catch {
+                    // never break completion on trace emit failure
+                  }
+                },
               });
 
               if (!aiRes.ok) {
@@ -507,10 +553,21 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                 message: `Error komunikasi AI: ${err?.message || 'Koneksi gagal'}`,
               });
               closeStream();
+            } finally {
+              if (!closed && !terminalSent && !abortCtrl.signal.aborted) {
+                sendEvent('error', {
+                  status: 'error',
+                  httpStatus: 502,
+                  provider: 'xemarux',
+                  message: 'Koneksi streaming selesai tanpa respons akhir dari XemaruX.',
+                });
+              }
+              closeStream();
             }
           })();
         },
         cancel() {
+          clearKeepAlive();
           abortCtrl.abort();
           req.signal?.removeEventListener('abort', onReqAbort);
         },
@@ -521,6 +578,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         headers: {
           ...corsHeadersForRequest(req, 'text/event-stream; charset=utf-8'),
           'Cache-Control': 'no-cache, no-transform',
+          'Content-Encoding': 'identity',
           'X-Accel-Buffering': 'no',
         },
       });

@@ -629,7 +629,7 @@ class AiConfigService {
 
   public async checkXemaruxModelHealth(
     modelId: string
-  ): Promise<{ ok: boolean; model: string; latencyMs?: number; message: string }> {
+  ): Promise<{ ok: boolean; model: string; latencyMs?: number; message: string; error?: string }> {
     const key = `xemarux:${modelId}`;
     this.setModelHealthEntry(key, {
       status: 'checking',
@@ -647,6 +647,10 @@ class AiConfigService {
       const data = await res.json().catch(() => ({}));
       const ok = res.ok && Boolean(data?.ok);
       const latencyMs = Number(data?.latencyMs) || undefined;
+      const error =
+        !ok && typeof (data?.error || data?.message) === 'string' && String(data?.error || data?.message).trim() !== AI_MODEL_UNREACHABLE_MESSAGE
+          ? String(data?.error || data?.message).trim()
+          : undefined;
       const message = ok ? AI_MODEL_READY_MESSAGE : AI_MODEL_UNREACHABLE_MESSAGE;
       this.setModelHealthEntry(key, {
         status: ok ? 'ok' : 'error',
@@ -654,14 +658,19 @@ class AiConfigService {
         latencyMs,
         checkedAt: Date.now(),
       });
-      return { ok, model: String(data?.model || modelId), latencyMs, message };
+      return { ok, model: String(data?.model || modelId), latencyMs, message, error };
     } catch {
       this.setModelHealthEntry(key, {
         status: 'error',
         message: AI_MODEL_UNREACHABLE_MESSAGE,
         checkedAt: Date.now(),
       });
-      return { ok: false, model: modelId, message: AI_MODEL_UNREACHABLE_MESSAGE };
+      return {
+        ok: false,
+        model: modelId,
+        message: AI_MODEL_UNREACHABLE_MESSAGE,
+        error: 'Gagal terhubung ke server untuk memverifikasi model.',
+      };
     }
   }
 
