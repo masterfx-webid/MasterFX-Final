@@ -284,7 +284,7 @@ function drawAiCursorPointer(
   ctx.shadowBlur = 10;
   ctx.fillStyle = isDark ? '#f8fafc' : '#131722';
   ctx.strokeStyle = color;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.lineTo(13, 5.5);
@@ -310,7 +310,7 @@ function drawAiCursorPointer(
   ctx.shadowBlur = 12;
   ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)';
   ctx.strokeStyle = color;
-  ctx.lineWidth = 1.3;
+  ctx.lineWidth = 1;
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') {
     ctx.roundRect(bx, by, pillW, pillH, 999);
@@ -504,9 +504,9 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
         ctx.save();
         ctx.strokeStyle = item.accentColor;
         ctx.shadowColor = item.accentColor;
-        ctx.shadowBlur = 10;
-        ctx.lineWidth = 2.0;
-        ctx.globalAlpha = 0.85 * fadeAlpha;
+        ctx.shadowBlur = 6;
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = 0.78 * fadeAlpha;
         if (anchor.isBox) {
           const yTop = Math.min(anchor.y0, anchor.y1);
           const yBot = Math.max(anchor.y0, anchor.y1);

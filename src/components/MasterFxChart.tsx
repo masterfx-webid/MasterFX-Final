@@ -2140,8 +2140,90 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         localStorage.setItem(MIGRATION_KEY, '1');
       } catch {}
     };
+    const ensureAiDrawingsProfessionalStyleMigrated = () => {
+      try {
+        const MIGRATION_KEY = 'masterfx_ai_drawings_thin_borderless_v1';
+        if (localStorage.getItem(MIGRATION_KEY) === '1') return;
+        const borderlessTools = new Set([
+          'rectangle',
+          'rotated_rectangle',
+          'circle',
+          'ellipse',
+          'triangle',
+          'arc',
+          'long_position',
+          'short_position',
+          'price_range',
+          'date_range',
+          'date_price_range',
+          'anchored_vp',
+          'fixed_range_vp',
+          'gann_box',
+        ]);
+        const filledSandboxKinds = new Set(['zone', 'rect', 'polygon', 'circle', 'ellipse']);
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (!key || !key.startsWith('masterfx_pen_doodles_')) continue;
+          const raw = localStorage.getItem(key);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) continue;
+          let changed = false;
+          const updated = parsed.map((stroke: PenStroke) => {
+            if (!stroke || typeof stroke.id !== 'string' || !stroke.id.startsWith('ai_plan_')) {
+              return stroke;
+            }
+            changed = true;
+            const isBox = stroke.type === 'box' || (stroke.toolId ? borderlessTools.has(stroke.toolId) : false);
+            const nextStroke: PenStroke = {
+              ...stroke,
+              width: 1,
+              ...(isBox
+                ? {
+                    showBorder: false,
+                    fillEnabled: stroke.fillEnabled !== false,
+                    fillOpacity:
+                      typeof stroke.fillOpacity === 'number' && stroke.fillOpacity > 0
+                        ? stroke.fillOpacity
+                        : 0.16,
+                  }
+                : {}),
+              ...(stroke.fibConfig
+                ? { fibConfig: { ...stroke.fibConfig, lineWidth: 1 } }
+                : {}),
+              ...(Array.isArray(stroke.sandboxShapes)
+                ? {
+                    sandboxShapes: stroke.sandboxShapes.map((sh) => {
+                      const isFilled = filledSandboxKinds.has(sh.kind);
+                      return {
+                        ...sh,
+                        width: 1,
+                        ...(isFilled
+                          ? {
+                              showBorder: false,
+                              fillOpacity:
+                                typeof sh.fillOpacity === 'number' && sh.fillOpacity > 0
+                                  ? sh.fillOpacity
+                                  : 0.16,
+                            }
+                          : {}),
+                      };
+                    }),
+                  }
+                : {}),
+            };
+            return nextStroke;
+          });
+          if (changed) {
+            localStorage.setItem(key, JSON.stringify(updated));
+          }
+        }
+        localStorage.setItem(MIGRATION_KEY, '1');
+      } catch {}
+    };
     const [penStrokes, setPenStrokes] = useState<PenStroke[]>(() => {
       ensurePenWidth1pxMigrated();
+      ensureAiDrawingsProfessionalStyleMigrated();
       try {
         const saved = localStorage.getItem(`masterfx_pen_doodles_${symbolInfo.id}`);
         if (saved) {
@@ -2930,7 +3012,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const shColor = resolveInk(sh.color || stroke.color);
           const shFill = sh.fillColor || sh.color || stroke.fillColor || stroke.color;
           const shFillAlpha = typeof sh.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, sh.fillOpacity)) : 0;
-          const shWidth = typeof sh.width === 'number' ? Math.max(0.75, Math.min(6, sh.width)) : 1.5;
+          const shWidth = typeof sh.width === 'number' ? Math.max(0.75, Math.min(6, sh.width)) : 1;
           const shLw = shWidth < 1 ? snapHairlineWidth(shWidth, activeDpr) : snapLineWidth(shWidth, activeDpr);
           const shDash = lineStyleToDash(sh.style || 'SOLID', shWidth);
           const shFontPx = typeof sh.fontSize === 'number' ? Math.max(8, Math.min(18, sh.fontSize)) : 9.5;
@@ -3007,23 +3089,29 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ctx.rect(xMin - 2, yMin - 2, curW + 4, h + 4);
               ctx.clip();
             }
-            if (shFillAlpha > 0) {
-              ctx.globalAlpha = globalAlpha * shFillAlpha;
+            const effectiveFillAlpha = shFillAlpha > 0 ? shFillAlpha : sh.showBorder !== true ? 0.16 : 0;
+            if (effectiveFillAlpha > 0) {
+              ctx.globalAlpha = globalAlpha * effectiveFillAlpha;
               ctx.fillStyle = shFill;
               drawRoundedRect(xMin, yMin, w, h, rx);
               ctx.fill();
             }
-            ctx.globalAlpha = globalAlpha * 0.92;
-            ctx.strokeStyle = shColor;
-            ctx.lineWidth = shLw.width;
-            ctx.setLineDash(shDash);
-            drawRoundedRect(xMin, yMin, w, h, rx);
-            ctx.stroke();
+            if (sh.showBorder === true) {
+              ctx.globalAlpha = globalAlpha * 0.92;
+              ctx.strokeStyle = shColor;
+              ctx.lineWidth = shLw.width;
+              ctx.setLineDash(shDash);
+              drawRoundedRect(xMin, yMin, w, h, rx);
+              ctx.stroke();
+            }
 
             if (sh.midline) {
-              const midY = snapStrokeCoord((yMin + yMax) / 2, activeDpr, shLw.physicalPx);
+              const midLw = snapLineWidth(1, activeDpr);
+              const midY = snapStrokeCoord((yMin + yMax) / 2, activeDpr, midLw.physicalPx);
+              ctx.strokeStyle = shColor;
+              ctx.lineWidth = midLw.width;
               ctx.setLineDash([4, 3]);
-              ctx.globalAlpha = globalAlpha * 0.7;
+              ctx.globalAlpha = globalAlpha * 0.65;
               ctx.beginPath();
               ctx.moveTo(xMin, midY);
               ctx.lineTo(xMax, midY);
@@ -3152,17 +3240,20 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             }
             if (sh.kind === 'polygon' && pts.length >= 3 && shapeP >= 0.92) {
               ctx.closePath();
-              if (shFillAlpha > 0) {
-                ctx.globalAlpha = globalAlpha * shFillAlpha * Math.min(1, (shapeP - 0.92) / 0.08);
+              const polyFillAlpha = shFillAlpha > 0 ? shFillAlpha : sh.showBorder !== true ? 0.16 : 0;
+              if (polyFillAlpha > 0) {
+                ctx.globalAlpha = globalAlpha * polyFillAlpha * Math.min(1, (shapeP - 0.92) / 0.08);
                 ctx.fillStyle = shFill;
                 ctx.fill();
                 ctx.globalAlpha = globalAlpha;
               }
             }
-            ctx.strokeStyle = shColor;
-            ctx.lineWidth = shLw.width;
-            ctx.setLineDash(shDash);
-            ctx.stroke();
+            if (sh.kind !== 'polygon' || sh.showBorder === true) {
+              ctx.strokeStyle = shColor;
+              ctx.lineWidth = shLw.width;
+              ctx.setLineDash(shDash);
+              ctx.stroke();
+            }
 
             if (sh.arrowEnd && shapeP >= 0.9) {
               drawMiniArrowHead(prevTipX, prevTipY, tipX, tipY, shColor, shLw.width);
@@ -3191,17 +3282,20 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.save();
             ctx.beginPath();
             ctx.ellipse(cx, cy, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * shapeP);
-            if (shFillAlpha > 0 && shapeP >= 0.65) {
+            const ellipseFillAlpha = shFillAlpha > 0 ? shFillAlpha : sh.showBorder !== true ? 0.16 : 0;
+            if (ellipseFillAlpha > 0 && shapeP >= 0.65) {
               const fillFade = Math.min(1, (shapeP - 0.65) / 0.35);
-              ctx.globalAlpha = globalAlpha * shFillAlpha * fillFade;
+              ctx.globalAlpha = globalAlpha * ellipseFillAlpha * fillFade;
               ctx.fillStyle = shFill;
               ctx.fill();
               ctx.globalAlpha = globalAlpha;
             }
-            ctx.strokeStyle = shColor;
-            ctx.lineWidth = shLw.width;
-            ctx.setLineDash(shDash);
-            ctx.stroke();
+            if (sh.showBorder === true) {
+              ctx.strokeStyle = shColor;
+              ctx.lineWidth = shLw.width;
+              ctx.setLineDash(shDash);
+              ctx.stroke();
+            }
             if (sh.label && labelAlpha > 0.01) {
               ctx.globalAlpha = globalAlpha * labelAlpha;
               ctx.setLineDash([]);
@@ -3244,24 +3338,28 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               const by = Math.max(4, p0.y - bh - 12);
 
               if (sh.kind === 'callout') {
+                const calloutLw = snapLineWidth(1, activeDpr);
                 ctx.strokeStyle = shColor;
-                ctx.lineWidth = 1.1;
+                ctx.lineWidth = calloutLw.width;
                 ctx.beginPath();
                 ctx.moveTo(p0.x, p0.y);
                 ctx.lineTo(bx + bw / 2, by + bh);
                 ctx.stroke();
                 ctx.fillStyle = shColor;
                 ctx.beginPath();
-                ctx.arc(p0.x, p0.y, 3, 0, Math.PI * 2);
+                ctx.arc(p0.x, p0.y, 2.5, 0, Math.PI * 2);
                 ctx.fill();
               }
 
-              ctx.fillStyle = isDarkChart ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.95)';
-              ctx.strokeStyle = shColor;
-              ctx.lineWidth = 1.2;
+              ctx.fillStyle = isDarkChart ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.92)';
               drawRoundedRect(bx, by, bw, bh, 5);
               ctx.fill();
-              ctx.stroke();
+              if (sh.showBorder === true) {
+                const pillLw = snapLineWidth(1, activeDpr);
+                ctx.strokeStyle = shColor;
+                ctx.lineWidth = pillLw.width;
+                ctx.stroke();
+              }
 
               ctx.font = shFont;
               ctx.fillStyle = shTextCol;

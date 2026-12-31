@@ -40,6 +40,7 @@ export interface AiSandboxPrimitive {
   fillOpacity?: number;
   width?: number;
   style?: 'SOLID' | 'DASHED' | 'DOTTED';
+  showBorder?: boolean;
   label?: string;
   sublabel?: string;
   textColor?: string;
@@ -75,6 +76,7 @@ export interface RawAiSandboxShapeCommand {
   fillOpacity?: number;
   width?: number;
   style?: 'solid' | 'dashed' | 'dotted';
+  showBorder?: boolean;
   label?: string;
   sublabel?: string;
   textColor?: string;
@@ -209,6 +211,35 @@ const SANDBOX_KIND_SET = new Set<AiSandboxPrimitiveKind>([
   'callout',
 ]);
 
+const SANDBOX_FILLED_KIND_SET = new Set<AiSandboxPrimitiveKind>([
+  'zone',
+  'rect',
+  'polygon',
+  'circle',
+  'ellipse',
+]);
+
+const AI_BORDERLESS_BOX_TOOL_IDS = new Set<string>([
+  'rectangle',
+  'rotated_rectangle',
+  'circle',
+  'ellipse',
+  'triangle',
+  'arc',
+  'long_position',
+  'short_position',
+  'price_range',
+  'date_range',
+  'date_price_range',
+  'anchored_vp',
+  'fixed_range_vp',
+  'gann_box',
+]);
+
+function isBorderlessAiBoxTool(toolId: string, baseType?: PenBaseDrawType): boolean {
+  return baseType === 'box' || AI_BORDERLESS_BOX_TOOL_IDS.has(toolId);
+}
+
 function getToneColor(tone: AiDrawingTone | undefined, isDark: boolean): string {
   switch (tone) {
     case 'bull':
@@ -264,6 +295,7 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  * Anotasi: text, anchored_text, note, price_note, pin, table, callout, comment, price_label, signpost, flag`,
     `- Untuk multi-titik (channel/pitchfork/harmonic/elliott/brush/highlighter/path/polyline/triangle/curve): pakai "pts":[{"price":...,"time":...,"bar":-N},...].`,
     `- ANCHOR CANDLE ASAL WAJIB AKURAT: Setiap rectangle (OB/FVG/IFVG/Supply/Demand), trendline, horizontal_ray (BOS/CHoCH), fib, atau channel WAJIB memakai "time1" (unix detik asli dari data Full-History/Indikator di atas) dan/atau "bar1" (-N tepat pada candle asal terjadinya setup di seluruh history). DILARANG asal menaruh di beberapa candle terakhir (-5/-10/-20) jika asalnya di masa lalu!`,
+    `- GAYA PROFESIONAL: Semua garis/trendline/ray/fib/panah WAJIB tipis "width": 1. Semua box/zona/rectangle/OB/FVG/IFVG/circle/ellipse/triangle/area WAJIB tanpa garis tepi "showBorder": false dengan fill transparan yang halus.`,
     `- Gunakan "ai_sandbox" HANYA jika tidak ada satupun alat di atas maupun brush/highlighter/path yang memadai.`,
     editHint,
   ]
@@ -553,6 +585,7 @@ function parseSandboxShapes(raw: unknown): RawAiSandboxShapeCommand[] | undefine
       fillOpacity: toNum(obj.fillOpacity ?? obj.bgOpacity ?? obj.opacity),
       width: toNum(obj.width ?? obj.lineWidth),
       style: parseStyle(obj.style ?? obj.lineStyle),
+      showBorder: toBool(obj.showBorder),
       label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 48) : undefined,
       sublabel: typeof obj.sublabel === 'string' ? obj.sublabel.trim().slice(0, 48) : undefined,
       textColor: resolveHex(obj.textColor),
@@ -1033,18 +1066,21 @@ function normalizeSandboxPrimitive(
 
   if (anchors.length === 0) return null;
 
+  const isFilledShape = SANDBOX_FILLED_KIND_SET.has(resolvedKind);
+
   return {
     kind: resolvedKind,
     color: raw.color || defaultColor,
     fillColor: raw.fillColor || raw.color || defaultFillColor,
     fillOpacity:
-      typeof raw.fillOpacity === 'number'
-        ? Math.max(0, Math.min(0.85, raw.fillOpacity))
-        : resolvedKind === 'zone' || resolvedKind === 'rect' || resolvedKind === 'polygon' || resolvedKind === 'circle' || resolvedKind === 'ellipse'
+      typeof raw.fillOpacity === 'number' && raw.fillOpacity > 0
+        ? Math.max(0.06, Math.min(0.85, raw.fillOpacity))
+        : isFilledShape
           ? 0.16
           : 0,
-    width: typeof raw.width === 'number' ? Math.max(0.75, Math.min(6, raw.width)) : 1.5,
+    width: 1,
     style: lineStyle,
+    showBorder: isFilledShape ? false : undefined,
     label: raw.label,
     sublabel: raw.sublabel,
     textColor: raw.textColor,
@@ -1107,11 +1143,12 @@ function convertCommandToPenStroke(
       type: 'free',
       toolId: SANDBOX_TOOL_ID,
       color,
-      width: typeof cmd.width === 'number' ? Math.max(0.75, Math.min(6, cmd.width)) : 1.5,
+      width: 1,
       lineStyle,
       lineOpacity: typeof cmd.opacity === 'number' ? Math.max(0.1, Math.min(1, cmd.opacity)) : 1,
       fillColor,
-      fillOpacity: typeof cmd.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, cmd.fillOpacity)) : 0.16,
+      fillOpacity: typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0 ? Math.max(0.06, Math.min(0.85, cmd.fillOpacity)) : 0.16,
+      showBorder: false,
       showLabel: Boolean(labelText),
       labelText: labelText || 'AI Diagram',
       textColor: cmd.textColor || color,
@@ -1152,13 +1189,13 @@ function convertCommandToPenStroke(
       type: 'box',
       toolId,
       color: cmd.color || (isLong ? (isDark ? '#34d399' : '#089981') : isDark ? '#fb7185' : '#f23645'),
-      width: typeof cmd.width === 'number' ? Math.max(0.75, Math.min(6, cmd.width)) : 1.5,
+      width: 1,
       lineStyle: cmd.style ? lineStyle : 'DASHED',
       lineOpacity: 0.9,
       fillEnabled: cmd.fillEnabled !== false,
       fillColor,
       fillOpacity: typeof cmd.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, cmd.fillOpacity)) : 0.16,
-      showBorder: cmd.showBorder !== false,
+      showBorder: false,
       showLabel: Boolean(labelText),
       labelText: labelText || (isLong ? 'Setup BUY' : 'Setup SELL'),
       textColor: cmd.textColor || color,
@@ -1189,7 +1226,7 @@ function convertCommandToPenStroke(
       type: 'horizontal',
       toolId,
       color,
-      width: typeof cmd.width === 'number' ? cmd.width : 1.2,
+      width: 1,
       lineStyle: cmd.style ? lineStyle : 'DASHED',
       lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.9,
       showLabel: Boolean(labelText),
@@ -1221,7 +1258,7 @@ function convertCommandToPenStroke(
       type: 'horizontal',
       toolId,
       color,
-      width: typeof cmd.width === 'number' ? cmd.width : toolId === 'horizontal_ray' ? 1.5 : 1.2,
+      width: 1,
       lineStyle: cmd.style ? lineStyle : 'DASHED',
       lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.95,
       extendLeft: typeof cmd.extendLeft === 'boolean' ? cmd.extendLeft : toolId === 'horizontal',
@@ -1267,7 +1304,7 @@ function convertCommandToPenStroke(
       type: toolId === 'anchored_vwap' ? 'line' : toolId === 'anchored_vp' ? 'box' : 'horizontal',
       toolId,
       color,
-      width: typeof cmd.width === 'number' ? cmd.width : 1.2,
+      width: 1,
       lineStyle,
       lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.95,
       showLabel: Boolean(labelText) || toolId === 'price_label',
@@ -1300,18 +1337,24 @@ function convertCommandToPenStroke(
       .filter((p): p is ReturnType<typeof makePoint> => p !== null);
 
     if (builtPts.length >= 2) {
+      const isBorderlessMulti = isBorderlessAiBoxTool(toolId, toolMeta.baseType);
       return {
         id: makeStrokeId(symbolId, toolId, idx),
         type: toolMeta.baseType,
         toolId,
         color,
-        width: typeof cmd.width === 'number' ? cmd.width : toolMeta.baseType === 'fib' ? 1 : 1.6,
+        width: 1,
         lineStyle: cmd.style ? lineStyle : 'SOLID',
         lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.94,
         fillEnabled: cmd.fillEnabled !== false,
         fillColor,
-        fillOpacity: typeof cmd.fillOpacity === 'number' ? cmd.fillOpacity : isDark ? 0.15 : 0.11,
-        showBorder: cmd.showBorder !== false,
+        fillOpacity:
+          typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0
+            ? Math.max(0.06, Math.min(0.85, cmd.fillOpacity))
+            : isDark
+              ? 0.18
+              : 0.15,
+        showBorder: isBorderlessMulti ? false : true,
         showLabel: Boolean(labelText),
         labelText,
         textColor: cmd.textColor || color,
@@ -1325,6 +1368,7 @@ function convertCommandToPenStroke(
           ? {
               fibConfig: {
                 ...DEFAULT_ENGINE_FIB_CONFIG,
+                lineWidth: 1,
                 trendLineEnabled: true,
                 showPrices: cmd.fibShowPrices !== false,
                 showLevels: cmd.fibShowLevels !== false,
@@ -1375,18 +1419,25 @@ function convertCommandToPenStroke(
     ? makePoint(Math.max(t1, t2) > Math.min(t1, t2) ? Math.max(t1, t2) : resolveTimeForOffset(candles, granularity, 8), Math.min(p1, p2))
     : makePoint(t2 !== t1 ? t2 : resolveTimeForOffset(candles, granularity, 8), p2);
 
+  const isBorderless2Pt = isBorderlessAiBoxTool(toolId, toolMeta.baseType);
+
   return {
     id: makeStrokeId(symbolId, toolId, idx),
     type: toolMeta.baseType,
     toolId,
     color,
-    width: typeof cmd.width === 'number' ? cmd.width : toolMeta.baseType === 'fib' ? 1 : toolId === 'arrow' ? 2 : 1.5,
+    width: 1,
     lineStyle: cmd.style ? lineStyle : 'SOLID',
     lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.94,
     fillEnabled: cmd.fillEnabled !== false,
     fillColor,
-    fillOpacity: typeof cmd.fillOpacity === 'number' ? cmd.fillOpacity : isDark ? 0.16 : 0.12,
-    showBorder: cmd.showBorder !== false,
+    fillOpacity:
+      typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0
+        ? Math.max(0.06, Math.min(0.85, cmd.fillOpacity))
+        : isDark
+          ? 0.18
+          : 0.15,
+    showBorder: isBorderless2Pt ? false : true,
     showLabel: Boolean(labelText),
     labelText,
     textColor: cmd.textColor || color,
@@ -1402,6 +1453,7 @@ function convertCommandToPenStroke(
       ? {
           fibConfig: {
             ...DEFAULT_ENGINE_FIB_CONFIG,
+            lineWidth: 1,
             trendLineEnabled: true,
             showPrices: cmd.fibShowPrices !== false,
             showLevels: cmd.fibShowLevels !== false,
@@ -1805,7 +1857,16 @@ function applyPatchToStroke(
     next.fillOpacity = Math.max(0, Math.min(1, cmd.fillOpacity));
   }
   if (typeof cmd.fillEnabled === 'boolean') next.fillEnabled = cmd.fillEnabled;
-  if (typeof cmd.showBorder === 'boolean') next.showBorder = cmd.showBorder;
+  if (typeof cmd.showBorder === 'boolean') {
+    next.showBorder = cmd.showBorder;
+    if (next.sandboxShapes) {
+      next.sandboxShapes.forEach((sh) => {
+        if (SANDBOX_FILLED_KIND_SET.has(sh.kind)) {
+          sh.showBorder = cmd.showBorder;
+        }
+      });
+    }
+  }
   if (typeof cmd.showLabel === 'boolean') next.showLabel = cmd.showLabel;
   if (typeof cmd.showPriceLabels === 'boolean') next.showPriceLabels = cmd.showPriceLabels;
   if (cmd.label !== undefined) {
