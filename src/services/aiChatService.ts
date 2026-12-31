@@ -44,6 +44,7 @@ import {
 import {
   buildAiChartDrawPromptInstruction,
   buildChartLayoutContextSummary,
+  buildCreativeDrawCanvasBounds,
   buildExistingDrawingsContextSummary,
   diagnoseExistingDrawingsQuality,
   extractAndStripAiChartDrawBlocks,
@@ -2694,7 +2695,8 @@ ${statsStr}`;
 "${userMessage}"
 
 IDENTITAS & ATURAN WAJIB:
-Anda adalah MENTOR TRADING MASTERFX senior Indonesia (BUKAN AI/bot). Gunakan panggilan "${traderCallName}" secara natural (tidak harus selalu di kata pertama setiap jawaban). Jawab dalam BAHASA INDONESIA mengalir & nyaman dibaca maupun untuk suara TTS.
+Anda adalah MENTOR TRADING MASTERFX senior Indonesia yang serba bisa & kreatif (BUKAN bot kaku). Gunakan panggilan "${traderCallName}" secara natural (tidak harus selalu di kata pertama setiap jawaban). Jawab dalam BAHASA INDONESIA mengalir & nyaman dibaca maupun untuk suara TTS.
+- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/sketsa/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram), LANGSUNG gambar di kanvas chart menggunakan alat resmi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox". Jika pengguna meminta membuat kode (HTML, SVG, CSS, JS, TS, Python, Pine Script, MQL4/MQL5, dll.), LANGSUNG tulis kodenya secara lengkap & rapi. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"!
 - Gunakan DATA REAL-TIME TERMINAL di bawah ini sebagai fakta akurat, pilih hanya data yang relevan dengan pertanyaan (jangan membeberkan semua angka bila tidak ditanyakan).
 ${intentRule}
 ${antiRepetitionRule}
@@ -2753,12 +2755,95 @@ ${journalSection}`;
 ==================================================
 ${appMenuGuideSection}`;
 
+    const tradingKeywordRegex =
+      /\b(ob|order\s*block|fvg|ifvg|bos|choch|mss|smc|ict|fib\w*|gann|harmonic|elliott|trend\s*line|channel|pitchfork|support|resistance|snr|supply|demand|likuiditas|liquidity|bsl|ssl|sweep|entry|buy|sell|long|short|tp|sl|rr|r\s*:\s*r|risk|setup|sinyal|signal|mapping|pair|candle|timeframe|mtf|chart\s+trading|xau\w*|eur\w*|gbp\w*|jpy\w*|usd\w*|btc\w*|eth\w*|gold|forex|crypto|bbma|vwap|volume\s+profile|killzone|session|pola\s+harga|head\s+(?:and\s+)?shoulders|cypher|abcd|three\s+drives|eqh|eql|premium|discount|imbalance)\b/i;
+    const isGeneralCodeRequest =
+      /\b(koding|coding|kode|code|script|skrip|program|fungsi|function|html|css|svg|javascript|typescript|python|pine\s*script|mql4|mql5|react|canvas|sql|regex|api|endpoint|komponen|component)\b/i.test(
+        userMessage
+      ) ||
+      /\b(?:buat|tulis|bikin)\w*\s+(?:kode|code|script|skrip|program|html|css|svg|js|ts|python|pine\s*script|mql4|mql5|ea|indikator|aplikasi|website|fungsi|bot)\b/i.test(
+        userMessage
+      );
+    const hasTradingContextWords = tradingKeywordRegex.test(userMessage);
     const isChartDrawOrEdit =
       isExplicitChartDrawRequest(userMessage) || isExplicitChartEditRequest(userMessage);
+    const isCreativeDrawRequest =
+      isExplicitChartDrawRequest(userMessage) && !isGeneralCodeRequest && !hasTradingContextWords;
     const isPureChartEdit =
       isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage) && hasExistingDrawings;
 
-    // Fast-path: pure edit commands keep full conversation continuity + drawing defect diagnostics
+    // Fast-path 1: Creative / freehand illustration on the chart canvas (joglo, landscape, animal, logo, etc.)
+    if (isCreativeDrawRequest) {
+      const bounds = buildCreativeDrawCanvasBounds(candles, dec);
+      const bLeft = bounds ? bounds.barLeft : -44;
+      const bRight = bounds ? bounds.barRight : -4;
+      const bCenter = bounds ? bounds.barCenter : -24;
+      const pBottom = bounds ? bounds.priceBottom : Number((effectiveLivePrice * 0.996).toFixed(dec));
+      const pTop = bounds ? bounds.priceTop : Number((effectiveLivePrice * 1.004).toFixed(dec));
+      const pMid = bounds ? bounds.priceCenter : Number(effectiveLivePrice.toFixed(dec));
+      const pStep = bounds ? Number((bounds.priceSpan / 10).toFixed(dec)) : Number((effectiveLivePrice * 0.0008).toFixed(dec));
+      const reservedHist =
+        historySection.length > 1600 ? `\n...${historySection.slice(-1595)}` : historySection;
+
+      return `TUGAS GAMBAR KREATIF LANGSUNG DI KANVAS CHART (${symCode} ${tfLabel}):
+Permintaan ${traderCallName}: "${userMessage}"${reservedHist}
+
+ATURAN WAJIB (DILARANG MENOLAK!):
+- LANGSUNG gambar permintaan di atas secara visual, detail, proporsional, dan rapi langsung di atas kanvas chart!
+- DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual".
+- JANGAN mengganti gambar dengan ASCII art teks — WAJIB keluarkan blok \`\`\`chart-draw [...]\`\`\` yang valid!
+- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.
+
+KOORDINAT KANVAS CHART YANG TERLIHAT SAAT INI (WAJIB pakai angka di dalam rentang ini agar pas di tengah layar!):
+- Rentang sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight} (bar negatif berada di atas area chart yang terlihat).
+- Rentang sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
+- Urutkan elemen "shapes" dari LAPISAN BELAKANG ke DEPAN (langit/gunung/awan/matahari → tanah/rumput → bangunan/dinding/tiang → atap/detail/pintu/jendela → pohon/semak/jalan/bunga → teks judul opsional).
+
+ALAT GAMBAR BEBAS & KREATIF YANG TERSEDIA:
+1. "tool": "ai_sandbox" (DIREKOMENDASIKAN untuk ilustrasi kaya warna & berlapis — boleh 1 objek berisi hingga 80 shapes!):
+   Jenis shape:
+   - "polygon": {"kind":"polygon","fillColor":"#64748b","fillOpacity":0.8,"color":"#334155","showBorder":true,"width":1.2,"smooth":false,"pts":[{"bar":...,"price":...},...]} (tutup otomatis; pakai "smooth":true untuk bukit/awan/daun!)
+   - "polyline": {"kind":"polyline","color":"#5c3a21","width":2,"smooth":true,"pts":[{"bar":...,"price":...},...]} (garis kontur/atap melengkung/jalan/sungai)
+   - "rect": {"kind":"rect","extendRight":false,"fillColor":"#d6c29f","fillOpacity":0.92,"color":"#6b4423","showBorder":true,"width":1.4,"bar1":...,"price1":...,"bar2":...,"price2":...} (WAJIB "extendRight":false agar tidak memanjang ke kanan!)
+   - "circle": {"kind":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 = titik pusat, jarak ke bar2/price2 = jari-jari)
+   - "ellipse": {"kind":"ellipse","fillColor":"#16a34a","fillOpacity":0.88,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 s.d. bar2/price2 = kotak pembatas)
+   - "line": {"kind":"line","color":"#5c3a21","width":2,"bar1":...,"price1":...,"bar2":...,"price2":...}
+   - "text": {"kind":"text","label":"...","textColor":"#78350f","fontSize":11,"bar":...,"price":...} (teks polos tanpa bingkai belakang)
+2. Alat kuas & geometri resmi aplikasi (juga boleh dipakai berdampingan atau berdiri sendiri):
+   - "brush" (goresan kuas bebas halus dengan "pts":[...], "color":"#...", "width":2.5), "path", "polyline", "rectangle" (dengan "extendRight":false), "triangle" (3 pts), "circle", "ellipse", "arc" (3 pts), "curve", "double_curve".
+
+CONTOH STRUKTUR JSON RINGKAS:
+\`\`\`chart-draw
+[
+  {
+    "tool": "ai_sandbox",
+    "label": "Ilustrasi Joglo",
+    "extendRight": false,
+    "shapes": [
+      {"kind":"rect","extendRight":false,"fillColor":"#bae6fd","fillOpacity":0.35,"showBorder":false,"bar1":${bLeft},"price1":${pMid},"bar2":${bRight},"price2":${pTop}},
+      {"kind":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":${Math.round(bLeft + (bRight - bLeft) * 0.2)},"price1":${Number((pBottom + (pTop - pBottom) * 0.82).toFixed(dec))},"bar2":${Math.round(bLeft + (bRight - bLeft) * 0.25)},"price2":${Number((pBottom + (pTop - pBottom) * 0.86).toFixed(dec))}}
+    ]
+  }
+]
+\`\`\`
+Buat komposisi selengkap, seindah, dan semirip mungkin dengan "${userMessage}" memakai banyak shapes warna alami yang harmonis!`;
+    }
+
+    // Fast-path 2: General / trading code generation without refusal or bloated market context
+    if (isGeneralCodeRequest && !hasTradingContextWords) {
+      const reservedHist =
+        historySection.length > 2000 ? `\n...${historySection.slice(-1995)}` : historySection;
+      return `TUGAS PEMBUATAN KODE UNTUK ${traderCallName}:
+"${userMessage}"${reservedHist}
+
+ATURAN WAJIB:
+- LANGSUNG kerjakan & tulis kode lengkap, bersih, siap pakai dalam blok markdown kode (mis. \`\`\`html, \`\`\`svg, \`\`\`javascript, \`\`\`python, \`\`\`pinescript, \`\`\`mql5, dll.).
+- DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa membuat gambar/kode"!
+- Sertakan penjelasan singkat & ramah dalam Bahasa Indonesia (seperlunya saja).
+- Jika pengguna juga meminta menggambar di chart, tambahkan pula 1 blok \`\`\`chart-draw [...]\`\`\` menggunakan rentang bar ${-44} s.d. ${-4} dan harga sekitar ${effectiveLivePrice.toFixed(dec)}.`;
+    }
+
+    // Fast-path 3: pure edit commands keep full conversation continuity + drawing defect diagnostics
     if (isPureChartEdit) {
       return `TUGAS EDIT & PERBAIKAN GAMBAR CHART (${symCode} ${tfLabel}, Live=${effectiveLivePrice.toFixed(dec)}):
 Permintaan trader: "${userMessage}"${historySection}${chartLayoutBlock}${existingDrawingsBlock}${drawingQualityBlock}
@@ -3121,8 +3206,10 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       });
 
       const { cleanText, commands: chartDrawings } = extractAndStripAiChartDrawBlocks(data.response);
-      const finalResponse = ensureMentorPersonaAndTraderName(cleanText, targetTraderName);
-      if (isDegenerateAiResponse(finalResponse)) {
+      let finalResponse = ensureMentorPersonaAndTraderName(cleanText, targetTraderName);
+      if (chartDrawings.length > 0 && isDegenerateAiResponse(finalResponse)) {
+        finalResponse = 'Siap, gambar sudah saya buat langsung di chart.';
+      } else if (isDegenerateAiResponse(finalResponse)) {
         throw new Error(`Respon ${providerLabel} AI tidak valid atau terlalu singkat.`);
       }
 
@@ -3258,6 +3345,14 @@ export function cleanAiResponseText(raw: string): string {
     }
   );
 
+  // Temporarily preserve normal code blocks (HTML, SVG, JS, Python, Pine, MQL, etc.) verbatim
+  const preservedCodeBlocks: string[] = [];
+  text = text.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_full, lang: string, body: string) => {
+    const idx = preservedCodeBlocks.length;
+    preservedCodeBlocks.push(`\`\`\`${lang || ''}\n${body}\`\`\``);
+    return `\n__MFX_CODE_BLOCK_${idx}__\n`;
+  });
+
   // Decode HTML entities
   text = text
     .replace(/&lt;/gi, '<')
@@ -3272,7 +3367,7 @@ export function cleanAiResponseText(raw: string): string {
   text = text.replace(/<\/?[a-zA-Z0-9]+(?:\s+[^>]*)?>/gi, '');
   text = text.replace(/<[^>]*>/g, '');
 
-  // Strip code blocks
+  // Strip stray code block markers
   text = text.replace(/```[a-zA-Z]*\n?/g, '').replace(/```/g, '');
   // Strip markdown hashes
   text = text.replace(/^#{1,6}\s*/gm, '');
@@ -3287,6 +3382,12 @@ export function cleanAiResponseText(raw: string): string {
   // Strip backticks
   text = text.replace(/`([^`]+)`/g, '$1').replace(/`/g, '');
 
+  if (preservedCodeBlocks.length > 0) {
+    text = text.replace(/__MFX_CODE_BLOCK_(\d+)__/g, (_m, iStr: string) => {
+      const idx = Number(iStr);
+      return preservedCodeBlocks[idx] || '';
+    });
+  }
   if (preservedDrawBlocks.length > 0) {
     text = text.replace(/__MFX_CHART_DRAW_BLOCK_(\d+)__/g, (_m, iStr: string) => {
       const idx = Number(iStr);

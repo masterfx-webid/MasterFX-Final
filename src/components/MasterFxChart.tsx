@@ -3285,6 +3285,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const textFontSize = stroke.fontSize || 9.5;
       const textFontPrefix = `${stroke.textItalic ? 'italic ' : ''}${stroke.textBold !== false ? 'bold ' : ''}`;
       const activeTextColor = resolveInk(stroke.textColor || stroke.color);
+      const isAiDrawing = typeof stroke.id === 'string' && stroke.id.startsWith('ai_plan_');
 
       const measureLabelCutout = (
         text: string,
@@ -3793,18 +3794,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 ctx.fill();
               }
 
-              ctx.fillStyle = isDarkChart ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.92)';
-              drawRoundedRect(bx, by, bw, bh, 5);
-              ctx.fill();
-              if (sh.showBorder === true) {
-                const pillLw = snapLineWidth(1, activeDpr);
-                ctx.strokeStyle = shColor;
-                ctx.lineWidth = pillLw.width;
-                ctx.stroke();
-              }
-
               ctx.font = shFont;
-              ctx.fillStyle = shTextCol;
+              ctx.fillStyle = resolveInk(shTextCol || shColor);
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
               ctx.fillText(sh.label, bx + bw / 2, sh.sublabel ? by + shFontPx * 0.65 + 3 : by + bh / 2 + 0.5);
@@ -3975,39 +3966,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         ctx.globalAlpha = 1;
         if (trimmedLabel) {
           ctx.font = hFontStr;
-          const labelW = ctx.measureText(trimmedLabel).width;
-          const labelPadX = 4;
-          const labelPadY = 2;
-          const labelBoxH = textFontSize + labelPadY * 2;
           // Push right-aligned labels left of the price tag so they never collide on the same edge
           let drawLabelX = hLabelX;
           if (toolId !== 'vertical' && hLabelAlign === 'right' && shouldShowPriceTag && priceTagWidth > 0) {
             drawLabelX = Math.min(hLabelX, chartDrawWidth - priceTagWidth - 10);
           }
-          // Subtle readable pill backdrop matching chart background so text stays sharp over candles/boxes
-          const boxLeft =
-            hLabelAlign === 'right'
-              ? drawLabelX - labelW - labelPadX
-              : hLabelAlign === 'center'
-                ? drawLabelX - labelW / 2 - labelPadX
-                : drawLabelX - labelPadX;
-          const boxTop =
-            hLabelBaseline === 'bottom'
-              ? hLabelY - labelBoxH + labelPadY
-              : hLabelBaseline === 'middle'
-                ? hLabelY - labelBoxH / 2
-                : hLabelY - labelPadY;
-          ctx.save();
-          ctx.fillStyle = isDarkChart ? 'rgba(19, 23, 34, 0.78)' : 'rgba(255, 255, 255, 0.84)';
-          ctx.beginPath();
-          if (typeof ctx.roundRect === 'function') {
-            ctx.roundRect(boxLeft, boxTop, labelW + labelPadX * 2, labelBoxH, 3);
-          } else {
-            ctx.rect(boxLeft, boxTop, labelW + labelPadX * 2, labelBoxH);
-          }
-          ctx.fill();
-          ctx.restore();
-
           ctx.fillStyle = activeTextColor;
           ctx.textAlign = hLabelAlign;
           ctx.textBaseline = hLabelBaseline;
@@ -4205,23 +4168,25 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             const r = Math.min(5, bw / 2, bh / 2);
 
             ctx.save();
-            ctx.globalAlpha = 0.86;
-            ctx.fillStyle = bgCol;
-            ctx.beginPath();
-            ctx.moveTo(bx + r, by);
-            ctx.lineTo(bx + bw - r, by);
-            ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
-            ctx.lineTo(bx + bw, by + bh - r);
-            ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
-            ctx.lineTo(bx + r, by + bh);
-            ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
-            ctx.lineTo(bx, by + r);
-            ctx.quadraticCurveTo(bx, by, bx + r, by);
-            ctx.closePath();
-            ctx.fill();
+            if (!isAiDrawing) {
+              ctx.globalAlpha = 0.86;
+              ctx.fillStyle = bgCol;
+              ctx.beginPath();
+              ctx.moveTo(bx + r, by);
+              ctx.lineTo(bx + bw - r, by);
+              ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+              ctx.lineTo(bx + bw, by + bh - r);
+              ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+              ctx.lineTo(bx + r, by + bh);
+              ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+              ctx.lineTo(bx, by + r);
+              ctx.quadraticCurveTo(bx, by, bx + r, by);
+              ctx.closePath();
+              ctx.fill();
+            }
 
             ctx.globalAlpha = 1;
-            ctx.fillStyle = posCfg.textColor || '#ffffff';
+            ctx.fillStyle = isAiDrawing ? resolveInk(bgCol) : (posCfg.textColor || '#ffffff');
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             lines.forEach((ln, idx) => {
@@ -4813,18 +4778,23 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const bh = Math.max(18, fz + 8);
           const bx = cx - tw / 2;
           const by = cy - bh / 2;
-          const bgFill = annCfg.textBgColor || postCol;
-          ctx.fillStyle = bgFill;
-          ctx.globalAlpha = Math.max(0.15, annCfg.textBgOpacity || 0.92);
-          traceRoundedRect(bx, by, tw, bh, 2);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-          if (annCfg.textBorderEnabled || isSelected) {
-            ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
-            ctx.lineWidth = 1;
-            ctx.stroke();
+          if (!isAiDrawing) {
+            const bgFill = annCfg.textBgColor || postCol;
+            ctx.fillStyle = bgFill;
+            ctx.globalAlpha = Math.max(0.15, annCfg.textBgOpacity || 0.92);
+            traceRoundedRect(bx, by, tw, bh, 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            if (annCfg.textBorderEnabled || isSelected) {
+              ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
+              ctx.lineWidth = 1;
+              ctx.stroke();
+            }
+            ctx.fillStyle = stroke.textColor || (isColorLight(bgFill) ? '#131722' : '#ffffff');
+          } else {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = resolveInk(stroke.color || postCol);
           }
-          ctx.fillStyle = stroke.textColor || (isColorLight(bgFill) ? '#131722' : '#ffffff');
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(txt, cx, cy);
@@ -4860,20 +4830,26 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const bx = topX - tw / 2;
           const by = topY - bh;
 
-          ctx.fillStyle = annCfg.textBgEnabled
-            ? annCfg.textBgColor
-            : isDarkChart
-              ? '#1e222d'
-              : '#ffffff';
-          ctx.globalAlpha = annCfg.textBgEnabled ? Math.max(0.15, annCfg.textBgOpacity) : 0.96;
-          traceRoundedRect(bx, by, tw, bh, 2);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-          ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderEnabled ? annCfg.textBorderColor : (isDarkChart ? '#363a45' : '#e5e5e5'));
-          ctx.lineWidth = isSelected ? 1.25 : 1;
-          ctx.stroke();
+          if (!isAiDrawing) {
+            ctx.fillStyle = annCfg.textBgEnabled
+              ? annCfg.textBgColor
+              : isDarkChart
+                ? '#1e222d'
+                : '#ffffff';
+            ctx.globalAlpha = annCfg.textBgEnabled ? Math.max(0.15, annCfg.textBgOpacity) : 0.96;
+            traceRoundedRect(bx, by, tw, bh, 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderEnabled ? annCfg.textBorderColor : (isDarkChart ? '#363a45' : '#e5e5e5'));
+            ctx.lineWidth = isSelected ? 1.25 : 1;
+            ctx.stroke();
+          } else {
+            ctx.globalAlpha = 1;
+          }
 
-          ctx.fillStyle = rawTxt ? resolveInk(stroke.textColor || (isDarkChart ? '#f0f0f0' : '#131722')) : '#737373';
+          ctx.fillStyle = rawTxt
+            ? resolveInk(isAiDrawing ? (stroke.textColor || stroke.color || (isDarkChart ? '#f0f0f0' : '#131722')) : (stroke.textColor || (isDarkChart ? '#f0f0f0' : '#131722')))
+            : '#737373';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(txt, topX, by + bh / 2);
@@ -4914,17 +4890,22 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const bh = Math.max(18, fz + 8);
           const bx = topX - tw / 2;
           const by = topY - bh / 2;
-          ctx.fillStyle = bgCol;
-          ctx.globalAlpha = Math.max(0.2, annCfg.textBgOpacity || 0.94);
-          traceRoundedRect(bx, by, tw, bh, 2);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-          if (annCfg.textBorderEnabled || isSelected) {
-            ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
-            ctx.lineWidth = 1;
-            ctx.stroke();
+          if (!isAiDrawing) {
+            ctx.fillStyle = bgCol;
+            ctx.globalAlpha = Math.max(0.2, annCfg.textBgOpacity || 0.94);
+            traceRoundedRect(bx, by, tw, bh, 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            if (annCfg.textBorderEnabled || isSelected) {
+              ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
+              ctx.lineWidth = 1;
+              ctx.stroke();
+            }
+            ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff');
+          } else {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = resolveInk(stroke.color || bgCol);
           }
-          ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff');
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(txt, topX, topY);
@@ -4957,17 +4938,22 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.lineTo(bx, cy);
           ctx.stroke();
 
-          ctx.fillStyle = bgCol;
-          ctx.globalAlpha = Math.max(0.2, annCfg.textBgOpacity || 0.94);
-          traceRoundedRect(bx, by, tw, bh, 2);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-          if (annCfg.textBorderEnabled || isSelected) {
-            ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
-            ctx.lineWidth = 1;
-            ctx.stroke();
+          if (!isAiDrawing) {
+            ctx.fillStyle = bgCol;
+            ctx.globalAlpha = Math.max(0.2, annCfg.textBgOpacity || 0.94);
+            traceRoundedRect(bx, by, tw, bh, 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            if (annCfg.textBorderEnabled || isSelected) {
+              ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
+              ctx.lineWidth = 1;
+              ctx.stroke();
+            }
+            ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff');
+          } else {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = resolveInk(stroke.color || bgCol);
           }
-          ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff');
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(txt, bx + tw / 2, cy);
@@ -5052,17 +5038,21 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.closePath();
           }
 
-          ctx.fillStyle = bgCol;
-          ctx.globalAlpha = Math.max(0.1, annCfg.textBgOpacity);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-          ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || (isDarkChart ? '#363a45' : '#e5e5e5'));
-          ctx.lineWidth = annCfg.textBorderWidth || 1;
-          ctx.setLineDash(lineStyleToDash(annCfg.textBorderStyle, annCfg.textBorderWidth || 1));
-          ctx.stroke();
+          if (!isAiDrawing) {
+            ctx.fillStyle = bgCol;
+            ctx.globalAlpha = Math.max(0.1, annCfg.textBgOpacity);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || (isDarkChart ? '#363a45' : '#e5e5e5'));
+            ctx.lineWidth = annCfg.textBorderWidth || 1;
+            ctx.setLineDash(lineStyleToDash(annCfg.textBorderStyle, annCfg.textBorderWidth || 1));
+            ctx.stroke();
+          } else {
+            ctx.globalAlpha = 1;
+          }
 
           ctx.fillStyle = rawTxt
-            ? resolveInk(stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff'))
+            ? resolveInk(isAiDrawing ? (stroke.textColor || stroke.color || (isDarkChart ? '#f0f0f0' : '#131722')) : (stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff')))
             : '#737373';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -5101,16 +5091,21 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.quadraticCurveTo(bx, by, bx + r, by);
           ctx.closePath();
 
-          ctx.fillStyle = bgCol;
-          ctx.globalAlpha = Math.max(0.2, annCfg.textBgOpacity || 0.94);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-          if (annCfg.textBorderEnabled || isSelected) {
-            ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
-            ctx.lineWidth = annCfg.textBorderWidth || 1;
-            ctx.stroke();
+          if (!isAiDrawing) {
+            ctx.fillStyle = bgCol;
+            ctx.globalAlpha = Math.max(0.2, annCfg.textBgOpacity || 0.94);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            if (annCfg.textBorderEnabled || isSelected) {
+              ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
+              ctx.lineWidth = annCfg.textBorderWidth || 1;
+              ctx.stroke();
+            }
+            ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff');
+          } else {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = resolveInk(stroke.color || bgCol);
           }
-          ctx.fillStyle = stroke.textColor || (isColorLight(bgCol) ? '#131722' : '#ffffff');
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(txt, bx + tw / 2, by + bh / 2);
@@ -5424,14 +5419,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const boxX = align === 'center' ? cx - boxW / 2 : align === 'right' ? cx - boxW : cx;
         const boxY = cy - boxH / 2;
 
-        if (annCfg.textBgEnabled) {
+        if (!isAiDrawing && annCfg.textBgEnabled) {
           ctx.fillStyle = annCfg.textBgColor;
           ctx.globalAlpha = Math.max(0.05, annCfg.textBgOpacity);
           traceRoundedRect(boxX, boxY, boxW, boxH, 2);
           ctx.fill();
           ctx.globalAlpha = 1;
         }
-        if (annCfg.textBorderEnabled || isSelected) {
+        if ((!isAiDrawing && annCfg.textBorderEnabled) || isSelected) {
           ctx.strokeStyle = isSelected ? '#ea580c' : (annCfg.textBorderColor || '#e5e5e5');
           ctx.lineWidth = annCfg.textBorderEnabled ? (annCfg.textBorderWidth || 1) : 1;
           ctx.setLineDash(
@@ -7643,30 +7638,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.save();
           ctx.globalAlpha = 1;
           ctx.font = rectFont;
-          const rMetrics = ctx.measureText(rectText);
-          const rPadX = 4;
-          const rPadY = 2;
-          const rBoxH = textFontSize + rPadY * 2;
-          const rBoxLeft =
-            rectHAlign === 'center'
-              ? rectTx - rMetrics.width / 2 - rPadX
-              : rectHAlign === 'right'
-                ? rectTx - rMetrics.width - rPadX
-                : rectTx - rPadX;
-          const rBoxTop =
-            rectVAlign === 'middle'
-              ? rectTy - rBoxH / 2
-              : rectVAlign === 'bottom'
-                ? rectTy - rBoxH + rPadY
-                : rectTy - rPadY;
-          ctx.fillStyle = isDarkChart ? 'rgba(19, 23, 34, 0.72)' : 'rgba(255, 255, 255, 0.80)';
-          ctx.beginPath();
-          if (typeof ctx.roundRect === 'function') {
-            ctx.roundRect(rBoxLeft, rBoxTop, rMetrics.width + rPadX * 2, rBoxH, 3);
-          } else {
-            ctx.rect(rBoxLeft, rBoxTop, rMetrics.width + rPadX * 2, rBoxH);
-          }
-          ctx.fill();
           ctx.fillStyle = activeTextColor;
           ctx.textAlign = rectHAlign;
           ctx.textBaseline = rectBaseline;
