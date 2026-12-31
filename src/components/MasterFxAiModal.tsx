@@ -23,6 +23,11 @@ import {
   Plus,
   Trash2,
   RefreshCw,
+  Brain,
+  Search,
+  Bot,
+  Zap,
+  Sparkles,
 } from 'lucide-react';
 import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings, ChartSettings } from '../types';
 import {
@@ -46,8 +51,10 @@ import { AiTerminalSandbox } from './AiTerminalSandbox';
 import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
 import { journalService } from '../services/journalService';
 import { validateAiChartDrawings } from '../utils/aiChartMappingValidator';
+import { AI_COGNITIVE_MODE_OPTIONS } from '../utils/aiCognitiveEngine';
 import {
   createInitialTraceSteps,
+  type AiCognitiveMode,
   type AiTraceCallbackPayload,
   type AiTraceEvent,
   type AiTracePipelineStep,
@@ -281,6 +288,18 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const [isMicMuted, setIsMicMuted] = useState<boolean>(true);
   const [inputMessage, setInputMessage] = useState<string>('');
   const [isModelMenuOpen, setIsModelMenuOpen] = useState<boolean>(false);
+  const [isModeMenuOpen, setIsModeMenuOpen] = useState<boolean>(false);
+  const [cognitiveMode, setCognitiveMode] = useState<AiCognitiveMode>(() => {
+    try {
+      const saved = localStorage.getItem('mfx_ai_cognitive_mode');
+      if (saved === 'auto' || saved === 'fast' || saved === 'thinking' || saved === 'research' || saved === 'agent') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'auto';
+  });
   const [showComposerWhileSpeaking, setShowComposerWhileSpeaking] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [mindMapUpdateNonce, setMindMapUpdateNonce] = useState<number>(0);
@@ -322,6 +341,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   });
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
   const activeAbortCtrl = useRef<AbortController | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const streamRafRef = useRef<number | null>(null);
@@ -357,16 +377,22 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     }
   }, [voiceState]);
 
-  // Close inline AI model popover on outside click or Escape
+  // Close inline AI model/mode popovers on outside click or Escape
   useEffect(() => {
-    if (!isModelMenuOpen) return;
+    if (!isModelMenuOpen && !isModeMenuOpen) return;
     const handleOutside = (e: MouseEvent | TouchEvent) => {
       if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
         setIsModelMenuOpen(false);
       }
+      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
+        setIsModeMenuOpen(false);
+      }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsModelMenuOpen(false);
+      if (e.key === 'Escape') {
+        setIsModelMenuOpen(false);
+        setIsModeMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('touchstart', handleOutside);
@@ -376,7 +402,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       document.removeEventListener('touchstart', handleOutside);
       document.removeEventListener('keydown', handleEsc);
     };
-  }, [isModelMenuOpen]);
+  }, [isModelMenuOpen, isModeMenuOpen]);
 
   // Subscribe to speech synthesis state & live subtitle captions
   useEffect(() => {
@@ -427,7 +453,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     ): AiTracePipelineStep[] => {
       const setState = (key: AiTraceStepKey, state: AiTraceStepState) => ({ key, state });
       const updates: Partial<Record<AiTraceStepKey, AiTraceStepState>> = {};
-      if (stage === 'INIT' || stage === 'SCAN') {
+      if (stage === 'INIT' || stage === 'SCAN' || stage === 'RAG' || stage === 'AGENT' || stage === 'RESEARCH' || stage === 'THINK') {
         updates.context = 'active';
       } else if (stage === 'CONTEXT') {
         updates.context = 'done';
@@ -593,6 +619,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               payload.meta?.completionTokens !== undefined ? payload.meta.completionTokens : run.completionTokens,
             fallbackFrom: payload.meta?.fallbackFrom || run.fallbackFrom,
             fromCache: payload.meta?.fromCache !== undefined ? payload.meta.fromCache : run.fromCache,
+            cognitiveMode: payload.meta?.cognitiveMode || run.cognitiveMode,
+            ragCount: payload.meta?.ragCount !== undefined ? payload.meta.ragCount : run.ragCount,
+            sources: payload.meta?.sources || run.sources,
+            agentSteps: payload.meta?.agentSteps || run.agentSteps,
             streamText:
               run.streamText && run.streamText.length > 0
                 ? run.streamText
@@ -1147,6 +1177,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
       setInputMessage('');
       setIsModelMenuOpen(false);
+      setIsModeMenuOpen(false);
       setPendingDrawingConfirm(null);
       isLoadingRef.current = true;
       setIsLoading(true);
@@ -1191,6 +1222,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           reqSignal,
           {
             skipCache,
+            reasoningMode: cognitiveMode,
             onTrace: (payload) => {
               if (reqId === requestSeqRef.current) {
                 appendTraceEvent(runId, payload);
@@ -1402,6 +1434,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   model: response.model,
                   chartDrawCount: appliedDrawCount > 0 ? appliedDrawCount : undefined,
                   chartDrawLabels: appliedDrawLabels.length > 0 ? appliedDrawLabels : undefined,
+                  cognitiveMode: response.cognitiveMode,
+                  sources: response.sources,
+                  agentSteps: response.agentSteps,
                 }
               : m
           )
@@ -2400,6 +2435,37 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                 })}
                               </div>
                             )}
+
+                            {!msg.isTyping && ((msg.sources && msg.sources.length > 0) || (msg.agentSteps && msg.agentSteps.length > 0)) && (
+                              <details className="mt-2 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#fafafa] dark:bg-[#161922] px-2.5 py-1.5 text-[10.5px]">
+                                <summary className="cursor-pointer select-none font-mono-num font-bold text-[#525252] dark:text-[#b3b3b3] flex items-center gap-1.5">
+                                  <span className="text-[#ea580c] dark:text-[#fb923c] uppercase">
+                                    {msg.cognitiveMode || 'thinking'}
+                                  </span>
+                                  <span>
+                                    · {msg.sources?.length || 0} sumber RAG
+                                    {msg.agentSteps && msg.agentSteps.length > 0 ? ` · ${msg.agentSteps.length} alat` : ''}
+                                  </span>
+                                </summary>
+                                <div className="mt-1.5 space-y-1 pt-1.5 border-t border-[#e5e5e5] dark:border-[#2a2e39] text-[#525252] dark:text-[#9ca3af]">
+                                  {msg.agentSteps?.map((step, sIdx) => (
+                                    <div key={`ag-${sIdx}`} className="font-mono-num text-[10px] break-words">
+                                      <span className={step.status === 'warn' ? 'text-[#d97706] dark:text-[#fbbf24] font-semibold' : 'text-[#059669] dark:text-[#34d399] font-semibold'}>
+                                        {step.tool}
+                                      </span>
+                                      : {step.summary}
+                                    </div>
+                                  ))}
+                                  {msg.sources?.map((src) => (
+                                    <div key={`src-${src.id}`} className="text-[10px] leading-snug break-words">
+                                      <span className="font-mono-num font-bold text-[#0f766e] dark:text-[#5eead4]">[{src.id}]</span>{' '}
+                                      <span className="font-semibold text-[#131722] dark:text-[#e5e5e5]">{src.title}</span>
+                                      {src.ref ? ` (${src.ref})` : ''}
+                                    </div>
+                                  ))}
+                                </div>
+                              </details>
+                            )}
                           </div>
                         </div>
                       );
@@ -2535,18 +2601,22 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               className="w-full bg-transparent px-0.5 text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#8a8a8a] text-[13px] sm:text-[13.5px] outline-none font-medium leading-[22px] resize-none overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words min-h-[26px] max-h-[116px]"
             />
 
-            {/* Row 2: Symmetrical Toolbar (Model ▾ on left | Mic + Send/Stop on right) */}
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              {/* Left: Inline Model Switcher Dropdown */}
+            {/* Row 2: Symmetrical Toolbar (Model ▾ + Mode ▾ on left | Mic + Send/Stop on right) */}
+            <div className="flex items-center justify-between gap-1.5 pt-0.5">
+              {/* Left: Inline Model Switcher + Cognitive Mode Switcher */}
+              <div className="flex items-center gap-0.5 min-w-0">
               <div ref={modelMenuRef} className="relative min-w-0">
                   <button
                     type="button"
                     id="btn_select_ai_model"
-                    onClick={() => setIsModelMenuOpen((open) => !open)}
+                    onClick={() => {
+                      setIsModeMenuOpen(false);
+                      setIsModelMenuOpen((open) => !open);
+                    }}
                     aria-haspopup="listbox"
                     aria-expanded={isModelMenuOpen}
                     title={`Ganti model AI (aktif: ${activeXemaruxModelName})`}
-                    className="h-[36px] px-2.5 -ml-1 rounded-full flex items-center gap-1.5 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[180px] sm:max-w-[220px]"
+                    className="h-[34px] px-2 -ml-1 rounded-full flex items-center gap-1 text-[12px] sm:text-[12.5px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[140px] sm:max-w-[180px]"
                   >
                     <AiBrandIcon
                       brand={`${activeXemaruxModelObj?.id || 'xemarux'} ${activeXemaruxModelName} ${activeXemaruxModelObj?.vendor || ''}`}
@@ -2633,6 +2703,110 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     )}
                   </AnimatePresence>
                 </div>
+
+              {/* Cognitive Mode Switcher: Auto / Cepat / Thinking / Deep Research / Agentic */}
+              <div ref={modeMenuRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  id="btn_select_ai_mode"
+                  onClick={() => {
+                    setIsModelMenuOpen(false);
+                    setIsModeMenuOpen((open) => !open);
+                  }}
+                  aria-haspopup="listbox"
+                  aria-expanded={isModeMenuOpen}
+                  title="Pilih mode penalaran AI (Thinking / Deep Research / Agentic / RAG)"
+                  className={`h-[34px] px-2 rounded-full flex items-center gap-1 text-[11.5px] sm:text-[12px] font-semibold transition-colors cursor-pointer ${
+                    cognitiveMode === 'auto'
+                      ? 'text-[#525252] dark:text-[#b3b3b3] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39]'
+                      : 'text-[#ea580c] dark:text-[#fb923c] bg-[#ea580c]/10 hover:bg-[#ea580c]/15'
+                  }`}
+                >
+                  {cognitiveMode === 'thinking' ? (
+                    <Brain className="w-3.5 h-3.5 shrink-0" />
+                  ) : cognitiveMode === 'research' ? (
+                    <Search className="w-3.5 h-3.5 shrink-0" />
+                  ) : cognitiveMode === 'agent' ? (
+                    <Bot className="w-3.5 h-3.5 shrink-0" />
+                  ) : cognitiveMode === 'fast' ? (
+                    <Zap className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {AI_COGNITIVE_MODE_OPTIONS.find((o) => o.id === cognitiveMode)?.shortLabel || 'Auto'}
+                  </span>
+                </button>
+
+                <AnimatePresence>
+                  {isModeMenuOpen && (
+                    <motion.div
+                      role="listbox"
+                      aria-label="Pilih mode penalaran AI"
+                      initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                      transition={{ duration: 0.14 }}
+                      className="absolute bottom-[calc(100%+10px)] left-0 w-[250px] sm:w-[270px] rounded-2xl fintech-card border border-[#e5e5e5] dark:border-[#363a45] shadow-xl p-1.5 z-50"
+                    >
+                      <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                        Mode Penalaran + RAG
+                      </div>
+                      {AI_COGNITIVE_MODE_OPTIONS.map((opt) => {
+                        const isSelected = cognitiveMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => {
+                              setCognitiveMode(opt.id);
+                              try {
+                                localStorage.setItem('mfx_ai_cognitive_mode', opt.id);
+                              } catch {
+                                // ignore storage errors
+                              }
+                              setIsModeMenuOpen(false);
+                            }}
+                            className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
+                                : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2 min-w-0">
+                              <div className="mt-0.5 shrink-0">
+                                {opt.id === 'thinking' ? (
+                                  <Brain className="w-3.5 h-3.5" />
+                                ) : opt.id === 'research' ? (
+                                  <Search className="w-3.5 h-3.5" />
+                                ) : opt.id === 'agent' ? (
+                                  <Bot className="w-3.5 h-3.5" />
+                                ) : opt.id === 'fast' ? (
+                                  <Zap className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-[12px] font-semibold leading-tight">
+                                  {opt.label}
+                                </div>
+                                <div className="text-[10px] text-[#737373] dark:text-[#8a8a8a] leading-snug mt-0.5">
+                                  {opt.description}
+                                </div>
+                              </div>
+                            </div>
+                            {isSelected && <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+                          </button>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+              </div>
 
               {/* Right Group: Mic + Send/Stop */}
               <div className="flex items-center gap-1.5 shrink-0">

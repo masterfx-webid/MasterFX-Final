@@ -2,6 +2,10 @@ export type AiTraceStage =
   | 'INIT'
   | 'CONTEXT'
   | 'SCAN'
+  | 'RAG'
+  | 'AGENT'
+  | 'RESEARCH'
+  | 'THINK'
   | 'SESSION'
   | 'CACHE'
   | 'DISPATCH'
@@ -21,6 +25,25 @@ export type AiTraceRunStatus = 'idle' | 'running' | 'done' | 'aborted' | 'error'
 export type AiTraceStepKey = 'context' | 'prompt' | 'api' | 'parse' | 'output';
 
 export type AiTraceStepState = 'pending' | 'active' | 'done' | 'error' | 'aborted';
+
+export type AiCognitiveMode = 'auto' | 'fast' | 'thinking' | 'research' | 'agent';
+
+export interface AiCitationSource {
+  id: string;
+  kind: 'playbook' | 'news' | 'calendar' | 'journal' | 'memory' | 'ast' | 'chart';
+  title: string;
+  snippet: string;
+  score: number;
+  ref?: string;
+}
+
+export interface AiAgentToolStep {
+  tool: string;
+  status: 'ok' | 'skipped' | 'warn';
+  summary: string;
+  durationMs: number;
+  dataPoints?: number;
+}
 
 export interface AiTracePipelineStep {
   key: AiTraceStepKey;
@@ -53,6 +76,10 @@ export interface AiTraceCallbackPayload {
     completionTokens?: number;
     fallbackFrom?: string;
     fromCache?: boolean;
+    cognitiveMode?: Exclude<AiCognitiveMode, 'auto'>;
+    ragCount?: number;
+    sources?: AiCitationSource[];
+    agentSteps?: AiAgentToolStep[];
   };
 }
 
@@ -65,6 +92,10 @@ export interface AiTraceRun {
   timeframe: string;
   provider: string;
   model: string;
+  cognitiveMode?: Exclude<AiCognitiveMode, 'auto'>;
+  ragCount?: number;
+  sources?: AiCitationSource[];
+  agentSteps?: AiAgentToolStep[];
   status: AiTraceRunStatus;
   startedAt: number;
   endedAt?: number;

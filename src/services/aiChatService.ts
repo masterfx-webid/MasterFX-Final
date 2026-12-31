@@ -53,9 +53,15 @@ import {
   type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
 import type { PenStroke } from '../components/MasterFxChart';
-import type { AiTraceCallback } from '../types/aiTrace';
+import type {
+  AiAgentToolStep,
+  AiCitationSource,
+  AiCognitiveMode,
+  AiTraceCallback,
+} from '../types/aiTrace';
 import { classifyAiIntent } from '../utils/aiStructuredSchemas';
 import { buildPrecisionChartMapSummary } from '../utils/aiChartMappingValidator';
+import { runCognitiveEngine, type ResolvedCognitiveMode } from '../utils/aiCognitiveEngine';
 
 function createAbortError(message = 'Permintaan AI dibatalkan.'): Error {
   if (typeof DOMException !== 'undefined') {
@@ -99,6 +105,7 @@ export interface AiSendOptions {
   onTrace?: AiTraceCallback;
   onStreamChunk?: (chunk: AiStreamChunkPayload) => void;
   skipCache?: boolean;
+  reasoningMode?: AiCognitiveMode;
 }
 
 /**
@@ -228,6 +235,9 @@ export interface AiChatResponse {
   fromCache?: boolean;
   xemaruxAccount?: XemaruxAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
+  cognitiveMode?: ResolvedCognitiveMode;
+  sources?: AiCitationSource[];
+  agentSteps?: AiAgentToolStep[];
 }
 
 export interface ChatMessage {
@@ -241,6 +251,9 @@ export interface ChatMessage {
   model?: string;
   chartDrawCount?: number;
   chartDrawLabels?: string[];
+  cognitiveMode?: ResolvedCognitiveMode;
+  sources?: AiCitationSource[];
+  agentSteps?: AiAgentToolStep[];
 }
 
 export interface JournalMarketContextData {
@@ -2964,30 +2977,39 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       prompt = `${prompt}\n\n${precisionChartMap}`;
     }
 
-    // Attach real AST project map, hybrid retrieval, blast-radius & project memory for engineering tasks
+    // Attach real AST project map, Deep RAG research, blast-radius & project memory for engineering/research tasks
     let engineeringMatchedCount = 0;
-    if (classification.requiresProjectMap) {
+    let externalAstSources: AiCitationSource[] = [];
+    let backendAgentSteps: AiAgentToolStep[] = [];
+    const requestedMode: AiCognitiveMode = options.reasoningMode || 'auto';
+    const needsBackendResearch =
+      classification.requiresProjectMap ||
+      (requestedMode === 'research' && classification.intent === 'engineering') ||
+      (requestedMode === 'agent' && classification.intent === 'engineering');
+
+    if (needsBackendResearch) {
       try {
         const engCtrl = new AbortController();
-        const engTimer = setTimeout(() => engCtrl.abort(), 4500);
+        const engTimer = setTimeout(() => engCtrl.abort(), 5000);
         const onParentStop = () => engCtrl.abort();
         signal?.addEventListener('abort', onParentStop, { once: true });
         try {
-          const engResp = await fetch('/api/ai/engineering/search', {
+          const engResp = await fetch('/api/ai/engineering/research', {
             method: 'POST',
             headers: aiConfigService.getRequestHeaders(),
             credentials: 'include',
             body: JSON.stringify({
               query: userMessage,
               limit: 6,
-              includePromptPackage: true,
             }),
             signal: engCtrl.signal,
           });
           if (engResp.ok) {
             const engData = await engResp.json().catch(() => null);
             if (engData?.ok && typeof engData.contextText === 'string' && engData.contextText.trim()) {
-              engineeringMatchedCount = Array.isArray(engData.matches) ? engData.matches.length : 0;
+              engineeringMatchedCount = Array.isArray(engData.matchedFiles) ? engData.matchedFiles.length : 0;
+              if (Array.isArray(engData.sources)) externalAstSources = engData.sources;
+              if (Array.isArray(engData.agentSteps)) backendAgentSteps = engData.agentSteps;
               prompt = `${engData.contextText}\n\n=== KONTEKS APLIKASI & INSTRUKSI PENGGUNA ===\n${prompt}`;
             }
           }
@@ -3000,22 +3022,106 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       }
     }
 
+    // Run Professional Cognitive Engine: Thinking + Deep Research + Agentic AI + Hybrid RAG
+    const cognitive = runCognitiveEngine({
+      query: userMessage,
+      requestedMode,
+      classification,
+      symbolCode: symCode,
+      granularitySec: context.granularity,
+      livePrice: context.livePrice || 0,
+      candles: Array.isArray(context.candles) ? context.candles : [],
+      smcData: context.smcData,
+      newsHeadlines: context.newsHeadlines,
+      upcomingEvents: context.upcomingEvents,
+      journalBalance: context.journalData?.summary?.balance,
+      journalEquity: context.journalData?.summary?.equity,
+      journalOpenCount: context.journalData?.openTrades?.length,
+      journalClosedTrades: (context.journalData?.closedTrades || []).slice(-60).map((t) => ({
+        symbol: t.symbol,
+        side: (t as any).type || (t as any).side,
+        profit: Number((t as any).profit ?? (t as any).netProfit ?? 0),
+        lots: Number((t as any).lots ?? (t as any).volume ?? 0),
+        closedAt: (t as any).closeTime || (t as any).closedAt,
+      })),
+      recentMessages: history.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+      externalAstSources,
+    });
+
+    const combinedAgentSteps: AiAgentToolStep[] = [...backendAgentSteps, ...cognitive.agentSteps];
+    if (cognitive.promptBlock) {
+      prompt = `${cognitive.promptBlock}\n\n${prompt}`;
+    }
+
+    if (cognitive.ragSources.length > 0) {
+      emit({
+        stage: 'RAG',
+        level: 'info',
+        message: `Hybrid RAG mengambil ${cognitive.ragSources.length} sumber bukti`,
+        detail: cognitive.ragSources
+          .slice(0, 4)
+          .map((s) => `[${s.id}] ${s.title}`)
+          .join(' • '),
+        meta: {
+          cognitiveMode: cognitive.resolvedMode,
+          ragCount: cognitive.ragSources.length,
+          sources: cognitive.ragSources,
+        },
+      });
+    }
+
+    if (combinedAgentSteps.length > 0) {
+      emit({
+        stage: 'AGENT',
+        level: combinedAgentSteps.some((s) => s.status === 'warn') ? 'warn' : 'success',
+        message: `Agent mengeksekusi ${combinedAgentSteps.length} alat analisis`,
+        detail: combinedAgentSteps.map((s) => `${s.tool}: ${s.summary}`).join(' • '),
+        meta: {
+          cognitiveMode: cognitive.resolvedMode,
+          agentSteps: combinedAgentSteps,
+        },
+      });
+    }
+
+    if (cognitive.resolvedMode === 'research') {
+      emit({
+        stage: 'RESEARCH',
+        level: cognitive.conflicts.length > 0 ? 'warn' : 'info',
+        message: `Deep Research: ${cognitive.confluences.length} konfluensi, ${cognitive.conflicts.length} konflik`,
+        detail: cognitive.conflicts[0] || cognitive.confluences[0] || cognitive.evidenceSummary,
+        meta: { cognitiveMode: 'research' },
+      });
+    } else if (cognitive.resolvedMode === 'thinking') {
+      emit({
+        stage: 'THINK',
+        level: 'info',
+        message: `Mode Thinking aktif (effort: ${cognitive.reasoningEffort})`,
+        detail: cognitive.evidenceSummary,
+        meta: { cognitiveMode: 'thinking' },
+      });
+    }
+
     const promptBuildMs = Math.max(1, Date.now() - promptBuildStart);
     const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
 
     emit({
       stage: 'CONTEXT',
       level: 'info',
-      message: `Prompt siap (${prompt.length.toLocaleString('id-ID')} karakter) • ${classification.intent}/${classification.complexity}`,
+      message: `Prompt siap (${prompt.length.toLocaleString('id-ID')} karakter) • ${cognitive.resolvedMode.toUpperCase()} • ${classification.intent}/${classification.complexity}`,
       detail: [
         `Histori ${history.length} pesan`,
         `${promptBuildMs} ms`,
         engineeringMatchedCount > 0 ? `${engineeringMatchedCount} file AST relevan` : '',
+        cognitive.ragSources.length > 0 ? `${cognitive.ragSources.length} RAG` : '',
       ]
         .filter(Boolean)
         .join(' • '),
       meta: {
         promptChars: prompt.length,
+        cognitiveMode: cognitive.resolvedMode,
+        ragCount: cognitive.ragSources.length,
+        sources: cognitive.ragSources,
+        agentSteps: combinedAgentSteps,
       },
     });
 
@@ -3053,7 +3159,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       isExplicitChartEditRequest(userMessage) ||
       (existingCount > 0 && isExplicitChartDrawRequest(userMessage));
     const lastHistTail = history.length > 0 ? (history[history.length - 1]?.content || '').slice(0, 48) : '';
-    const cacheKey = `${activeProvider}:${selectedModel}:${symCode}:${context.granularity}:${inv.signature}:d${existingCount}:h${history.length}:${lastHistTail}:${userMessage.trim().toLowerCase()}`;
+    const cacheKey = `${activeProvider}:${selectedModel}:${cognitive.resolvedMode}:${symCode}:${context.granularity}:${inv.signature}:d${existingCount}:h${history.length}:${lastHistTail}:${userMessage.trim().toLowerCase()}`;
 
     if (!options.skipCache && !isFollowUpChartAction) {
       const cached = aiResponseCache.get(cacheKey);
@@ -3164,6 +3270,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           aiProvider: activeProvider,
           xemaruxModel: selectedModel,
           taskComplexity: classification.complexity,
+          reasoningEffort: cognitive.reasoningEffort,
           ...(wantStream ? { stream: true } : {}),
         }),
         signal: controller.signal,
@@ -3489,6 +3596,9 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         fromCache: false,
         xemaruxAccount: account,
         chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
+        cognitiveMode: cognitive.resolvedMode,
+        sources: cognitive.ragSources.length > 0 ? cognitive.ragSources : undefined,
+        agentSteps: combinedAgentSteps.length > 0 ? combinedAgentSteps : undefined,
       };
       aiResponseCache.set(cacheKey, { data: xrxSuccess, time: Date.now() });
       return xrxSuccess;

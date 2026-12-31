@@ -20,6 +20,10 @@ export interface AiTerminalSandboxProps {
 const STAGE_TEXT_COLOR: Record<AiTraceStage, string> = {
   INIT: 'text-[#525252] dark:text-[#9ca3af]',
   SCAN: 'text-[#525252] dark:text-[#9ca3af]',
+  RAG: 'text-[#0f766e] dark:text-[#5eead4]',
+  AGENT: 'text-[#ea580c] dark:text-[#fb923c]',
+  RESEARCH: 'text-[#0284c7] dark:text-[#38bdf8]',
+  THINK: 'text-[#7c3aed] dark:text-[#c4b5fd]',
   CONTEXT: 'text-[#525252] dark:text-[#9ca3af]',
   SESSION: 'text-[#525252] dark:text-[#9ca3af]',
   CACHE: 'text-[#059669] dark:text-[#34d399]',
@@ -263,6 +267,15 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
                       · {run.promptTokens || 0}/{run.completionTokens || 0} tok
                     </span>
                   ) : null}
+                  {run.cognitiveMode && (
+                    <span className="font-semibold text-[#7c3aed] dark:text-[#c4b5fd]">
+                      {' '}
+                      · {run.cognitiveMode.toUpperCase()}
+                    </span>
+                  )}
+                  {run.ragCount && run.ragCount > 0 ? (
+                    <span> · {run.ragCount} RAG</span>
+                  ) : null}
                   {run.drawCount && run.drawCount > 0 ? (
                     <span> · {run.drawCount} gambar</span>
                   ) : null}
@@ -302,9 +315,39 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
                     </div>
                   ))}
 
+                  {run.agentSteps && run.agentSteps.length > 0 && (
+                    <div className="mt-1 border-l-2 border-[#ea580c]/50 pl-2.5 py-0.5 space-y-0.5 min-w-0">
+                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c]">
+                        agent tools ({run.agentSteps.length})
+                      </div>
+                      {run.agentSteps.map((step, sIdx) => (
+                        <div key={`${run.id}-ag-${sIdx}`} className="text-[10px] leading-snug text-[#525252] dark:text-[#cbd5e1] break-words [overflow-wrap:anywhere]">
+                          <span className={step.status === 'warn' ? 'text-[#d97706] dark:text-[#fbbf24] font-semibold' : step.status === 'ok' ? 'text-[#059669] dark:text-[#34d399] font-semibold' : 'text-[#737373]'}>
+                            {step.tool}
+                          </span>
+                          {' '}· {step.summary} ({step.durationMs} ms)
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {run.sources && run.sources.length > 0 && (
+                    <div className="mt-1 border-l-2 border-[#0f766e]/50 pl-2.5 py-0.5 space-y-0.5 min-w-0">
+                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#0f766e] dark:text-[#5eead4]">
+                        rag sources ({run.sources.length})
+                      </div>
+                      {run.sources.slice(0, 6).map((src) => (
+                        <div key={`${run.id}-src-${src.id}`} className="text-[10px] leading-snug text-[#525252] dark:text-[#94a3b8] break-words [overflow-wrap:anywhere]">
+                          <span className="font-bold text-[#0f766e] dark:text-[#5eead4]">[{src.id}]</span>{' '}
+                          {src.title}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   {hasReasoning && (
-                    <div className="mt-1.5 border-l-2 border-[#d4d4d4] dark:border-[#334155] pl-2.5 py-0.5 space-y-0.5 min-w-0">
-                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#64748b]">
+                    <div className="mt-1.5 border-l-2 border-[#7c3aed]/50 dark:border-[#a78bfa]/50 pl-2.5 py-0.5 space-y-0.5 min-w-0">
+                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#7c3aed] dark:text-[#c4b5fd]">
                         thinking
                       </div>
                       <div className="text-[10.5px] italic text-[#525252] dark:text-[#94a3b8] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-[1.55]">

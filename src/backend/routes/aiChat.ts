@@ -565,6 +565,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     let analysisType = '';
     let requestedXemaruxModelParam = '';
     let taskComplexity: 'simple' | 'moderate' | 'complex' | undefined;
+    let reasoningEffort: 'low' | 'medium' | 'high' | undefined;
     let wantStream = (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream');
 
     if (req.method === 'POST') {
@@ -581,6 +582,13 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
           body?.taskComplexity === 'complex'
         ) {
           taskComplexity = body.taskComplexity;
+        }
+        if (
+          body?.reasoningEffort === 'low' ||
+          body?.reasoningEffort === 'medium' ||
+          body?.reasoningEffort === 'high'
+        ) {
+          reasoningEffort = body.reasoningEffort;
         }
         if (body?.stream === true) wantStream = true;
       } catch {
@@ -661,6 +669,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
             env,
             signal: job.abortController.signal,
             taskComplexity,
+            reasoningEffort,
             onMeta: (info) => {
               pushJobEvent(job, {
                 type: 'model',

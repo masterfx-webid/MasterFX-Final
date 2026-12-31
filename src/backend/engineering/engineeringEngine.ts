@@ -23,6 +23,7 @@ import {
   recordProjectMemoryEntry,
   retrieveRelevantProjectContext,
 } from './contextMemoryEngine';
+import type { AiAgentToolStep, AiCitationSource } from '../../types/aiTrace';
 
 type AllowedCheck = AiVerificationResult['check'];
 
@@ -371,6 +372,190 @@ export function registerEngineeringRoutes(app: express.Express): void {
       ok: true,
       allPassed,
       results,
+    });
+  });
+
+  // 7. Deep RAG Research Package (AST + Dependency Graph + Project Memory with citations)
+  app.post('/api/ai/engineering/research', (req, res) => {
+    if (!isAuthorizedEngineeringRequest(req)) {
+      return res.status(401).json({ ok: false, error: 'Sesi atau origin tidak diizinkan.' });
+    }
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 1200) : '';
+    if (!query) {
+      return res.status(400).json({ ok: false, error: 'Parameter query diperlukan.' });
+    }
+    const limit = Math.max(2, Math.min(12, Number(req.body?.limit) || 6));
+    const startedAt = Date.now();
+    const agentSteps: AiAgentToolStep[] = [];
+    const sources: AiCitationSource[] = [];
+
+    // Step 1: Hybrid AST + Symbol + 1-hop dependency graph retrieval
+    const tAst = Date.now();
+    const retrieval = retrieveRelevantProjectContext(query, {
+      limit,
+      includeSnippets: true,
+    });
+    agentSteps.push({
+      tool: 'ast_hybrid_rag',
+      status: retrieval.matches.length > 0 ? 'ok' : 'skipped',
+      summary: `${retrieval.matches.length} file AST relevan ditemukan`,
+      durationMs: Math.max(1, Date.now() - tAst),
+      dataPoints: retrieval.matches.length,
+    });
+
+    retrieval.matches.forEach((m, idx) => {
+      sources.push({
+        id: `A${idx + 1}`,
+        kind: 'ast',
+        title: `${m.relPath} (${m.layer})`,
+        snippet: (m.matchedSymbols.length > 0
+          ? `Simbol: ${m.matchedSymbols.slice(0, 5).join(', ')}. `
+          : '') + (m.snippet || '').slice(0, 180),
+        score: m.score,
+        ref: m.apiRoutes.length > 0 ? m.apiRoutes[0] : m.layer,
+      });
+    });
+
+    // Step 2: Blast-radius dependency impact check
+    const tImp = Date.now();
+    const topFiles = retrieval.matches.slice(0, 3).map((m) => m.relPath);
+    const impact = topFiles.length > 0 ? projectMapEngine.analyzeImpact(topFiles) : null;
+    if (impact) {
+      agentSteps.push({
+        tool: 'blast_radius_analyzer',
+        status: impact.riskLevel === 'high' ? 'warn' : 'ok',
+        summary: `Risk=${impact.riskLevel.toUpperCase()} • ${impact.directDependents.length} direct / ${impact.transitiveDependents.length} transitive`,
+        durationMs: Math.max(1, Date.now() - tImp),
+        dataPoints: impact.directDependents.length + impact.transitiveDependents.length,
+      });
+    }
+
+    // Step 3: Relevant persistent project memory (secret-scrubbed)
+    const tMem = Date.now();
+    const memoryStore = loadProjectMemory();
+    const qTerms = new Set(retrieval.terms.map((t) => t.toLowerCase()));
+    const matchedMemory = memoryStore.entries
+      .filter((e) => {
+        if (qTerms.size === 0) return false;
+        const hay = `${e.summary} ${e.files.join(' ')}`.toLowerCase();
+        for (const t of qTerms) {
+          if (hay.includes(t)) return true;
+        }
+        return false;
+      })
+      .slice(-3);
+
+    matchedMemory.forEach((m, idx) => {
+      sources.push({
+        id: `M${idx + 1}`,
+        kind: 'memory',
+        title: `Memori Proyek [${m.kind}]`,
+        snippet: m.summary.slice(0, 200),
+        score: m.verified === true ? 3.5 : 2.2,
+        ref: m.files[0] || 'project-memory',
+      });
+    });
+    agentSteps.push({
+      tool: 'project_memory_rag',
+      status: matchedMemory.length > 0 ? 'ok' : 'skipped',
+      summary: `${matchedMemory.length} catatan memori relevan`,
+      durationMs: Math.max(1, Date.now() - tMem),
+      dataPoints: matchedMemory.length,
+    });
+
+    const promptPackage = buildCompactEngineeringContextPrompt(query);
+
+    return res.json({
+      ok: true,
+      elapsedMs: Math.max(1, Date.now() - startedAt),
+      sources,
+      agentSteps,
+      riskLevel: promptPackage.riskLevel,
+      contextText: promptPackage.contextText,
+      matchedFiles: promptPackage.matchedFiles,
+      matchedSymbols: promptPackage.matchedSymbols,
+    });
+  });
+
+  // 8. Allowlisted Read-Only Server Agentic Tool Runner
+  app.post('/api/ai/engineering/tools', async (req, res) => {
+    if (!isAuthorizedEngineeringRequest(req)) {
+      return res.status(401).json({ ok: false, error: 'Sesi atau origin tidak diizinkan.' });
+    }
+    const tool = String(req.body?.tool || '').trim();
+    const args = (req.body?.args && typeof req.body.args === 'object') ? req.body.args : {};
+    const startedAt = Date.now();
+
+    if (tool === 'ast_map_summary') {
+      const snap = projectMapEngine.buildOrRefresh(process.cwd(), false);
+      return res.json({
+        ok: true,
+        tool,
+        durationMs: Math.max(1, Date.now() - startedAt),
+        result: {
+          fileCount: snap.fileCount,
+          symbolCount: snap.symbolCount,
+          edgeCount: snap.edgeCount,
+          layerCounts: snap.layerCounts,
+          circularCount: snap.circularDependencies.length,
+          apiRouteCount: snap.apiRoutes.length,
+        },
+      });
+    }
+
+    if (tool === 'symbol_search') {
+      const query = typeof args.query === 'string' ? args.query.trim().slice(0, 400) : '';
+      if (!query) {
+        return res.status(400).json({ ok: false, error: 'args.query diperlukan.' });
+      }
+      const retrieval = retrieveRelevantProjectContext(query, { limit: 6, includeSnippets: true });
+      return res.json({
+        ok: true,
+        tool,
+        durationMs: Math.max(1, Date.now() - startedAt),
+        result: retrieval.matches,
+      });
+    }
+
+    if (tool === 'impact_analysis') {
+      const files = Array.isArray(args.files)
+        ? args.files.filter((f: unknown): f is string => typeof f === 'string' && f.trim().length > 0).slice(0, 12)
+        : [];
+      if (files.length === 0) {
+        return res.status(400).json({ ok: false, error: 'args.files diperlukan.' });
+      }
+      const impact = projectMapEngine.analyzeImpact(files);
+      return res.json({
+        ok: true,
+        tool,
+        durationMs: Math.max(1, Date.now() - startedAt),
+        result: impact,
+      });
+    }
+
+    if (tool === 'recent_memory') {
+      const store = loadProjectMemory();
+      return res.json({
+        ok: true,
+        tool,
+        durationMs: Math.max(1, Date.now() - startedAt),
+        result: store.entries.slice(-15),
+      });
+    }
+
+    if (tool === 'verify_typecheck') {
+      const result = await runAllowlistedVerification('typecheck');
+      return res.json({
+        ok: true,
+        tool,
+        durationMs: result.durationMs,
+        result,
+      });
+    }
+
+    return res.status(400).json({
+      ok: false,
+      error: 'Tool tidak diizinkan. Pilihan: ast_map_summary, symbol_search, impact_analysis, recent_memory, verify_typecheck.',
     });
   });
 }

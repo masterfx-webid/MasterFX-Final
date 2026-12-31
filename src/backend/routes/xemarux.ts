@@ -36,11 +36,20 @@ export interface XemaruxModelMeta {
 export const REASONING_MODEL_PATTERN =
   /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r|claude-opus-5|claude-fable|glm-?5|glm-?4\.5|kimi|minimax|qwen-?3)/i;
 
+const REASONING_EFFORT_CAPABLE_PATTERN =
+  /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:gemini-2\.5|gemini-3|deepseek-r)/i;
+
 const NO_SYSTEM_ROLE_PATTERN = /^(?:o1-mini|o1-preview)(?:[-.]|$)/i;
 
 const learnedModelQuirks = new Map<
   string,
-  { dropStreamOptions?: boolean; dropTemperature?: boolean; dropSystemRole?: boolean; updatedAt: number }
+  {
+    dropStreamOptions?: boolean;
+    dropTemperature?: boolean;
+    dropSystemRole?: boolean;
+    dropReasoningEffort?: boolean;
+    updatedAt: number;
+  }
 >();
 
 export function detectModelCapabilities(id: string, tier?: string): XemaruxModelCapabilities {
@@ -2604,6 +2613,7 @@ async function callXemaruxCompletionStream(params: {
   parentSignal?: AbortSignal;
   firstTokenTimeoutMs: number;
   totalTimeoutMs: number;
+  reasoningEffort?: 'low' | 'medium' | 'high';
   onTextDelta?: (delta: string) => void;
   onReasoningDelta?: (delta: string) => void;
 }): Promise<
@@ -2634,6 +2644,7 @@ async function callXemaruxCompletionStream(params: {
     parentSignal,
     firstTokenTimeoutMs,
     totalTimeoutMs,
+    reasoningEffort,
     onTextDelta,
     onReasoningDelta,
   } = params;
@@ -2641,6 +2652,9 @@ async function callXemaruxCompletionStream(params: {
   const caps = model.capabilities || detectModelCapabilities(model.id, model.tier);
   const quirk = learnedModelQuirks.get(model.id.toLowerCase());
   const isReasoningModel = caps.reasoning;
+  const supportsReasoningEffort =
+    REASONING_EFFORT_CAPABLE_PATTERN.test(model.id.trim().toLowerCase()) &&
+    !quirk?.dropReasoningEffort;
 
   let emittedAny = false;
   let emittedTextLen = 0;
@@ -2673,7 +2687,8 @@ async function callXemaruxCompletionStream(params: {
     useSystemRole: boolean,
     includeTemperature: boolean,
     includeStreamOptions = true,
-    useStream = true
+    useStream = true,
+    includeReasoningEffort = false
   ) => {
     if (parentSignal?.aborted) {
       const abortErr = new Error('Permintaan dibatalkan oleh klien.');
@@ -2717,6 +2732,9 @@ async function callXemaruxCompletionStream(params: {
     };
     if (useStream && includeStreamOptions) {
       body.stream_options = { include_usage: true };
+    }
+    if (includeReasoningEffort && reasoningEffort) {
+      body.reasoning_effort = reasoningEffort;
     }
     if (includeTemperature && !isReasoningModel) {
       body.temperature = 0.45;
@@ -2763,18 +2781,20 @@ async function callXemaruxCompletionStream(params: {
     caps.supportsSystemRole,
     caps.supportsTemperature,
     !quirk?.dropStreamOptions,
-    true
+    true,
+    Boolean(supportsReasoningEffort && reasoningEffort)
   );
   if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
     out.cleanupTimers();
     const idLower = model.id.toLowerCase();
-    // 1) Drop stream_options & temperature
-    out = await attempt(caps.supportsSystemRole, false, false, true);
+    // 1) Drop stream_options, temperature, and reasoning_effort
+    out = await attempt(caps.supportsSystemRole, false, false, true, false);
     if ('res' in out && out.res.ok) {
       learnedModelQuirks.set(idLower, {
         ...quirk,
         dropStreamOptions: true,
         dropTemperature: true,
+        ...(supportsReasoningEffort && reasoningEffort ? { dropReasoningEffort: true } : {}),
         updatedAt: Date.now(),
       });
     } else if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
@@ -3163,6 +3183,7 @@ export async function streamWithXemarux(
     systemPrompt?: string;
     signal?: AbortSignal;
     taskComplexity?: 'simple' | 'moderate' | 'complex';
+    reasoningEffort?: 'low' | 'medium' | 'high';
   } & XemaruxStreamCallbacks = {}
 ): Promise<
   | {
@@ -3263,6 +3284,7 @@ export async function streamWithXemarux(
       parentSignal: activeSignal,
       firstTokenTimeoutMs: i === 0 ? 60_000 : 35_000,
       totalTimeoutMs: 600_000,
+      reasoningEffort: options.reasoningEffort,
       onTextDelta: options.onTextDelta,
       onReasoningDelta: options.onReasoningDelta,
     });
