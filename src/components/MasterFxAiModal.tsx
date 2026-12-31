@@ -20,6 +20,9 @@ import {
   PenTool,
   Terminal,
   AudioLines,
+  Plus,
+  Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings } from '../types';
 import { aiChatService, ChatMessage, AppMarketContext, humanTf } from '../services/aiChatService';
@@ -51,6 +54,7 @@ import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from 
 import {
   applyAiDrawingMutations,
   buildAiChartPenStrokes,
+  hasDestructiveDrawingCommands,
   isExplicitChartEditRequest,
   parseDirectDrawingEditFromUserMessage,
   stripAiChartDrawBlocks,
@@ -233,11 +237,14 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   // Track active symbol ID to detect pair switches immediately
   const lastSymbolIdRef = useRef<string>(currentSymbol.id);
 
-  // Chat messages scoped per-symbol
+  // Chat messages scoped per-symbol (localStorage with sessionStorage fallback for lasting memory)
   const [localMessages, setLocalMessages] = useState<ChatMessage[]>(() => {
     try {
       const symbolKey = `masterfx_ai_chat_${currentSymbol.id}`;
-      const saved = sessionStorage.getItem(symbolKey) || sessionStorage.getItem(`master_scalping_ai_chat_${currentSymbol.id}`);
+      const saved =
+        localStorage.getItem(symbolKey) ||
+        sessionStorage.getItem(symbolKey) ||
+        sessionStorage.getItem(`master_scalping_ai_chat_${currentSymbol.id}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -261,6 +268,27 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   // View mode in the center: 'anime' for assistant visualizer, 'history' for discussion transcript, 'terminal' for live AI sandbox
   const [centerMode, setCenterMode] = useState<'anime' | 'history' | 'terminal'>('anime');
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
+  const [pendingDrawingConfirm, setPendingDrawingConfirm] = useState<
+    | {
+        kind: 'replace_or_append';
+        messageId: string;
+        symbolId: string;
+        newStrokes: PenStroke[];
+        summaryLabels: string[];
+        existingCount: number;
+      }
+    | {
+        kind: 'confirm_delete';
+        messageId: string;
+        symbolId: string;
+        nextStrokes: PenStroke[];
+        deletedCount: number;
+        summaryLabels: string[];
+        animateIds: string[];
+        label: string;
+      }
+    | null
+  >(null);
   const [isMicMuted, setIsMicMuted] = useState<boolean>(true);
   const [inputMessage, setInputMessage] = useState<string>('');
   const [isModelMenuOpen, setIsModelMenuOpen] = useState<boolean>(false);
@@ -578,10 +606,14 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       setVoiceState('idle');
       setTranscribedText('');
       setCurrentAiSentence('');
+      setPendingDrawingConfirm(null);
 
       const symbolKey = `masterfx_ai_chat_${currentSymbol.id}`;
       try {
-        const saved = sessionStorage.getItem(symbolKey) || sessionStorage.getItem(`master_scalping_ai_chat_${currentSymbol.id}`);
+        const saved =
+          localStorage.getItem(symbolKey) ||
+          sessionStorage.getItem(symbolKey) ||
+          sessionStorage.getItem(`master_scalping_ai_chat_${currentSymbol.id}`);
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) {
@@ -601,13 +633,20 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     }
   }, [currentSymbol.id, setMessages]);
 
-  // Persist session messages strictly scoped to the active symbol
+  // Persist messages strictly scoped to the active symbol (localStorage + sessionStorage backup)
   useEffect(() => {
     const symbolKey = `masterfx_ai_chat_${currentSymbol.id}`;
     try {
       if (messages.length > 0) {
-        sessionStorage.setItem(symbolKey, JSON.stringify(messages.slice(-20)));
+        const serialized = JSON.stringify(messages.slice(-30));
+        try {
+          localStorage.setItem(symbolKey, serialized);
+        } catch {
+          // fallback if localStorage quota reached
+        }
+        sessionStorage.setItem(symbolKey, serialized);
       } else {
+        localStorage.removeItem(symbolKey);
         sessionStorage.removeItem(symbolKey);
       }
     } catch {
@@ -742,8 +781,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     setVoiceState('idle');
     setTranscribedText('');
     setCurrentAiSentence('');
+    setPendingDrawingConfirm(null);
     try {
       const symbolKey = `masterfx_ai_chat_${currentSymbol.id}`;
+      localStorage.removeItem(symbolKey);
       sessionStorage.removeItem(symbolKey);
       sessionStorage.removeItem(`master_scalping_ai_chat_${currentSymbol.id}`);
     } catch {
@@ -751,6 +792,110 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     }
     onClearAiExecutionPlan?.(currentSymbol.id);
   }, [currentSymbol.id, cancelActiveRequest, setMessages, onClearAiExecutionPlan]);
+
+  // Execute or cancel pending chart drawing confirmation (safe default: keep existing untouched)
+  const handleConfirmPendingDrawing = useCallback(
+    (action: 'append' | 'replace' | 'delete' | 'cancel') => {
+      const pending = pendingDrawingConfirm;
+      if (!pending) return;
+      setPendingDrawingConfirm(null);
+
+      if (action === 'cancel') {
+        const cancelNote =
+          pending.kind === 'confirm_delete'
+            ? '\n\n_Penghapusan dibatalkan — gambar chart sebelumnya tetap tersimpan._'
+            : '\n\n_Gambar chart sebelumnya tetap dipertahankan._';
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === pending.messageId && !m.content.includes('tetap dipertahankan') && !m.content.includes('tetap tersimpan')
+              ? {
+                  ...m,
+                  content: `${m.content}${cancelNote}`,
+                  displayedContent: `${m.displayedContent || m.content}${cancelNote}`,
+                }
+              : m
+          )
+        );
+        return;
+      }
+
+      if (pending.kind === 'confirm_delete' && action === 'delete' && onApplyAllChartDrawings) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === pending.messageId
+              ? {
+                  ...m,
+                  chartDrawCount: pending.deletedCount,
+                  chartDrawLabels: pending.summaryLabels.length > 0 ? pending.summaryLabels : undefined,
+                }
+              : m
+          )
+        );
+        onClose();
+        window.setTimeout(() => {
+          onApplyAllChartDrawings(pending.symbolId, pending.nextStrokes, {
+            animateIds: pending.animateIds,
+            label: pending.label,
+          });
+        }, 120);
+        return;
+      }
+
+      if (pending.kind === 'replace_or_append') {
+        if (action === 'append' && onApplyAllChartDrawings) {
+          const existingIds = new Set(existingPenStrokes.map((s) => s.id));
+          const stamp = Date.now();
+          const uniqueNew = pending.newStrokes.map((s, idx) =>
+            existingIds.has(s.id)
+              ? { ...s, id: `${s.id}_add_${stamp}_${idx}` }
+              : s
+          );
+          const merged = [...existingPenStrokes, ...uniqueNew];
+          const newIds = uniqueNew.map((s) => s.id);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === pending.messageId
+                ? {
+                    ...m,
+                    chartDrawCount: uniqueNew.length,
+                    chartDrawLabels: pending.summaryLabels.length > 0 ? pending.summaryLabels : undefined,
+                  }
+                : m
+            )
+          );
+          onClose();
+          window.setTimeout(() => {
+            onApplyAllChartDrawings(pending.symbolId, merged, {
+              animateIds: newIds,
+              label:
+                pending.summaryLabels.length > 0
+                  ? `AI +${uniqueNew.length}: ${pending.summaryLabels.slice(0, 2).join(', ')}`
+                  : `AI: +${uniqueNew.length} gambar baru`,
+            });
+          }, 120);
+          return;
+        }
+        if (action === 'replace' && onApplyAiChartDrawings) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === pending.messageId
+                ? {
+                    ...m,
+                    chartDrawCount: pending.newStrokes.length,
+                    chartDrawLabels: pending.summaryLabels.length > 0 ? pending.summaryLabels : undefined,
+                  }
+                : m
+            )
+          );
+          onClose();
+          window.setTimeout(() => {
+            onApplyAiChartDrawings(pending.symbolId, pending.newStrokes, { animate: true });
+          }, 120);
+        }
+      }
+    },
+    [pendingDrawingConfirm, existingPenStrokes, onApplyAllChartDrawings, onApplyAiChartDrawings, onClose, setMessages]
+  );
 
   // Copy text to clipboard
   const handleCopy = useCallback((id: string, text: string) => {
@@ -922,6 +1067,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
       setInputMessage('');
       setIsModelMenuOpen(false);
+      setPendingDrawingConfirm(null);
       isLoadingRef.current = true;
       setIsLoading(true);
       setErrorNotice(null);
@@ -1000,6 +1146,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         let appliedDrawCount = 0;
         let appliedDrawLabels: string[] = [];
         let startPendingChartAnimation: (() => void) | null = null;
+        let awaitingDrawingConfirm = false;
 
         if (
           mutationCommands.length > 0 &&
@@ -1022,22 +1169,45 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               mutResult.summaryLabels.length > 0
                 ? `AI: ${mutResult.summaryLabels.slice(0, 2).join(', ')}`
                 : 'Modifikasi Gambar oleh AI';
-            if (animIds.length > 0) {
-              startPendingChartAnimation = () => {
+
+            // Always ask inline confirmation before deleting or clearing existing chart drawings
+            if (mutResult.deletedCount > 0 && hasDestructiveDrawingCommands(mutationCommands)) {
+              awaitingDrawingConfirm = true;
+              setPendingDrawingConfirm({
+                kind: 'confirm_delete',
+                messageId: placeholderId,
+                symbolId: targetSymbolId,
+                nextStrokes: mutResult.nextStrokes,
+                deletedCount: mutResult.deletedCount,
+                summaryLabels: mutResult.summaryLabels,
+                animateIds: animIds,
+                label: mutationLabel,
+              });
+              appendTraceEvent(runId, {
+                stage: 'DRAW',
+                level: 'warn',
+                message: `Menunggu konfirmasi hapus ${mutResult.deletedCount} gambar chart`,
+                detail: mutResult.summaryLabels.slice(0, 3).join(', ') || undefined,
+              });
+            } else {
+              // Non-destructive modify/add refinement applies safely while keeping all other drawings
+              if (animIds.length > 0) {
+                startPendingChartAnimation = () => {
+                  onApplyAllChartDrawings(targetSymbolId, mutResult.nextStrokes, {
+                    animateIds: animIds,
+                    label: mutationLabel,
+                  });
+                };
+              } else {
                 onApplyAllChartDrawings(targetSymbolId, mutResult.nextStrokes, {
                   animateIds: animIds,
                   label: mutationLabel,
                 });
-              };
-            } else {
-              onApplyAllChartDrawings(targetSymbolId, mutResult.nextStrokes, {
-                animateIds: animIds,
-                label: mutationLabel,
-              });
+              }
+              appliedDrawCount =
+                mutResult.modifiedIds.length + mutResult.addedIds.length + mutResult.deletedCount;
+              appliedDrawLabels = mutResult.summaryLabels;
             }
-            appliedDrawCount =
-              mutResult.modifiedIds.length + mutResult.addedIds.length + mutResult.deletedCount;
-            appliedDrawLabels = mutResult.summaryLabels;
           }
         } else if (response.chartDrawings && response.chartDrawings.length > 0) {
           const chartDrawResult = buildAiChartPenStrokes({
@@ -1047,14 +1217,34 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             rawCommands: response.chartDrawings,
             candles,
             isDarkTheme: isDarkUi,
+            existingStrokes: existingPenStrokes,
           });
 
-          if (chartDrawResult.strokes.length > 0 && onApplyAiChartDrawings) {
-            startPendingChartAnimation = () => {
-              onApplyAiChartDrawings(targetSymbolId, chartDrawResult.strokes, { animate: true });
-            };
-            appliedDrawCount = chartDrawResult.strokes.length;
-            appliedDrawLabels = chartDrawResult.summaryLabels;
+          if (chartDrawResult.strokes.length > 0) {
+            if (existingPenStrokes.length > 0 && onApplyAllChartDrawings) {
+              // Never silently overwrite previous drawings — ask inline: Append / Replace / Cancel
+              awaitingDrawingConfirm = true;
+              setPendingDrawingConfirm({
+                kind: 'replace_or_append',
+                messageId: placeholderId,
+                symbolId: targetSymbolId,
+                newStrokes: chartDrawResult.strokes,
+                summaryLabels: chartDrawResult.summaryLabels,
+                existingCount: existingPenStrokes.length,
+              });
+              appendTraceEvent(runId, {
+                stage: 'DRAW',
+                level: 'warn',
+                message: `Menunggu konfirmasi: ${chartDrawResult.strokes.length} gambar baru vs ${existingPenStrokes.length} tersimpan`,
+                detail: chartDrawResult.summaryLabels.slice(0, 3).join(', ') || undefined,
+              });
+            } else if (onApplyAiChartDrawings) {
+              startPendingChartAnimation = () => {
+                onApplyAiChartDrawings(targetSymbolId, chartDrawResult.strokes, { animate: true });
+              };
+              appliedDrawCount = chartDrawResult.strokes.length;
+              appliedDrawLabels = chartDrawResult.summaryLabels;
+            }
           }
         }
 
@@ -1096,7 +1286,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         isLoadingRef.current = false;
         setIsLoading(false);
 
-        if (appliedDrawCount > 0) {
+        if (appliedDrawCount > 0 && !awaitingDrawingConfirm) {
           onClose();
           if (startPendingChartAnimation) {
             const runDraw = startPendingChartAnimation;
@@ -2123,6 +2313,76 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             )}
           </AnimatePresence>
         </div>
+
+        {/* ================= INLINE CHART DRAWING CONFIRMATION (Always visible above composer) ================= */}
+        {pendingDrawingConfirm && (
+          <div className="relative z-40 shrink-0 px-3 sm:px-4 pt-2 bg-white/95 dark:bg-[#131722]/95 border-t border-[#ea580c]/30 backdrop-blur-sm">
+            <div className="rounded-2xl border border-[#ea580c]/35 bg-[#fff7ed]/95 dark:bg-[#1e1b18]/95 px-3 py-2.5 flex flex-col gap-2 shadow-sm">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c] shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11.5px] font-bold text-[#131722] dark:text-[#f5f5f5] leading-snug">
+                    {pendingDrawingConfirm.kind === 'confirm_delete'
+                      ? `Hapus ${pendingDrawingConfirm.deletedCount} gambar di chart?`
+                      : `Ada ${pendingDrawingConfirm.existingCount} gambar tersimpan di chart`}
+                  </p>
+                  <p className="text-[10.5px] text-[#525252] dark:text-[#b3b3b3] leading-snug mt-0.5">
+                    {pendingDrawingConfirm.kind === 'confirm_delete'
+                      ? 'Pilih Pertahankan jika tidak ingin menghapus gambar sebelumnya.'
+                      : `Siap menerapkan ${pendingDrawingConfirm.newStrokes.length} gambar baru. Tambahkan agar gambar lama tetap aman, atau ganti semua.`}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {pendingDrawingConfirm.kind === 'confirm_delete' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmPendingDrawing('cancel')}
+                      className="h-7 px-3 rounded-full border border-[#d4d4d4] dark:border-[#374151] bg-white dark:bg-[#1f2937] text-[10.5px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 cursor-pointer transition-all active:scale-95"
+                    >
+                      Pertahankan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmPendingDrawing('delete')}
+                      className="h-7 px-3 rounded-full bg-[#dc2626] hover:bg-[#b91c1c] text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95"
+                    >
+                      <Trash2 className="w-3 h-3 shrink-0" />
+                      <span>Konfirmasi Hapus</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmPendingDrawing('cancel')}
+                      className="h-7 px-2.5 rounded-full border border-[#d4d4d4] dark:border-[#374151] bg-white dark:bg-[#1f2937] text-[10.5px] font-bold text-[#525252] dark:text-[#d1d5db] hover:text-[#131722] cursor-pointer transition-all active:scale-95"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmPendingDrawing('replace')}
+                      className="h-7 px-2.5 rounded-full border border-[#ea580c]/50 bg-white dark:bg-[#2a211b] text-[10.5px] font-bold text-[#ea580c] dark:text-[#fb923c] hover:bg-[#ffedd5] dark:hover:bg-[#3a2a1e] flex items-center gap-1 cursor-pointer transition-all active:scale-95"
+                    >
+                      <RefreshCw className="w-3 h-3 shrink-0" />
+                      <span>Ganti Semua</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmPendingDrawing('append')}
+                      className="h-7 px-3 rounded-full bg-[#0d9488] hover:bg-[#0f766e] text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95"
+                    >
+                      <Plus className="w-3 h-3 shrink-0" />
+                      <span>Tambahkan</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* ================= DOCKED CHAT INPUT COMPOSER (Auto-hides during AI response in anime mode) ================= */}
         <div

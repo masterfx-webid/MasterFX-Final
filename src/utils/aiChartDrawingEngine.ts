@@ -194,6 +194,7 @@ export interface BuildAiChartDrawingsParams {
   rawCommands?: RawAiChartDrawingCommand[];
   candles: Candle[];
   isDarkTheme?: boolean;
+  existingStrokes?: PenStroke[];
 }
 
 export interface AiChartDrawingResult {
@@ -304,10 +305,11 @@ function getToneFillColor(tone: AiDrawingTone | undefined, isDark: boolean): str
 export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean = false): string {
   const editHint = hasExistingDrawings
     ? [
-        `- EDIT & RAPIKAN GAMBAR YANG ADA: Lihat daftar "Gambar Aktif di Chart". Jika trader meminta mengedit, merapikan, menghapus, mengecilkan/menyembunyikan label, atau mengubah box RR/tabel/fib/zona, WAJIB pakai "action":"modify" atau "action":"delete" dengan "target":"<id|label|position|table|fib_retracement|rectangle|horizontal|selected|last|all>".`,
+        `- EDIT & RAPIKAN GAMBAR YANG ADA: Lihat daftar "Gambar Aktif di Chart" dan "Diagnosa Kekurangan Gambar Saat Ini". Pertahankan gambar lama yang sudah valid; jika trader meminta mengedit, memperbaiki kekurangan, merapikan, menghapus, mengecilkan/menyembunyikan label, atau mengubah box RR/tabel/fib/zona, WAJIB pakai "action":"modify" atau "action":"delete" dengan "target":"<id|label|position|table|fib_retracement|rectangle|horizontal|selected|last|all>".`,
         `  Contoh edit box RR agar hanya tampil box tanpa label: {"action":"modify","target":"position","showLabel":false,"posAlwaysShowStats":false}`,
         `  Contoh kecilkan label box RR & tampilkan rasio saja: {"action":"modify","target":"position","posAlwaysShowStats":true,"posCompactStats":true,"posFontSize":8,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true}`,
         `  Contoh geser tabel ke ruang kosong: {"action":"modify","target":"table","position":"top-left","fontSize":8.5}`,
+        `- KONTINUITAS GAMBAR: JANGAN menghapus atau menggambar ulang seluruh chart jika trader hanya minta koreksi kecil/tambahan. Gunakan "action":"modify" untuk memperbaiki objek yang kurang rapi, dan hanya gunakan "delete"/"clear_all" jika memang diminta trader.`,
       ].join('\n')
     : '';
   return [
@@ -441,6 +443,211 @@ export function buildExistingDrawingsContextSummary(
   });
   const text = items.join('\n');
   return text.length > 4800 ? text.slice(0, 4800) : text;
+}
+
+/** True when any drawing command would delete or wipe existing chart drawings. */
+export function hasDestructiveDrawingCommands(
+  commands?: RawAiChartDrawingCommand[] | null
+): boolean {
+  if (!Array.isArray(commands) || commands.length === 0) return false;
+  return commands.some((c) => c.action === 'delete' || c.action === 'clear_all');
+}
+
+/**
+ * Inspects existing drawings against current chart geometry and returns a concise
+ * Indonesian defect report so AI can self-critique and surgically fix flaws.
+ */
+export function diagnoseExistingDrawingsQuality(
+  strokes: PenStroke[],
+  candles: Candle[],
+  decimals: number,
+  granularity?: number
+): string {
+  if (!Array.isArray(strokes) || strokes.length === 0) return '';
+  const visible = strokes.filter((s) => !s.hidden);
+  if (visible.length === 0) return '';
+
+  const dec = Math.max(0, Math.min(8, decimals || 2));
+  const granSec = Math.max(60, granularity || 300);
+  const recent60 = Array.isArray(candles) ? candles.slice(-60) : [];
+  const recent24 = Array.isArray(candles) ? candles.slice(-24) : [];
+  const lastCandle = recent60.length > 0 ? recent60[recent60.length - 1] : undefined;
+  const lastT = lastCandle ? Number(lastCandle.time) : 0;
+
+  let min60 = Infinity;
+  let max60 = -Infinity;
+  let min24 = Infinity;
+  let max24 = -Infinity;
+  for (const c of recent60) {
+    if (Number.isFinite(c.low) && c.low < min60) min60 = c.low;
+    if (Number.isFinite(c.high) && c.high > max60) max60 = c.high;
+  }
+  for (const c of recent24) {
+    if (Number.isFinite(c.low) && c.low < min24) min24 = c.low;
+    if (Number.isFinite(c.high) && c.high > max24) max24 = c.high;
+  }
+  const hasCandleRange = Number.isFinite(min60) && Number.isFinite(max60) && max60 > min60;
+  const span60 = hasCandleRange ? max60 - min60 : 1;
+
+  const issues: string[] = [];
+
+  // 1. Table overlapping active candles or RR box
+  const posBoxes = visible.filter((s) => s.toolId === 'long_position' || s.toolId === 'short_position');
+  for (const s of visible) {
+    if (s.toolId === 'table' && s.points?.[0]) {
+      const p0 = s.points[0];
+      const nearActiveTime =
+        lastT > 0 && typeof p0.time === 'number' && Math.abs(lastT - p0.time) < granSec * 22;
+      const inActivePrice =
+        hasCandleRange &&
+        typeof p0.price === 'number' &&
+        p0.price >= min24 - span60 * 0.08 &&
+        p0.price <= max24 + span60 * 0.08;
+      if (nearActiveTime || inActivePrice) {
+        issues.push(`Tabel "${s.labelText || s.id}" berpotensi menutupi candle aktif (sarankan geser ke "top-left" atau "bottom-left")`);
+      }
+      for (const box of posBoxes) {
+        const bp = box.points?.[0]?.price;
+        const bt = box.points?.[0]?.time;
+        if (
+          typeof p0.price === 'number' &&
+          typeof bp === 'number' &&
+          hasCandleRange &&
+          Math.abs(p0.price - bp) < span60 * 0.22 &&
+          (typeof p0.time !== 'number' || typeof bt !== 'number' || Math.abs(p0.time - bt) < granSec * 20)
+        ) {
+          issues.push(`Tabel "${s.labelText || s.id}" dekat/tumpang tindih dengan box R:R "${box.labelText || box.id}"`);
+          break;
+        }
+      }
+    }
+  }
+
+  // 2. Stacked / bloated RR position boxes
+  if (posBoxes.length > 1) {
+    const bloatedBoxes = posBoxes.filter(
+      (b) => b.showLabel !== false && b.positionConfig?.alwaysShowStats !== false
+    );
+    if (bloatedBoxes.length > 1) {
+      issues.push(
+        `Ada ${bloatedBoxes.length} box R:R menampilkan label penuh sekaligus (sarankan mode ringkas/box saja agar rapi)`
+      );
+    }
+    for (let i = 0; i < posBoxes.length; i++) {
+      for (let j = i + 1; j < posBoxes.length; j++) {
+        const a = posBoxes[i];
+        const b = posBoxes[j];
+        const ap = a.points?.[0]?.price;
+        const bp = b.points?.[0]?.price;
+        const at = a.points?.[0]?.time;
+        const bt = b.points?.[0]?.time;
+        if (
+          hasCandleRange &&
+          typeof ap === 'number' &&
+          typeof bp === 'number' &&
+          Math.abs(ap - bp) < span60 * 0.08 &&
+          (typeof at !== 'number' || typeof bt !== 'number' || Math.abs(at - bt) < granSec * 8)
+        ) {
+          issues.push(
+            `Box R:R "${a.labelText || a.id}" dan "${b.labelText || b.id}" bertumpuk di area harga hampir sama`
+          );
+        }
+      }
+    }
+  }
+
+  // 3. Colliding text/note/callout labels
+  const noteObjs = visible.filter(
+    (s) =>
+      (s.toolId === 'text' ||
+        s.toolId === 'anchored_text' ||
+        s.toolId === 'note' ||
+        s.toolId === 'callout') &&
+      s.points?.[0]
+  );
+  let collidingNotes = 0;
+  for (let i = 0; i < noteObjs.length; i++) {
+    for (let j = i + 1; j < noteObjs.length; j++) {
+      const a = noteObjs[i].points[0];
+      const b = noteObjs[j].points[0];
+      if (
+        hasCandleRange &&
+        typeof a.price === 'number' &&
+        typeof b.price === 'number' &&
+        Math.abs(a.price - b.price) < span60 * 0.05 &&
+        typeof a.time === 'number' &&
+        typeof b.time === 'number' &&
+        Math.abs(a.time - b.time) < granSec * 12
+      ) {
+        collidingNotes += 1;
+      }
+    }
+  }
+  if (collidingNotes > 0) {
+    issues.push(`Ada ${collidingNotes} pasangan label teks/catatan saling berhimpitan`);
+  }
+
+  // 4. Duplicate horizontal / horizontal_ray lines
+  const hLines = visible.filter(
+    (s) => (s.toolId === 'horizontal' || s.toolId === 'horizontal_ray') && typeof s.points?.[0]?.price === 'number'
+  );
+  const dupPrices: string[] = [];
+  for (let i = 0; i < hLines.length; i++) {
+    for (let j = i + 1; j < hLines.length; j++) {
+      const p1 = hLines[i].points[0].price!;
+      const p2 = hLines[j].points[0].price!;
+      const ref = Math.max(Math.abs(p1), Math.abs(p2), 1e-6);
+      if (Math.abs(p1 - p2) / ref < 0.0008) {
+        dupPrices.push(p1.toFixed(dec));
+      }
+    }
+  }
+  if (dupPrices.length > 0) {
+    issues.push(`Garis horizontal duplikat dekat harga: ${Array.from(new Set(dupPrices)).slice(0, 3).join(', ')}`);
+  }
+
+  // 5. Heavy borders or overly opaque zone fills
+  const borderedZones = visible.filter(
+    (s) =>
+      (s.toolId === 'rectangle' || s.toolId === 'rotated_rectangle') &&
+      (s.showBorder !== false || (typeof s.fillOpacity === 'number' && s.fillOpacity > 0.28))
+  );
+  if (borderedZones.length > 0) {
+    issues.push(
+      `${borderedZones.length} zona/box masih berborder tebal atau fill terlalu pekat (sarankan showBorder:false & fillOpacity:0.12-0.16)`
+    );
+  }
+
+  // 6. Bloated font sizes & missing labels
+  const bloatedFonts = visible.filter((s) => typeof s.fontSize === 'number' && s.fontSize > 10.5);
+  if (bloatedFonts.length > 0) {
+    issues.push(`${bloatedFonts.length} objek memiliki ukuran font besar (>10.5px, sarankan 8-9.5px)`);
+  }
+  const unlabeledZones = visible.filter(
+    (s) =>
+      (s.toolId === 'rectangle' || s.toolId === 'horizontal' || s.toolId === 'horizontal_ray') &&
+      (!s.labelText || !s.labelText.trim())
+  );
+  if (unlabeledZones.length >= 2) {
+    issues.push(`${unlabeledZones.length} zona/garis belum memiliki label penjelas singkat`);
+  }
+
+  // 7. Out-of-range stale objects far outside active 60-bar range
+  if (hasCandleRange) {
+    const staleFar = visible.filter((s) => {
+      if (s.toolId === 'table') return false;
+      const p0 = s.points?.[0]?.price;
+      if (typeof p0 !== 'number' || !Number.isFinite(p0)) return false;
+      return p0 > max60 + span60 * 1.4 || p0 < min60 - span60 * 1.4;
+    });
+    if (staleFar.length > 0) {
+      issues.push(
+        `${staleFar.length} gambar jauh di luar rentang harga aktif 60 bar (mungkin sudah basi/out-of-range)`
+      );
+    }
+  }
+
+  return issues.slice(0, 7).join(' | ');
 }
 
 /** Remove any ```chart-draw ... ``` (or mangled -draw / raw tool JSON) blocks from text so chat UI and TTS stay clean. */
@@ -1172,7 +1379,8 @@ function organizeAiChartDrawingsLayout(
   strokes: PenStroke[],
   candles: Candle[],
   granularity: number,
-  referencePrice: number
+  referencePrice: number,
+  existingStrokes?: PenStroke[]
 ): PenStroke[] {
   if (strokes.length === 0) return strokes;
   const recent = candles.slice(-60);
@@ -1189,8 +1397,23 @@ function organizeAiChartDrawingsLayout(
     .map((s, i) => (s.toolId === 'long_position' || s.toolId === 'short_position' ? i : -1))
     .filter((i) => i >= 0);
 
-  // Keep track of used label anchors for text/note/callout vertical de-collision
+  // Keep track of used label anchors for text/note/callout vertical de-collision (including existing chart labels)
   const usedNoteAnchors: Array<{ time: number; price: number }> = [];
+  if (Array.isArray(existingStrokes)) {
+    for (const ex of existingStrokes) {
+      if (
+        !ex.hidden &&
+        (ex.toolId === 'text' || ex.toolId === 'anchored_text' || ex.toolId === 'note' || ex.toolId === 'callout') &&
+        ex.points?.[0] &&
+        typeof ex.points[0].price === 'number'
+      ) {
+        usedNoteAnchors.push({
+          time: typeof ex.points[0].time === 'number' ? ex.points[0].time : 0,
+          price: ex.points[0].price,
+        });
+      }
+    }
+  }
   let horizIdx = 0;
 
   return strokes.map((raw, idx) => {
@@ -1970,6 +2193,7 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
     rawCommands = [],
     candles,
     isDarkTheme = true,
+    existingStrokes,
   } = params;
 
   if (!Array.isArray(rawCommands) || rawCommands.length === 0) {
@@ -2001,7 +2225,8 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
     strokes,
     candles,
     granularity,
-    referencePrice
+    referencePrice,
+    existingStrokes
   );
 
   return {

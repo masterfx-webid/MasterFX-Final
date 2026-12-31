@@ -44,6 +44,7 @@ import {
   buildAiChartDrawPromptInstruction,
   buildChartLayoutContextSummary,
   buildExistingDrawingsContextSummary,
+  diagnoseExistingDrawingsQuality,
   extractAndStripAiChartDrawBlocks,
   isExplicitChartDrawRequest,
   isExplicitChartEditRequest,
@@ -2469,25 +2470,35 @@ ${statsStr}`;
     const traderName = rawAccountName && rawAccountName.toLowerCase() !== 'trader' ? rawAccountName : 'Master';
     const traderCallName = formatTraderCallName(traderName);
 
-    // 7. Conversation history (last 3 turns, concise) + anti-repetition guidance
+    // 7. Continuous multi-turn conversation memory (last 12 messages, including chart drawing history)
     let historySection = '';
     let lastAssistantOpening = '';
     if (history.length > 0) {
-      const recentHistory = history.slice(-3);
-      const lastAssistant = [...history].reverse().find((h) => h.role === 'assistant' && h.content);
+      const recentHistory = history
+        .filter((h) => h && (h.content?.trim() || (h.chartDrawCount || 0) > 0))
+        .slice(-12);
+      const lastAssistant = [...recentHistory].reverse().find((h) => h.role === 'assistant' && h.content);
       if (lastAssistant) {
         lastAssistantOpening = lastAssistant.content.replace(/\s+/g, ' ').trim().slice(0, 90);
       }
-      const lines = recentHistory.map((h) => {
-        const clean = h.content.replace(/\s+/g, ' ').trim();
-        const capped = clean.length > 220 ? `${clean.slice(0, 220)}...` : clean;
-        return `${h.role === 'user' ? traderCallName : 'Mentor'}: ${capped}`;
+      const lines = recentHistory.map((h, i) => {
+        const isLatestTwo = i >= recentHistory.length - 2;
+        const maxLen = isLatestTwo ? 520 : 260;
+        const clean = (h.content || '').replace(/\s+/g, ' ').trim();
+        const capped = clean.length > maxLen ? `${clean.slice(0, maxLen)}...` : clean;
+        const drawNote =
+          h.role === 'assistant' && (h.chartDrawCount || 0) > 0
+            ? ` [Aksi chart (${h.chartDrawCount}): ${(h.chartDrawLabels || []).slice(0, 5).join(', ') || 'terpasang di chart'}]`
+            : '';
+        return `${h.role === 'user' ? traderCallName : 'Mentor'}: ${capped}${drawNote}`;
       });
-      historySection = `\nRIWAYAT SINGKAT:\n${lines.join('\n')}\n`;
+      if (lines.length > 0) {
+        historySection = `\nRIWAYAT PERCAKAPAN TERHUBUNG (${lines.length} pesan terakhir — WAJIB dipahami sebagai satu kesatuan konteks):\n${lines.join('\n')}\n`;
+      }
     }
 
     const antiRepetitionRule = lastAssistantOpening
-      ? `- VARIASI WAJIB: Jawaban sebelumnya diawali dengan "${lastAssistantOpening}...". DILARANG mengulang kalimat pembuka, struktur paragraf, atau gaya penjelasan yang sama! Mulai langsung ke inti pertanyaan baru dengan susunan kalimat yang segar.`
+      ? `- KONTINUITAS & VARIASI WAJIB: Anda sedang melanjutkan percakapan sebelumnya. Hubungkan logika jawaban, angka kunci, dan gambar chart dengan giliran sebelumnya secara natural (pahami rujukan seperti "tadi", "itu", "perbaiki", "lanjut", "kurangnya"). Namun DILARANG mengulang kalimat pembuka "${lastAssistantOpening}..." — mulai langsung ke inti pertanyaan baru.`
       : `- VARIASI GAYA: Susun jawaban secara natural dan langsung ke inti pertanyaan tanpa format kaku yang diulang-ulang.`;
 
     const intentRule = isAppHelpRequest
@@ -2513,6 +2524,12 @@ ${statsStr}`;
       : '';
     const existingDrawingsBlock = existingDrawingsSummary
       ? `\n• Gambar Aktif di Chart (${existingDrawingsList.length} objek):\n${existingDrawingsSummary}`
+      : '';
+    const drawingQualityDiag = hasExistingDrawings
+      ? diagnoseExistingDrawingsQuality(existingDrawingsList, candles, dec, granularity)
+      : '';
+    const drawingQualityBlock = drawingQualityDiag
+      ? `\n• Diagnosa Kekurangan Gambar Saat Ini: ${drawingQualityDiag}`
       : '';
 
     const closingReminder = isAppHelpRequest
@@ -2546,7 +2563,7 @@ ${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa l
 • Day Open: ${refOpen.toFixed(dec)} | ${sessionExtremes} | 1 ${pipUnit} = ${pipInfo.pipSize}
 ${historyDigest.fullHistoryReport}
 • 8 Candlestick Terbaru (DISP = Displacement Kuat; untuk anchor gambar gunakan bar/t full-history di atas!):
-${candleSummary}${chartLayoutBlock}${existingDrawingsBlock}
+${candleSummary}${chartLayoutBlock}${existingDrawingsBlock}${drawingQualityBlock}
 
 ==================================================
 1B. ANALISA MULTI-TIMEFRAME INSTAN (MTF)
@@ -2578,8 +2595,7 @@ ${newsSection}
 5. LIVE TV & 6. JURNAL MT4/MT5
 ==================================================
 ${liveMediaSection}
-${journalSection}
-${historySection}`;
+${journalSection}`;
 
     const appGuideBlock = `
 ==================================================
@@ -2592,20 +2608,18 @@ ${appMenuGuideSection}`;
     const isPureChartEdit =
       isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage) && hasExistingDrawings;
 
-    // Fast-path: pure edit commands only need existing drawings + compact candle anchor context (super fast!)
+    // Fast-path: pure edit commands keep full conversation continuity + drawing defect diagnostics
     if (isPureChartEdit) {
-      return `TUGAS EDIT GAMBAR CHART (${symCode} ${tfLabel}, Live=${effectiveLivePrice.toFixed(dec)}):
-Permintaan trader: "${userMessage}"${chartLayoutBlock}${existingDrawingsBlock}
-Balas singkat 1 kalimat Bahasa Indonesia lalu sertakan tepat 1 blok \`\`\`chart-draw [...]\`\`\` memakai "action":"modify"|"delete"|"clear_all" sesuai permintaan.
+      return `TUGAS EDIT & PERBAIKAN GAMBAR CHART (${symCode} ${tfLabel}, Live=${effectiveLivePrice.toFixed(dec)}):
+Permintaan trader: "${userMessage}"${historySection}${chartLayoutBlock}${existingDrawingsBlock}${drawingQualityBlock}
+Pahami konteks obrolan sebelumnya dan setiap kekurangan gambar yang terdeteksi di atas. Pertahankan gambar yang sudah valid, perbaiki yang kurang rapi dengan "action":"modify" (hanya pakai "delete"/"clear_all" jika memang diminta trader). Balas singkat 1-2 kalimat Bahasa Indonesia lalu sertakan tepat 1 blok \`\`\`chart-draw [...]\`\`\`.
 ${buildAiChartDrawPromptInstruction(true)}`;
     }
 
     // Prune irrelevant sections (app guide, full news/calendar, Live TV) on technical/mapping requests
     // so AI responds significantly faster and focuses 100% on full-history candle accuracy.
     const includeMacroBlocks = isNewsRequest || (!isChartDrawOrEdit && !isStructureRequest && !isSignalRequest);
-    const compactSecondary = includeMacroBlocks
-      ? secondarySections
-      : `${historySection}`;
+    const compactSecondary = includeMacroBlocks ? secondarySections : '';
 
     const corePromptWithGuide = isAppHelpRequest ? `${corePrompt}\n${appGuideBlock}` : corePrompt;
     const secondaryWithGuide = isAppHelpRequest
@@ -2614,22 +2628,26 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         ? compactSecondary
         : `${secondarySections}\n${appGuideBlock}`;
 
-    // Always reserve closingReminder (which holds the full Alat Gambar & anchor accuracy rules)
-    // while keeping total prompt lean enough for fast responses on all providers.
+    // Always reserve historySection + closingReminder inside tailBlock so multi-turn memory
+    // and Alat Gambar rules are NEVER truncated out regardless of prompt size.
     const activeProvider = aiConfigService.getState().provider;
     const isProviderRich = activeProvider === 'deatcode' || activeProvider === 'xemarux';
     const maxTotalChars = isChartDrawOrEdit
-      ? isProviderRich ? 16000 : 12000
-      : isProviderRich ? 11000 : 8800;
-    const tailBlock = `\n\n${closingReminder}`;
-    const fullBody = `${corePromptWithGuide}\n${secondaryWithGuide}`;
+      ? isProviderRich ? 17500 : 13000
+      : isProviderRich ? 12500 : 9600;
+    const reservedHistory =
+      historySection.length > 2800 ? `\n...${historySection.slice(-2795)}` : historySection;
+    const tailBlock = `${reservedHistory ? `\n${reservedHistory}` : ''}\n${closingReminder}`;
+    const fullBody = secondaryWithGuide
+      ? `${corePromptWithGuide}\n${secondaryWithGuide}`
+      : corePromptWithGuide;
 
     if (fullBody.length + tailBlock.length <= maxTotalChars) {
       return `${fullBody}${tailBlock}`;
     }
 
     const bodyBudget = Math.max(2400, maxTotalChars - tailBlock.length);
-    const coreReserve = Math.min(corePromptWithGuide.length, Math.max(2000, Math.floor(bodyBudget * 0.78)));
+    const coreReserve = Math.min(corePromptWithGuide.length, Math.max(2000, Math.floor(bodyBudget * 0.8)));
     const compactCore =
       corePromptWithGuide.length > coreReserve
         ? `${corePromptWithGuide.slice(0, coreReserve - 1).trimEnd()}\n`
@@ -2789,9 +2807,14 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     const selectedModel = isDeatcode
       ? (currentCfg.deatcodeModel || '').trim() || 'claude-sonnet-4.6'
       : (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-5.5';
-    const cacheKey = `${activeProvider}:${selectedModel}:${symCode}:${context.granularity}:${inv.signature}:${userMessage.trim().toLowerCase()}`;
+    const existingCount = Array.isArray(context.existingDrawings) ? context.existingDrawings.length : 0;
+    const isFollowUpChartAction =
+      isExplicitChartEditRequest(userMessage) ||
+      (existingCount > 0 && isExplicitChartDrawRequest(userMessage));
+    const lastHistTail = history.length > 0 ? (history[history.length - 1]?.content || '').slice(0, 48) : '';
+    const cacheKey = `${activeProvider}:${selectedModel}:${symCode}:${context.granularity}:${inv.signature}:d${existingCount}:h${history.length}:${lastHistTail}:${userMessage.trim().toLowerCase()}`;
 
-    if (!options.skipCache) {
+    if (!options.skipCache && !isFollowUpChartAction) {
       const cached = aiResponseCache.get(cacheKey);
       if (cached && Date.now() - cached.time < CACHE_TTL_MS) {
         if (!isDegenerateAiResponse(cached.data.response)) {
