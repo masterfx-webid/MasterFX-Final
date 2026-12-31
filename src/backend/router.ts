@@ -28,7 +28,11 @@ import {
   handleTvHealthCheckBatch,
   handleTvHealthReportFailure,
 } from './routes/tvHealth';
-import { handleAiChat } from './routes/aiChat';
+import {
+  handleAiChat,
+  handleAiChatStreamResume,
+  handleAiChatCancel,
+} from './routes/aiChat';
 import {
   handleXemaruxModels,
   handleXemaruxLogin,
@@ -119,7 +123,8 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   if (method === 'OPTIONS') {
     if (
       pathname.startsWith('/api/ai/xemarux/') ||
-      pathname === '/api/ai/chat'
+      pathname === '/api/ai/chat' ||
+      pathname.startsWith('/api/ai/chat/')
     ) {
       return new Response(null, {
         status: 204,
@@ -378,7 +383,13 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     return handleXemaruxUsage(req, url, env);
   }
 
-  // Unified Active AI Chat Endpoint (XemaruX)
+  // Unified Active AI Chat Endpoint (XemaruX) + Resumable Stream & Cancel
+  if (pathname === '/api/ai/chat/stream' && method === 'GET') {
+    return handleAiChatStreamResume(req, url);
+  }
+  if (pathname === '/api/ai/chat/cancel' && method === 'POST') {
+    return handleAiChatCancel(req);
+  }
   if (pathname === '/api/ai/chat') {
     return handleAiChat(req, url, env);
   }

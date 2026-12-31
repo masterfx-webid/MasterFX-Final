@@ -3033,10 +3033,11 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     }
 
     const wantStream = Boolean(options?.onStreamChunk);
-    const clientTimeoutMs = wantStream ? 95_000 : 52_000;
+    const clientTimeoutMs = wantStream ? 35_000 : 52_000;
     const providerLabel = 'XemaruX';
     const controller = new AbortController();
     let timedOut = false;
+    let activeJobId: string | null = null;
     let timeoutId = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -3050,7 +3051,26 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       }, ms);
     };
 
-    const onParentAbort = () => controller.abort();
+    const sendRemoteCancel = (jobId: string) => {
+      try {
+        void fetch('/api/ai/chat/cancel', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders({
+            'X-MasterFX-AI-Provider': activeProvider,
+          }),
+          credentials: 'include',
+          body: JSON.stringify({ jobId }),
+          keepalive: true,
+        }).catch(() => {});
+      } catch {
+        // ignore
+      }
+    };
+
+    const onParentAbort = () => {
+      if (activeJobId) sendRemoteCancel(activeJobId);
+      controller.abort();
+    };
     if (signal) {
       signal.addEventListener('abort', onParentAbort, { once: true });
     }
@@ -3091,28 +3111,46 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       let data: any = {};
 
       if (resp.ok && wantStream && contentType.includes('text/event-stream') && resp.body) {
-        // Real-time SSE streaming: resets idle watchdog on every chunk/ping and forwards tokens live
-        resetIdleTimer(30_000);
-        const reader = resp.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
+        // Resumable real-time SSE streaming: seamlessly rotates/reconnects across proxy cutoffs
+        let lastSeq = 0;
         let streamError: { status?: number; message?: string } | null = null;
         let donePayload: any = null;
+        let currentResp: Response = resp;
+        let reconnectAttempts = 0;
+        const maxReconnects = 14;
 
         const handleSseLine = (rawLine: string) => {
           const clean = rawLine.trim();
           if (!clean) return;
           if (clean.startsWith(':')) {
-            // Keepalive ping from server — keep watchdog alive while upstream thinks
             resetIdleTimer(30_000);
             return;
           }
           if (!clean.startsWith('data:')) return;
           const payloadStr = clean.slice(5).trim();
           if (!payloadStr || payloadStr === '[DONE]') return;
-          resetIdleTimer(35_000);
+          resetIdleTimer(30_000);
           try {
             const evt = JSON.parse(payloadStr);
+            if (evt?.jobId && typeof evt.jobId === 'string') {
+              activeJobId = evt.jobId;
+            }
+            if (evt?.type === 'ping') {
+              return;
+            }
+            if (evt?.type === 'continue') {
+              if (typeof evt.lastSeq === 'number' && evt.lastSeq > lastSeq) {
+                lastSeq = evt.lastSeq;
+              }
+              return;
+            }
+            if (typeof evt?.seq === 'number') {
+              if (evt.seq <= lastSeq) return;
+              lastSeq = evt.seq;
+            }
+            if (evt?.type === 'start') {
+              return;
+            }
             if (evt?.type === 'model' && evt.model) {
               options?.onStreamChunk?.({
                 type: 'model',
@@ -3145,19 +3183,92 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           }
         };
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let nl = buffer.indexOf('\n');
-          while (nl !== -1) {
-            const line = buffer.slice(0, nl);
-            buffer = buffer.slice(nl + 1);
-            handleSseLine(line);
-            nl = buffer.indexOf('\n');
+        const consumeLeg = async (legResp: Response): Promise<void> => {
+          if (!legResp.body) return;
+          resetIdleTimer(30_000);
+          const reader = legResp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              let nl = buffer.indexOf('\n');
+              while (nl !== -1) {
+                const line = buffer.slice(0, nl);
+                buffer = buffer.slice(nl + 1);
+                handleSseLine(line);
+                nl = buffer.indexOf('\n');
+              }
+            }
+            if (buffer.trim()) handleSseLine(buffer);
+          } catch (readErr) {
+            if (signal?.aborted || controller.signal.aborted) throw readErr;
+            // Transient network/proxy drop on this leg — outer loop resumes from lastSeq
+          } finally {
+            try {
+              reader.releaseLock();
+            } catch {}
           }
+        };
+
+        await consumeLeg(currentResp);
+
+        while (
+          !donePayload &&
+          !streamError &&
+          activeJobId &&
+          !signal?.aborted &&
+          !controller.signal.aborted &&
+          reconnectAttempts < maxReconnects
+        ) {
+          reconnectAttempts += 1;
+          // Brief pause only if the previous leg died unexpectedly rather than rotating cleanly
+          const backoffMs = Math.min(800, 60 + reconnectAttempts * 40);
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, backoffMs);
+            const onStop = () => {
+              clearTimeout(t);
+              resolve();
+            };
+            signal?.addEventListener('abort', onStop, { once: true });
+          });
+          if (signal?.aborted || controller.signal.aborted) break;
+
+          timedOut = false;
+          resetIdleTimer(30_000);
+          const resumeUrl = `/api/ai/chat/stream?jobId=${encodeURIComponent(activeJobId)}&after=${lastSeq}`;
+          let nextResp: Response | null = null;
+          try {
+            nextResp = await fetch(resumeUrl, {
+              method: 'GET',
+              headers: aiConfigService.getRequestHeaders({
+                'X-MasterFX-AI-Provider': activeProvider,
+                Accept: 'text/event-stream',
+              }),
+              credentials: 'include',
+              signal: controller.signal,
+            });
+          } catch (fetchErr) {
+            if (signal?.aborted || controller.signal.aborted) throw fetchErr;
+            continue;
+          }
+
+          if (nextResp.status === 404 || nextResp.status === 403 || nextResp.status === 401) {
+            const errJson = await nextResp.json().catch(() => ({}));
+            streamError = {
+              status: nextResp.status,
+              message: errJson?.error || errJson?.message || 'Sesi streaming AI tidak ditemukan atau sudah berakhir.',
+            };
+            break;
+          }
+          if (!nextResp.ok) {
+            continue;
+          }
+          currentResp = nextResp;
+          await consumeLeg(currentResp);
         }
-        if (buffer.trim()) handleSseLine(buffer);
 
         if (streamError) {
           const errInfo = streamError as { status?: number; message?: string };

@@ -71,6 +71,7 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
 
   const contentType = webRes.headers.get('content-type') || '';
   if (contentType.includes('text/event-stream') && webRes.body) {
+    expressRes.setTimeout?.(0);
     expressRes.setHeader('Cache-Control', 'no-cache, no-transform');
     expressRes.setHeader('X-Accel-Buffering', 'no');
     if (typeof expressRes.flushHeaders === 'function') {
@@ -87,6 +88,9 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
         if (done) break;
         if (value && value.byteLength > 0 && !expressRes.writableEnded) {
           expressRes.write(Buffer.from(value));
+          if (typeof (expressRes as any).flush === 'function') {
+            (expressRes as any).flush();
+          }
         }
       }
     } catch {
