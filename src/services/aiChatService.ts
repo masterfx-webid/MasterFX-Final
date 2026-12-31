@@ -3260,12 +3260,17 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       if (!streamedTraceSeen && Array.isArray(data?.liveResearch?.sources) && data.liveResearch.sources.length > 0) {
         const srcs = data.liveResearch.sources as Array<{
           source?: string;
+          domain?: string;
           title?: string;
           url?: string;
           scrapedFullPage?: boolean;
         }>;
-        const sourceNames = Array.from(
-          new Set(srcs.map((s) => String(s.source || '').trim()).filter(Boolean))
+        const domainNames = Array.from(
+          new Set(
+            srcs
+              .map((s) => String(s.domain || s.source || '').trim())
+              .filter(Boolean)
+          )
         ).join(', ');
         const scrapedCount = srcs.filter((s) => s.scrapedFullPage).length;
         const rMs =
@@ -3275,10 +3280,10 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         emit({
           stage: 'WEB',
           level: 'success',
-          message: `Referensi web live: ${srcs.length} sumber (${sourceNames || 'Web'})`,
+          message: `Referensi web baru: ${srcs.length} sumber (${domainNames || 'Web'})`,
           detail: [
-            scrapedCount > 0 ? `${scrapedCount} artikel penuh` : 'pencarian live',
-            data.liveResearch.fromCache ? 'cache 5 mnt' : rMs,
+            scrapedCount > 0 ? `${scrapedCount} halaman dibaca penuh` : 'pencarian live',
+            rMs,
             data.liveResearch.query ? `query: "${String(data.liveResearch.query).slice(0, 60)}"` : '',
           ]
             .filter(Boolean)

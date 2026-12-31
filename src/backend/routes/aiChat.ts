@@ -294,12 +294,15 @@ function buildLiveResearchMeta(liveResearch: LiveStrategyResearchResult | null) 
   if (!liveResearch || liveResearch.sources.length === 0) return undefined;
   return {
     query: liveResearch.query,
+    domains: liveResearch.domains,
     elapsedMs: liveResearch.elapsedMs,
     fromCache: liveResearch.fromCache,
     sources: liveResearch.sources.map((s) => ({
       source: s.source,
+      domain: s.domain,
       title: s.title,
       url: s.url,
+      publishedAt: s.publishedAt,
       scrapedFullPage: s.scrapedFullPage,
     })),
   };
@@ -378,29 +381,42 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   stage: 'WEB',
                   level: 'info',
                   replaceKey: 'live-web-research',
-                  message: 'Mencari & scraping referensi strategi web live...',
-                  detail: 'Sumber: LuxAlgo, HowToTrade, LiteFinance, TradingView, DuckDuckGo',
+                  message: 'Mencari sumber web baru secara live...',
+                  detail: 'Memindai halaman publik, ide chart, blog independen & repositori strategi',
                 });
                 try {
-                  liveResearch = await fetchLiveStrategyReferences(researchTarget, symbol || undefined);
+                  liveResearch = await fetchLiveStrategyReferences(
+                    researchTarget,
+                    symbol || undefined,
+                    (prog) => {
+                      if (prog.phase === 'done') return;
+                      sendEvent('trace', {
+                        stage: 'WEB',
+                        level: 'info',
+                        replaceKey: 'live-web-research',
+                        message: prog.message,
+                        detail: prog.detail,
+                      });
+                    }
+                  );
                 } catch {
                   liveResearch = null;
                 }
                 if (liveResearch && liveResearch.sources.length > 0) {
-                  const srcNames = Array.from(new Set(liveResearch.sources.map((s) => s.source))).join(', ');
+                  const domainsText = liveResearch.domains.join(', ');
                   const fullCount = liveResearch.sources.filter((s) => s.scrapedFullPage).length;
                   const topTitles = liveResearch.sources
                     .slice(0, 3)
-                    .map((s) => `[${s.source}] ${s.title}`)
+                    .map((s) => `[${s.domain}] ${s.title}`)
                     .join(' • ');
                   sendEvent('trace', {
                     stage: 'WEB',
                     level: 'success',
                     replaceKey: 'live-web-research',
-                    message: `Referensi web live siap: ${liveResearch.sources.length} sumber (${srcNames})`,
+                    message: `Referensi web baru siap: ${liveResearch.sources.length} sumber (${domainsText})`,
                     detail: [
-                      fullCount > 0 ? `${fullCount} artikel penuh` : 'pencarian live',
-                      liveResearch.fromCache ? 'cache 5 mnt' : `${liveResearch.elapsedMs} ms`,
+                      fullCount > 0 ? `${fullCount} halaman dibaca penuh` : 'pencarian live',
+                      `${liveResearch.elapsedMs} ms`,
                       topTitles,
                     ]
                       .filter(Boolean)
@@ -411,8 +427,8 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                     stage: 'WEB',
                     level: 'warn',
                     replaceKey: 'live-web-research',
-                    message: 'Tidak ada halaman referensi tambahan ditemukan',
-                    detail: 'Lanjut memakai data candle & kontrak visual chart.',
+                    message: 'Tidak ada referensi web baru yang cocok ditemukan',
+                    detail: 'Lanjut memakai data candle live & kontrak visual chart.',
                   });
                 }
               }
