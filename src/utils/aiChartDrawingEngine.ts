@@ -430,26 +430,20 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
       ].join('\n')
     : '';
   return [
-    `ALAT GAMBAR CHART (100% memakai SEMUA alat resmi menu "Alat Gambar" aplikasi — TANPA BATASAN JUMLAH):`,
+    `ALAT GAMBAR CHART (STANDAR VISUAL INSTITUSIONAL — 100% akurat sesuai strategi yang diperintahkan, BUKAN preset bawaan aplikasi!):`,
     `- Pahami maksud trader & tata letak chart terlebih dahulu. JANGAN menggambar jika trader hanya menyapa, tanya menu/setting, berita, atau tidak butuh visual di chart.`,
-    `- Jika trader meminta mapping/gambar/tandai/setup/pola/analisis chart (mis. "mapping lengkap", "multi-timeframe", "ICT/SMC", "IFVG", "OB", "BOS", "CHoCH", "FVG", "liquidity", "setup buy/sell", "RR", "trendline", "channel", "harmonic", "elliott", "fibo", "gann", "volume profile", dll.), keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
-    `- TANPA BATASAN JUMLAH OBJEK: Bebas menggunakan sebanyak mungkin alat yang relevan (zona, garis, kotak, box R:R, multi-timeframe, trendline, channel, Fib, Gann, Harmonic/Elliott, panah proyeksi, anotasi, tabel), NAMUN WAJIB menjaga keterbacaan visual seperti analis institusional (jangan menumpuk label, jangan menutup candle live!).`,
-    `- PILIH ALAT YANG PALING TEPAT dari 6 kategori resmi menu Alat Gambar:`,
-    `  1) Tren (17): trendline, ray, info_line, extended_line, trend_angle, horizontal, horizontal_ray, vertical, cross_line, parallel_channel (3 pts), regression_trend, flat_top_bottom (3 pts), disjoint_channel (3 pts), pitchfork (3 pts), schiff_pitchfork (3 pts), modified_schiff_pitchfork (3 pts), inside_pitchfork (3 pts)`,
-    `  2) Gann & Fibonacci (15): fib_retracement, fib_extension (3 pts), fib_channel (3 pts), fib_timezone, fib_speed_fan, fib_trend_time (3 pts), fib_circles, fib_spiral, fib_arcs, fib_wedge (3 pts), pitchfan (3 pts), gann_box, gann_square_fixed, gann_square, gann_fan`,
-    `  3) Motif (14): xabcd (5 pts: X,A,B,C,D), cypher (5 pts), head_shoulders (7 pts), abcd (4 pts), triangle_pattern (4 pts), three_drives (7 pts), elliott_impulse (6 pts: 0..5), elliott_correction (4 pts: 0,A,B,C), elliott_triangle (6 pts), elliott_double_combo (4 pts), elliott_triple_combo (6 pts), cyclic_lines, time_cycles, sine_line`,
-    `  4) Proyeksi & Pengukuran (12): long_position (entry,tp,sl), short_position (entry,tp,sl), forecast, bars_pattern, ghost_feed, projection (3 pts), anchored_vwap, fixed_range_vp, anchored_vp, price_range, date_range, date_price_range`,
-    `  5) Geometris & Bebas (16): brush, highlighter, arrow_marker, arrow, arrow_up, arrow_down, rectangle, rotated_rectangle (3 pts), path, circle, ellipse, polyline, triangle (3 pts), arc (3 pts), curve, double_curve (3 pts)`,
-    `  6) Anotasi (11): text, anchored_text, note, price_note, pin, table (pakai "rows","cols","cells":[...],"position":"top-left"|"bottom-left"|"top-right"|"bottom-right"), callout, comment, price_label, signpost, flag`,
-    `- ATURAN TATA LETAK RAPI & ANTI-TUMPUK (WAJIB):`,
-    `  * TABEL & CATATAN: WAJIB taruh di ruang kosong (gunakan "position":"top-left" atau "bottom-left" sesuai bagian "Peta Tata Letak Chart"), JANGAN PERNAH menaruh table/callout/note di tengah candle aktif atau di atas box R:R!`,
-    `  * BOX R:R (long_position/short_position): Jika area harga padat atau terdapat >1 setup, set "posAlwaysShowStats":false (tampil box saja) atau "posFontSize":8,"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true agar rapi & tidak menutupi candle. Beri "bar1"/"bar2" berbeda jika lebih dari 1 box R:R agar tidak bertumpuk persis.`,
-    `  * HIERARKI LABEL: Label singkat padat (maks 2-4 kata, mis. "H4 Supply", "M5 BOS", "M5 FVG"). Gunakan "fontSize":8-9.5, "hAlign":"right" untuk horizontal/fib dan "hAlign":"left" untuk rectangle agar tidak saling tabrakan.`,
-    `  * ANCHOR CANDLE ASAL AKURAT: Setiap OB/FVG/IFVG/Supply/Demand/BOS/CHoCH/Fib/Channel/Trendline WAJIB memakai "time1" (unix detik asli dari data Full-History/MTF/Indikator) dan/atau "bar1" (-N tepat pada candle asal terjadinya). Zona rectangle, box R:R, dan level Fib aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain (hanya berhenti jika "extendRight":false untuk ilustrasi bebas).`,
-    `  * GAYA VISUAL HARMONIS TEMA CANDLE: Semua garis/trendline/ray/fib/panah WAJIB tipis "width":1. Semua box/zona/rectangle/circle/ellipse/triangle WAJIB "showBorder":false dengan fill transparan halus ("fillOpacity":0.10-0.16). JANGAN memaksa warna hex manual oranye/coklat — gunakan "tone" agar warna OTOMATIS mengikuti warna candle aktif trader: "tone":"bull" (warna candle naik), "tone":"bear" (warna candle turun), "tone":"neutral" (tinta netral kontras untuk struktur/BOS/CHoCH/tabel), "tone":"gold" (emas halus HTF/likuiditas), "tone":"violet" (ungu halus Fib/Harmonic/IFVG).`,
-    `  * KONSISTENSI & AKURASI WAJIB (CEK SEBELUM EMIT): (1) Status Premium/Discount WAJIB memakai "Active Dealing Range" (swing leg terakhir), BUKAN tertukar dengan rentang all-time! (2) Narasi HTF Bias & skor B/S di tabel WAJIB selaras 100% dengan data MTF & Konfluensi (dilarang menulis "Bear" bila skor menunjukkan mayoritas Bull). (3) Dilarang menggambar Setup Counter-Trend (mis. Short saat CHoCH Bull + Bull FVG fresh kuat) kecuali secara eksplisit diberi alasan sweep/konfirmasi & invalidasi ketat. (4) Untuk zona/level lintas timeframe (mis. H1/H4/D1), selalu sertakan tag TF pada label (mis. "H1 OB", "H4 BSL", "M15 FVG"). (5) Tabel WAJIB tanpa baris kosong dan tanpa tanda koma sebagai pemisah kolom (pakai array "cells" bersih sesuai jumlah "rows"x"cols").`,
-    `- Pastikan setiap gambar cocok 100% dengan analisa & angka harga pada jawabanmu.`,
-    `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai "ai_sandbox" ("polygon", "polyline", "rect" dengan "extendRight":false, "circle", "ellipse", "line", "text", "smooth":true, warna hex nyata, "fillOpacity":0.45-0.95, "showBorder":true/false, "width":1.5-3) dan/atau alat resmi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve").`,
+    `- Jika trader meminta mapping/gambar/tandai/setup/pola/analisis chart (mis. "market structure", "BOS/CHoCH", "ICT/SMC", "IFVG", "OB", "FVG", "liquidity", "supply & demand", "wyckoff", "elliott wave", "harmonic", "fibo/OTE", "trendline", "channel", "setup buy/sell", dll.), keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
+    `- GAYA INSTITUSIONAL OTENTIK (UTAMA): JANGAN memaksakan pola bawaan (rectangle besar + horizontal ray full layar + box R:R + tabel top-left) untuk setiap strategi! Sesuaikan anatomi visual dengan standar TradingView / LuxAlgo / ICT / Wyckoff / Elliott / Harmonics:`,
+    `  * UNTUK STRUKTUR, SKEMATIK & ANOTASI PRESISI: Utamakan \`"tool":"ai_sandbox"\` (\`"extendRight":false\`) dengan kombinasi \`"polyline"\` (swing zig-zag), \`"level"\` 2-titik (\`"pts":[swingAsal, candleBreak]\` atau \`"bar1"/"bar2"\` + \`"extendRight":false\`, \`"labelAlign":"center"\` untuk BOS/CHoCH/MSS/BSL/SSL), \`"zone"\` (\`"showBorder":false\`, \`"midline":true\` untuk 50% CE/MT OB/FVG), \`"line"\`, \`"arrow"\`, dan \`"text"\` polos tanpa bingkai (\`"labelVAlign":"top"\` di atas high untuk HH/LH/BSL, \`"labelVAlign":"bottom"\` di bawah low untuk HL/LL/SSL).`,
+    `  * UNTUK ALAT NATIVE (6 kategori menu Alat Gambar): Tren (trendline, ray, horizontal, horizontal_ray, vertical, parallel_channel, pitchfork, dll.), Fib & Gann (fib_retracement, fib_extension, fib_channel, gann_box, dll.), Motif (xabcd, cypher, abcd, head_shoulders, triangle_pattern, three_drives, elliott_impulse, elliott_correction), Proyeksi (long_position, short_position, anchored_vwap, fixed_range_vp), Geometris (brush, path, polyline, rectangle, circle, ellipse, triangle, arc, curve, double_curve), Anotasi (text, anchored_text, note, price_note, callout, table).`,
+    `- ATURAN ANTI-TUMPUK & KERAPIAN LAYAR (WAJIB):`,
+    `  * TANPA BOX R:R OTOMATIS: JANGAN memunculkan \`long_position\` / \`short_position\` kecuali trader EKSPLISIT meminta entry/sinyal/setup buy/sell/RR/TP-SL! Bila diminta, gunakan \`"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true,"posFontSize":8\` dan taruh \`"bar1"\` rapi agar tidak menumpuk FVG/OB/candle.`,
+    `  * TANPA TABEL MENUTUPI HEADER: Jangan membuat \`table\` besar di \`top-left\` (area header & bar SELL/BUY!). Jika benar-benar diperlukan, gunakan \`"position":"bottom-left"\` maks 3 baris ringkas tanpa baris kosong.`,
+    `  * HIERARKI LABEL: Label singkat padat (maks 1-3 kata, mis. "BOS", "CHoCH", "HH", "HL", "H1 OB", "BSL"). Gunakan \`"fontSize":8-9\`, hindari teks panjang yang bertabrakan.`,
+    `  * ANCHOR CANDLE ASAL AKURAT: Setiap swing, BOS/CHoCH, OB, FVG, IFVG, Supply/Demand, Fib, atau Channel WAJIB memakai \`"time1"\` (unix detik asli) dan/atau \`"bar1"\` dari data Full-History di atas. Untuk garis/zona historis yang sudah selesai/ter-mitigasi atau garis break struktur, WAJIB set \`"extendRight":false\`.`,
+    `  * GAYA VISUAL HARMONIS TEMA CANDLE: Semua garis tipis \`"width":1\`. Semua zona/box \`"showBorder":false\` dengan fill transparan halus (\`"fillOpacity":0.09-0.14\`). Gunakan \`"tone"\` (\`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`) atau warna kontras bersih sesuai arah struktur.`,
+    `  * KONSISTENSI DATA: Active Dealing Range (swing leg terakhir) ≠ All-Time range. HTF Bias & label struktur WAJIB selaras 100% dengan data real-time & MTF. Dilarang membuat garis diagonal acak atau teks melayang tanpa anchor candle.`,
+    `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai "ai_sandbox" ("polygon", "polyline", "rect" dengan "extendRight":false, "circle", "ellipse", "line", "text", "smooth":true, warna hex nyata, "fillOpacity":0.45-0.95) dan/atau alat resmi.`,
     editHint,
   ]
     .filter(Boolean)
@@ -1492,11 +1486,11 @@ function buildDefaultAiPositionConfig(
     stopFillColor: palette?.bearColor || (isDark ? '#f43f5e' : '#f23645'),
     stopFillOpacity: isDark ? 0.15 : 0.12,
     textColor: '#ffffff',
-    fontSize: 8.5,
+    fontSize: 8,
     alwaysShowStats: true,
     compactStats: true,
     statsItems: {
-      tpPriceOffset: true,
+      tpPriceOffset: false,
       tpPercentOffset: false,
       tpTickOffset: false,
       tpAmount: false,
@@ -1504,7 +1498,7 @@ function buildDefaultAiPositionConfig(
       openClosePl: false,
       quantity: false,
       riskRewardRatio: true,
-      slPriceOffset: true,
+      slPriceOffset: false,
       slPercentOffset: false,
       slTickOffset: false,
       slAmount: false,
@@ -1529,16 +1523,15 @@ function resolveCornerAnchor(
   const resolvedCorner =
     corner && corner !== 'auto'
       ? corner
-      : (recentMin + recentMax) / 2 >= (minLow + maxHigh) / 2
-        ? 'bottom-left'
-        : 'top-left';
+      : 'bottom-left';
 
   const leftBarOff = -Math.min(44, Math.max(18, Math.floor(recent.length * 0.72)));
   const rightBarOff = 4;
   const barOff = resolvedCorner.endsWith('right') ? rightBarOff : leftBarOff;
+  // Keep top corners inside the visible candle band below the fixed HUD header; bottom corners sit below candles
   const price = resolvedCorner.startsWith('top')
-    ? maxHigh + span * 0.14
-    : minLow - span * 0.04;
+    ? maxHigh - span * 0.06
+    : minLow - span * 0.02;
 
   return {
     time: resolveTimeForOffset(candles, granularity, barOff),
@@ -1786,11 +1779,16 @@ function normalizeSandboxPrimitive(
         ? raw.price1
         : null;
     if (px === null) return null;
-    const t =
+    const t1 =
       raw.time !== undefined || raw.time1 !== undefined || raw.bar !== undefined || raw.bar1 !== undefined
         ? findNearestCandleTime(candles, raw.time ?? raw.time1, raw.bar ?? raw.bar1 ?? -18, granularity)
         : null;
-    anchors.push({ time: t, price: px });
+    anchors.push({ time: t1, price: px });
+    // Support bounded 2-point horizontal segments (e.g., BOS/CHoCH from broken swing candle to breaking candle)
+    if (raw.time2 !== undefined || raw.bar2 !== undefined) {
+      const t2 = findNearestCandleTime(candles, raw.time2, raw.bar2 ?? 0, granularity);
+      anchors.push({ time: t2, price: px });
+    }
   } else if (resolvedKind === 'text' || resolvedKind === 'badge' || resolvedKind === 'callout') {
     const px = isValidPrice(raw.price, referencePrice)
       ? raw.price

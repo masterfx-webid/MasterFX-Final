@@ -52,6 +52,7 @@ import {
   stripAiChartDrawBlocks,
   type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
+import { buildStrategyVisualReference } from '../utils/aiStrategyVisualSpecs';
 import type { PenStroke } from '../components/MasterFxChart';
 import type { AiTraceCallback } from '../types/aiTrace';
 
@@ -1195,6 +1196,42 @@ function analyzeFullCandleHistory(
   const recentHighs = swings.filter((s) => s.kind === 'H').slice(-6);
   const recentLows = swings.filter((s) => s.kind === 'L').slice(-6);
 
+  // Build chronological alternating swing sequence tagged HH / HL / LH / LL / EH / EL
+  // so Market Structure drawings snap accurately onto real chart pivots.
+  interface TaggedSwingPt extends SwingPt {
+    tag: string;
+  }
+  const alternatingSwings: SwingPt[] = [];
+  for (const pt of swings) {
+    const prev = alternatingSwings[alternatingSwings.length - 1];
+    if (!prev || prev.kind !== pt.kind) {
+      alternatingSwings.push(pt);
+    } else if (pt.kind === 'H' && pt.price >= prev.price) {
+      alternatingSwings[alternatingSwings.length - 1] = pt;
+    } else if (pt.kind === 'L' && pt.price <= prev.price) {
+      alternatingSwings[alternatingSwings.length - 1] = pt;
+    }
+  }
+  const eqTol = Math.max(avgRange * 0.18, effectiveLivePrice * 0.00025);
+  let lastHPrice: number | null = null;
+  let lastLPrice: number | null = null;
+  const taggedSwings: TaggedSwingPt[] = alternatingSwings.map((pt) => {
+    let tag: string = pt.kind;
+    if (pt.kind === 'H') {
+      if (lastHPrice === null) tag = 'SH';
+      else if (Math.abs(pt.price - lastHPrice) <= eqTol) tag = 'EQH';
+      else tag = pt.price > lastHPrice ? 'HH' : 'LH';
+      lastHPrice = pt.price;
+    } else {
+      if (lastLPrice === null) tag = 'SL';
+      else if (Math.abs(pt.price - lastLPrice) <= eqTol) tag = 'EQL';
+      else tag = pt.price > lastLPrice ? 'HL' : 'LL';
+      lastLPrice = pt.price;
+    }
+    return { ...pt, tag };
+  });
+  const recentTaggedChain = taggedSwings.slice(-10);
+
   // Determine structural trend & last BOS/CHoCH
   let structureState = 'TRANSISI / RANGING';
   if (recentHighs.length >= 2 && recentLows.length >= 2) {
@@ -1208,11 +1245,12 @@ function analyzeFullCandleHistory(
     else structureState = 'KONSOLIDASI / KOMPRESI (LH/HL)';
   }
 
-  // Detect recent BOS / CHoCH breaks across history (keep last 2 for trajectory clarity)
+  // Detect recent BOS / CHoCH breaks across history (body close, exact swing→break pairs)
   let lastBreakText = 'Belum ada penembusan swing baru.';
   let lastBreakShort = 'Ranging';
   let lastStructureBias: 'bull' | 'bear' | 'neutral' = 'neutral';
   const breakHistory: string[] = [];
+  const breakPairs: string[] = [];
   if (swings.length >= 3) {
     let lastTrend: 'bull' | 'bear' | null = null;
     let activeSwingH: SwingPt | null = null;
@@ -1226,27 +1264,36 @@ function analyzeFullCandleHistory(
       }
       const c = candles[i];
       if (activeSwingH && c.close > activeSwingH.price) {
-        const label = lastTrend === 'bear' ? 'CHoCH BULLISH' : 'BOS BULLISH';
+        const kind = lastTrend === 'bear' ? 'CHoCH' : 'BOS';
+        const label = `${kind} BULLISH`;
         const txt = `${label} menembus ${activeSwingH.price.toFixed(dec)} (bar=${barOff(i)}, t=${c.time}, dari swing bar=${barOff(activeSwingH.idx)})`;
         lastBreakText = txt;
-        lastBreakShort = `${lastTrend === 'bear' ? 'CHoCH Bull' : 'BOS Bull'} ${activeSwingH.price.toFixed(dec)}`;
+        lastBreakShort = `${kind} Bull ${activeSwingH.price.toFixed(dec)}`;
         lastStructureBias = 'bull';
         breakHistory.push(txt);
+        breakPairs.push(
+          `${kind} Bull @ ${activeSwingH.price.toFixed(dec)} [bar1=${barOff(activeSwingH.idx)}, t1=${activeSwingH.time} → bar2=${barOff(i)}, t2=${c.time}]`
+        );
         lastTrend = 'bull';
         activeSwingH = null;
       } else if (activeSwingL && c.close < activeSwingL.price) {
-        const label = lastTrend === 'bull' ? 'CHoCH BEARISH' : 'BOS BEARISH';
+        const kind = lastTrend === 'bull' ? 'CHoCH' : 'BOS';
+        const label = `${kind} BEARISH`;
         const txt = `${label} menembus ${activeSwingL.price.toFixed(dec)} (bar=${barOff(i)}, t=${c.time}, dari swing bar=${barOff(activeSwingL.idx)})`;
         lastBreakText = txt;
-        lastBreakShort = `${lastTrend === 'bull' ? 'CHoCH Bear' : 'BOS Bear'} ${activeSwingL.price.toFixed(dec)}`;
+        lastBreakShort = `${kind} Bear ${activeSwingL.price.toFixed(dec)}`;
         lastStructureBias = 'bear';
         breakHistory.push(txt);
+        breakPairs.push(
+          `${kind} Bear @ ${activeSwingL.price.toFixed(dec)} [bar1=${barOff(activeSwingL.idx)}, t1=${activeSwingL.time} → bar2=${barOff(i)}, t2=${c.time}]`
+        );
         lastTrend = 'bear';
         activeSwingL = null;
       }
     }
   }
   const prevBreakText = breakHistory.length >= 2 ? breakHistory[breakHistory.length - 2] : '';
+  const recentBreakPairsText = breakPairs.slice(-4).join(' | ');
 
   // Compute ACTIVE DEALING RANGE (most recent major swing leg) separately from ALL-TIME loaded range
   // so Premium/Discount NEVER gets confused when price rallies near the top of a recent leg!
@@ -1441,12 +1488,20 @@ function analyzeFullCandleHistory(
     recentHighs.map((s) => `${s.price.toFixed(dec)} (bar=${barOff(s.idx)}, t=${s.time})`).join(', ') || '-';
   const swingLowStr =
     recentLows.map((s) => `${s.price.toFixed(dec)} (bar=${barOff(s.idx)}, t=${s.time})`).join(', ') || '-';
+  const swingChainStr =
+    recentTaggedChain
+      .map((s) => `${s.tag}:${s.price.toFixed(dec)}(bar=${barOff(s.idx)},t=${s.time})`)
+      .join(' → ') || '-';
 
   const reportParts = [
     `• Cakupan Penuh History Chart: ${n.toLocaleString('id-ID')} candle | ${rangeText} | ATR Avg Range=${avgRange.toFixed(dec)}`,
     `• ${activeDealingSummary}`,
     ...(windowStats.length > 0 ? [`• Ringkasan Rentang: ${windowStats.join(' | ')}`] : []),
     `• Struktur Pasar (${n.toLocaleString('id-ID')} candle): ${structureState} | Event Terakhir: ${lastBreakText}${prevBreakText ? ` | Sebelumnya: ${prevBreakText}` : ''}`,
+    `• Urutan Swing Pivot Kronologis (HH/HL/LH/LL/EQH/EQL untuk Market Structure zig-zag): ${swingChainStr}`,
+    ...(recentBreakPairsText
+      ? [`• Break Struktur Body-Close Terakhir (anchor bar1→bar2 persis): ${recentBreakPairsText}`]
+      : []),
     `• Swing High Utama: ${swingHighStr}`,
     `• Swing Low Utama: ${swingLowStr}`,
     ...(nearestBullFvg || nearestBearFvg
@@ -2675,11 +2730,16 @@ ${statsStr}`;
       ? `\n• Diagnosa Kekurangan Gambar Saat Ini: ${drawingQualityDiag}`
       : '';
 
+    const strategyVisualBundle = buildStrategyVisualReference(userMessage, hasExistingDrawings);
+    const strategyVisualSection = strategyVisualBundle.promptSection
+      ? `\n\n${strategyVisualBundle.promptSection}`
+      : '';
+
     const closingReminder = isAppHelpRequest
       ? `INGAT: Jawab panduan "${userMessage}" secara runtut, praktis, dan 100% sesuai nama menu asli MasterFX di bagian Panduan Aplikasi (misal tab Robot, BBMA Oma Ally, Lot, Break Even, Filter News/HMR/Spread, VPS, dll.).`
       : isSignalRequest
-        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}`
-        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}`;
+        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}${strategyVisualSection}`
+        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}${strategyVisualSection}`;
 
     const pipInfo = getSymbolPipInfo(dec, currentSymbol.id || currentSymbol.code, currentSymbol.category, effectiveLivePrice);
     const pipUnit = pipInfo.pipLabel === 'pts' ? 'Pt' : 'Pip';
@@ -2865,8 +2925,10 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     // and Alat Gambar rules are NEVER truncated out regardless of prompt size.
     const isProviderRich = true;
     const maxTotalChars = isChartDrawOrEdit
-      ? isProviderRich ? 20500 : 15000
-      : isProviderRich ? 15500 : 11800;
+      ? strategyVisualSection
+        ? 23500
+        : 20500
+      : isProviderRich ? 16500 : 12200;
     const reservedHistory =
       historySection.length > 2800 ? `\n...${historySection.slice(-2795)}` : historySection;
     const tailBlock = `${reservedHistory ? `\n${reservedHistory}` : ''}\n${closingReminder}`;

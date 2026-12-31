@@ -3523,20 +3523,64 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           if (sh.kind === 'level') {
             const a0 = sh.points[0];
             const p0 = pts[0];
+            const hasSecondAnchor = pts.length >= 2;
+            const p1 = hasSecondAnchor ? pts[1] : null;
             const crispY = snapStrokeCoord(p0.y, activeDpr, shLw.physicalPx);
             const hasStartTime = typeof a0.time === 'number' && a0.time > 0;
-            const xStart = sh.extendLeft || !hasStartTime ? 0 : Math.max(0, Math.min(chartDrawWidth, p0.x));
-            const xEnd = sh.extendRight === false ? Math.min(chartDrawWidth, p0.x + 120) : chartDrawWidth;
+            const rawX0 = hasSecondAnchor && p1 ? Math.min(p0.x, p1.x) : p0.x;
+            const rawX1 = hasSecondAnchor && p1 ? Math.max(p0.x, p1.x) : p0.x + 120;
+            const xStart =
+              sh.extendLeft || !hasStartTime
+                ? 0
+                : Math.max(0, Math.min(chartDrawWidth, rawX0));
+            const xEnd =
+              sh.extendRight === false
+                ? Math.max(xStart + 8, Math.min(chartDrawWidth, rawX1))
+                : chartDrawWidth;
             const curXEnd = xStart + (xEnd - xStart) * shapeP;
 
             ctx.save();
-            ctx.strokeStyle = shColor;
-            ctx.lineWidth = shLw.width;
-            ctx.setLineDash(shDash);
-            ctx.beginPath();
-            ctx.moveTo(xStart, crispY);
-            ctx.lineTo(curXEnd, crispY);
-            ctx.stroke();
+            const hasMiddleLabel =
+              Boolean(sh.label) && labelAlpha > 0.01 && sh.labelVAlign === 'middle';
+            if (hasMiddleLabel && sh.label) {
+              ctx.save();
+              ctx.font = shFont;
+              const align = sh.labelAlign || 'center';
+              const lx =
+                align === 'right'
+                  ? xEnd - 6
+                  : align === 'center'
+                    ? (xStart + xEnd) / 2
+                    : xStart + 6;
+              const cutout = measureLabelCutout(
+                sh.label,
+                shFont,
+                lx,
+                crispY,
+                align,
+                'middle',
+                shFontPx,
+                6,
+                3
+              );
+              applyTextCutoutClip([cutout]);
+              ctx.strokeStyle = shColor;
+              ctx.lineWidth = shLw.width;
+              ctx.setLineDash(shDash);
+              ctx.beginPath();
+              ctx.moveTo(xStart, crispY);
+              ctx.lineTo(curXEnd, crispY);
+              ctx.stroke();
+              ctx.restore();
+            } else {
+              ctx.strokeStyle = shColor;
+              ctx.lineWidth = shLw.width;
+              ctx.setLineDash(shDash);
+              ctx.beginPath();
+              ctx.moveTo(xStart, crispY);
+              ctx.lineTo(curXEnd, crispY);
+              ctx.stroke();
+            }
 
             if (sh.label && labelAlpha > 0.01) {
               ctx.globalAlpha = globalAlpha * labelAlpha;
@@ -3544,14 +3588,24 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ctx.font = shFont;
               ctx.fillStyle = shTextCol;
               ctx.textAlign = sh.labelAlign || 'left';
-              ctx.textBaseline = sh.labelVAlign === 'bottom' ? 'top' : 'bottom';
+              ctx.textBaseline =
+                sh.labelVAlign === 'bottom'
+                  ? 'top'
+                  : sh.labelVAlign === 'middle'
+                    ? 'middle'
+                    : 'bottom';
               const lx =
                 sh.labelAlign === 'right'
-                  ? xEnd - 6
+                  ? xEnd - 4
                   : sh.labelAlign === 'center'
                     ? (xStart + xEnd) / 2
-                    : xStart + 6;
-              const ly = sh.labelVAlign === 'bottom' ? crispY + 4 : crispY - 4;
+                    : xStart + 4;
+              const ly =
+                sh.labelVAlign === 'bottom'
+                  ? crispY + 3
+                  : sh.labelVAlign === 'middle'
+                    ? crispY
+                    : crispY - 3;
               ctx.fillText(sh.label, lx, ly);
             }
 
@@ -3699,8 +3753,16 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ctx.font = shFont;
               ctx.fillStyle = shTextCol;
               ctx.textAlign = sh.labelAlign || 'center';
-              ctx.textBaseline = 'bottom';
-              ctx.fillText(sh.label, (pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2 - 5);
+              const vAlign = sh.labelVAlign || 'top';
+              ctx.textBaseline = vAlign === 'bottom' ? 'top' : vAlign === 'middle' ? 'middle' : 'bottom';
+              const mx = (pts[0].x + pts[1].x) / 2;
+              const my =
+                vAlign === 'bottom'
+                  ? (pts[0].y + pts[1].y) / 2 + 5
+                  : vAlign === 'middle'
+                    ? (pts[0].y + pts[1].y) / 2
+                    : (pts[0].y + pts[1].y) / 2 - 5;
+              ctx.fillText(sh.label, mx, my);
             }
             ctx.restore();
             continue;
@@ -3828,13 +3890,18 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.translate(0, liftY);
             ctx.font = shFont;
             if (sh.kind === 'text') {
+              const vAlign = sh.labelVAlign || 'top';
+              const isBelow = vAlign === 'bottom';
+              const isMiddle = vAlign === 'middle';
               ctx.fillStyle = shTextCol;
               ctx.textAlign = sh.labelAlign || 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(sh.label, p0.x, p0.y - 10);
+              ctx.textBaseline = isBelow ? 'top' : isMiddle ? 'middle' : 'bottom';
+              const textY = isBelow ? p0.y + 8 : isMiddle ? p0.y : p0.y - 8;
+              ctx.fillText(sh.label, p0.x, textY);
               if (sh.sublabel) {
                 ctx.font = `500 ${Math.max(8, shFontPx - 1)}px "Plus Jakarta Sans", sans-serif`;
-                ctx.fillText(sh.sublabel, p0.x, p0.y + 3);
+                const subY = isBelow ? textY + shFontPx + 2 : textY - shFontPx - 2;
+                ctx.fillText(sh.sublabel, p0.x, subY);
               }
             } else {
               const tw1 = ctx.measureText(sh.label).width;
@@ -3843,10 +3910,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 ctx.font = `500 ${Math.max(8, shFontPx - 1)}px "Plus Jakarta Sans", sans-serif`;
                 tw2 = ctx.measureText(sh.sublabel).width;
               }
-              const bw = Math.max(tw1, tw2) + 14;
-              const bh = sh.sublabel ? shFontPx * 2 + 12 : shFontPx + 10;
+              const bw = Math.max(tw1, tw2) + 12;
+              const bh = sh.sublabel ? shFontPx * 2 + 10 : shFontPx + 8;
+              const isBelow = sh.labelVAlign === 'bottom';
               const bx = Math.max(4, Math.min(chartDrawWidth - bw - 4, p0.x - bw / 2));
-              const by = Math.max(4, p0.y - bh - 12);
+              const rawBy = isBelow ? p0.y + 10 : p0.y - bh - 10;
+              const by = Math.max(4, Math.min(chartDrawHeight - bh - 4, rawBy));
 
               if (sh.kind === 'callout') {
                 const calloutLw = snapLineWidth(1, activeDpr);
@@ -3854,11 +3923,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 ctx.lineWidth = calloutLw.width;
                 ctx.beginPath();
                 ctx.moveTo(p0.x, p0.y);
-                ctx.lineTo(bx + bw / 2, by + bh);
+                ctx.lineTo(bx + bw / 2, isBelow ? by : by + bh);
                 ctx.stroke();
                 ctx.fillStyle = shColor;
                 ctx.beginPath();
-                ctx.arc(p0.x, p0.y, 2.5, 0, Math.PI * 2);
+                ctx.arc(p0.x, p0.y, 2.2, 0, Math.PI * 2);
                 ctx.fill();
               }
 
@@ -3866,11 +3935,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ctx.fillStyle = resolveInk(shTextCol || shColor);
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(sh.label, bx + bw / 2, sh.sublabel ? by + shFontPx * 0.65 + 3 : by + bh / 2 + 0.5);
+              ctx.fillText(sh.label, bx + bw / 2, sh.sublabel ? by + shFontPx * 0.65 + 2 : by + bh / 2 + 0.5);
               if (sh.sublabel) {
                 ctx.font = `500 ${Math.max(8, shFontPx - 1)}px "Plus Jakarta Sans", sans-serif`;
                 ctx.fillStyle = isDarkChart ? '#cbd5e1' : '#475569';
-                ctx.fillText(sh.sublabel, bx + bw / 2, by + shFontPx * 1.65 + 5);
+                ctx.fillText(sh.sublabel, bx + bw / 2, by + shFontPx * 1.65 + 4);
               }
             }
             ctx.restore();
@@ -5233,8 +5302,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             totalW = colWidths.reduce((a, b) => a + b, 0);
           }
           const totalH = rows * cellH;
-          const tblX = Math.max(6, Math.min(chartDrawWidth - totalW - 8, cx));
-          const tblY = Math.max(6, Math.min(chartDrawHeight - totalH - 36, cy));
+          const safeTopY = chartDrawWidth < 520 ? 112 : 76;
+          const safeBottomInset = bottomOverlayInsetRef.current > 0 ? bottomOverlayInsetRef.current + 56 : 56;
+          const maxTableY = Math.max(safeTopY, chartDrawHeight - totalH - safeBottomInset);
+          const tblX = Math.max(8, Math.min(chartDrawWidth - totalW - 8, cx));
+          const tblY = Math.max(safeTopY, Math.min(maxTableY, cy));
           const radius = 6;
 
           const drawRoundedTablePath = () => {
@@ -10125,8 +10197,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             if (!p0) return null;
             if (sh.kind === 'level') {
               const hasStartTime = typeof a0.time === 'number' && a0.time > 0;
-              const xStart = sh.extendLeft || !hasStartTime ? 12 : p0.x;
-              const xEnd = sh.extendRight === false ? Math.min(chartDrawWidth - 12, p0.x + 120) : chartDrawWidth - 18;
+              const p1 = sh.points.length >= 2 ? resolveAnchorPt(sh.points[1]) : null;
+              const rawX0 = p1 ? Math.min(p0.x, p1.x) : p0.x;
+              const rawX1 = p1 ? Math.max(p0.x, p1.x) : p0.x + 120;
+              const xStart = sh.extendLeft || !hasStartTime ? 12 : rawX0;
+              const xEnd =
+                sh.extendRight === false
+                  ? Math.max(xStart + 8, Math.min(chartDrawWidth - 12, rawX1))
+                  : chartDrawWidth - 18;
               return { x0: xStart, y0: p0.y, x1: xEnd, y1: p0.y, isBox: false };
             }
             if (sh.kind === 'text' || sh.kind === 'badge' || sh.kind === 'callout' || sh.points.length < 2) {

@@ -736,20 +736,20 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           setShowResetConfirm(false);
           return;
         }
-        cancelActiveRequest('Modal ditutup');
-        setMessages((prev) =>
-          prev
-            .map((m) => (m.isTyping ? { ...m, isTyping: false } : m))
-            .filter((m) => !(m.role === 'assistant' && !m.content && !m.displayedContent))
+        setVoiceState(
+          speechService.isSpeaking()
+            ? 'speaking'
+            : isLoadingRef.current
+              ? 'thinking'
+              : 'idle'
         );
-        setVoiceState(speechService.isSpeaking() ? 'speaking' : 'idle');
         voiceRecognitionService.abortListening();
         onClose();
       }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [isOpen, showResetConfirm, cancelActiveRequest, setMessages, onClose]);
+  }, [isOpen, showResetConfirm, onClose]);
 
   // Clear chat history for the active symbol
   const handleClearHistory = useCallback(() => {
@@ -1533,6 +1533,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       if (speechService.isSpeaking()) {
         setVoiceState('speaking');
         setCurrentAiSentence(speechService.getCurrentSentence());
+      } else if (isLoadingRef.current) {
+        setVoiceState('thinking');
       } else if (voiceStateRef.current === 'listening') {
         setVoiceState('idle');
       }
@@ -1782,18 +1784,18 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
               <span className="w-px h-3.5 sm:h-4 bg-[#e5e5e5] dark:bg-[#2a2e39] mx-0.5 shrink-0" aria-hidden="true" />
 
-              {/* Close Button - Cancels active generation cleanly while keeping speech active in background */}
+              {/* Close Button - Minimizes modal to background while keeping active AI request and speech running */}
               <button
                 type="button"
                 id="btn_close_ai_analysis"
                 onClick={() => {
-                  cancelActiveRequest('Modal ditutup');
-                  setMessages((prev) =>
-                    prev
-                      .map((m) => (m.isTyping ? { ...m, isTyping: false } : m))
-                      .filter((m) => !(m.role === 'assistant' && !m.content && !m.displayedContent))
+                  setVoiceState(
+                    speechService.isSpeaking()
+                      ? 'speaking'
+                      : isLoadingRef.current
+                        ? 'thinking'
+                        : 'idle'
                   );
-                  setVoiceState(speechService.isSpeaking() ? 'speaking' : 'idle');
                   voiceRecognitionService.abortListening();
                   onClose();
                 }}
