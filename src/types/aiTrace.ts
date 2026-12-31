@@ -78,6 +78,8 @@ export interface AiTraceRun {
   fromCache?: boolean;
   drawCount?: number;
   errorMessage?: string;
+  streamText?: string;
+  streamReasoning?: string;
   steps: AiTracePipelineStep[];
   events: AiTraceEvent[];
 }

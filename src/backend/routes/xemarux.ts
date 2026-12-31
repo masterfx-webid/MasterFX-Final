@@ -2539,3 +2539,630 @@ export async function generateWithXemarux(
 
   return { ok: false, status: lastError.status, error: lastError.error };
 }
+
+export interface XemaruxStreamCallbacks {
+  onMeta?: (info: { model: string; modelName: string; fallbackFrom?: string }) => void;
+  onTextDelta?: (delta: string) => void;
+  onReasoningDelta?: (delta: string) => void;
+}
+
+async function callXemaruxCompletionStream(params: {
+  gatewayUrl: string;
+  apiKey: string;
+  model: XemaruxModelMeta;
+  prompt: string;
+  systemPrompt: string;
+  parentSignal?: AbortSignal;
+  firstTokenTimeoutMs: number;
+  totalTimeoutMs: number;
+  onTextDelta?: (delta: string) => void;
+  onReasoningDelta?: (delta: string) => void;
+}): Promise<
+  | {
+      ok: true;
+      text: string;
+      resolvedModel: string;
+      promptTokens: number;
+      completionTokens: number;
+      elapsedMs: number;
+    }
+  | {
+      ok: false;
+      status: number;
+      error: string;
+      fatalAuthOrBilling?: boolean;
+      retryable?: boolean;
+      emittedAny?: boolean;
+    }
+> {
+  const {
+    gatewayUrl,
+    apiKey,
+    model,
+    prompt,
+    systemPrompt,
+    parentSignal,
+    firstTokenTimeoutMs,
+    totalTimeoutMs,
+    onTextDelta,
+    onReasoningDelta,
+  } = params;
+  const startedAt = Date.now();
+  const isReasoningModel = /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r1|claude-opus-5)/i.test(
+    model.id
+  );
+
+  let emittedAny = false;
+  let emittedTextLen = 0;
+
+  const attempt = async (useSystemRole: boolean, includeTemperature: boolean) => {
+    if (parentSignal?.aborted) {
+      const abortErr = new Error('Permintaan dibatalkan oleh klien.');
+      abortErr.name = 'AbortError';
+      return { err: abortErr };
+    }
+    const controller = new AbortController();
+    let timedOutReason: 'first_token' | 'total' | null = null;
+    const firstTimer = setTimeout(() => {
+      if (!emittedAny) {
+        timedOutReason = 'first_token';
+        controller.abort();
+      }
+    }, firstTokenTimeoutMs);
+    const totalTimer = setTimeout(() => {
+      timedOutReason = 'total';
+      controller.abort();
+    }, totalTimeoutMs);
+    const onAbort = () => controller.abort();
+    parentSignal?.addEventListener('abort', onAbort, { once: true });
+
+    const messages = useSystemRole
+      ? [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: prompt },
+        ]
+      : [{ role: 'user', content: `${systemPrompt}\n\n${prompt}` }];
+
+    const body: Record<string, any> = {
+      model: model.id,
+      messages,
+      stream: true,
+      stream_options: { include_usage: true },
+    };
+    if (includeTemperature && !isReasoningModel) {
+      body.temperature = 0.45;
+    }
+
+    const cleanupTimers = () => {
+      clearTimeout(firstTimer);
+      clearTimeout(totalTimer);
+      parentSignal?.removeEventListener('abort', onAbort);
+    };
+
+    try {
+      const res = await fetch(`${gatewayUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'x-api-key': apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      return { res, firstTimer, totalTimer, cleanupTimers, getTimedOutReason: () => timedOutReason };
+    } catch (err: any) {
+      cleanupTimers();
+      return { err, timedOutReason };
+    }
+  };
+
+  let out = await attempt(!isReasoningModel, !isReasoningModel);
+  if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
+    out.cleanupTimers();
+    // Router/model quirk fallback: drop stream_options/temperature/system role progressively
+    out = await attempt(true, false);
+    if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
+      out.cleanupTimers();
+      out = await attempt(false, false);
+    }
+  }
+
+  if ('err' in out) {
+    if (parentSignal?.aborted) {
+      return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.', emittedAny };
+    }
+    recordXemaruxModelFailure(model.id, 30_000);
+    const isAbort = out.err?.name === 'AbortError' || Boolean(out.timedOutReason);
+    return {
+      ok: false,
+      status: isAbort ? 504 : 502,
+      error: isAbort
+        ? 'Permintaan ke XemaruX timeout. Silakan coba lagi.'
+        : 'Koneksi ke server XemaruX gagal.',
+      retryable: true,
+      emittedAny,
+    };
+  }
+
+  const { res, firstTimer, cleanupTimers, getTimedOutReason } = out;
+  if (res.status === 401) {
+    cleanupTimers();
+    return {
+      ok: false,
+      status: 401,
+      error: 'API key XemaruX tidak valid atau sudah dicabut. Silakan login ulang di Pengaturan AI.',
+      fatalAuthOrBilling: true,
+      emittedAny,
+    };
+  }
+  if (res.status === 402) {
+    cleanupTimers();
+    return {
+      ok: false,
+      status: 402,
+      error: 'Saldo / kuota XemaruX tidak mencukupi. Silakan top up di xemarux.com.',
+      fatalAuthOrBilling: true,
+      emittedAny,
+    };
+  }
+  if (res.status === 403) {
+    cleanupTimers();
+    recordXemaruxModelFailure(model.id, 120_000);
+    return {
+      ok: false,
+      status: 403,
+      error: 'Akses model XemaruX ditolak untuk API key ini.',
+      retryable: true,
+      emittedAny,
+    };
+  }
+  const bansosExhausted = (res.headers.get('x-bansos-exhausted') || '').toLowerCase() === 'true';
+  if (res.status === 404 || res.status === 429 || res.status >= 500 || bansosExhausted) {
+    cleanupTimers();
+    recordXemaruxModelFailure(model.id, res.status === 429 || bansosExhausted ? 45_000 : 90_000);
+    return {
+      ok: false,
+      status: res.status >= 500 ? 502 : res.status || 429,
+      error: bansosExhausted
+        ? `Kuota gratis model "${model.id}" sedang habis. Mencoba model lain.`
+        : res.status === 404
+          ? `Model XemaruX "${model.id}" tidak tersedia.`
+          : res.status === 429
+            ? 'Batas permintaan XemaruX tercapai sementara. Coba lagi sebentar.'
+            : `Server XemaruX gagal merespons (HTTP ${res.status}).`,
+      retryable: true,
+      emittedAny,
+    };
+  }
+  if (!res.ok) {
+    cleanupTimers();
+    return {
+      ok: false,
+      status: res.status,
+      error: `Server XemaruX gagal merespons (HTTP ${res.status}).`,
+      retryable: false,
+      emittedAny,
+    };
+  }
+
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+
+  // If upstream returned buffered JSON instead of SSE despite stream: true
+  if (!contentType.includes('text/event-stream') && res.body === null) {
+    cleanupTimers();
+    const rawBody = await res.text().catch(() => '');
+    const parsed = parseSseOrJsonCompletion(rawBody, contentType);
+    const text = parsed.text.trim();
+    if (!text || isDegenerateXemaruxResponse(text)) {
+      recordXemaruxModelFailure(model.id, 45_000);
+      return {
+        ok: false,
+        status: 502,
+        error: 'Respons dari XemaruX kosong atau terlalu singkat. Coba model lain.',
+        retryable: true,
+      };
+    }
+    emittedAny = true;
+    onTextDelta?.(text);
+    const elapsedMs = Math.max(1, Date.now() - startedAt);
+    recordXemaruxModelSuccess(model.id, elapsedMs);
+    return {
+      ok: true,
+      text,
+      resolvedModel: parsed.resolvedModel || model.id,
+      promptTokens: parsed.promptTokens,
+      completionTokens: parsed.completionTokens,
+      elapsedMs,
+    };
+  }
+
+  if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
+    try {
+      const rawBody = await res.text();
+      cleanupTimers();
+      const parsed = parseSseOrJsonCompletion(rawBody, contentType);
+      const text = parsed.text.trim();
+      if (!text || isDegenerateXemaruxResponse(text)) {
+        recordXemaruxModelFailure(model.id, 45_000);
+        return {
+          ok: false,
+          status: 502,
+          error: 'Respons dari XemaruX kosong atau terlalu singkat. Coba model lain.',
+          retryable: true,
+        };
+      }
+      emittedAny = true;
+      onTextDelta?.(text);
+      const elapsedMs = Math.max(1, Date.now() - startedAt);
+      recordXemaruxModelSuccess(model.id, elapsedMs);
+      return {
+        ok: true,
+        text,
+        resolvedModel: parsed.resolvedModel || model.id,
+        promptTokens: parsed.promptTokens,
+        completionTokens: parsed.completionTokens,
+        elapsedMs,
+      };
+    } catch {
+      cleanupTimers();
+      recordXemaruxModelFailure(model.id, 45_000);
+      return {
+        ok: false,
+        status: 502,
+        error: 'Gagal membaca respons dari XemaruX.',
+        retryable: true,
+      };
+    }
+  }
+
+  // True SSE streaming read loop
+  let fullText = '';
+  let resolvedModel = '';
+  let promptTokens = 0;
+  let completionTokens = 0;
+  const toolArgBuffers: Record<number, { name: string; args: string }> = {};
+  let rawFallbackBuf = '';
+
+  try {
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const processLine = (rawLine: string) => {
+      const cleanLine = rawLine.trim();
+      if (!cleanLine || cleanLine.startsWith(':')) return;
+      if (!cleanLine.startsWith('data:')) return;
+      const payload = cleanLine.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      try {
+        const chunk = JSON.parse(payload);
+        if (typeof chunk?.model === 'string' && chunk.model.trim()) {
+          resolvedModel = chunk.model.trim();
+        }
+        if (chunk?.usage) {
+          promptTokens = Number(chunk.usage.prompt_tokens ?? chunk.usage.input_tokens) || promptTokens;
+          completionTokens = Number(chunk.usage.completion_tokens ?? chunk.usage.output_tokens) || completionTokens;
+        }
+        const choice = chunk?.choices?.[0];
+        const deltaObj = choice?.delta;
+
+        const reasoningDelta =
+          deltaObj?.reasoning_content ??
+          deltaObj?.reasoning ??
+          (deltaObj?.type === 'thinking' && typeof deltaObj?.text === 'string' ? deltaObj.text : undefined);
+        if (typeof reasoningDelta === 'string' && reasoningDelta.length > 0) {
+          if (!emittedAny) {
+            emittedAny = true;
+            clearTimeout(firstTimer);
+          }
+          onReasoningDelta?.(reasoningDelta);
+        }
+
+        const textDelta =
+          typeof deltaObj?.content === 'string'
+            ? deltaObj.content
+            : typeof chunk?.delta?.text === 'string'
+              ? chunk.delta.text
+              : typeof choice?.text === 'string'
+                ? choice.text
+                : '';
+        if (textDelta) {
+          if (!emittedAny) {
+            emittedAny = true;
+            clearTimeout(firstTimer);
+          }
+          fullText += textDelta;
+          emittedTextLen += textDelta.length;
+          onTextDelta?.(textDelta);
+        }
+
+        if (Array.isArray(deltaObj?.tool_calls)) {
+          for (const tc of deltaObj.tool_calls) {
+            const idx = Number(tc?.index ?? 0);
+            if (!toolArgBuffers[idx]) toolArgBuffers[idx] = { name: '', args: '' };
+            if (tc?.function?.name) toolArgBuffers[idx].name += String(tc.function.name);
+            if (tc?.function?.arguments) {
+              const argChunk = String(tc.function.arguments);
+              toolArgBuffers[idx].args += argChunk;
+              if (!emittedAny) {
+                emittedAny = true;
+                clearTimeout(firstTimer);
+              }
+              onTextDelta?.(argChunk);
+            }
+          }
+        }
+      } catch {
+        // skip malformed SSE chunk
+      }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const decoded = decoder.decode(value, { stream: true });
+      if (rawFallbackBuf.length < 256_000) rawFallbackBuf += decoded;
+      buffer += decoded;
+      let nlIdx = buffer.indexOf('\n');
+      while (nlIdx !== -1) {
+        const line = buffer.slice(0, nlIdx);
+        buffer = buffer.slice(nlIdx + 1);
+        processLine(line);
+        nlIdx = buffer.indexOf('\n');
+      }
+    }
+    if (buffer.trim()) {
+      processLine(buffer);
+    }
+  } catch (err: any) {
+    cleanupTimers();
+    if (parentSignal?.aborted) {
+      return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.', emittedAny };
+    }
+    const reason = getTimedOutReason();
+    if (emittedTextLen > 24 && !reason) {
+      // Partial stream ended early after delivering real content — salvage cleanly
+    } else {
+      recordXemaruxModelFailure(model.id, 30_000);
+      return {
+        ok: false,
+        status: reason ? 504 : 502,
+        error: reason
+          ? 'Permintaan ke XemaruX timeout. Silakan coba lagi.'
+          : 'Aliran respons XemaruX terputus.',
+        retryable: !emittedAny,
+        emittedAny,
+      };
+    }
+  } finally {
+    cleanupTimers();
+  }
+
+  // Merge any streamed tool_call JSON payloads if present
+  const toolEntries = Object.values(toolArgBuffers);
+  if (toolEntries.length > 0 && !/```(?:chart[-_ ]?draw|mfx[-_ ]?draw)/i.test(fullText)) {
+    const toolDrawBlock = extractChartDrawFromToolCalls({
+      tool_calls: toolEntries.map((t) => ({ function: { name: t.name, arguments: t.args } })),
+    });
+    if (toolDrawBlock) {
+      fullText = `${fullText}\n\n${toolDrawBlock}`.trim();
+    }
+  }
+
+  // Fallback if upstream sent non-SSE JSON body with text/event-stream header
+  if (!fullText.trim() && rawFallbackBuf.trim().startsWith('{')) {
+    const parsed = parseSseOrJsonCompletion(rawFallbackBuf, 'application/json');
+    if (parsed.text.trim()) {
+      fullText = parsed.text;
+      resolvedModel = parsed.resolvedModel || resolvedModel;
+      promptTokens = parsed.promptTokens || promptTokens;
+      completionTokens = parsed.completionTokens || completionTokens;
+      onTextDelta?.(fullText);
+    }
+  }
+
+  const cleanedText = stripThinkingTags(fullText).trim();
+  if (!cleanedText || isDegenerateXemaruxResponse(cleanedText)) {
+    recordXemaruxModelFailure(model.id, 45_000);
+    return {
+      ok: false,
+      status: 502,
+      error: 'Respons dari XemaruX kosong atau terlalu singkat. Coba model lain.',
+      retryable: !emittedAny,
+      emittedAny,
+    };
+  }
+
+  const elapsedMs = Math.max(1, Date.now() - startedAt);
+  recordXemaruxModelSuccess(model.id, elapsedMs);
+  return {
+    ok: true,
+    text: cleanedText,
+    resolvedModel: resolvedModel || model.id,
+    promptTokens,
+    completionTokens,
+    elapsedMs,
+  };
+}
+
+export async function streamWithXemarux(
+  req: Request,
+  prompt: string,
+  requestedModel?: string,
+  options: { env?: Env; systemPrompt?: string } & XemaruxStreamCallbacks = {}
+): Promise<
+  | {
+      ok: true;
+      text: string;
+      model: string;
+      modelName: string;
+      fallbackFrom?: string;
+      elapsedMs: number;
+      account: XemaruxAccountInfo | null;
+      promptTokens?: number;
+      completionTokens?: number;
+      setCookieHeader?: string;
+      sessionToken?: string | null;
+    }
+  | { ok: false; status: number; error: string; setCookieHeader?: string }
+> {
+  if (!isCsrfSafeMutation(req)) {
+    return { ok: false, status: 403, error: 'Permintaan lintas origin ditolak.' };
+  }
+
+  const session = await resolveSessionFromRequest(req, options.env, true);
+  if (!session) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Belum login XemaruX. Silakan masukkan API key XemaruX di Pengaturan AI.',
+    };
+  }
+
+  const cachedCatalog = xemaruxCatalogBySession.get(session.record.sessionId);
+  let catalog: XemaruxCatalogSnapshot;
+  if (cachedCatalog && Date.now() - cachedCatalog.fetchedAt < CATALOG_TTL_MS && cachedCatalog.models.length > 0) {
+    catalog = cachedCatalog;
+  } else {
+    const fetched = await fetchXemaruxModelsWithKey(
+      session.record.apiKey,
+      session.record.sessionId,
+      false
+    );
+    catalog = fetched.ok
+      ? fetched.snapshot
+      : cachedCatalog || {
+          gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
+          models: XEMARUX_FALLBACK_MODELS,
+          rawTotalModels: XEMARUX_FALLBACK_MODELS.length,
+          fetchedAt: Date.now(),
+          source: 'fallback',
+        };
+  }
+
+  const safeRequested = sanitizeModelId(requestedModel);
+  const eligible = filterModelsForAccount(
+    catalog.models,
+    session.record.lastAccount,
+    session.record.apiKey,
+    getXemaruxForbiddenSet(session.record.sessionId)
+  );
+  const defaultPool = eligible.length > 0 ? eligible : catalog.models;
+  const defaultModelId =
+    defaultPool.find((m) => m.tier === 'balanced')?.id ||
+    defaultPool[0]?.id ||
+    XEMARUX_DEFAULT_MODEL;
+  const primaryModelId = safeRequested || defaultModelId;
+  const candidateModels = buildXemaruxCandidateModels(
+    catalog,
+    primaryModelId,
+    session.record.lastAccount,
+    session.record.apiKey,
+    session.record.sessionId
+  );
+  const systemPrompt = (options.systemPrompt || MASTERFX_MENTOR_SYSTEM_PROMPT).trim();
+
+  let lastError: { status: number; error: string } = {
+    status: 502,
+    error: 'Server XemaruX gagal merespons. Silakan coba lagi.',
+  };
+
+  for (let i = 0; i < candidateModels.length; i++) {
+    if (req.signal?.aborted) {
+      return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
+    }
+    const candidate = candidateModels[i];
+    options.onMeta?.({
+      model: candidate.id,
+      modelName: candidate.name || candidate.id,
+      ...(candidate.id !== primaryModelId ? { fallbackFrom: primaryModelId } : {}),
+    });
+
+    const result = await callXemaruxCompletionStream({
+      gatewayUrl: catalog.gatewayUrl,
+      apiKey: session.record.apiKey,
+      model: candidate,
+      prompt,
+      systemPrompt,
+      parentSignal: req.signal,
+      firstTokenTimeoutMs: i === 0 ? 22_000 : 15_000,
+      totalTimeoutMs: 90_000,
+      onTextDelta: options.onTextDelta,
+      onReasoningDelta: options.onReasoningDelta,
+    });
+
+    if (result.ok) {
+      const priceIn = candidate.priceInput || 0;
+      const priceOut = candidate.priceOutput || 0;
+      const costUsd =
+        (result.promptTokens / 1_000_000) * priceIn +
+        (result.completionTokens / 1_000_000) * priceOut;
+
+      session.record.usageLogs.push({
+        dateKey: toDateKeyUtc(new Date()),
+        model: candidate.id,
+        resolved: result.resolvedModel,
+        promptTokens: result.promptTokens,
+        completionTokens: result.completionTokens,
+        costUsd,
+      });
+      await saveUsageLogs(
+        session.record.sessionId,
+        session.record.usageLogs,
+        options.env
+      );
+
+      const accRes = await fetchXemaruxAccount(session.record.apiKey, 2000);
+      if (accRes.ok) {
+        session.record.lastAccount = accRes.account;
+      }
+      const refreshed = await reSealSessionResponseHeaders(req, session.record, options.env);
+
+      return {
+        ok: true,
+        text: result.text,
+        model: candidate.id,
+        modelName: candidate.name || candidate.id,
+        ...(candidate.id !== primaryModelId ? { fallbackFrom: primaryModelId } : {}),
+        elapsedMs: result.elapsedMs,
+        account: accRes.ok ? accRes.account : session.record.lastAccount,
+        promptTokens: result.promptTokens || undefined,
+        completionTokens: result.completionTokens || undefined,
+        setCookieHeader: refreshed.setCookieHeader,
+        sessionToken: refreshed.sessionToken,
+      };
+    }
+
+    const fail = result as {
+      ok: false;
+      status: number;
+      error: string;
+      fatalAuthOrBilling?: boolean;
+      retryable?: boolean;
+      emittedAny?: boolean;
+    };
+    lastError = { status: fail.status, error: fail.error };
+    if (fail.fatalAuthOrBilling) {
+      if (fail.status === 401) {
+        await deleteSessionCaches(session.record.sessionId);
+        return {
+          ok: false,
+          status: 401,
+          error: fail.error,
+          setCookieHeader: buildClearSessionCookieHeader(req),
+        };
+      }
+      return { ok: false, status: fail.status, error: fail.error };
+    }
+    if (fail.status === 403 || fail.status === 404) {
+      markXemaruxModelForbidden(session.record.sessionId, candidate.id);
+    }
+    if (fail.emittedAny || !fail.retryable || req.signal?.aborted) {
+      return { ok: false, status: fail.status, error: fail.error };
+    }
+  }
+
+  return { ok: false, status: lastError.status, error: lastError.error };
+}

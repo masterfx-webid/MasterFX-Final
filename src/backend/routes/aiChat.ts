@@ -1,6 +1,6 @@
 import { errorResponse, corsHeadersForRequest } from '../utils';
 import { Env } from '../types';
-import { generateWithXemarux } from './xemarux';
+import { generateWithXemarux, streamWithXemarux } from './xemarux';
 
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
@@ -278,6 +278,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     let symbol = '';
     let analysisType = '';
     let requestedXemaruxModelParam = '';
+    let wantStream = (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream');
 
     if (req.method === 'POST') {
       try {
@@ -287,6 +288,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
         requestedXemaruxModelParam =
           typeof body?.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
+        if (body?.stream === true) wantStream = true;
       } catch {
         // Fallback to query params
       }
@@ -296,10 +298,160 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       prompt = url.searchParams.get('prompt') || '';
       symbol = url.searchParams.get('symbol') || symbol;
       analysisType = url.searchParams.get('analysisType') || analysisType;
+      if (url.searchParams.get('stream') === '1' || url.searchParams.get('stream') === 'true') {
+        wantStream = true;
+      }
     }
 
     if (!prompt || typeof prompt !== 'string' || prompt.trim().length === 0) {
       return errorResponse('Parameter prompt diperlukan', 400);
+    }
+
+    // End-to-end SSE streaming mode: sends initial bytes immediately (<50ms) and keepalive pings
+    // so reverse proxies never drop long-running generations with HTTP 503.
+    if (wantStream) {
+      if (!hasXemaruxSessionHint(req)) {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            provider: 'xemarux',
+            message: 'Belum login XemaruX. Buka Pengaturan AI lalu masukkan API key Anda.',
+          }),
+          {
+            status: 401,
+            headers: {
+              ...corsHeadersForRequest(req, 'application/json; charset=utf-8'),
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+            },
+          }
+        );
+      }
+
+      const xrxModel = (
+        requestedXemaruxModelParam ||
+        req.headers.get('x-xemarux-model') ||
+        ''
+      ).trim();
+      const trimmedPrompt = prompt.trim();
+      const encoder = new TextEncoder();
+
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          let closed = false;
+          const sendRaw = (raw: string) => {
+            if (closed) return;
+            try {
+              controller.enqueue(encoder.encode(raw));
+            } catch {
+              closed = true;
+            }
+          };
+          const sendEvent = (obj: Record<string, unknown>) => {
+            sendRaw(`data: ${JSON.stringify(obj)}\n\n`);
+          };
+          const closeStream = () => {
+            if (closed) return;
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              // already closed
+            }
+          };
+
+          // Flush immediate byte so Cloud Run / Cloudflare proxy never times out waiting for TTFB
+          sendEvent({ type: 'start', provider: 'xemarux', model: xrxModel || undefined });
+
+          // Keepalive comment every 5s while waiting on upstream model thinking/first token
+          const pingTimer = setInterval(() => {
+            sendRaw(': ping\n\n');
+          }, 5000);
+
+          try {
+            const aiRes = await streamWithXemarux(req, trimmedPrompt, xrxModel, {
+              env,
+              onMeta: (info) => {
+                sendEvent({
+                  type: 'model',
+                  model: info.model,
+                  modelName: info.modelName,
+                  ...(info.fallbackFrom ? { fallbackFrom: info.fallbackFrom } : {}),
+                });
+              },
+              onReasoningDelta: (delta) => {
+                if (delta) sendEvent({ type: 'reasoning', delta });
+              },
+              onTextDelta: (delta) => {
+                if (delta) sendEvent({ type: 'delta', delta });
+              },
+            });
+
+            if (!aiRes.ok) {
+              const fail = aiRes as { ok: false; status: number; error: string };
+              sendEvent({
+                type: 'error',
+                provider: 'xemarux',
+                status: fail.status,
+                message: fail.error,
+              });
+              return;
+            }
+
+            const cleaned = cleanAiResponseText(aiRes.text) || aiRes.text.trim();
+            if (isDegenerateAiResponse(cleaned)) {
+              sendEvent({
+                type: 'error',
+                provider: 'xemarux',
+                status: 502,
+                message: 'Respons XemaruX AI terlalu singkat. Silakan coba lagi.',
+              });
+              return;
+            }
+
+            sendEvent({
+              type: 'done',
+              status: true,
+              engine: 'xemarux',
+              provider: 'xemarux',
+              service: `Mentor Trading MasterFX (${aiRes.modelName})`,
+              model: aiRes.model,
+              modelName: aiRes.modelName,
+              ...(aiRes.fallbackFrom ? { fallbackFrom: aiRes.fallbackFrom } : {}),
+              latencyMs: aiRes.elapsedMs,
+              response: cleaned,
+              usage: {
+                promptTokens: aiRes.promptTokens,
+                completionTokens: aiRes.completionTokens,
+              },
+              symbol,
+              analysisType,
+              timestamp: new Date().toISOString(),
+              xemaruxAccount: aiRes.account,
+              ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
+            });
+          } catch (err: any) {
+            sendEvent({
+              type: 'error',
+              provider: 'xemarux',
+              status: 500,
+              message: `Error komunikasi AI: ${err?.message || 'Koneksi gagal'}`,
+            });
+          } finally {
+            clearInterval(pingTimer);
+            closeStream();
+          }
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          ...corsHeadersForRequest(req, 'text/event-stream; charset=utf-8'),
+          'Cache-Control': 'no-cache, no-store, no-transform',
+          'X-Accel-Buffering': 'no',
+          Connection: 'keep-alive',
+        },
+      });
     }
 
     const aiRes = await generateWithActiveAi(req, prompt.trim(), {

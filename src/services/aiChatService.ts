@@ -85,8 +85,17 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   });
 }
 
+export interface AiStreamChunkPayload {
+  type: 'text' | 'reasoning' | 'model';
+  delta?: string;
+  model?: string;
+  modelName?: string;
+  fallbackFrom?: string;
+}
+
 export interface AiSendOptions {
   onTrace?: AiTraceCallback;
+  onStreamChunk?: (chunk: AiStreamChunkPayload) => void;
   skipCache?: boolean;
 }
 
@@ -3023,14 +3032,23 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       throw createAbortError();
     }
 
-    const clientTimeoutMs = 52_000;
+    const wantStream = Boolean(options?.onStreamChunk);
+    const clientTimeoutMs = wantStream ? 95_000 : 52_000;
     const providerLabel = 'XemaruX';
     const controller = new AbortController();
     let timedOut = false;
-    const timeoutId = setTimeout(() => {
+    let timeoutId = setTimeout(() => {
       timedOut = true;
       controller.abort();
     }, clientTimeoutMs);
+
+    const resetIdleTimer = (ms: number) => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, ms);
+    };
 
     const onParentAbort = () => controller.abort();
     if (signal) {
@@ -3042,7 +3060,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       stage: 'DISPATCH',
       level: 'info',
       message: `Mengirim ke ${providerLabel} (${selectedModel})`,
-      detail: `Batas waktu ${Math.round(clientTimeoutMs / 1000)} dtk`,
+      detail: wantStream ? 'Streaming aktif' : `Batas waktu ${Math.round(clientTimeoutMs / 1000)} dtk`,
       meta: {
         provider: activeProvider,
         model: selectedModel,
@@ -3054,6 +3072,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         method: 'POST',
         headers: aiConfigService.getRequestHeaders({
           'X-MasterFX-AI-Provider': activeProvider,
+          ...(wantStream ? { Accept: 'text/event-stream, application/json' } : {}),
         }),
         credentials: 'include',
         body: JSON.stringify({
@@ -3063,11 +3082,97 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           analysisType: activeProvider,
           aiProvider: activeProvider,
           xemaruxModel: selectedModel,
+          ...(wantStream ? { stream: true } : {}),
         }),
         signal: controller.signal,
       });
 
-      const data = await resp.json().catch(() => ({}));
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      let data: any = {};
+
+      if (resp.ok && wantStream && contentType.includes('text/event-stream') && resp.body) {
+        // Real-time SSE streaming: resets idle watchdog on every chunk/ping and forwards tokens live
+        resetIdleTimer(30_000);
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let streamError: { status?: number; message?: string } | null = null;
+        let donePayload: any = null;
+
+        const handleSseLine = (rawLine: string) => {
+          const clean = rawLine.trim();
+          if (!clean) return;
+          if (clean.startsWith(':')) {
+            // Keepalive ping from server — keep watchdog alive while upstream thinks
+            resetIdleTimer(30_000);
+            return;
+          }
+          if (!clean.startsWith('data:')) return;
+          const payloadStr = clean.slice(5).trim();
+          if (!payloadStr || payloadStr === '[DONE]') return;
+          resetIdleTimer(35_000);
+          try {
+            const evt = JSON.parse(payloadStr);
+            if (evt?.type === 'model' && evt.model) {
+              options?.onStreamChunk?.({
+                type: 'model',
+                model: String(evt.model),
+                modelName: evt.modelName ? String(evt.modelName) : undefined,
+                fallbackFrom: evt.fallbackFrom ? String(evt.fallbackFrom) : undefined,
+              });
+              if (evt.fallbackFrom && evt.model !== selectedModel) {
+                emit({
+                  stage: 'FALLBACK',
+                  level: 'warn',
+                  message: `Beralih model: ${String(evt.fallbackFrom)} → ${String(evt.model)}`,
+                  meta: {
+                    model: String(evt.model),
+                    fallbackFrom: String(evt.fallbackFrom),
+                  },
+                });
+              }
+            } else if (evt?.type === 'reasoning' && typeof evt.delta === 'string') {
+              options?.onStreamChunk?.({ type: 'reasoning', delta: evt.delta });
+            } else if (evt?.type === 'delta' && typeof evt.delta === 'string') {
+              options?.onStreamChunk?.({ type: 'text', delta: evt.delta });
+            } else if (evt?.type === 'error') {
+              streamError = { status: evt.status, message: evt.message };
+            } else if (evt?.type === 'done') {
+              donePayload = evt;
+            }
+          } catch {
+            // skip malformed chunk
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let nl = buffer.indexOf('\n');
+          while (nl !== -1) {
+            const line = buffer.slice(0, nl);
+            buffer = buffer.slice(nl + 1);
+            handleSseLine(line);
+            nl = buffer.indexOf('\n');
+          }
+        }
+        if (buffer.trim()) handleSseLine(buffer);
+
+        if (streamError) {
+          const errInfo = streamError as { status?: number; message?: string };
+          if (errInfo.status === 401) {
+            void aiConfigService.refreshXemaruxStatus();
+          }
+          throw new Error(errInfo.message || `${providerLabel} AI gagal merespons.`);
+        }
+        if (!donePayload) {
+          throw new Error(`Aliran respons ${providerLabel} AI terputus sebelum selesai. Silakan coba lagi.`);
+        }
+        data = donePayload;
+      } else {
+        data = await resp.json().catch(() => ({}));
+      }
 
       if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
         if (resp.status === 401) {
@@ -3080,7 +3185,9 @@ ${buildAiChartDrawPromptInstruction(true)}`;
               ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
               : resp.status === 401
                 ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
-                : `${providerLabel} AI gagal merespons (HTTP ${resp.status}).`)
+                : resp.status === 503 || resp.status === 504
+                  ? `Koneksi ${providerLabel} AI sedang sibuk/timeout (${resp.status}). Silakan coba lagi.`
+                  : `${providerLabel} AI gagal merespons (HTTP ${resp.status}).`)
         );
       }
 

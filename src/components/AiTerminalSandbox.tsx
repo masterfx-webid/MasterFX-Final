@@ -89,6 +89,70 @@ function runStatusColor(status: AiTraceRun['status']): string {
   }
 }
 
+interface StreamBlock {
+  kind: 'text' | 'code';
+  lang?: string;
+  content: string;
+}
+
+function parseStreamBlocks(raw: string): StreamBlock[] {
+  if (!raw) return [];
+  const blocks: StreamBlock[] = [];
+  const lines = raw.split('\n');
+  let inCode = false;
+  let lang = '';
+  let buf: string[] = [];
+
+  const flushText = () => {
+    if (buf.length === 0) return;
+    const text = buf.join('\n');
+    if (text.length > 0) {
+      blocks.push({ kind: 'text', content: text });
+    }
+    buf = [];
+  };
+
+  const flushCode = () => {
+    blocks.push({ kind: 'code', lang: lang || 'code', content: buf.join('\n') });
+    buf = [];
+    lang = '';
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!inCode) {
+      if (trimmed.startsWith('```')) {
+        flushText();
+        inCode = true;
+        lang = trimmed.slice(3).trim();
+      } else {
+        buf.push(line);
+      }
+    } else if (trimmed === '```') {
+      flushCode();
+      inCode = false;
+    } else {
+      buf.push(line);
+    }
+  }
+
+  if (inCode) {
+    flushCode();
+  } else {
+    flushText();
+  }
+
+  return blocks;
+}
+
+const BlinkingCursor: React.FC = () => (
+  <span
+    aria-hidden="true"
+    className="inline-block w-[6px] h-[12px] align-[-2px] ml-0.5 bg-[#ea580c] dark:bg-[#fb923c] animate-pulse"
+  />
+);
+
 export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
   runs,
 }) => {
@@ -99,6 +163,8 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
   const hasRunning = runs.some((r) => r.status === 'running');
   const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
   const totalEventCount = runs.reduce((acc, r) => acc + r.events.length, 0);
+  const lastStreamTextLen = lastRun?.streamText?.length || 0;
+  const lastStreamReasoningLen = lastRun?.streamReasoning?.length || 0;
 
   // Live elapsed timer while any run is actively executing
   useEffect(() => {
@@ -116,13 +182,19 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
     stickToBottomRef.current = distanceFromBottom < 48;
   };
 
-  // Auto-scroll to bottom when new output arrives if user is near bottom
+  // Auto-scroll to bottom when new events or streamed characters arrive if user is near bottom
   useEffect(() => {
     if (!stickToBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [runs.length, totalEventCount, lastRun?.status]);
+  }, [
+    runs.length,
+    totalEventCount,
+    lastRun?.status,
+    lastStreamTextLen,
+    lastStreamReasoningLen,
+  ]);
 
   // Scroll to bottom on initial mount
   useEffect(() => {
@@ -144,7 +216,7 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
             Terminal siap
           </p>
           <p className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] max-w-xs leading-relaxed">
-            Kirim perintah di bawah untuk menampilkan alur proses AI secara langsung di terminal ini.
+            Kirim perintah di bawah untuk menampilkan proses pengetikan AI secara langsung di terminal ini.
           </p>
         </div>
       ) : (
@@ -158,6 +230,11 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
                   : run.endedAt
                     ? Math.max(0, run.endedAt - run.startedAt)
                     : run.latencyMs || 0;
+
+            const hasReasoning = Boolean(run.streamReasoning && run.streamReasoning.length > 0);
+            const hasStreamText = Boolean(run.streamText && run.streamText.length > 0);
+            const streamBlocks = hasStreamText ? parseStreamBlocks(run.streamText || '') : [];
+            const isRunning = run.status === 'running';
 
             return (
               <div key={run.id} className="space-y-1.5 min-w-0">
@@ -225,9 +302,60 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
                     </div>
                   ))}
 
-                  {run.status === 'running' && (
-                    <div className="text-[10.5px] text-[#ea580c] dark:text-[#fb923c] animate-pulse pt-0.5">
-                      Menunggu respons ({formatDuration(elapsedMs)})...
+                  {hasReasoning && (
+                    <div className="mt-1.5 border-l-2 border-[#d4d4d4] dark:border-[#334155] pl-2.5 py-0.5 space-y-0.5 min-w-0">
+                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#64748b]">
+                        thinking
+                      </div>
+                      <div className="text-[10.5px] italic text-[#525252] dark:text-[#94a3b8] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-[1.55]">
+                        {run.streamReasoning}
+                        {isRunning && !hasStreamText && <BlinkingCursor />}
+                      </div>
+                    </div>
+                  )}
+
+                  {hasStreamText && (
+                    <div className="mt-1.5 border-l-2 border-[#ea580c]/70 dark:border-[#fb923c]/70 pl-2.5 py-0.5 space-y-1.5 min-w-0">
+                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c]">
+                        stream
+                      </div>
+                      <div className="space-y-1.5 min-w-0">
+                        {streamBlocks.map((block, idx) => {
+                          const isLast = idx === streamBlocks.length - 1;
+                          if (block.kind === 'code') {
+                            return (
+                              <div
+                                key={`${run.id}-code-${idx}`}
+                                className="rounded-lg border border-[#e5e7eb] dark:border-[#2a2f3a] bg-[#f8fafc] dark:bg-[#0f131a] overflow-hidden min-w-0"
+                              >
+                                <div className="px-2.5 py-1 border-b border-[#e5e7eb] dark:border-[#2a2f3a] bg-[#f1f5f9]/80 dark:bg-[#161b26] text-[9.5px] font-bold uppercase tracking-wider text-[#ea580c] dark:text-[#fb923c]">
+                                  {block.lang || 'code'}
+                                </div>
+                                <pre className="m-0 px-2.5 py-2 text-[10.5px] leading-[1.5] text-[#0f766e] dark:text-[#5eead4] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                                  {block.content}
+                                  {isRunning && isLast && <BlinkingCursor />}
+                                </pre>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div
+                              key={`${run.id}-txt-${idx}`}
+                              className="text-[11px] leading-[1.6] text-[#131722] dark:text-[#e5e5e5] whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+                            >
+                              {block.content}
+                              {isRunning && isLast && <BlinkingCursor />}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {isRunning && !hasReasoning && !hasStreamText && (
+                    <div className="pt-0.5 flex items-center text-[10.5px] text-[#ea580c] dark:text-[#fb923c]">
+                      <span className="mr-1 font-bold">&gt;_</span>
+                      <BlinkingCursor />
                     </div>
                   )}
 

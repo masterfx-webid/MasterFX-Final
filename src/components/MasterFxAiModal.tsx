@@ -25,7 +25,13 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings, ChartSettings } from '../types';
-import { aiChatService, ChatMessage, AppMarketContext, humanTf } from '../services/aiChatService';
+import {
+  aiChatService,
+  ChatMessage,
+  AppMarketContext,
+  humanTf,
+  type AiStreamChunkPayload,
+} from '../services/aiChatService';
 import {
   aiConfigService,
   formatXemaruxTokens,
@@ -317,6 +323,15 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const activeAbortCtrl = useRef<AbortController | null>(null);
   const animFrameRef = useRef<number | null>(null);
+  const streamRafRef = useRef<number | null>(null);
+  const streamBufferRef = useRef<{
+    runId: string;
+    text: string;
+    reasoning: string;
+    model?: string;
+    fallbackFrom?: string;
+    resetStream?: boolean;
+  } | null>(null);
   const lastScrollTime = useRef<number>(0);
   const isMountedRef = useRef<boolean>(true);
   const isMicMutedRef = useRef<boolean>(isMicMuted);
@@ -463,13 +478,90 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     []
   );
 
+  const flushStreamBuffer = useCallback((onlyIfRunId?: string) => {
+    if (streamRafRef.current !== null) {
+      cancelAnimationFrame(streamRafRef.current);
+      streamRafRef.current = null;
+    }
+    const buf = streamBufferRef.current;
+    if (!buf) return;
+    if (onlyIfRunId && buf.runId !== onlyIfRunId) return;
+    streamBufferRef.current = null;
+    if (!isMountedRef.current) return;
+    if (!buf.text && !buf.reasoning && !buf.model && !buf.fallbackFrom && !buf.resetStream) {
+      return;
+    }
+    setTraceRuns((prev) =>
+      prev.map((run) => {
+        if (run.id !== buf.runId) return run;
+        const baseText = buf.resetStream ? '' : run.streamText || '';
+        const baseReasoning = buf.resetStream ? '' : run.streamReasoning || '';
+        return {
+          ...run,
+          model: buf.model || run.model,
+          fallbackFrom: buf.fallbackFrom || run.fallbackFrom,
+          streamText: buf.text ? baseText + buf.text : buf.resetStream ? '' : run.streamText,
+          streamReasoning: buf.reasoning
+            ? baseReasoning + buf.reasoning
+            : buf.resetStream
+              ? ''
+              : run.streamReasoning,
+        };
+      })
+    );
+  }, []);
+
+  const enqueueStreamChunk = useCallback(
+    (runId: string, chunk: AiStreamChunkPayload) => {
+      if (!isMountedRef.current) return;
+      let buf = streamBufferRef.current;
+      if (!buf || buf.runId !== runId) {
+        if (buf) flushStreamBuffer();
+        buf = { runId, text: '', reasoning: '' };
+        streamBufferRef.current = buf;
+      }
+      if (chunk.type === 'model') {
+        if (chunk.model) buf.model = chunk.model;
+        if (chunk.fallbackFrom) {
+          buf.fallbackFrom = chunk.fallbackFrom;
+          buf.resetStream = true;
+          buf.text = '';
+          buf.reasoning = '';
+        }
+        flushStreamBuffer(runId);
+        return;
+      }
+      if (chunk.type === 'reasoning' && chunk.delta) {
+        buf.reasoning += chunk.delta;
+      } else if (chunk.type === 'text' && chunk.delta) {
+        buf.text += chunk.delta;
+      } else {
+        return;
+      }
+      if (streamRafRef.current === null) {
+        streamRafRef.current = requestAnimationFrame(() => {
+          streamRafRef.current = null;
+          flushStreamBuffer();
+        });
+      }
+    },
+    [flushStreamBuffer]
+  );
+
   const appendTraceEvent = useCallback(
     (
       runId: string,
       payload: AiTraceCallbackPayload,
-      options?: { status?: AiTraceRunStatus; endedAt?: number; errorMessage?: string; drawCount?: number }
+      options?: {
+        status?: AiTraceRunStatus;
+        endedAt?: number;
+        errorMessage?: string;
+        drawCount?: number;
+        fallbackStreamText?: string;
+      }
     ) => {
       if (!isMountedRef.current) return;
+      flushStreamBuffer(runId);
       const ev: AiTraceEvent = {
         id: `${runId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         time: Date.now(),
@@ -500,13 +592,17 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               payload.meta?.completionTokens !== undefined ? payload.meta.completionTokens : run.completionTokens,
             fallbackFrom: payload.meta?.fallbackFrom || run.fallbackFrom,
             fromCache: payload.meta?.fromCache !== undefined ? payload.meta.fromCache : run.fromCache,
+            streamText:
+              run.streamText && run.streamText.length > 0
+                ? run.streamText
+                : options?.fallbackStreamText || run.streamText,
             steps: applyTraceStageToSteps(run.steps, payload.stage, options?.status),
             events: [...run.events, ev].slice(-80),
           };
         })
       );
     },
-    [applyTraceStageToSteps]
+    [applyTraceStageToSteps, flushStreamBuffer]
   );
 
   // Single authoritative cancellation helper so UI can never stay stuck loading
@@ -572,6 +668,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         cancelAnimationFrame(animFrameRef.current);
         animFrameRef.current = null;
       }
+      if (streamRafRef.current !== null) {
+        cancelAnimationFrame(streamRafRef.current);
+        streamRafRef.current = null;
+      }
+      streamBufferRef.current = null;
     };
   }, []);
 
@@ -1094,6 +1195,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 appendTraceEvent(runId, payload);
               }
             },
+            onStreamChunk: (chunk) => {
+              if (reqId === requestSeqRef.current) {
+                enqueueStreamChunk(runId, chunk);
+              }
+            },
           }
         );
 
@@ -1329,7 +1435,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               fromCache: response.fromCache,
             },
           },
-          { status: 'done', endedAt: Date.now(), drawCount: appliedDrawCount }
+          {
+            status: 'done',
+            endedAt: Date.now(),
+            drawCount: appliedDrawCount,
+            fallbackStreamText: fullResponse || undefined,
+          }
         );
 
         const activeSentence =
@@ -1427,6 +1538,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       onClose,
       cancelActiveRequest,
       appendTraceEvent,
+      enqueueStreamChunk,
       applyTraceStageToSteps,
     ]
   );
