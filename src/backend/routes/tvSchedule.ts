@@ -95,7 +95,7 @@ function formatEtTime(startDate: Date, endDate: Date): string {
   return `${etFormatter.format(startDate)} - ${etFormatter.format(endDate)} ET`;
 }
 
-// Query active configured AI provider (XemaruX) for official TV schedule
+// Query active configured AI provider (Deatcode / XemaruX) for official TV schedule
 async function callMasterFxAiForSchedule(
   channelName: string,
   country: string,

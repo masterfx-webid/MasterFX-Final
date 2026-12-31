@@ -13,7 +13,6 @@ import type { ViteDevServer } from 'vite';
 import { WebSocketServer, WebSocket as WsClient } from 'ws';
 import type { Env } from './src/backend/types';
 import type { VpsOrchestrator } from './src/backend/vps/vpsOrchestrator';
-import { registerEngineeringRoutes } from './src/backend/engineering/engineeringEngine';
 
 async function expressToWebRequest(req: express.Request, signal?: AbortSignal): Promise<Request> {
   const protocol = req.protocol || 'http';
@@ -72,7 +71,6 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
 
   const contentType = webRes.headers.get('content-type') || '';
   if (contentType.includes('text/event-stream') && webRes.body) {
-    expressRes.setTimeout?.(0);
     expressRes.setHeader('Cache-Control', 'no-cache, no-transform');
     expressRes.setHeader('X-Accel-Buffering', 'no');
     if (typeof expressRes.flushHeaders === 'function') {
@@ -89,9 +87,6 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
         if (done) break;
         if (value && value.byteLength > 0 && !expressRes.writableEnded) {
           expressRes.write(Buffer.from(value));
-          if (typeof (expressRes as any).flush === 'function') {
-            (expressRes as any).flush();
-          }
         }
       }
     } catch {
@@ -330,9 +325,6 @@ Sitemap: ${baseUrl}/sitemap.xml
     }
     return backendPromise;
   };
-
-  // Node-only AI Engineering Intelligence endpoints (TypeScript AST map, hybrid retrieval, memory, verification)
-  registerEngineeringRoutes(app);
 
   // Route all /api/* requests through the Cloudflare-compatible backend router (including /api/vps/ws-ticket)
   app.all('/api/*', async (req, res) => {

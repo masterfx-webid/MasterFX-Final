@@ -1,11 +1,12 @@
 import { errorResponse, corsHeadersForRequest } from '../utils';
 import { Env } from '../types';
-import { generateWithXemarux, streamWithXemarux } from './xemarux';
+import { generateWithDeatcode } from './deatcode';
+import { generateWithXemarux } from './xemarux';
 
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
-export type ActiveAiProvider = 'xemarux';
+export type ActiveAiProvider = 'deatcode' | 'xemarux';
 
 export function isDegenerateAiResponse(raw: string): boolean {
   const text = (raw || '').trim();
@@ -182,10 +183,30 @@ export function cleanPlainText(raw: string): string {
   return text.trim();
 }
 
-function hasXemaruxSessionHint(req: Request): boolean {
+function hasSessionHint(req: Request, provider: ActiveAiProvider): boolean {
   const cookie = req.headers.get('cookie') || '';
+  if (provider === 'deatcode') {
+    const header = (req.headers.get('x-deatcode-session') || '').trim();
+    return Boolean(header) || /\bmfx_dc_session=/.test(cookie);
+  }
   const header = (req.headers.get('x-xemarux-session') || '').trim();
   return Boolean(header) || /\bmfx_xrx_session=/.test(cookie);
+}
+
+function resolvePreferredProvider(
+  req: Request,
+  explicit?: string
+): ActiveAiProvider[] {
+  const raw = (explicit || req.headers.get('x-masterfx-ai-provider') || '')
+    .trim()
+    .toLowerCase();
+  if (raw === 'xemarux') return ['xemarux', 'deatcode'];
+  if (raw === 'deatcode') return ['deatcode', 'xemarux'];
+  // If no explicit provider header, prioritize whichever session cookie/header exists
+  const hasXrx = hasSessionHint(req, 'xemarux');
+  const hasDc = hasSessionHint(req, 'deatcode');
+  if (hasXrx && !hasDc) return ['xemarux', 'deatcode'];
+  return ['deatcode', 'xemarux'];
 }
 
 export type ActiveAiSuccess = {
@@ -200,6 +221,7 @@ export type ActiveAiSuccess = {
   completionTokens?: number;
   sessionToken?: string;
   setCookieHeader?: string;
+  deatcodeBalance?: unknown;
   xemaruxAccount?: unknown;
 };
 
@@ -219,6 +241,7 @@ export async function generateWithActiveAi(
   options: {
     env?: Env;
     preferredProvider?: string;
+    deatcodeModel?: string;
     xemaruxModel?: string;
     allowProviderFallback?: boolean;
   } = {}
@@ -227,328 +250,105 @@ export async function generateWithActiveAi(
   if (!trimmedPrompt) {
     return {
       ok: false,
-      provider: 'xemarux',
+      provider: 'deatcode',
       status: 400,
       error: 'Parameter prompt diperlukan.',
     };
   }
 
-  if (!hasXemaruxSessionHint(req)) {
+  const order = resolvePreferredProvider(req, options.preferredProvider);
+  const allowFallback = options.allowProviderFallback !== false;
+  const candidates = allowFallback ? order : [order[0]];
+
+  // Fast exit without any upstream call if neither provider has a session cookie or header
+  const withHints = candidates.filter((p) => hasSessionHint(req, p));
+  if (withHints.length === 0) {
+    const primary = order[0];
     return {
       ok: false,
-      provider: 'xemarux',
+      provider: primary,
       status: 401,
-      error: 'Belum login XemaruX. Buka Pengaturan AI lalu masukkan API key Anda.',
+      error: `Belum login ${primary === 'xemarux' ? 'XemaruX' : 'Deatcode'}. Buka Pengaturan AI lalu masukkan API key Anda.`,
     };
   }
 
-  const xrxModel =
-    (options.xemaruxModel || req.headers.get('x-xemarux-model') || '').trim();
-  const xrxRes = await generateWithXemarux(req, trimmedPrompt, xrxModel, { env: options.env });
-  if (xrxRes.ok) {
-    return {
-      ok: true,
-      provider: 'xemarux',
-      text: xrxRes.text,
-      model: xrxRes.model,
-      modelName: xrxRes.modelName,
-      elapsedMs: xrxRes.elapsedMs,
-      fallbackFrom: xrxRes.fallbackFrom,
-      promptTokens: xrxRes.promptTokens,
-      completionTokens: xrxRes.completionTokens,
-      sessionToken: xrxRes.sessionToken,
-      setCookieHeader: xrxRes.setCookieHeader,
-      xemaruxAccount: xrxRes.account,
-    };
-  }
+  let lastFailure: ActiveAiFailure | null = null;
 
-  const fail = xrxRes as { ok: false; status: number; error: string; setCookieHeader?: string };
-  return {
-    ok: false,
-    provider: 'xemarux',
-    status: fail.status,
-    error: fail.error,
-    setCookieHeader: fail.setCookieHeader,
-  };
-}
-
-interface AiStreamJobEvent {
-  seq: number;
-  data: Record<string, unknown>;
-}
-
-interface AiStreamJob {
-  id: string;
-  ownerKey: string;
-  events: AiStreamJobEvent[];
-  nextSeq: number;
-  done: boolean;
-  createdAt: number;
-  finishedAt?: number;
-  abortController: AbortController;
-  subscribers: Set<() => void>;
-}
-
-const AI_STREAM_JOB_MAX_COUNT = 200;
-const AI_STREAM_JOB_TTL_MS = 5 * 60_000;
-const AI_STREAM_PING_MS = 4_000;
-
-const aiStreamJobs = new Map<string, AiStreamJob>();
-
-function extractRawSessionHint(req: Request): string {
-  const header = (req.headers.get('x-xemarux-session') || '').trim();
-  if (header) return `h:${header}`;
-  const cookie = req.headers.get('cookie') || '';
-  const m = cookie.match(/\bmfx_xrx_session=([^;\s]+)/);
-  if (m && m[1]) return `c:${m[1]}`;
-  return '';
-}
-
-async function computeSessionOwnerKey(req: Request): Promise<string> {
-  const raw = extractRawSessionHint(req);
-  if (!raw) return '';
-  try {
-    const data = new TextEncoder().encode(raw);
-    const hashBuf = await crypto.subtle.digest('SHA-256', data);
-    const bytes = new Uint8Array(hashBuf);
-    let out = '';
-    for (let i = 0; i < bytes.length; i++) {
-      out += bytes[i].toString(16).padStart(2, '0');
-    }
-    return out;
-  } catch {
-    // Fallback deterministic non-crypto hash only if subtle is unavailable
-    let h1 = 2166136261;
-    let h2 = 2246822507;
-    for (let i = 0; i < raw.length; i++) {
-      const c = raw.charCodeAt(i);
-      h1 = Math.imul(h1 ^ c, 16777619);
-      h2 = Math.imul(h2 ^ c, 3266489909);
-    }
-    return `${(h1 >>> 0).toString(16)}${(h2 >>> 0).toString(16)}`;
-  }
-}
-
-function createJobId(): string {
-  try {
-    if (typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID().replace(/-/g, '');
-    }
-  } catch {
-    // fallback below
-  }
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
-}
-
-function pruneAiStreamJobs(): void {
-  const now = Date.now();
-  for (const [id, job] of aiStreamJobs.entries()) {
-    const expiredDone = job.done && job.finishedAt && now - job.finishedAt > AI_STREAM_JOB_TTL_MS;
-    if (expiredDone) {
-      aiStreamJobs.delete(id);
-    }
-  }
-  if (aiStreamJobs.size >= AI_STREAM_JOB_MAX_COUNT) {
-    // Only evict already-finished jobs — never kill an active running AI stream
-    const finished = Array.from(aiStreamJobs.values())
-      .filter((j) => j.done)
-      .sort((a, b) => (a.finishedAt || a.createdAt) - (b.finishedAt || b.createdAt));
-    while (aiStreamJobs.size >= AI_STREAM_JOB_MAX_COUNT && finished.length > 0) {
-      const oldest = finished.shift()!;
-      aiStreamJobs.delete(oldest.id);
-    }
-  }
-}
-
-function pushJobEvent(job: AiStreamJob, payload: Record<string, unknown>): void {
-  const seq = job.nextSeq++;
-  job.events.push({ seq, data: { ...payload, seq } });
-  for (const notify of Array.from(job.subscribers)) {
-    try {
-      notify();
-    } catch {
-      // ignore subscriber error
-    }
-  }
-}
-
-function finalizeJob(job: AiStreamJob): void {
-  if (job.done) return;
-  job.done = true;
-  job.finishedAt = Date.now();
-  for (const notify of Array.from(job.subscribers)) {
-    try {
-      notify();
-    } catch {
-      // ignore
-    }
-  }
-}
-
-function buildDetachedHeaderRequest(req: Request): Request {
-  const headers = new Headers();
-  req.headers.forEach((value, key) => {
-    const lower = key.toLowerCase();
-    if (lower === 'content-length' || lower === 'transfer-encoding' || lower === 'content-type') {
-      return;
-    }
-    headers.set(key, value);
-  });
-  return new Request(req.url, {
-    method: 'POST',
-    headers,
-  });
-}
-
-function createJobSseResponse(req: Request, job: AiStreamJob, afterSeq: number): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      let closed = false;
-      let cursor = Math.max(0, afterSeq);
-      let pingTimer: ReturnType<typeof setInterval> | null = null;
-
-      const sendRaw = (raw: string) => {
-        if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(raw));
-        } catch {
-          cleanup();
-        }
+  for (const provider of withHints) {
+    if (provider === 'deatcode') {
+      const dcModel =
+        (options.deatcodeModel || req.headers.get('x-deatcode-model') || '').trim();
+      const dcRes = await generateWithDeatcode(req, trimmedPrompt, dcModel, { env: options.env });
+      if (dcRes.ok) {
+        return {
+          ok: true,
+          provider: 'deatcode',
+          text: dcRes.text,
+          model: dcRes.model,
+          modelName: dcRes.modelName,
+          elapsedMs: dcRes.elapsedMs,
+          fallbackFrom: dcRes.fallbackFrom,
+          promptTokens: dcRes.promptTokens,
+          completionTokens: dcRes.completionTokens,
+          sessionToken: dcRes.sessionToken,
+          setCookieHeader: dcRes.setCookieHeader,
+          deatcodeBalance: dcRes.balance,
+        };
+      }
+      const fail = dcRes as { ok: false; status: number; error: string; setCookieHeader?: string };
+      lastFailure = {
+        ok: false,
+        provider: 'deatcode',
+        status: fail.status,
+        error: fail.error,
+        setCookieHeader: fail.setCookieHeader,
       };
-
-      const sendEvent = (obj: Record<string, unknown>) => {
-        sendRaw(`data: ${JSON.stringify(obj)}\n\n`);
+      // Only fall back to another connected provider on auth/quota/unavailable errors
+      if (!allowFallback || (fail.status !== 401 && fail.status !== 402 && fail.status < 500)) {
+        break;
+      }
+    } else {
+      const xrxModel =
+        (options.xemaruxModel || req.headers.get('x-xemarux-model') || '').trim();
+      const xrxRes = await generateWithXemarux(req, trimmedPrompt, xrxModel, { env: options.env });
+      if (xrxRes.ok) {
+        return {
+          ok: true,
+          provider: 'xemarux',
+          text: xrxRes.text,
+          model: xrxRes.model,
+          modelName: xrxRes.modelName,
+          elapsedMs: xrxRes.elapsedMs,
+          fallbackFrom: xrxRes.fallbackFrom,
+          promptTokens: xrxRes.promptTokens,
+          completionTokens: xrxRes.completionTokens,
+          sessionToken: xrxRes.sessionToken,
+          setCookieHeader: xrxRes.setCookieHeader,
+          xemaruxAccount: xrxRes.account,
+        };
+      }
+      const fail = xrxRes as { ok: false; status: number; error: string; setCookieHeader?: string };
+      lastFailure = {
+        ok: false,
+        provider: 'xemarux',
+        status: fail.status,
+        error: fail.error,
+        setCookieHeader: fail.setCookieHeader,
       };
-
-      const flushPending = () => {
-        if (closed) return;
-        for (let i = 0; i < job.events.length; i++) {
-          const ev = job.events[i];
-          if (ev.seq > cursor) {
-            cursor = ev.seq;
-            sendEvent(ev.data);
-          }
-        }
-        if (job.done) {
-          cleanup();
-        }
-      };
-
-      const onNotify = () => {
-        flushPending();
-      };
-
-      const onReqAbort = () => {
-        cleanup();
-      };
-
-      const cleanup = () => {
-        if (closed) return;
-        closed = true;
-        job.subscribers.delete(onNotify);
-        if (pingTimer) {
-          clearInterval(pingTimer);
-          pingTimer = null;
-        }
-        req.signal?.removeEventListener('abort', onReqAbort);
-        try {
-          controller.close();
-        } catch {
-          // already closed
-        }
-      };
-
-      job.subscribers.add(onNotify);
-      req.signal?.addEventListener('abort', onReqAbort, { once: true });
-
-      // Flush initial pending events immediately (<10ms) so proxies never drop TTFB
-      flushPending();
-      if (closed) return;
-
-      // Keep the single SSE connection alive continuously with zero forced rotation/cutoff
-      sendEvent({ type: 'ping', jobId: job.id, lastSeq: cursor });
-
-      pingTimer = setInterval(() => {
-        sendEvent({ type: 'ping', jobId: job.id, lastSeq: cursor });
-      }, AI_STREAM_PING_MS);
-    },
-  });
-
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      ...corsHeadersForRequest(req, 'text/event-stream; charset=utf-8'),
-      'Cache-Control': 'no-cache, no-store, no-transform',
-      'X-Accel-Buffering': 'no',
-      Connection: 'keep-alive',
-    },
-  });
-}
-
-export async function handleAiChatStreamResume(req: Request, url: URL): Promise<Response> {
-  if (!hasXemaruxSessionHint(req)) {
-    return errorResponse('Sesi XemaruX tidak ditemukan.', 401);
+      if (!allowFallback || (fail.status !== 401 && fail.status !== 402 && fail.status < 500)) {
+        break;
+      }
+    }
   }
-  const jobId = (url.searchParams.get('jobId') || '').trim();
-  const afterRaw = Number(url.searchParams.get('after') || '0');
-  const afterSeq = Number.isFinite(afterRaw) && afterRaw >= 0 ? Math.floor(afterRaw) : 0;
-  if (!jobId) {
-    return errorResponse('Parameter jobId diperlukan.', 400);
-  }
-  pruneAiStreamJobs();
-  const job = aiStreamJobs.get(jobId);
-  if (!job) {
-    return errorResponse('Sesi streaming AI tidak ditemukan atau sudah berakhir.', 404);
-  }
-  const ownerKey = await computeSessionOwnerKey(req);
-  if (!ownerKey || ownerKey !== job.ownerKey) {
-    return errorResponse('Akses ke sesi streaming AI ditolak.', 403);
-  }
-  return createJobSseResponse(req, job, afterSeq);
-}
 
-export async function handleAiChatCancel(req: Request): Promise<Response> {
-  if (!hasXemaruxSessionHint(req)) {
-    return errorResponse('Sesi XemaruX tidak ditemukan.', 401);
-  }
-  let jobId = '';
-  try {
-    const body = (await req.json()) as { jobId?: unknown };
-    jobId = typeof body?.jobId === 'string' ? body.jobId.trim() : '';
-  } catch {
-    // ignore invalid json
-  }
-  if (!jobId) {
-    return errorResponse('Parameter jobId diperlukan.', 400);
-  }
-  const job = aiStreamJobs.get(jobId);
-  if (!job) {
-    return new Response(JSON.stringify({ ok: true, cancelled: false }), {
-      status: 200,
-      headers: corsHeadersForRequest(req, 'application/json; charset=utf-8'),
-    });
-  }
-  const ownerKey = await computeSessionOwnerKey(req);
-  if (!ownerKey || ownerKey !== job.ownerKey) {
-    return errorResponse('Akses ditolak.', 403);
-  }
-  if (!job.done) {
-    try {
-      job.abortController.abort();
-    } catch {}
-    pushJobEvent(job, {
-      type: 'error',
-      provider: 'xemarux',
-      status: 499,
-      message: 'Permintaan dibatalkan.',
-    });
-    finalizeJob(job);
-  }
-  return new Response(JSON.stringify({ ok: true, cancelled: true }), {
-    status: 200,
-    headers: corsHeadersForRequest(req, 'application/json; charset=utf-8'),
-  });
+  return (
+    lastFailure || {
+      ok: false,
+      provider: order[0],
+      status: 401,
+      error: 'Belum ada AI yang terhubung. Silakan login di Pengaturan AI.',
+    }
+  );
 }
 
 export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<Response> {
@@ -556,10 +356,9 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     let prompt = '';
     let symbol = '';
     let analysisType = '';
+    let requestedAiProviderParam = '';
+    let requestedDeatcodeModelParam = '';
     let requestedXemaruxModelParam = '';
-    let taskComplexity: 'simple' | 'moderate' | 'complex' | undefined;
-    let reasoningEffort: 'low' | 'medium' | 'high' | undefined;
-    let wantStream = (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream');
 
     if (req.method === 'POST') {
       try {
@@ -567,23 +366,12 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         prompt = typeof body?.prompt === 'string' ? body.prompt : '';
         symbol = typeof body?.symbol === 'string' ? body.symbol : '';
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
+        requestedAiProviderParam =
+          typeof body?.aiProvider === 'string' ? body.aiProvider.trim().toLowerCase() : '';
+        requestedDeatcodeModelParam =
+          typeof body?.deatcodeModel === 'string' ? body.deatcodeModel.trim() : '';
         requestedXemaruxModelParam =
           typeof body?.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
-        if (
-          body?.taskComplexity === 'simple' ||
-          body?.taskComplexity === 'moderate' ||
-          body?.taskComplexity === 'complex'
-        ) {
-          taskComplexity = body.taskComplexity;
-        }
-        if (
-          body?.reasoningEffort === 'low' ||
-          body?.reasoningEffort === 'medium' ||
-          body?.reasoningEffort === 'high'
-        ) {
-          reasoningEffort = body.reasoningEffort;
-        }
-        if (body?.stream === true) wantStream = true;
       } catch {
         // Fallback to query params
       }
@@ -593,167 +381,27 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       prompt = url.searchParams.get('prompt') || '';
       symbol = url.searchParams.get('symbol') || symbol;
       analysisType = url.searchParams.get('analysisType') || analysisType;
-      if (url.searchParams.get('stream') === '1' || url.searchParams.get('stream') === 'true') {
-        wantStream = true;
-      }
     }
 
     if (!prompt || typeof prompt !== 'string' || prompt.trim().length === 0) {
       return errorResponse('Parameter prompt diperlukan', 400);
     }
 
-    // Detached resumable SSE streaming mode: sends initial bytes immediately (<50ms),
-    // rotates cleanly before reverse-proxy timeouts, and survives transient disconnects.
-    if (wantStream) {
-      if (!hasXemaruxSessionHint(req)) {
-        return new Response(
-          JSON.stringify({
-            status: 'error',
-            provider: 'xemarux',
-            message: 'Belum login XemaruX. Buka Pengaturan AI lalu masukkan API key Anda.',
-          }),
-          {
-            status: 401,
-            headers: {
-              ...corsHeadersForRequest(req, 'application/json; charset=utf-8'),
-              'Cache-Control': 'no-cache, no-store, must-revalidate',
-            },
-          }
-        );
-      }
-
-      const ownerKey = await computeSessionOwnerKey(req);
-      if (!ownerKey) {
-        return errorResponse('Sesi XemaruX tidak valid.', 401);
-      }
-
-      pruneAiStreamJobs();
-      const xrxModel = (
-        requestedXemaruxModelParam ||
-        req.headers.get('x-xemarux-model') ||
-        ''
-      ).trim();
-      const trimmedPrompt = prompt.trim();
-      const detachedReq = buildDetachedHeaderRequest(req);
-
-      const job: AiStreamJob = {
-        id: createJobId(),
-        ownerKey,
-        events: [],
-        nextSeq: 1,
-        done: false,
-        createdAt: Date.now(),
-        abortController: new AbortController(),
-        subscribers: new Set(),
-      };
-      aiStreamJobs.set(job.id, job);
-
-      pushJobEvent(job, {
-        type: 'start',
-        jobId: job.id,
-        provider: 'xemarux',
-        model: xrxModel || undefined,
-      });
-
-      // Run upstream AI generation detached from the initial HTTP socket
-      void (async () => {
-        try {
-          const aiRes = await streamWithXemarux(detachedReq, trimmedPrompt, xrxModel, {
-            env,
-            signal: job.abortController.signal,
-            taskComplexity,
-            reasoningEffort,
-            onMeta: (info) => {
-              pushJobEvent(job, {
-                type: 'model',
-                model: info.model,
-                modelName: info.modelName,
-                ...(info.fallbackFrom ? { fallbackFrom: info.fallbackFrom } : {}),
-                ...(info.preserveStream ? { preserveStream: true } : {}),
-              });
-            },
-            onContinue: (info) => {
-              pushJobEvent(job, {
-                type: 'continuing',
-                jobId: job.id,
-                model: info.model,
-                reason: info.reason,
-                attempt: info.attempt,
-              });
-            },
-            onReasoningDelta: (delta) => {
-              if (delta) pushJobEvent(job, { type: 'reasoning', delta });
-            },
-            onTextDelta: (delta) => {
-              if (delta) pushJobEvent(job, { type: 'delta', delta });
-            },
-          });
-
-          if (job.done) return;
-          if (!aiRes.ok) {
-            const fail = aiRes as { ok: false; status: number; error: string };
-            pushJobEvent(job, {
-              type: 'error',
-              provider: 'xemarux',
-              status: fail.status,
-              message: fail.error,
-            });
-            return;
-          }
-
-          const cleaned = cleanAiResponseText(aiRes.text) || aiRes.text.trim();
-          if (isDegenerateAiResponse(cleaned)) {
-            pushJobEvent(job, {
-              type: 'error',
-              provider: 'xemarux',
-              status: 502,
-              message: 'Respons XemaruX AI terlalu singkat. Silakan coba lagi.',
-            });
-            return;
-          }
-
-          pushJobEvent(job, {
-            type: 'done',
-            status: true,
-            engine: 'xemarux',
-            provider: 'xemarux',
-            service: `Mentor Trading MasterFX (${aiRes.modelName})`,
-            model: aiRes.model,
-            modelName: aiRes.modelName,
-            ...(aiRes.fallbackFrom ? { fallbackFrom: aiRes.fallbackFrom } : {}),
-            latencyMs: aiRes.elapsedMs,
-            response: cleaned,
-            usage: {
-              promptTokens: aiRes.promptTokens,
-              completionTokens: aiRes.completionTokens,
-            },
-            symbol,
-            analysisType,
-            timestamp: new Date().toISOString(),
-            xemaruxAccount: aiRes.account,
-            ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
-          });
-        } catch (err: any) {
-          if (!job.done) {
-            pushJobEvent(job, {
-              type: 'error',
-              provider: 'xemarux',
-              status: 500,
-              message: `Error komunikasi AI: ${err?.message || 'Koneksi gagal'}`,
-            });
-          }
-        } finally {
-          finalizeJob(job);
-        }
-      })();
-
-      return createJobSseResponse(req, job, 0);
-    }
+    const explicitProvider =
+      requestedAiProviderParam ||
+      (req.headers.get('x-masterfx-ai-provider') || '').trim().toLowerCase();
 
     const aiRes = await generateWithActiveAi(req, prompt.trim(), {
       env,
-      preferredProvider: 'xemarux',
+      preferredProvider:
+        explicitProvider === 'deatcode' || explicitProvider === 'xemarux'
+          ? explicitProvider
+          : undefined,
+      deatcodeModel: requestedDeatcodeModelParam,
       xemaruxModel: requestedXemaruxModelParam,
+      // Honor explicit chat provider selection strictly when user asks directly; allow fallback for auxiliary menus
+      allowProviderFallback:
+        analysisType === 'mindmap' || analysisType === 'macro_catalyst' || !explicitProvider,
     });
 
     if (!aiRes.ok) {
@@ -775,7 +423,8 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     const cleaned = cleanAiResponseText(aiRes.text) || aiRes.text.trim();
     if (isDegenerateAiResponse(cleaned)) {
-      return errorResponse('Respons XemaruX AI terlalu singkat. Silakan coba lagi.', 502);
+      const label = aiRes.provider === 'xemarux' ? 'XemaruX' : 'Deatcode';
+      return errorResponse(`Respons ${label} AI terlalu singkat. Silakan coba lagi.`, 502);
     }
 
     const okHeaders: Record<string, string> = aiRes.setCookieHeader
@@ -784,8 +433,8 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     const payload: Record<string, unknown> = {
       status: true,
-      engine: 'xemarux',
-      provider: 'xemarux',
+      engine: aiRes.provider,
+      provider: aiRes.provider,
       service: `Mentor Trading MasterFX (${aiRes.modelName})`,
       model: aiRes.model,
       modelName: aiRes.modelName,
@@ -799,9 +448,15 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       symbol,
       analysisType,
       timestamp: new Date().toISOString(),
-      xemaruxAccount: aiRes.xemaruxAccount,
-      ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
     };
+
+    if (aiRes.provider === 'deatcode') {
+      payload.deatcodeBalance = aiRes.deatcodeBalance;
+      if (aiRes.sessionToken) payload.deatcodeSessionToken = aiRes.sessionToken;
+    } else {
+      payload.xemaruxAccount = aiRes.xemaruxAccount;
+      if (aiRes.sessionToken) payload.xemaruxSessionToken = aiRes.sessionToken;
+    }
 
     return new Response(JSON.stringify(payload), {
       status: 200,

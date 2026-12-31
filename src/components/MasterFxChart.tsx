@@ -279,8 +279,6 @@ export interface PenStroke {
   extendRight?: boolean;
   /** Dynamic forward bar-index offset past latest candle (used by AI zones to advance like indicators) */
   extendBarsForward?: number;
-  /** True when user manually dragged right handle or AI explicitly emitted extendRight:false */
-  aiManuallyBounded?: boolean;
   showLabel?: boolean;
   locked?: boolean;
   hidden?: boolean;
@@ -2252,59 +2250,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         localStorage.setItem(MIGRATION_KEY, '1');
       } catch {}
     };
-    const ensureAiDrawingsForwardBarsMigrated = () => {
-      try {
-        const MIGRATION_KEY = 'masterfx_ai_drawings_forward_bars_v1';
-        if (localStorage.getItem(MIGRATION_KEY) === '1') return;
-        const forwardTools = new Set([
-          'rectangle',
-          'rotated_rectangle',
-          'long_position',
-          'short_position',
-          'fib_retracement',
-          'fib_extension',
-          'fib_channel',
-        ]);
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (!key || !key.startsWith('masterfx_pen_doodles_')) continue;
-          const raw = localStorage.getItem(key);
-          if (!raw) continue;
-          const parsed = JSON.parse(raw);
-          if (!Array.isArray(parsed)) continue;
-          let changed = false;
-          const updated = parsed.map((stroke: PenStroke) => {
-            if (!stroke || typeof stroke.id !== 'string' || !stroke.id.startsWith('ai_plan_')) {
-              return stroke;
-            }
-            if (stroke.aiManuallyBounded) return stroke;
-            const toolId = stroke.toolId || '';
-            const isSandboxExtending =
-              toolId === 'ai_sandbox' &&
-              Array.isArray(stroke.sandboxShapes) &&
-              stroke.sandboxShapes.some(
-                (sh) => (sh.kind === 'zone' || sh.kind === 'rect') && sh.extendRight !== false
-              );
-            const isForwardTool =
-              forwardTools.has(toolId) || (stroke.type === 'box' && !toolId) || isSandboxExtending;
-            if (!isForwardTool) return stroke;
-            if (typeof stroke.extendBarsForward === 'number' && stroke.extendBarsForward >= 10) {
-              return stroke;
-            }
-            changed = true;
-            return {
-              ...stroke,
-              extendBarsForward:
-                toolId === 'long_position' || toolId === 'short_position' ? 14 : 10,
-            };
-          });
-          if (changed) {
-            localStorage.setItem(key, JSON.stringify(updated));
-          }
-        }
-        localStorage.setItem(MIGRATION_KEY, '1');
-      } catch {}
-    };
     const ensureDrawingColorsThemeMigrated = () => {
       try {
         const MIGRATION_KEY = 'masterfx_drawing_colors_theme_v1';
@@ -2657,7 +2602,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     const [penStrokes, setPenStrokes] = useState<PenStroke[]>(() => {
       ensurePenWidth1pxMigrated();
       ensureAiDrawingsProfessionalStyleMigrated();
-      ensureAiDrawingsForwardBarsMigrated();
       ensureDrawingColorsThemeMigrated();
       try {
         const saved = localStorage.getItem(`masterfx_pen_doodles_${symbolInfo.id}`);
@@ -3193,16 +3137,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
     const isAiForwardProjectedBox = useCallback((stroke: PenStroke): boolean => {
       if (!stroke || typeof stroke.id !== 'string' || !stroke.id.startsWith('ai_plan_')) return false;
-      if (stroke.aiManuallyBounded || stroke.extendBarsForward === 0) return false;
+      if (stroke.extendBarsForward === 0) return false;
       const toolId = stroke.toolId || '';
-      if (
-        toolId === 'rectangle' ||
-        toolId === 'rotated_rectangle' ||
-        toolId === 'long_position' ||
-        toolId === 'short_position'
-      ) {
-        return true;
-      }
+      if (toolId === 'rectangle' || toolId === 'rotated_rectangle') return true;
       if (stroke.type === 'box' && !toolId) return true;
       return false;
     }, []);
@@ -3210,7 +3147,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     const getAiForwardBarX = useCallback(
       (stroke: PenStroke, chart: IChartApi | null): number | null => {
         if (!stroke || typeof stroke.id !== 'string' || !stroke.id.startsWith('ai_plan_')) return null;
-        if (stroke.aiManuallyBounded || stroke.extendBarsForward === 0) return null;
+        if (stroke.extendBarsForward === 0) return null;
         const activeCandles =
           sanitizedCandlesRef.current.length > 0
             ? sanitizedCandlesRef.current
@@ -3576,7 +3513,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           if ((sh.kind === 'zone' || sh.kind === 'rect') && pts.length >= 2) {
             const xMin = Math.min(pts[0].x, pts[1].x);
             let xMax = Math.max(pts[0].x, pts[1].x);
-            if (sh.extendRight !== false && !stroke.aiManuallyBounded && stroke.extendBarsForward !== 0) {
+            if (sh.extendRight !== false && stroke.extendBarsForward !== 0) {
               const forwardX = getAiForwardBarX(stroke, chart);
               if (forwardX !== null && Number.isFinite(forwardX) && forwardX > xMax) {
                 xMax = forwardX;
@@ -3634,12 +3571,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               const align = sh.labelAlign || 'left';
               ctx.textAlign = align;
               ctx.textBaseline = sh.labelVAlign || 'top';
-              const lx =
-                align === 'right'
-                  ? xMax - 6
-                  : align === 'center'
-                    ? (Math.max(0, xMin) + Math.min(chartDrawWidth, xMax)) / 2
-                    : Math.min(xMax - 6, Math.max(xMin + 6, 8));
+              const lx = align === 'right' ? xMax - 6 : align === 'center' ? (xMin + xMax) / 2 : xMin + 6;
               const ly = sh.labelVAlign === 'bottom' ? yMax - 4 : sh.labelVAlign === 'middle' ? (yMin + yMax) / 2 : yMin + 4;
               ctx.fillText(sh.label, lx, ly);
               if (sh.sublabel) {
@@ -7635,10 +7567,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           rectVAlign === 'middle' ? 'middle' : rectVAlign === 'bottom' ? 'bottom' : 'top';
         const rectTx =
           rectHAlign === 'center'
-            ? (Math.max(0, fillLeft) + Math.min(chartDrawWidth, fillRight)) / 2
+            ? fillLeft + fillW / 2
             : rectHAlign === 'right'
               ? fillRight - 6
-              : Math.min(fillRight - 6, Math.max(fillLeft + 6, 8));
+              : fillLeft + 6;
         const rectTy =
           rectVAlign === 'middle'
             ? crispBox.y + crispBox.h / 2
@@ -8001,18 +7933,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         const minScrX = Math.min(...screenPoints.map((s) => s.x));
         const maxScrX = Math.max(...screenPoints.map((s) => s.x));
-        let rawFibRight = Math.max(maxScrX, minScrX + 56);
-        if (
-          isAiDrawing &&
-          !stroke.aiManuallyBounded &&
-          stroke.extendBarsForward !== 0 &&
-          !stroke.extendRight
-        ) {
-          const fibForwardX = getAiForwardBarX(stroke, chart);
-          if (fibForwardX !== null && Number.isFinite(fibForwardX) && fibForwardX > rawFibRight) {
-            rawFibRight = fibForwardX;
-          }
-        }
+        const rawFibRight = Math.max(maxScrX, minScrX + 56);
         const xLeft = stroke.extendLeft ? Math.min(minScrX, 0) : snapTextCoord(minScrX, activeDpr);
         const xRight = stroke.extendRight ? Math.max(rawFibRight, chartDrawWidth) : snapTextCoord(rawFibRight, activeDpr);
 
@@ -11760,7 +11681,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               }
             } else if (idx === 1 && isAiForwardProjectedBox(updated)) {
               updated.extendBarsForward = 0;
-              updated.aiManuallyBounded = true;
             }
           } else if (handle.kind === 'disjoint_left') {
             if (updated.points[0]) {
@@ -11819,7 +11739,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             const p0 = updated.points[0];
             const p1 = updated.points[1];
             updated.extendBarsForward = 0;
-            updated.aiManuallyBounded = true;
             updated.points[0] = {
               ...p0,
               y: relY,
@@ -11849,7 +11768,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             };
           } else if (handle.kind === 'right_edge') {
             updated.extendBarsForward = 0;
-            updated.aiManuallyBounded = true;
             const p0 = updated.points[0];
             const gran = granularityRef.current > 0 ? granularityRef.current : 60;
             let nextTime = mapped?.time ?? updated.points[1]?.time ?? null;

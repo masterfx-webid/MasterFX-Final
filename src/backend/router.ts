@@ -28,11 +28,15 @@ import {
   handleTvHealthCheckBatch,
   handleTvHealthReportFailure,
 } from './routes/tvHealth';
+import { handleAiChat } from './routes/aiChat';
 import {
-  handleAiChat,
-  handleAiChatStreamResume,
-  handleAiChatCancel,
-} from './routes/aiChat';
+  handleDeatcodeModels,
+  handleDeatcodeLogin,
+  handleDeatcodeStatus,
+  handleDeatcodeLogout,
+  handleDeatcodeCheckModel,
+  handleDeatcodeTokscale,
+} from './routes/deatcode';
 import {
   handleXemaruxModels,
   handleXemaruxLogin,
@@ -122,9 +126,9 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   // Handle CORS preflight
   if (method === 'OPTIONS') {
     if (
+      pathname.startsWith('/api/ai/deatcode/') ||
       pathname.startsWith('/api/ai/xemarux/') ||
-      pathname === '/api/ai/chat' ||
-      pathname.startsWith('/api/ai/chat/')
+      pathname === '/api/ai/chat'
     ) {
       return new Response(null, {
         status: 204,
@@ -363,6 +367,26 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     return handleEvents(req, url);
   }
 
+  // Deatcode AI Proxy & Session Routes
+  if (pathname === '/api/ai/deatcode/models') {
+    return handleDeatcodeModels(req, url);
+  }
+  if (pathname === '/api/ai/deatcode/login' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleDeatcodeLogin(req, env);
+  }
+  if (pathname === '/api/ai/deatcode/status' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleDeatcodeStatus(req, env);
+  }
+  if (pathname === '/api/ai/deatcode/logout' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleDeatcodeLogout(req, env);
+  }
+  if (pathname === '/api/ai/deatcode/check-model' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleDeatcodeCheckModel(req, env);
+  }
+  if (pathname === '/api/ai/deatcode/tokscale' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleDeatcodeTokscale(req, url, env);
+  }
+
   // XemaruX AI Proxy & Session Routes
   if (pathname === '/api/ai/xemarux/models') {
     return handleXemaruxModels(req, url, env);
@@ -383,13 +407,7 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     return handleXemaruxUsage(req, url, env);
   }
 
-  // Unified Active AI Chat Endpoint (XemaruX) + Resumable Stream & Cancel
-  if (pathname === '/api/ai/chat/stream' && method === 'GET') {
-    return handleAiChatStreamResume(req, url);
-  }
-  if (pathname === '/api/ai/chat/cancel' && method === 'POST') {
-    return handleAiChatCancel(req);
-  }
+  // Unified Active AI Chat Endpoint (Deatcode / XemaruX)
   if (pathname === '/api/ai/chat') {
     return handleAiChat(req, url, env);
   }

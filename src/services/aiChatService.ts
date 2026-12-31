@@ -38,6 +38,7 @@ import { getSymbolPipInfo } from '../utils/formatters';
 import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
+  DeatcodeBalanceInfo,
   XemaruxAccountInfo,
 } from './aiConfigService';
 import {
@@ -53,15 +54,7 @@ import {
   type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
 import type { PenStroke } from '../components/MasterFxChart';
-import type {
-  AiAgentToolStep,
-  AiCitationSource,
-  AiCognitiveMode,
-  AiTraceCallback,
-} from '../types/aiTrace';
-import { classifyAiIntent } from '../utils/aiStructuredSchemas';
-import { buildPrecisionChartMapSummary } from '../utils/aiChartMappingValidator';
-import { runCognitiveEngine, type ResolvedCognitiveMode } from '../utils/aiCognitiveEngine';
+import type { AiTraceCallback } from '../types/aiTrace';
 
 function createAbortError(message = 'Permintaan AI dibatalkan.'): Error {
   if (typeof DOMException !== 'undefined') {
@@ -93,20 +86,9 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   });
 }
 
-export interface AiStreamChunkPayload {
-  type: 'text' | 'reasoning' | 'model';
-  delta?: string;
-  model?: string;
-  modelName?: string;
-  fallbackFrom?: string;
-  preserveStream?: boolean;
-}
-
 export interface AiSendOptions {
   onTrace?: AiTraceCallback;
-  onStreamChunk?: (chunk: AiStreamChunkPayload) => void;
   skipCache?: boolean;
-  reasoningMode?: AiCognitiveMode;
 }
 
 /**
@@ -218,7 +200,7 @@ export function humanTf(tfStr?: string, defaultGranularity?: number): string {
 
 export interface AiChatResponse {
   status: boolean;
-  engine?: 'xemarux';
+  engine?: 'deatcode' | 'xemarux';
   provider: string;
   service?: string;
   model?: string;
@@ -234,11 +216,9 @@ export interface AiChatResponse {
   };
   fallbackFrom?: string;
   fromCache?: boolean;
+  deatcodeBalance?: DeatcodeBalanceInfo | null;
   xemaruxAccount?: XemaruxAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
-  cognitiveMode?: ResolvedCognitiveMode;
-  sources?: AiCitationSource[];
-  agentSteps?: AiAgentToolStep[];
 }
 
 export interface ChatMessage {
@@ -252,9 +232,6 @@ export interface ChatMessage {
   model?: string;
   chartDrawCount?: number;
   chartDrawLabels?: string[];
-  cognitiveMode?: ResolvedCognitiveMode;
-  sources?: AiCitationSource[];
-  agentSteps?: AiAgentToolStep[];
 }
 
 export interface JournalMarketContextData {
@@ -2888,7 +2865,8 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
     // Always reserve historySection + closingReminder inside tailBlock so multi-turn memory
     // and Alat Gambar rules are NEVER truncated out regardless of prompt size.
-    const isProviderRich = true;
+    const activeProvider = aiConfigService.getState().provider;
+    const isProviderRich = activeProvider === 'deatcode' || activeProvider === 'xemarux';
     const maxTotalChars = isChartDrawOrEdit
       ? isProviderRich ? 20500 : 15000
       : isProviderRich ? 15500 : 11800;
@@ -2921,7 +2899,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
   }
 
   /**
-   * Send a chat message using XemaruX AI configured in AI Settings
+   * Send a chat message using the active AI provider configured in AI Settings (Deatcode or XemaruX)
    */
   public async sendChatMessage(
     userMessage: string,
@@ -2960,169 +2938,17 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     });
 
     const promptBuildStart = Date.now();
-    const classification = classifyAiIntent(userMessage);
-    let prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
-
-    // Attach precision full-history candle/SMC anchor map for chart drawing & analysis tasks
-    if (
-      (classification.intent === 'chart_draw' || classification.intent === 'chart_analysis') &&
-      candleCount > 0
-    ) {
-      const precisionChartMap = buildPrecisionChartMapSummary(
-        context.candles,
-        context.granularity,
-        context.smcData,
-        inv.activeList,
-        context.livePrice
-      );
-      prompt = `${prompt}\n\n${precisionChartMap}`;
-    }
-
-    // Attach real AST project map, Deep RAG research, blast-radius & project memory for engineering/research tasks
-    let engineeringMatchedCount = 0;
-    let externalAstSources: AiCitationSource[] = [];
-    let backendAgentSteps: AiAgentToolStep[] = [];
-    const requestedMode: AiCognitiveMode = options.reasoningMode || 'auto';
-    const needsBackendResearch =
-      classification.requiresProjectMap ||
-      (requestedMode === 'research' && classification.intent === 'engineering') ||
-      (requestedMode === 'agent' && classification.intent === 'engineering');
-
-    if (needsBackendResearch) {
-      try {
-        const engCtrl = new AbortController();
-        const engTimer = setTimeout(() => engCtrl.abort(), 5000);
-        const onParentStop = () => engCtrl.abort();
-        signal?.addEventListener('abort', onParentStop, { once: true });
-        try {
-          const engResp = await fetch('/api/ai/engineering/research', {
-            method: 'POST',
-            headers: aiConfigService.getRequestHeaders(),
-            credentials: 'include',
-            body: JSON.stringify({
-              query: userMessage,
-              limit: 6,
-            }),
-            signal: engCtrl.signal,
-          });
-          if (engResp.ok) {
-            const engData = await engResp.json().catch(() => null);
-            if (engData?.ok && typeof engData.contextText === 'string' && engData.contextText.trim()) {
-              engineeringMatchedCount = Array.isArray(engData.matchedFiles) ? engData.matchedFiles.length : 0;
-              if (Array.isArray(engData.sources)) externalAstSources = engData.sources;
-              if (Array.isArray(engData.agentSteps)) backendAgentSteps = engData.agentSteps;
-              prompt = `${engData.contextText}\n\n=== KONTEKS APLIKASI & INSTRUKSI PENGGUNA ===\n${prompt}`;
-            }
-          }
-        } finally {
-          clearTimeout(engTimer);
-          signal?.removeEventListener('abort', onParentStop);
-        }
-      } catch {
-        // Non-fatal fallback on static/Worker environments without Node AST index
-      }
-    }
-
-    // Run Professional Cognitive Engine: Thinking + Deep Research + Agentic AI + Hybrid RAG
-    const cognitive = runCognitiveEngine({
-      query: userMessage,
-      requestedMode,
-      classification,
-      symbolCode: symCode,
-      granularitySec: context.granularity,
-      livePrice: context.livePrice || 0,
-      candles: Array.isArray(context.candles) ? context.candles : [],
-      smcData: context.smcData,
-      newsHeadlines: context.newsHeadlines,
-      upcomingEvents: context.upcomingEvents,
-      journalBalance: context.journalData?.summary?.balance,
-      journalEquity: context.journalData?.summary?.equity,
-      journalOpenCount: context.journalData?.openTrades?.length,
-      journalClosedTrades: (context.journalData?.closedTrades || []).slice(-60).map((t) => ({
-        symbol: t.symbol,
-        side: (t as any).type || (t as any).side,
-        profit: Number((t as any).profit ?? (t as any).netProfit ?? 0),
-        lots: Number((t as any).lots ?? (t as any).volume ?? 0),
-        closedAt: (t as any).closeTime || (t as any).closedAt,
-      })),
-      recentMessages: history.slice(-8).map((m) => ({ role: m.role, content: m.content })),
-      externalAstSources,
-    });
-
-    const combinedAgentSteps: AiAgentToolStep[] = [...backendAgentSteps, ...cognitive.agentSteps];
-    if (cognitive.promptBlock) {
-      prompt = `${cognitive.promptBlock}\n\n${prompt}`;
-    }
-
-    if (cognitive.ragSources.length > 0) {
-      emit({
-        stage: 'RAG',
-        level: 'info',
-        message: `Hybrid RAG mengambil ${cognitive.ragSources.length} sumber bukti`,
-        detail: cognitive.ragSources
-          .slice(0, 4)
-          .map((s) => `[${s.id}] ${s.title}`)
-          .join(' • '),
-        meta: {
-          cognitiveMode: cognitive.resolvedMode,
-          ragCount: cognitive.ragSources.length,
-          sources: cognitive.ragSources,
-        },
-      });
-    }
-
-    if (combinedAgentSteps.length > 0) {
-      emit({
-        stage: 'AGENT',
-        level: combinedAgentSteps.some((s) => s.status === 'warn') ? 'warn' : 'success',
-        message: `Agent mengeksekusi ${combinedAgentSteps.length} alat analisis`,
-        detail: combinedAgentSteps.map((s) => `${s.tool}: ${s.summary}`).join(' • '),
-        meta: {
-          cognitiveMode: cognitive.resolvedMode,
-          agentSteps: combinedAgentSteps,
-        },
-      });
-    }
-
-    if (cognitive.resolvedMode === 'research') {
-      emit({
-        stage: 'RESEARCH',
-        level: cognitive.conflicts.length > 0 ? 'warn' : 'info',
-        message: `Deep Research: ${cognitive.confluences.length} konfluensi, ${cognitive.conflicts.length} konflik`,
-        detail: cognitive.conflicts[0] || cognitive.confluences[0] || cognitive.evidenceSummary,
-        meta: { cognitiveMode: 'research' },
-      });
-    } else if (cognitive.resolvedMode === 'thinking') {
-      emit({
-        stage: 'THINK',
-        level: 'info',
-        message: `Mode Thinking aktif (effort: ${cognitive.reasoningEffort})`,
-        detail: cognitive.evidenceSummary,
-        meta: { cognitiveMode: 'thinking' },
-      });
-    }
-
+    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
     const promptBuildMs = Math.max(1, Date.now() - promptBuildStart);
     const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
 
     emit({
       stage: 'CONTEXT',
       level: 'info',
-      message: `Prompt siap (${prompt.length.toLocaleString('id-ID')} karakter) • ${cognitive.resolvedMode.toUpperCase()} • ${classification.intent}/${classification.complexity}`,
-      detail: [
-        `Histori ${history.length} pesan`,
-        `${promptBuildMs} ms`,
-        engineeringMatchedCount > 0 ? `${engineeringMatchedCount} file AST relevan` : '',
-        cognitive.ragSources.length > 0 ? `${cognitive.ragSources.length} RAG` : '',
-      ]
-        .filter(Boolean)
-        .join(' • '),
+      message: `Prompt analisa siap dikirim (${prompt.length.toLocaleString('id-ID')} karakter)`,
+      detail: `Histori ${history.length} pesan • ${promptBuildMs} ms`,
       meta: {
         promptChars: prompt.length,
-        cognitiveMode: cognitive.resolvedMode,
-        ragCount: cognitive.ragSources.length,
-        sources: cognitive.ragSources,
-        agentSteps: combinedAgentSteps,
       },
     });
 
@@ -3131,10 +2957,10 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     }
 
     let currentCfg = aiConfigService.getState();
-    const activeProvider = 'xemarux' as const;
+    let activeProvider = currentCfg.provider;
 
     // Ensure session state is restored before failing, respecting abort signal
-    if (!currentCfg.xemaruxConnected) {
+    if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
       emit({
         stage: 'SESSION',
         level: 'info',
@@ -3142,25 +2968,86 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       });
       await raceWithAbort(aiConfigService.restoreXemaruxSession(), signal);
       currentCfg = aiConfigService.getState();
+    } else if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
+      emit({
+        stage: 'SESSION',
+        level: 'info',
+        message: 'Memverifikasi sesi Deatcode...',
+      });
+      await raceWithAbort(aiConfigService.restoreDeatcodeSession(), signal);
+      currentCfg = aiConfigService.getState();
     }
 
     if (signal?.aborted) {
       throw createAbortError();
     }
 
-    if (!currentCfg.xemaruxConnected) {
+    // If preferred provider is disconnected, try restoring & switching to the other provider
+    if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
+      if (!currentCfg.deatcodeConnected) {
+        emit({
+          stage: 'SESSION',
+          level: 'warn',
+          message: 'XemaruX terputus, mengecek cadangan Deatcode...',
+        });
+        await raceWithAbort(aiConfigService.restoreDeatcodeSession(), signal);
+        currentCfg = aiConfigService.getState();
+      }
+      if (currentCfg.deatcodeConnected) {
+        activeProvider = 'deatcode';
+        aiConfigService.setProvider('deatcode');
+        emit({
+          stage: 'FALLBACK',
+          level: 'warn',
+          message: 'Otomatis beralih ke provider Deatcode',
+        });
+      }
+    } else if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
+      if (!currentCfg.xemaruxConnected) {
+        emit({
+          stage: 'SESSION',
+          level: 'warn',
+          message: 'Deatcode terputus, mengecek cadangan XemaruX...',
+        });
+        await raceWithAbort(aiConfigService.restoreXemaruxSession(), signal);
+        currentCfg = aiConfigService.getState();
+      }
+      if (currentCfg.xemaruxConnected) {
+        activeProvider = 'xemarux';
+        aiConfigService.setProvider('xemarux');
+        emit({
+          stage: 'FALLBACK',
+          level: 'warn',
+          message: 'Otomatis beralih ke provider XemaruX',
+        });
+      }
+    }
+
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+
+    if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
       throw new Error(
-        'Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key XemaruX Anda.'
+        'Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key Deatcode atau XemaruX Anda.'
+      );
+    }
+    if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
+      throw new Error(
+        'Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key Deatcode atau XemaruX Anda.'
       );
     }
 
-    const selectedModel = (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-4.5';
+    const isDeatcode = activeProvider === 'deatcode';
+    const selectedModel = isDeatcode
+      ? (currentCfg.deatcodeModel || '').trim() || 'claude-sonnet-4.6'
+      : (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-5.5';
     const existingCount = Array.isArray(context.existingDrawings) ? context.existingDrawings.length : 0;
     const isFollowUpChartAction =
       isExplicitChartEditRequest(userMessage) ||
       (existingCount > 0 && isExplicitChartDrawRequest(userMessage));
     const lastHistTail = history.length > 0 ? (history[history.length - 1]?.content || '').slice(0, 48) : '';
-    const cacheKey = `${activeProvider}:${selectedModel}:${cognitive.resolvedMode}:${symCode}:${context.granularity}:${inv.signature}:d${existingCount}:h${history.length}:${lastHistTail}:${userMessage.trim().toLowerCase()}`;
+    const cacheKey = `${activeProvider}:${selectedModel}:${symCode}:${context.granularity}:${inv.signature}:d${existingCount}:h${history.length}:${lastHistTail}:${userMessage.trim().toLowerCase()}`;
 
     if (!options.skipCache && !isFollowUpChartAction) {
       const cached = aiResponseCache.get(cacheKey);
@@ -3200,45 +3087,16 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       throw createAbortError();
     }
 
-    const wantStream = Boolean(options?.onStreamChunk);
-    const clientTimeoutMs = wantStream ? 95_000 : 90_000;
-    const providerLabel = 'XemaruX';
+    const clientTimeoutMs = isDeatcode ? 46_000 : 52_000;
+    const providerLabel = isDeatcode ? 'Deatcode' : 'XemaruX';
     const controller = new AbortController();
     let timedOut = false;
-    let activeJobId: string | null = null;
-    let timeoutId = setTimeout(() => {
+    const timeoutId = setTimeout(() => {
       timedOut = true;
       controller.abort();
     }, clientTimeoutMs);
 
-    const resetIdleTimer = (ms: number) => {
-      clearTimeout(timeoutId);
-      timeoutId = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, ms);
-    };
-
-    const sendRemoteCancel = (jobId: string) => {
-      try {
-        void fetch('/api/ai/chat/cancel', {
-          method: 'POST',
-          headers: aiConfigService.getRequestHeaders({
-            'X-MasterFX-AI-Provider': activeProvider,
-          }),
-          credentials: 'include',
-          body: JSON.stringify({ jobId }),
-          keepalive: true,
-        }).catch(() => {});
-      } catch {
-        // ignore
-      }
-    };
-
-    const onParentAbort = () => {
-      if (activeJobId) sendRemoteCancel(activeJobId);
-      controller.abort();
-    };
+    const onParentAbort = () => controller.abort();
     if (signal) {
       signal.addEventListener('abort', onParentAbort, { once: true });
     }
@@ -3248,7 +3106,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       stage: 'DISPATCH',
       level: 'info',
       message: `Mengirim ke ${providerLabel} (${selectedModel})`,
-      detail: wantStream ? 'Streaming aktif' : `Batas waktu ${Math.round(clientTimeoutMs / 1000)} dtk`,
+      detail: `Batas waktu ${Math.round(clientTimeoutMs / 1000)} dtk`,
       meta: {
         provider: activeProvider,
         model: selectedModel,
@@ -3260,7 +3118,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         method: 'POST',
         headers: aiConfigService.getRequestHeaders({
           'X-MasterFX-AI-Provider': activeProvider,
-          ...(wantStream ? { Accept: 'text/event-stream, application/json' } : {}),
         }),
         credentials: 'include',
         body: JSON.stringify({
@@ -3269,275 +3126,33 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           userMessage: userMessage.trim(),
           analysisType: activeProvider,
           aiProvider: activeProvider,
-          xemaruxModel: selectedModel,
-          taskComplexity: classification.complexity,
-          reasoningEffort: cognitive.reasoningEffort,
-          ...(wantStream ? { stream: true } : {}),
+          ...(isDeatcode
+            ? { deatcodeModel: selectedModel }
+            : { xemaruxModel: selectedModel }),
         }),
         signal: controller.signal,
       });
 
-      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-      let data: any = {};
-
-      if (resp.ok && wantStream && contentType.includes('text/event-stream') && resp.body) {
-        // Uninterrupted SSE streaming with unlimited transparent resume & partial-output salvage
-        let lastSeq = 0;
-        let streamError: { status?: number; message?: string } | null = null;
-        let donePayload: any = null;
-        let currentResp: Response = resp;
-        let reconnectAttempts = 0;
-        let consecutiveFetchFailures = 0;
-        let accumulatedStreamText = '';
-        let resolvedStreamModel = selectedModel;
-        let resolvedStreamModelName = selectedModel;
-        const streamIdleTimeoutMs = 120_000;
-
-        const handleSseLine = (rawLine: string) => {
-          const clean = rawLine.trim();
-          if (!clean) return;
-          if (clean.startsWith(':')) {
-            resetIdleTimer(streamIdleTimeoutMs);
-            return;
-          }
-          if (!clean.startsWith('data:')) return;
-          const payloadStr = clean.slice(5).trim();
-          if (!payloadStr || payloadStr === '[DONE]') return;
-          resetIdleTimer(streamIdleTimeoutMs);
-          try {
-            const evt = JSON.parse(payloadStr);
-            if (evt?.jobId && typeof evt.jobId === 'string') {
-              activeJobId = evt.jobId;
-            }
-            if (evt?.type === 'ping') {
-              return;
-            }
-            if (evt?.type === 'continue') {
-              if (typeof evt.lastSeq === 'number' && evt.lastSeq > lastSeq) {
-                lastSeq = evt.lastSeq;
-              }
-              return;
-            }
-            if (typeof evt?.seq === 'number') {
-              if (evt.seq <= lastSeq) return;
-              lastSeq = evt.seq;
-            }
-            if (evt?.type === 'start') {
-              return;
-            }
-            if (evt?.type === 'continuing') {
-              const reasonLabel =
-                evt.reason === 'length'
-                  ? 'mencapai batas keluaran segmen'
-                  : evt.reason === 'stalled'
-                    ? 'aliran sempat terhenti'
-                    : 'koneksi terpotong';
-              emit({
-                stage: 'RETRY',
-                level: 'warn',
-                message: `Melanjutkan respons otomatis (${String(evt.model || resolvedStreamModel)}, bagian ${Number(evt.attempt) || 1})`,
-                detail: `Alasan: ${reasonLabel}`,
-                meta: {
-                  model: String(evt.model || resolvedStreamModel),
-                },
-              });
-              return;
-            }
-            if (evt?.type === 'model' && evt.model) {
-              resolvedStreamModel = String(evt.model);
-              resolvedStreamModelName = evt.modelName ? String(evt.modelName) : resolvedStreamModel;
-              const shouldPreserve = Boolean(evt.preserveStream) || accumulatedStreamText.length > 0;
-              if (evt.fallbackFrom && !shouldPreserve) {
-                accumulatedStreamText = '';
-              }
-              options?.onStreamChunk?.({
-                type: 'model',
-                model: resolvedStreamModel,
-                modelName: evt.modelName ? String(evt.modelName) : undefined,
-                fallbackFrom: evt.fallbackFrom ? String(evt.fallbackFrom) : undefined,
-                preserveStream: Boolean(evt.preserveStream),
-              });
-              if (evt.fallbackFrom && evt.model !== selectedModel) {
-                emit({
-                  stage: 'FALLBACK',
-                  level: 'warn',
-                  message: `Beralih model: ${String(evt.fallbackFrom)} → ${String(evt.model)}`,
-                  detail: shouldPreserve ? 'Melanjutkan teks yang sudah diterima' : undefined,
-                  meta: {
-                    model: String(evt.model),
-                    fallbackFrom: String(evt.fallbackFrom),
-                  },
-                });
-              }
-            } else if (evt?.type === 'reasoning' && typeof evt.delta === 'string') {
-              options?.onStreamChunk?.({ type: 'reasoning', delta: evt.delta });
-            } else if (evt?.type === 'delta' && typeof evt.delta === 'string') {
-              accumulatedStreamText += evt.delta;
-              options?.onStreamChunk?.({ type: 'text', delta: evt.delta });
-            } else if (evt?.type === 'error') {
-              streamError = { status: evt.status, message: evt.message };
-            } else if (evt?.type === 'done') {
-              donePayload = evt;
-            }
-          } catch {
-            // skip malformed chunk
-          }
-        };
-
-        const consumeLeg = async (legResp: Response): Promise<void> => {
-          if (!legResp.body) return;
-          resetIdleTimer(streamIdleTimeoutMs);
-          const reader = legResp.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              buffer += decoder.decode(value, { stream: true });
-              let nl = buffer.indexOf('\n');
-              while (nl !== -1) {
-                const line = buffer.slice(0, nl);
-                buffer = buffer.slice(nl + 1);
-                handleSseLine(line);
-                nl = buffer.indexOf('\n');
-              }
-            }
-            if (buffer.trim()) handleSseLine(buffer);
-          } catch (readErr) {
-            if (signal?.aborted || controller.signal.aborted) throw readErr;
-            // Transient network/proxy drop on this leg — outer loop resumes from lastSeq
-          } finally {
-            try {
-              reader.releaseLock();
-            } catch {}
-          }
-        };
-
-        await consumeLeg(currentResp);
-
-        while (
-          !donePayload &&
-          !streamError &&
-          activeJobId &&
-          !signal?.aborted &&
-          !controller.signal.aborted
-        ) {
-          reconnectAttempts += 1;
-          const backoffMs = Math.min(2000, 60 + Math.min(reconnectAttempts, 20) * 60);
-          await new Promise<void>((resolve) => {
-            const t = setTimeout(resolve, backoffMs);
-            const onStop = () => {
-              clearTimeout(t);
-              resolve();
-            };
-            signal?.addEventListener('abort', onStop, { once: true });
-          });
-          if (signal?.aborted || controller.signal.aborted) break;
-
-          timedOut = false;
-          resetIdleTimer(streamIdleTimeoutMs);
-          const resumeUrl = `/api/ai/chat/stream?jobId=${encodeURIComponent(activeJobId)}&after=${lastSeq}`;
-          let nextResp: Response | null = null;
-          try {
-            nextResp = await fetch(resumeUrl, {
-              method: 'GET',
-              headers: aiConfigService.getRequestHeaders({
-                'X-MasterFX-AI-Provider': activeProvider,
-                Accept: 'text/event-stream',
-              }),
-              credentials: 'include',
-              signal: controller.signal,
-            });
-          } catch (fetchErr) {
-            if (signal?.aborted || controller.signal.aborted) throw fetchErr;
-            consecutiveFetchFailures += 1;
-            if (consecutiveFetchFailures >= 12) {
-              break;
-            }
-            continue;
-          }
-
-          if (nextResp.status === 404 || nextResp.status === 403 || nextResp.status === 401) {
-            // If we already received streamed content before proxy/isolate reset, salvage it cleanly!
-            if (nextResp.status === 404 && accumulatedStreamText.trim().length >= 1) {
-              donePayload = {
-                type: 'done',
-                status: true,
-                engine: 'xemarux',
-                provider: 'xemarux',
-                service: `Mentor Trading MasterFX (${resolvedStreamModelName})`,
-                model: resolvedStreamModel,
-                modelName: resolvedStreamModelName,
-                latencyMs: Math.max(1, Date.now() - dispatchStart),
-                response: accumulatedStreamText.trim(),
-                usage: {},
-              };
-              break;
-            }
-            const errJson = await nextResp.json().catch(() => ({}));
-            streamError = {
-              status: nextResp.status,
-              message: errJson?.error || errJson?.message || 'Sesi streaming AI tidak ditemukan atau sudah berakhir.',
-            };
-            break;
-          }
-          if (!nextResp.ok) {
-            consecutiveFetchFailures += 1;
-            if (consecutiveFetchFailures >= 12) {
-              break;
-            }
-            continue;
-          }
-          consecutiveFetchFailures = 0;
-          currentResp = nextResp;
-          await consumeLeg(currentResp);
-        }
-
-        if (streamError) {
-          const errInfo = streamError as { status?: number; message?: string };
-          if (errInfo.status === 401) {
-            void aiConfigService.refreshXemaruxStatus();
-          }
-          throw new Error(errInfo.message || `${providerLabel} AI gagal merespons.`);
-        }
-        if (!donePayload) {
-          if (accumulatedStreamText.trim().length >= 1) {
-            donePayload = {
-              type: 'done',
-              status: true,
-              engine: 'xemarux',
-              provider: 'xemarux',
-              service: `Mentor Trading MasterFX (${resolvedStreamModelName})`,
-              model: resolvedStreamModel,
-              modelName: resolvedStreamModelName,
-              latencyMs: Math.max(1, Date.now() - dispatchStart),
-              response: accumulatedStreamText.trim(),
-              usage: {},
-            };
-          } else {
-            throw new Error(`Aliran respons ${providerLabel} AI terputus sebelum selesai. Silakan coba lagi.`);
-          }
-        }
-        data = donePayload;
-      } else {
-        data = await resp.json().catch(() => ({}));
-      }
+      const data = await resp.json().catch(() => ({}));
 
       if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
         if (resp.status === 401) {
-          void aiConfigService.refreshXemaruxStatus();
+          if (isDeatcode) {
+            void aiConfigService.refreshDeatcodeBalance();
+          } else {
+            void aiConfigService.refreshXemaruxStatus();
+          }
         }
         throw new Error(
           data?.error ||
             data?.message ||
             (resp.status === 402
-              ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
+              ? isDeatcode
+                ? 'Saldo token Deatcode habis. Silakan top up di console.deatcode.com.'
+                : 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
               : resp.status === 401
                 ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
-                : resp.status === 503 || resp.status === 504
-                  ? `Koneksi ${providerLabel} AI sedang sibuk/timeout (${resp.status}). Silakan coba lagi.`
-                  : `${providerLabel} AI gagal merespons (HTTP ${resp.status}).`)
+                : `${providerLabel} AI gagal merespons (HTTP ${resp.status}).`)
         );
       }
 
@@ -3598,6 +3213,41 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         throw new Error(`Respon ${providerLabel} AI tidak valid atau terlalu singkat.`);
       }
 
+      if (isDeatcode) {
+        aiConfigService.applyDeatcodeSessionToken(data?.deatcodeSessionToken);
+        aiConfigService.recordDeatcodeCompletionMetadata({
+          model: resolvedModel,
+          latencyMs,
+          switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
+        });
+        const balance: DeatcodeBalanceInfo | null = data?.deatcodeBalance || null;
+        if (balance) {
+          aiConfigService.applyDeatcodeBalance(balance);
+        } else {
+          void aiConfigService.refreshDeatcodeBalance();
+        }
+
+        const dcSuccess: AiChatResponse = {
+          status: true,
+          engine: 'deatcode',
+          provider: 'deatcode',
+          service: data.service || `Mentor Trading MasterFX (${data.modelName || resolvedModel})`,
+          model: resolvedModel,
+          modelName: data.modelName || resolvedModel,
+          response: finalResponse,
+          timestamp: data.timestamp || new Date().toISOString(),
+          latencyMs,
+          promptChars: prompt.length,
+          usage: { promptTokens, completionTokens },
+          fallbackFrom: data.fallbackFrom ? String(data.fallbackFrom) : undefined,
+          fromCache: false,
+          deatcodeBalance: balance,
+          chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
+        };
+        aiResponseCache.set(cacheKey, { data: dcSuccess, time: Date.now() });
+        return dcSuccess;
+      }
+
       aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
       aiConfigService.recordXemaruxCompletionMetadata({
         model: resolvedModel,
@@ -3627,9 +3277,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         fromCache: false,
         xemaruxAccount: account,
         chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
-        cognitiveMode: cognitive.resolvedMode,
-        sources: cognitive.ragSources.length > 0 ? cognitive.ragSources : undefined,
-        agentSteps: combinedAgentSteps.length > 0 ? combinedAgentSteps : undefined,
       };
       aiResponseCache.set(cacheKey, { data: xrxSuccess, time: Date.now() });
       return xrxSuccess;

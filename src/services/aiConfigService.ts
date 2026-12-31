@@ -1,15 +1,33 @@
+export const DEATCODE_CONSOLE_URL = 'https://console.deatcode.com';
+export const DEATCODE_DEFAULT_MODEL = 'claude-sonnet-4.6';
 export const XEMARUX_CONSOLE_URL = 'https://xemarux.com';
-export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-4.5';
+export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-5.5';
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
-export type AiEngineProvider = 'xemarux';
+export type AiEngineProvider = 'deatcode' | 'xemarux';
+
+export interface DeatcodeModelMeta {
+  id: string;
+  name: string;
+  vendor: string;
+  apiType: string;
+  tier: string;
+  priceInput: number;
+  priceOutput: number;
+  maxInput: number;
+  maxOutput: number;
+  free: boolean;
+  blurb: string;
+}
+
+export const DEATCODE_RUPIAH_PER_MILLION_TOKENS = 3300;
 
 /**
- * Formats a token count in Indonesian locale:
- * miliar / juta / ribu
+ * Formats a token count identically to console.deatcode.com:
+ * miliar / juta / ribu (Indonesian locale)
  */
-export function formatXemaruxTokens(tokens: number): string {
+export function formatDeatcodeTokens(tokens: number): string {
   const t = Number(tokens) || 0;
   const sign = t < 0 ? '−' : '';
   const abs = Math.abs(t);
@@ -21,6 +39,53 @@ export function formatXemaruxTokens(tokens: number): string {
   if (abs >= 999_500) return `${fmt(abs / 1_000_000, 2)} juta`;
   if (abs >= 99_950) return `${fmt(abs / 1_000, 0)} ribu`;
   return `${sign}${Math.round(abs).toLocaleString('id-ID')}`;
+}
+
+export function calcDeatcodeTokensFromUsd(balanceUsd: number, rateRp = 1000): number {
+  const safeRate = Number.isFinite(rateRp) && rateRp > 0 ? rateRp : 1000;
+  return Math.max(0, Number(balanceUsd) || 0) * ((safeRate / DEATCODE_RUPIAH_PER_MILLION_TOKENS) * 1_000_000);
+}
+
+export function formatDeatcodeTokensFromUsd(balanceUsd: number, rateRp = 1000): string {
+  return `${formatDeatcodeTokens(calcDeatcodeTokensFromUsd(balanceUsd, rateRp))} token`;
+}
+
+export interface DeatcodeBalanceInfo {
+  balanceUsd: number;
+  rupiah: number;
+  tokens: number;
+  rateRp: number;
+  plan: string;
+  hasPaid: boolean;
+  checkedAt: number;
+}
+
+export interface DeatcodeTokscaleRow {
+  model: string;
+  resolved: string;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cost_usd: number;
+}
+
+export interface DeatcodeTokscaleReport {
+  source: 'live' | 'session';
+  note: string | null;
+  since: string;
+  until: string;
+  rateRp: number;
+  tokensPerUsd: number;
+  rows: DeatcodeTokscaleRow[];
+  totals: {
+    requests: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    cost_usd: number;
+    saldo_tokens: number;
+  };
+  checkedAt: number;
 }
 
 export interface XemaruxModelMeta {
@@ -35,8 +100,6 @@ export interface XemaruxModelMeta {
   maxOutput: number;
   free: boolean;
   blurb: string;
-  plans?: string[];
-  minPlan?: string;
 }
 
 export interface XemaruxAccountInfo {
@@ -47,11 +110,9 @@ export interface XemaruxAccountInfo {
   limitTokens: number | null;
   rateRp: number | null;
   plan: string;
-  planType?: 'free' | 'token' | 'unlimited' | 'unknown';
   email: string;
   username: string;
   hasPaid: boolean;
-  allowedModels?: string[];
   checkedAt: number;
 }
 
@@ -92,9 +153,16 @@ const UI_PREF_STORAGE_KEY = 'masterfx_ai_engine_pref_v1';
 export interface AiConfigState {
   provider: AiEngineProvider;
   modelHealth: Record<string, ModelHealthEntry>;
+  deatcodeModel: string;
+  deatcodeModels: DeatcodeModelMeta[];
+  deatcodeCatalogSource: 'live' | 'cache' | 'fallback';
+  deatcodeCatalogFetchedAt: number | null;
+  deatcodeRateRp: number;
+  deatcodeConnected: boolean;
+  deatcodeMaskedKey: string | null;
+  deatcodeBalance: DeatcodeBalanceInfo | null;
   xemaruxModel: string;
   xemaruxModels: XemaruxModelMeta[];
-  xemaruxRawTotalModels: number;
   xemaruxCatalogSource: 'live' | 'cache' | 'fallback';
   xemaruxCatalogFetchedAt: number | null;
   xemaruxConnected: boolean;
@@ -104,10 +172,12 @@ export interface AiConfigState {
 
 function loadAiPrefs(): {
   provider: AiEngineProvider;
+  deatcodeModel: string;
   xemaruxModel: string;
 } {
   const defaults = {
-    provider: 'xemarux' as AiEngineProvider,
+    provider: 'deatcode' as AiEngineProvider,
+    deatcodeModel: DEATCODE_DEFAULT_MODEL,
     xemaruxModel: XEMARUX_DEFAULT_MODEL,
   };
   if (typeof window === 'undefined') return defaults;
@@ -115,17 +185,20 @@ function loadAiPrefs(): {
     const raw = window.localStorage.getItem(UI_PREF_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
+    const provider: AiEngineProvider =
+      parsed?.provider === 'xemarux' ? 'xemarux' : 'deatcode';
     const loaded = {
-      provider: 'xemarux' as AiEngineProvider,
+      provider,
+      deatcodeModel:
+        typeof parsed?.deatcodeModel === 'string' && parsed.deatcodeModel.trim()
+          ? parsed.deatcodeModel.trim()
+          : DEATCODE_DEFAULT_MODEL,
       xemaruxModel:
         typeof parsed?.xemaruxModel === 'string' && parsed.xemaruxModel.trim()
           ? parsed.xemaruxModel.trim()
           : XEMARUX_DEFAULT_MODEL,
     };
-    if (
-      parsed?.provider !== 'xemarux' ||
-      Object.keys(parsed || {}).some((key) => key !== 'provider' && key !== 'xemaruxModel')
-    ) {
+    if (parsed?.provider !== 'deatcode' && parsed?.provider !== 'xemarux') {
       persistAiPrefs(loaded);
     }
     return loaded;
@@ -136,6 +209,7 @@ function loadAiPrefs(): {
 
 function persistAiPrefs(prefs: {
   provider: AiEngineProvider;
+  deatcodeModel: string;
   xemaruxModel: string;
 }) {
   if (typeof window === 'undefined') return;
@@ -143,7 +217,8 @@ function persistAiPrefs(prefs: {
     window.localStorage.setItem(
       UI_PREF_STORAGE_KEY,
       JSON.stringify({
-        provider: 'xemarux',
+        provider: prefs.provider,
+        deatcodeModel: prefs.deatcodeModel,
         xemaruxModel: prefs.xemaruxModel,
       })
     );
@@ -157,8 +232,11 @@ type Listener = () => void;
 class AiConfigService {
   private state: AiConfigState;
   private listeners = new Set<Listener>();
-  // Opaque encrypted session token kept strictly in JS memory (never written to localStorage/sessionStorage).
+  // Opaque encrypted session tokens kept strictly in JS memory (never written to localStorage/sessionStorage).
   // Long-lived persistence across refreshes & Workers isolates uses the server's HttpOnly AES-256-GCM cookie.
+  private deatcodeSessionToken: string | null = null;
+  private deatcodeCatalogPromise: Promise<DeatcodeModelMeta[]> | null = null;
+  private deatcodeRestorePromise: Promise<boolean> | null = null;
   private xemaruxSessionToken: string | null = null;
   private xemaruxCatalogPromise: Promise<XemaruxModelMeta[]> | null = null;
   private xemaruxRestorePromise: Promise<boolean> | null = null;
@@ -166,11 +244,18 @@ class AiConfigService {
   constructor() {
     const prefs = loadAiPrefs();
     this.state = {
-      provider: 'xemarux',
+      provider: prefs.provider,
       modelHealth: {},
+      deatcodeModel: prefs.deatcodeModel,
+      deatcodeModels: [],
+      deatcodeCatalogSource: 'fallback',
+      deatcodeCatalogFetchedAt: null,
+      deatcodeRateRp: 1000,
+      deatcodeConnected: false,
+      deatcodeMaskedKey: null,
+      deatcodeBalance: null,
       xemaruxModel: prefs.xemaruxModel,
       xemaruxModels: [],
-      xemaruxRawTotalModels: 0,
       xemaruxCatalogSource: 'fallback',
       xemaruxCatalogFetchedAt: null,
       xemaruxConnected: false,
@@ -179,6 +264,7 @@ class AiConfigService {
     };
 
     if (typeof window !== 'undefined') {
+      void this.restoreDeatcodeSession();
       void this.restoreXemaruxSession();
     }
   }
@@ -188,7 +274,7 @@ class AiConfigService {
   }
 
   public hasActiveAiSession(): boolean {
-    return Boolean(this.state.xemaruxConnected);
+    return Boolean(this.state.deatcodeConnected || this.state.xemaruxConnected);
   }
 
   public getActiveProviderAndModel(): {
@@ -196,10 +282,41 @@ class AiConfigService {
     model: string;
     connected: boolean;
   } {
+    if (this.state.provider === 'xemarux' && this.state.xemaruxConnected) {
+      return {
+        provider: 'xemarux',
+        model: this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL,
+        connected: true,
+      };
+    }
+    if (this.state.provider === 'deatcode' && this.state.deatcodeConnected) {
+      return {
+        provider: 'deatcode',
+        model: this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
+        connected: true,
+      };
+    }
+    if (this.state.deatcodeConnected) {
+      return {
+        provider: 'deatcode',
+        model: this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
+        connected: true,
+      };
+    }
+    if (this.state.xemaruxConnected) {
+      return {
+        provider: 'xemarux',
+        model: this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL,
+        connected: true,
+      };
+    }
     return {
-      provider: 'xemarux',
-      model: this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL,
-      connected: Boolean(this.state.xemaruxConnected),
+      provider: this.state.provider,
+      model:
+        this.state.provider === 'xemarux'
+          ? this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL
+          : this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
+      connected: false,
     };
   }
 
@@ -232,36 +349,62 @@ class AiConfigService {
   }
 
   public getRequestHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    const provider: AiEngineProvider =
+      this.state.provider === 'xemarux' ? 'xemarux' : 'deatcode';
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'X-Requested-With': 'MasterFX',
-      'X-MasterFX-AI-Provider': 'xemarux',
+      'X-MasterFX-AI-Provider': provider,
+      'X-Deatcode-Model': this.state.deatcodeModel || DEATCODE_DEFAULT_MODEL,
       'X-Xemarux-Model': this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL,
       ...extra,
     };
+    if (this.deatcodeSessionToken) {
+      headers['X-Deatcode-Session'] = this.deatcodeSessionToken;
+    }
     if (this.xemaruxSessionToken) {
       headers['X-Xemarux-Session'] = this.xemaruxSessionToken;
     }
     return headers;
   }
 
-  public setProvider(_provider: AiEngineProvider): AiConfigState {
+  public setProvider(provider: AiEngineProvider): AiConfigState {
+    const nextProvider: AiEngineProvider =
+      provider === 'xemarux' ? 'xemarux' : 'deatcode';
     persistAiPrefs({
-      provider: 'xemarux',
+      provider: nextProvider,
+      deatcodeModel: this.state.deatcodeModel,
       xemaruxModel: this.state.xemaruxModel,
     });
-    if (this.state.provider !== 'xemarux') {
-      this.state = { ...this.state, provider: 'xemarux' };
-      this.emit();
-    }
+    this.state = {
+      ...this.state,
+      provider: nextProvider,
+    };
+    this.emit();
     return this.state;
+  }
+
+  public setDeatcodeModel(modelId: string): { ok: boolean; state: AiConfigState } {
+    const clean = (modelId || '').trim() || DEATCODE_DEFAULT_MODEL;
+    persistAiPrefs({
+      provider: this.state.provider,
+      deatcodeModel: clean,
+      xemaruxModel: this.state.xemaruxModel,
+    });
+    this.state = {
+      ...this.state,
+      deatcodeModel: clean,
+    };
+    this.emit();
+    return { ok: true, state: this.state };
   }
 
   public setXemaruxModel(modelId: string): { ok: boolean; state: AiConfigState } {
     const clean = (modelId || '').trim() || XEMARUX_DEFAULT_MODEL;
     persistAiPrefs({
-      provider: 'xemarux',
+      provider: this.state.provider,
+      deatcodeModel: this.state.deatcodeModel,
       xemaruxModel: clean,
     });
     this.state = {
@@ -270,6 +413,338 @@ class AiConfigService {
     };
     this.emit();
     return { ok: true, state: this.state };
+  }
+
+  public applyDeatcodeSessionToken(token: string | null | undefined) {
+    if (typeof token === 'string' && token.startsWith('dc1.')) {
+      this.deatcodeSessionToken = token;
+    }
+  }
+
+  public applyDeatcodeBalance(balance: DeatcodeBalanceInfo | null | undefined) {
+    if (!balance || typeof balance !== 'object') return;
+    this.state = {
+      ...this.state,
+      deatcodeBalance: balance,
+    };
+    this.emit();
+  }
+
+  public recordDeatcodeCompletionMetadata(params: {
+    model: string;
+    latencyMs?: number;
+    switchToModel?: boolean;
+  }) {
+    const modelId = (params.model || '').trim();
+    if (!modelId) return;
+    const nextHealth = { ...this.state.modelHealth };
+    nextHealth[`deatcode:${modelId}`] = {
+      status: 'ok',
+      latencyMs: params.latencyMs,
+      checkedAt: Date.now(),
+      message: AI_MODEL_READY_MESSAGE,
+    };
+    this.state = {
+      ...this.state,
+      modelHealth: nextHealth,
+      ...(params.switchToModel ? { deatcodeModel: modelId } : {}),
+    };
+    if (params.switchToModel) {
+      persistAiPrefs({
+        provider: this.state.provider,
+        deatcodeModel: modelId,
+        xemaruxModel: this.state.xemaruxModel,
+      });
+    }
+    this.emit();
+  }
+
+  public async fetchDeatcodeModels(forceRefresh = false): Promise<DeatcodeModelMeta[]> {
+    if (this.deatcodeCatalogPromise && !forceRefresh) {
+      return this.deatcodeCatalogPromise;
+    }
+    const run = (async () => {
+      try {
+        const res = await fetch(`/api/ai/deatcode/models${forceRefresh ? '?refresh=true' : ''}`, {
+          method: 'GET',
+          headers: this.getRequestHeaders(),
+          credentials: 'include',
+        });
+        if (!res.ok) return this.state.deatcodeModels;
+        const data = await res.json();
+        const models: DeatcodeModelMeta[] = Array.isArray(data?.models) ? data.models : [];
+        let nextModel = this.state.deatcodeModel;
+        if (models.length > 0 && !models.some((m) => m.id === nextModel)) {
+          const balanced = models.find((m) => m.tier === 'balanced');
+          nextModel = (balanced || models[0]).id;
+          persistAiPrefs({
+            provider: this.state.provider,
+            deatcodeModel: nextModel,
+            xemaruxModel: this.state.xemaruxModel,
+          });
+        }
+        this.state = {
+          ...this.state,
+          deatcodeModel: nextModel,
+          deatcodeModels: models.length > 0 ? models : this.state.deatcodeModels,
+          deatcodeCatalogSource:
+            data?.source === 'live' ? 'live' : data?.source === 'cache' ? 'cache' : 'fallback',
+          deatcodeCatalogFetchedAt: Number(data?.fetchedAt) || Date.now(),
+          deatcodeRateRp: Number(data?.rateRp) > 0 ? Number(data.rateRp) : 1000,
+        };
+        this.emit();
+        return this.state.deatcodeModels;
+      } catch {
+        return this.state.deatcodeModels;
+      }
+    })().finally(() => {
+      if (this.deatcodeCatalogPromise === run) {
+        this.deatcodeCatalogPromise = null;
+      }
+    });
+    this.deatcodeCatalogPromise = run;
+    return run;
+  }
+
+  public async restoreDeatcodeSession(): Promise<boolean> {
+    if (this.deatcodeRestorePromise) {
+      return this.deatcodeRestorePromise;
+    }
+    const run = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const res = await fetch('/api/ai/deatcode/status', {
+          method: 'GET',
+          headers: this.getRequestHeaders(),
+          credentials: 'include',
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401 || data?.reason === 'invalid_key') {
+          this.deatcodeSessionToken = null;
+          if (this.state.deatcodeConnected) {
+            this.state = {
+              ...this.state,
+              deatcodeConnected: false,
+              deatcodeMaskedKey: null,
+              deatcodeBalance: null,
+            };
+            this.emit();
+          }
+          return false;
+        }
+        if (data?.connected === true) {
+          this.applyDeatcodeSessionToken(data?.sessionToken);
+          const shouldSwitchProvider =
+            this.state.provider === 'xemarux' && !this.state.xemaruxConnected;
+          const nextProvider: AiEngineProvider = shouldSwitchProvider
+            ? 'deatcode'
+            : this.state.provider;
+          if (shouldSwitchProvider) {
+            persistAiPrefs({
+              provider: nextProvider,
+              deatcodeModel: this.state.deatcodeModel,
+              xemaruxModel: this.state.xemaruxModel,
+            });
+          }
+          this.state = {
+            ...this.state,
+            provider: nextProvider,
+            deatcodeConnected: true,
+            deatcodeMaskedKey: data?.maskedKey || this.state.deatcodeMaskedKey || 'dc_live_••••',
+            deatcodeBalance: data?.balance || this.state.deatcodeBalance,
+          };
+          this.emit();
+          if (this.state.deatcodeModels.length === 0) {
+            void this.fetchDeatcodeModels(false);
+          }
+          return true;
+        }
+        return this.state.deatcodeConnected;
+      } catch {
+        clearTimeout(timer);
+        return this.state.deatcodeConnected;
+      }
+    })().finally(() => {
+      if (this.deatcodeRestorePromise === run) {
+        this.deatcodeRestorePromise = null;
+      }
+    });
+    this.deatcodeRestorePromise = run;
+    return run;
+  }
+
+  public async loginDeatcode(apiKey: string): Promise<{
+    ok: boolean;
+    error?: string;
+    balance?: DeatcodeBalanceInfo | null;
+  }> {
+    const cleanKey = (apiKey || '').trim();
+    if (!cleanKey) {
+      return { ok: false, error: 'Masukkan API key Deatcode terlebih dahulu.' };
+    }
+    try {
+      const res = await fetch('/api/ai/deatcode/login', {
+        method: 'POST',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({ apiKey: cleanKey }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        return {
+          ok: false,
+          error: data?.error || data?.message || 'API key Deatcode gagal diverifikasi.',
+        };
+      }
+      this.applyDeatcodeSessionToken(data?.sessionToken);
+      const balance: DeatcodeBalanceInfo | null = data?.balance || null;
+      persistAiPrefs({
+        provider: 'deatcode',
+        deatcodeModel: this.state.deatcodeModel,
+        xemaruxModel: this.state.xemaruxModel,
+      });
+      this.state = {
+        ...this.state,
+        provider: 'deatcode',
+        deatcodeConnected: true,
+        deatcodeMaskedKey: typeof data?.maskedKey === 'string' ? data.maskedKey : 'dc_live_••••',
+        deatcodeBalance: balance,
+      };
+      this.emit();
+      void this.fetchDeatcodeModels(false);
+      return { ok: true, balance };
+    } catch {
+      return { ok: false, error: 'Gagal terhubung ke server untuk login Deatcode.' };
+    }
+  }
+
+  public async refreshDeatcodeBalance(): Promise<{
+    ok: boolean;
+    balance?: DeatcodeBalanceInfo | null;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch('/api/ai/deatcode/status', {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || data?.reason === 'invalid_key') {
+        this.deatcodeSessionToken = null;
+        this.state = {
+          ...this.state,
+          deatcodeConnected: false,
+          deatcodeMaskedKey: null,
+          deatcodeBalance: null,
+        };
+        this.emit();
+        return { ok: false, error: data?.error || data?.message || 'Sesi Deatcode berakhir. Silakan login ulang.' };
+      }
+      if (data?.connected === false) {
+        if (!this.state.deatcodeConnected) {
+          return { ok: false, error: 'Belum login Deatcode.' };
+        }
+        return { ok: false, error: 'Sesi Deatcode tidak ditemukan. Silakan masuk kembali.' };
+      }
+      this.applyDeatcodeSessionToken(data?.sessionToken);
+      const balance: DeatcodeBalanceInfo | null = data?.balance || this.state.deatcodeBalance;
+      this.state = {
+        ...this.state,
+        deatcodeConnected: true,
+        deatcodeMaskedKey: data?.maskedKey || this.state.deatcodeMaskedKey,
+        deatcodeBalance: balance,
+      };
+      this.emit();
+      return { ok: true, balance };
+    } catch {
+      return { ok: false, error: 'Gagal menyegarkan sisa token Deatcode sementara.' };
+    }
+  }
+
+  public async fetchDeatcodeTokscale(
+    since?: string,
+    until?: string
+  ): Promise<{ ok: boolean; report?: DeatcodeTokscaleReport; error?: string }> {
+    try {
+      const qs = new URLSearchParams();
+      if (since) qs.set('since', since);
+      if (until) qs.set('until', until);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`/api/ai/deatcode/tokscale${suffix}`, {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        return { ok: false, error: data?.error || data?.message || 'Sesi Deatcode berakhir. Silakan login ulang.' };
+      }
+      if (!res.ok || data?.status !== true) {
+        return { ok: false, error: data?.error || data?.message || 'Gagal memuat laporan Tokscale.' };
+      }
+      const report: DeatcodeTokscaleReport = {
+        source: data.source === 'live' ? 'live' : 'session',
+        note: typeof data.note === 'string' && data.note.trim() ? data.note.trim() : null,
+        since: String(data.since || since || ''),
+        until: String(data.until || until || ''),
+        rateRp: Number(data.rateRp) > 0 ? Number(data.rateRp) : this.state.deatcodeRateRp || 1000,
+        tokensPerUsd: Number(data.tokensPerUsd) || 0,
+        rows: Array.isArray(data.rows) ? data.rows : [],
+        totals: {
+          requests: Number(data?.totals?.requests) || 0,
+          prompt_tokens: Number(data?.totals?.prompt_tokens) || 0,
+          completion_tokens: Number(data?.totals?.completion_tokens) || 0,
+          total_tokens: Number(data?.totals?.total_tokens) || 0,
+          cost_usd: Number(data?.totals?.cost_usd) || 0,
+          saldo_tokens: Number(data?.totals?.saldo_tokens) || 0,
+        },
+        checkedAt: Number(data.checkedAt) || Date.now(),
+      };
+      return { ok: true, report };
+    } catch {
+      return { ok: false, error: 'Gagal memuat laporan Tokscale dari server.' };
+    }
+  }
+
+  public async logoutDeatcode(): Promise<void> {
+    const token = this.deatcodeSessionToken;
+    this.deatcodeSessionToken = null;
+    const nextProvider: AiEngineProvider = this.state.xemaruxConnected
+      ? 'xemarux'
+      : this.state.provider;
+    persistAiPrefs({
+      provider: nextProvider,
+      deatcodeModel: this.state.deatcodeModel,
+      xemaruxModel: this.state.xemaruxModel,
+    });
+    this.state = {
+      ...this.state,
+      provider: nextProvider,
+      deatcodeConnected: false,
+      deatcodeMaskedKey: null,
+      deatcodeBalance: null,
+    };
+    this.emit();
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'MasterFX',
+      };
+      if (token) {
+        headers['X-Deatcode-Session'] = token;
+      }
+      await fetch('/api/ai/deatcode/logout', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+      });
+    } catch {
+      // ignore network errors on logout
+    }
   }
 
   public applyXemaruxSessionToken(token: string | null | undefined) {
@@ -308,7 +783,8 @@ class AiConfigService {
     };
     if (params.switchToModel) {
       persistAiPrefs({
-        provider: 'xemarux',
+        provider: this.state.provider,
+        deatcodeModel: this.state.deatcodeModel,
         xemaruxModel: modelId,
       });
     }
@@ -347,19 +823,18 @@ class AiConfigService {
         if (!res.ok) return this.state.xemaruxModels;
         const data = await res.json();
         const models: XemaruxModelMeta[] = Array.isArray(data?.models) ? data.models : [];
-        const rawTotal = Number(data?.rawTotalModels) || models.length;
         const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
         if (models.length > 0 && nextModel !== this.state.xemaruxModel) {
           persistAiPrefs({
-            provider: 'xemarux',
+            provider: this.state.provider,
+            deatcodeModel: this.state.deatcodeModel,
             xemaruxModel: nextModel,
           });
         }
         this.state = {
           ...this.state,
           xemaruxModel: nextModel,
-          xemaruxModels: models,
-          xemaruxRawTotalModels: rawTotal,
+          xemaruxModels: models.length > 0 ? models : this.state.xemaruxModels,
           xemaruxCatalogSource:
             data?.source === 'live' ? 'live' : data?.source === 'cache' ? 'cache' : 'fallback',
           xemaruxCatalogFetchedAt: Number(data?.fetchedAt) || Date.now(),
@@ -402,8 +877,6 @@ class AiConfigService {
               xemaruxConnected: false,
               xemaruxMaskedKey: null,
               xemaruxAccount: null,
-              xemaruxModels: [],
-              xemaruxRawTotalModels: 0,
             };
             this.emit();
           }
@@ -411,28 +884,30 @@ class AiConfigService {
         }
         if (data?.connected === true) {
           this.applyXemaruxSessionToken(data?.sessionToken);
-          const hasModelList = Array.isArray(data?.models);
-          const models: XemaruxModelMeta[] = hasModelList
+          const models: XemaruxModelMeta[] = Array.isArray(data?.models) && data.models.length > 0
             ? data.models
             : this.state.xemaruxModels;
           const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
-          if (models.length > 0 && nextModel !== this.state.xemaruxModel) {
+          const shouldSwitchProvider =
+            this.state.provider === 'deatcode' && !this.state.deatcodeConnected;
+          const nextProvider: AiEngineProvider = shouldSwitchProvider
+            ? 'xemarux'
+            : this.state.provider;
+          if (shouldSwitchProvider) {
             persistAiPrefs({
-              provider: 'xemarux',
+              provider: nextProvider,
+              deatcodeModel: this.state.deatcodeModel,
               xemaruxModel: nextModel,
             });
           }
           this.state = {
             ...this.state,
-            provider: 'xemarux',
+            provider: nextProvider,
             xemaruxConnected: true,
             xemaruxMaskedKey: data?.maskedKey || this.state.xemaruxMaskedKey || 'sk-xrx-••••',
             xemaruxAccount: data?.account || this.state.xemaruxAccount,
             xemaruxModel: nextModel,
             xemaruxModels: models,
-            xemaruxRawTotalModels:
-              Number(data?.rawTotalModels) ||
-              (hasModelList ? models.length : this.state.xemaruxRawTotalModels),
             ...(data?.catalogSource
               ? {
                   xemaruxCatalogSource:
@@ -446,7 +921,7 @@ class AiConfigService {
             ...(data?.catalogFetchedAt ? { xemaruxCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
           };
           this.emit();
-          if (!hasModelList) {
+          if (models.length === 0) {
             void this.fetchXemaruxModels(false);
           }
           return true;
@@ -495,6 +970,7 @@ class AiConfigService {
       const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
       persistAiPrefs({
         provider: 'xemarux',
+        deatcodeModel: this.state.deatcodeModel,
         xemaruxModel: nextModel,
       });
       this.state = {
@@ -504,8 +980,7 @@ class AiConfigService {
         xemaruxMaskedKey: typeof data?.maskedKey === 'string' ? data.maskedKey : 'sk-xrx-••••',
         xemaruxAccount: account,
         xemaruxModel: nextModel,
-        xemaruxModels: models,
-        xemaruxRawTotalModels: Number(data?.rawTotalModels) || models.length,
+        xemaruxModels: models.length > 0 ? models : this.state.xemaruxModels,
         xemaruxCatalogSource:
           data?.catalogSource === 'live' ? 'live' : data?.catalogSource === 'cache' ? 'cache' : 'fallback',
         xemaruxCatalogFetchedAt: Number(data?.catalogFetchedAt) || Date.now(),
@@ -536,8 +1011,6 @@ class AiConfigService {
           xemaruxConnected: false,
           xemaruxMaskedKey: null,
           xemaruxAccount: null,
-          xemaruxModels: [],
-          xemaruxRawTotalModels: 0,
         };
         this.emit();
         return {
@@ -555,27 +1028,16 @@ class AiConfigService {
       }
       this.applyXemaruxSessionToken(data?.sessionToken);
       const account: XemaruxAccountInfo | null = data?.account || this.state.xemaruxAccount;
-      const hasModelList = Array.isArray(data?.models);
-      const models: XemaruxModelMeta[] = hasModelList
+      const models: XemaruxModelMeta[] = Array.isArray(data?.models) && data.models.length > 0
         ? data.models
         : this.state.xemaruxModels;
-      const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
-      if (models.length > 0 && nextModel !== this.state.xemaruxModel) {
-        persistAiPrefs({
-          provider: 'xemarux',
-          xemaruxModel: nextModel,
-        });
-      }
       this.state = {
         ...this.state,
         xemaruxConnected: true,
         xemaruxMaskedKey: data?.maskedKey || this.state.xemaruxMaskedKey,
         xemaruxAccount: account,
         xemaruxModels: models,
-        xemaruxRawTotalModels:
-          Number(data?.rawTotalModels) ||
-          (hasModelList ? models.length : this.state.xemaruxRawTotalModels),
-        xemaruxModel: nextModel,
+        xemaruxModel: this.pickNextXemaruxModel(models, this.state.xemaruxModel),
         ...(data?.catalogFetchedAt ? { xemaruxCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
       };
       this.emit();
@@ -668,18 +1130,21 @@ class AiConfigService {
   public async logoutXemarux(): Promise<void> {
     const token = this.xemaruxSessionToken;
     this.xemaruxSessionToken = null;
+    const nextProvider: AiEngineProvider = this.state.deatcodeConnected
+      ? 'deatcode'
+      : this.state.provider;
     persistAiPrefs({
-      provider: 'xemarux',
+      provider: nextProvider,
+      deatcodeModel: this.state.deatcodeModel,
       xemaruxModel: this.state.xemaruxModel,
     });
     this.state = {
       ...this.state,
-      provider: 'xemarux',
+      provider: nextProvider,
       xemaruxConnected: false,
       xemaruxMaskedKey: null,
       xemaruxAccount: null,
       xemaruxModels: [],
-      xemaruxRawTotalModels: 0,
     };
     this.emit();
     try {

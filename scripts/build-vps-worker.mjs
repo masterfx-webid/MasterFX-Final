@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import esbuild from 'esbuild';
 
 export function patchSignalrSource(source, filePath) {
@@ -66,13 +65,11 @@ export async function buildVpsWorkerBundle(options = {}) {
   const cwd = options.cwd || process.cwd();
   const entryPath = path.join(cwd, 'src', 'backend', 'vpsWorkerEntry.ts');
   const outPath = options.outfile || path.join(cwd, 'dist', 'vps-worker.cjs');
-  const gzPath = `${outPath}.gz`;
 
   await fs.mkdir(path.dirname(outPath), { recursive: true });
   await esbuild.build({
     entryPoints: [entryPath],
     bundle: true,
-    minify: true,
     platform: 'node',
     format: 'cjs',
     outfile: outPath,
@@ -80,8 +77,7 @@ export async function buildVpsWorkerBundle(options = {}) {
     plugins: [createSignalrStandalonePlugin()],
   });
 
-  const rawBuf = await fs.readFile(outPath);
-  const bundled = rawBuf.toString('utf8');
+  const bundled = await fs.readFile(outPath, 'utf8');
   const hasUnguardedWs = /requireFunc\(\s*['"]ws['"]\s*\)/.test(bundled);
   const hasGuardedCookie =
     !bundled.includes('requireFunc("tough-cookie")') ||
@@ -96,9 +92,6 @@ export async function buildVpsWorkerBundle(options = {}) {
       'dist/vps-worker.cjs masih mengandung dynamic requireFunc() SignalR yang tidak aman.'
     );
   }
-
-  const gzBuf = zlib.gzipSync(rawBuf, { level: 6 });
-  await fs.writeFile(gzPath, gzBuf);
   return outPath;
 }
 
@@ -107,14 +100,8 @@ const isDirectRun =
 
 if (isDirectRun) {
   buildVpsWorkerBundle({ logLevel: 'info' })
-    .then(async (outPath) => {
-      const [rawStat, gzStat] = await Promise.all([
-        fs.stat(outPath),
-        fs.stat(`${outPath}.gz`),
-      ]);
-      console.log(
-        `[build-vps-worker] Built standalone worker: ${outPath} (${Math.round(rawStat.size / 1024)} KB raw, ${Math.round(gzStat.size / 1024)} KB gzip)`
-      );
+    .then((outPath) => {
+      console.log(`[build-vps-worker] Built standalone worker: ${outPath}`);
     })
     .catch((err) => {
       console.error('[build-vps-worker] Failed:', err);
