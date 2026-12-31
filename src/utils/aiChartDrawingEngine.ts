@@ -187,6 +187,61 @@ export interface RawAiChartDrawingCommand {
   shapes?: RawAiSandboxShapeCommand[];
 }
 
+export interface AiCandleThemePalette {
+  isDark: boolean;
+  bullColor: string;
+  bearColor: string;
+  accentColor: string;
+  neutralColor: string;
+  textColor: string;
+  bgColor: string;
+  borderColor: string;
+}
+
+export function resolveAiCandleThemePalette(
+  settings?: {
+    theme?: 'light' | 'dark' | 'black';
+    backgroundColor?: string;
+    bullishBodyColor?: string;
+    bearishBodyColor?: string;
+    bullishBorderColor?: string;
+    bearishBorderColor?: string;
+    chartType?: string;
+  } | null,
+  fallbackIsDark: boolean = true
+): AiCandleThemePalette {
+  const isDark =
+    settings?.theme === 'dark' || settings?.theme === 'black'
+      ? true
+      : settings?.theme === 'light'
+        ? false
+        : fallbackIsDark;
+  const bullColor = settings?.bullishBodyColor || (isDark ? '#2dd4bf' : '#089981');
+  const bearColor = settings?.bearishBodyColor || (isDark ? '#fb7185' : '#f23645');
+  const neutralColor = isDark ? '#cbd5e1' : '#334155';
+  const textColor = isDark ? '#f1f5f9' : '#131722';
+  const bgColor = settings?.backgroundColor || (isDark ? '#161b26' : '#ffffff');
+  const borderColor = isDark ? 'rgba(148,163,184,0.28)' : 'rgba(15,23,42,0.14)';
+  return {
+    isDark,
+    bullColor,
+    bearColor,
+    accentColor: bullColor,
+    neutralColor,
+    textColor,
+    bgColor,
+    borderColor,
+  };
+}
+
+function formatShortGranularityTag(granularity?: number): string {
+  if (!granularity || !Number.isFinite(granularity)) return '';
+  if (granularity < 3600) return `${Math.max(1, Math.round(granularity / 60))}m`;
+  if (granularity < 86400) return `${Math.round(granularity / 3600)}H`;
+  if (granularity < 604800) return `${Math.round(granularity / 86400)}D`;
+  return `${Math.round(granularity / 604800)}W`;
+}
+
 export interface BuildAiChartDrawingsParams {
   symbolId: string;
   granularity: number;
@@ -194,6 +249,7 @@ export interface BuildAiChartDrawingsParams {
   rawCommands?: RawAiChartDrawingCommand[];
   candles: Candle[];
   isDarkTheme?: boolean;
+  candleTheme?: AiCandleThemePalette;
   existingStrokes?: PenStroke[];
 }
 
@@ -265,36 +321,97 @@ function isBorderlessAiBoxTool(toolId: string, baseType?: PenBaseDrawType): bool
   return baseType === 'box' || AI_BORDERLESS_BOX_TOOL_IDS.has(toolId);
 }
 
-function getToneColor(tone: AiDrawingTone | undefined, isDark: boolean): string {
+function getToneColor(
+  tone: AiDrawingTone | undefined,
+  isDark: boolean,
+  palette?: AiCandleThemePalette
+): string {
   switch (tone) {
     case 'bull':
-      return isDark ? '#2dd4bf' : '#089981';
+      return palette?.bullColor || (isDark ? '#2dd4bf' : '#089981');
     case 'bear':
-      return isDark ? '#fb7185' : '#f23645';
+      return palette?.bearColor || (isDark ? '#fb7185' : '#f23645');
     case 'gold':
-      return isDark ? '#f59e0b' : '#d97706';
+      return isDark ? '#f59e0b' : '#b45309';
     case 'violet':
-      return isDark ? '#a78bfa' : '#7c3aed';
+      return isDark ? '#a78bfa' : '#6d28d9';
     case 'neutral':
     default:
-      return isDark ? '#f97316' : '#ea580c';
+      return palette?.neutralColor || (isDark ? '#cbd5e1' : '#334155');
   }
 }
 
-function getToneFillColor(tone: AiDrawingTone | undefined, isDark: boolean): string {
+function getToneFillColor(
+  tone: AiDrawingTone | undefined,
+  isDark: boolean,
+  palette?: AiCandleThemePalette
+): string {
   switch (tone) {
     case 'bull':
-      return isDark ? '#14b8a6' : '#089981';
+      return palette?.bullColor || (isDark ? '#14b8a6' : '#089981');
     case 'bear':
-      return isDark ? '#f43f5e' : '#f23645';
+      return palette?.bearColor || (isDark ? '#f43f5e' : '#f23645');
     case 'gold':
-      return isDark ? '#f59e0b' : '#d97706';
+      return isDark ? '#f59e0b' : '#b45309';
     case 'violet':
-      return isDark ? '#8b5cf6' : '#7c3aed';
+      return isDark ? '#8b5cf6' : '#6d28d9';
     case 'neutral':
     default:
-      return isDark ? '#f97316' : '#ea580c';
+      return palette?.neutralColor || (isDark ? '#94a3b8' : '#475569');
   }
+}
+
+function sanitizeAiTableData(
+  rawRows: number,
+  rawCols: number,
+  rawCells: string[],
+  labelText: string
+): { rows: number; cols: number; cells: string[] } {
+  const cleanCellText = (val: string): string => {
+    const trimmed = String(val ?? '').trim();
+    if (!trimmed) return '';
+    // Fix accidental AI "Label,Value" formatting (e.g. "M15 Bias,CHoCH Bull" -> "M15 Bias: CHoCH Bull")
+    return trimmed.replace(/^([A-Za-z][A-Za-z0-9 /\-]{1,18}),\s*(?=[A-Za-z])/, '$1: ');
+  };
+
+  let grid: string[][] = [];
+  if (rawCells.length > 0) {
+    const colsGuess = rawCols >= 1 ? Math.min(6, Math.round(rawCols)) : 2;
+    const rowsGuess =
+      rawRows >= 1 ? Math.min(8, Math.round(rawRows)) : Math.ceil(rawCells.length / colsGuess);
+    for (let r = 0; r < rowsGuess; r++) {
+      const row: string[] = [];
+      for (let c = 0; c < colsGuess; c++) {
+        row.push(cleanCellText(rawCells[r * colsGuess + c] ?? ''));
+      }
+      grid.push(row);
+    }
+  } else if (labelText) {
+    grid = labelText
+      .split(/\n|;/)
+      .map((line) => line.split('|').map((c) => cleanCellText(c)))
+      .filter((row) => row.some(Boolean));
+  }
+
+  // Drop completely empty rows
+  grid = grid.filter((row) => row.some((c) => c.trim().length > 0));
+  if (grid.length === 0) {
+    return { rows: 1, cols: 1, cells: [labelText.trim() || ''] };
+  }
+
+  // Normalize column count and drop completely empty trailing columns
+  let maxCols = Math.min(6, Math.max(1, ...grid.map((r) => r.length)));
+  while (maxCols > 1 && grid.every((r) => !(r[maxCols - 1] || '').trim())) {
+    maxCols -= 1;
+  }
+  const rows = Math.min(8, grid.length);
+  const flat: string[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < maxCols; c++) {
+      flat.push(grid[r]?.[c] || '');
+    }
+  }
+  return { rows, cols: maxCols, cells: flat };
 }
 
 /**
@@ -329,7 +446,8 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  * BOX R:R (long_position/short_position): Jika area harga padat atau terdapat >1 setup, set "posAlwaysShowStats":false (tampil box saja) atau "posFontSize":8,"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true agar rapi & tidak menutupi candle. Beri "bar1"/"bar2" berbeda jika lebih dari 1 box R:R agar tidak bertumpuk persis.`,
     `  * HIERARKI LABEL: Label singkat padat (maks 2-4 kata, mis. "H4 Supply", "M5 BOS", "M5 FVG"). Gunakan "fontSize":8-9.5, "hAlign":"right" untuk horizontal/fib dan "hAlign":"left" untuk rectangle agar tidak saling tabrakan.`,
     `  * ANCHOR CANDLE ASAL AKURAT: Setiap OB/FVG/IFVG/Supply/Demand/BOS/CHoCH/Fib/Channel/Trendline WAJIB memakai "time1" (unix detik asli dari data Full-History/MTF/Indikator) dan/atau "bar1" (-N tepat pada candle asal terjadinya). Zona rectangle aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain.`,
-    `  * GAYA VISUAL: Semua garis/trendline/ray/fib/panah WAJIB tipis "width":1. Semua box/zona/rectangle/circle/ellipse/triangle WAJIB "showBorder":false dengan fill transparan halus ("fillOpacity":0.10-0.16). Warna harmonis: "tone":"bull" (hijau/teal), "tone":"bear" (merah/rose), "tone":"gold" (emas HTF/likuiditas), "tone":"violet" (ungu Fib/Harmonic/FVG khusus), "tone":"neutral" (oranye struktur/BOS/info).`,
+    `  * GAYA VISUAL HARMONIS TEMA CANDLE: Semua garis/trendline/ray/fib/panah WAJIB tipis "width":1. Semua box/zona/rectangle/circle/ellipse/triangle WAJIB "showBorder":false dengan fill transparan halus ("fillOpacity":0.10-0.16). JANGAN memaksa warna hex manual oranye/coklat — gunakan "tone" agar warna OTOMATIS mengikuti warna candle aktif trader: "tone":"bull" (warna candle naik), "tone":"bear" (warna candle turun), "tone":"neutral" (tinta netral kontras untuk struktur/BOS/CHoCH/tabel), "tone":"gold" (emas halus HTF/likuiditas), "tone":"violet" (ungu halus Fib/Harmonic/IFVG).`,
+    `  * KONSISTENSI & AKURASI WAJIB (CEK SEBELUM EMIT): (1) Status Premium/Discount WAJIB memakai "Active Dealing Range" (swing leg terakhir), BUKAN tertukar dengan rentang all-time! (2) Narasi HTF Bias & skor B/S di tabel WAJIB selaras 100% dengan data MTF & Konfluensi (dilarang menulis "Bear" bila skor menunjukkan mayoritas Bull). (3) Dilarang menggambar Setup Counter-Trend (mis. Short saat CHoCH Bull + Bull FVG fresh kuat) kecuali secara eksplisit diberi alasan sweep/konfirmasi & invalidasi ketat. (4) Untuk zona/level lintas timeframe (mis. H1/H4/D1), selalu sertakan tag TF pada label (mis. "H1 OB", "H4 BSL", "M15 FVG"). (5) Tabel WAJIB tanpa baris kosong dan tanpa tanda koma sebagai pemisah kolom (pakai array "cells" bersih sesuai jumlah "rows"x"cols").`,
     `- Pastikan setiap gambar cocok 100% dengan analisa & angka harga pada jawabanmu.`,
     `- Gunakan "ai_sandbox" HANYA jika benar-benar tidak dapat diwakili oleh ke-85 alat resmi di atas.`,
     editHint,
@@ -439,7 +557,9 @@ export function buildExistingDrawingsContextSummary(
       flags.push(`${s.annotationConfig.tableRows || 2}x${s.annotationConfig.tableCols || 2}`);
     }
     const lbl = s.labelText ? `"${s.labelText}"` : '(tanpa label)';
-    return `- id=${s.id} | tool=${s.toolId || s.type || 'line'} | label=${lbl} | ${posStr}${t0Str ? ` @ ${t0Str}` : ''} | fs=${s.fontSize ?? 9} | warna=${s.color} | style=${s.lineStyle || 'SOLID'} | w=${s.width}${flags.length ? ` [${flags.join(',')}]` : ''}`;
+    const originTf = s.timeframeTag || formatShortGranularityTag(s.sourceGranularity);
+    const tfNote = originTf ? ` [TF=${originTf}]` : '';
+    return `- id=${s.id} | tool=${s.toolId || s.type || 'line'}${tfNote} | label=${lbl} | ${posStr}${t0Str ? ` @ ${t0Str}` : ''} | fs=${s.fontSize ?? 9} | warna=${s.color} | style=${s.lineStyle || 'SOLID'} | w=${s.width}${flags.length ? ` [${flags.join(',')}]` : ''}`;
   });
   const text = items.join('\n');
   return text.length > 4800 ? text.slice(0, 4800) : text;
@@ -1301,7 +1421,10 @@ function findNearestCandleTime(
   return resolveTimeForOffset(candles, granularity, safeOffset);
 }
 
-function buildDefaultAiPositionConfig(isDark: boolean): PositionToolConfig {
+function buildDefaultAiPositionConfig(
+  isDark: boolean,
+  palette?: AiCandleThemePalette
+): PositionToolConfig {
   return {
     accountSize: 1000,
     accountCurrency: 'USD',
@@ -1310,9 +1433,9 @@ function buildDefaultAiPositionConfig(isDark: boolean): PositionToolConfig {
     riskMode: 'percent',
     leverage: 100,
     qtyPrecision: '0.01',
-    targetFillColor: isDark ? '#10b981' : '#089981',
+    targetFillColor: palette?.bullColor || (isDark ? '#10b981' : '#089981'),
     targetFillOpacity: isDark ? 0.15 : 0.12,
-    stopFillColor: isDark ? '#f43f5e' : '#f23645',
+    stopFillColor: palette?.bearColor || (isDark ? '#f43f5e' : '#f23645'),
     stopFillOpacity: isDark ? 0.15 : 0.12,
     textColor: '#ffffff',
     fontSize: 8.5,
@@ -1414,6 +1537,20 @@ function organizeAiChartDrawingsLayout(
       }
     }
   }
+  const usedHorizLevels: number[] = [];
+  const posPriceRanges: Array<{ low: number; high: number; center: number }> = [];
+  for (const s of strokes) {
+    if ((s.toolId === 'long_position' || s.toolId === 'short_position') && s.points?.[0]) {
+      const e = Number(s.points[0].price);
+      const t = typeof s.tpPrice === 'number' ? s.tpPrice : e;
+      const sl = typeof s.slPrice === 'number' ? s.slPrice : e;
+      if (Number.isFinite(e)) {
+        const lo = Math.min(e, t, sl);
+        const hi = Math.max(e, t, sl);
+        posPriceRanges.push({ low: lo, high: hi, center: e });
+      }
+    }
+  }
   let horizIdx = 0;
 
   return strokes.map((raw, idx) => {
@@ -1423,7 +1560,7 @@ function organizeAiChartDrawingsLayout(
       ...(raw.positionConfig ? { positionConfig: { ...raw.positionConfig, statsItems: { ...raw.positionConfig.statsItems } } } : {}),
     };
 
-    // 1. Keep table strictly outside the active candle zone (prefer open whitespace corner)
+    // 1. Keep table strictly outside active candle zone AND away from RR boxes
     if (s.toolId === 'table' && s.points[0]) {
       const p0 = s.points[0];
       const lastT = candles.length > 0 ? Number(candles[candles.length - 1].time) : 0;
@@ -1431,14 +1568,24 @@ function organizeAiChartDrawingsLayout(
         lastT > 0 && typeof p0.time === 'number' && Math.abs(lastT - p0.time) < granSec * 22;
       const insidePriceBody =
         typeof p0.price === 'number' &&
-        p0.price >= recentMin - span * 0.08 &&
-        p0.price <= recentMax + span * 0.08;
-      if (nearActiveCandles || insidePriceBody) {
-        const anchor = resolveCornerAnchor('auto', candles, granularity, referencePrice);
-        s.points[0].time = anchor.time;
-        s.points[0].price = anchor.price;
+        p0.price >= recentMin - span * 0.1 &&
+        p0.price <= recentMax + span * 0.1;
+      const overlapsPosBox =
+        typeof p0.price === 'number' &&
+        posPriceRanges.some((r) => p0.price! >= r.low - span * 0.08 && p0.price! <= r.high + span * 0.08);
+      if (nearActiveCandles || insidePriceBody || overlapsPosBox) {
+        const topAnchor = resolveCornerAnchor('top-left', candles, granularity, referencePrice);
+        const botAnchor = resolveCornerAnchor('bottom-left', candles, granularity, referencePrice);
+        const minDist = (ptPrice: number) =>
+          Math.min(
+            Math.abs(ptPrice - (recentMin + recentMax) / 2),
+            ...posPriceRanges.map((r) => Math.abs(ptPrice - r.center))
+          );
+        const chosen = minDist(botAnchor.price) >= minDist(topAnchor.price) ? botAnchor : topAnchor;
+        s.points[0].time = chosen.time;
+        s.points[0].price = chosen.price;
       }
-      if (!s.fontSize || s.fontSize > 9.5) s.fontSize = 8.5;
+      if (!s.fontSize || s.fontSize > 9) s.fontSize = 8.5;
       return s;
     }
 
@@ -1480,23 +1627,45 @@ function organizeAiChartDrawingsLayout(
       }
       pt.price = pVal;
       usedNoteAnchors.push({ time: tVal, price: pVal });
-      if (!s.fontSize || s.fontSize > 9.5) s.fontSize = 8.5;
+      if (!s.fontSize || s.fontSize > 9) s.fontSize = 8.5;
       return s;
     }
 
-    // 4. Separate horizontal & horizontal_ray labels cleanly from left-aligned zone labels
+    // 4. Separate horizontal & horizontal_ray labels cleanly (avoid colliding with nearby levels & right price badge)
     if (s.toolId === 'horizontal' || s.toolId === 'horizontal_ray') {
-      if (!s.textHAlign) s.textHAlign = 'right';
-      s.textVAlign = horizIdx % 2 === 0 ? 'top' : 'bottom';
-      if (!s.fontSize || s.fontSize > 9.5) s.fontSize = 8.5;
+      const pVal = typeof s.points?.[0]?.price === 'number' ? s.points[0].price : NaN;
+      const nearExistingHoriz =
+        Number.isFinite(pVal) &&
+        usedHorizLevels.some((lv) => Math.abs(lv - pVal) < span * 0.05);
+      if (Number.isFinite(pVal)) usedHorizLevels.push(pVal);
+      if (!s.textHAlign) s.textHAlign = s.toolId === 'horizontal_ray' ? 'left' : 'right';
+      if (nearExistingHoriz) {
+        s.textHAlign = s.textHAlign === 'right' ? 'left' : 'right';
+        s.textVAlign = horizIdx % 2 === 0 ? 'bottom' : 'top';
+      } else {
+        s.textVAlign = 'top';
+      }
+      if (!s.fontSize || s.fontSize > 9) s.fontSize = 8.5;
       horizIdx += 1;
       return s;
     }
 
-    // 5. Keep active rectangle/zone labels compact & non-bloated
+    // 5. Keep active rectangle/zone labels compact & non-colliding with overlapping RR boxes
     if (s.toolId === 'rectangle' || s.toolId === 'rotated_rectangle') {
       if (!s.textHAlign) s.textHAlign = 'left';
-      if (!s.fontSize || s.fontSize > 9.5) s.fontSize = 8.5;
+      const p0 = s.points?.[0]?.price;
+      const p1 = s.points?.[1]?.price;
+      if (typeof p0 === 'number' && typeof p1 === 'number' && posPriceRanges.length > 0) {
+        const zLo = Math.min(p0, p1);
+        const zHi = Math.max(p0, p1);
+        const hitsPos = posPriceRanges.some((r) => zHi >= r.low && zLo <= r.high);
+        if (hitsPos) {
+          const zMid = (zLo + zHi) / 2;
+          const posAvg = posPriceRanges.reduce((acc, r) => acc + r.center, 0) / posPriceRanges.length;
+          s.textVAlign = zMid <= posAvg ? 'bottom' : 'top';
+        }
+      }
+      if (!s.fontSize || s.fontSize > 9) s.fontSize = 8.5;
       return s;
     }
 
@@ -1646,11 +1815,13 @@ function convertCommandToPenStroke(
   candles: Candle[],
   granularity: number,
   referencePrice: number,
-  isDark: boolean
+  isDark: boolean,
+  candleTheme?: AiCandleThemePalette
 ): PenStroke | null {
   const toolId = cmd.tool;
   if (!toolId) return null;
 
+  const effectiveDark = candleTheme ? candleTheme.isDark : isDark;
   const tone =
     cmd.tone ||
     (toolId === 'long_position'
@@ -1658,10 +1829,12 @@ function convertCommandToPenStroke(
       : toolId === 'short_position'
         ? 'bear'
         : 'neutral');
-  const color = cmd.color || getToneColor(tone, isDark);
-  const fillColor = cmd.fillColor || cmd.color || getToneFillColor(tone, isDark);
+  const color = cmd.color || getToneColor(tone, effectiveDark, candleTheme);
+  const fillColor = cmd.fillColor || cmd.color || getToneFillColor(tone, effectiveDark, candleTheme);
   const lineStyle = cmd.style === 'dotted' ? 'DOTTED' : cmd.style === 'dashed' ? 'DASHED' : 'SOLID';
   const labelText = cmd.label?.trim() || '';
+  const originTfTag = formatShortGranularityTag(granularity);
+  const originMeta = { sourceGranularity: granularity, timeframeTag: originTfTag };
 
   // 0. Declarative AI Sandbox (custom drawings when no single app tool covers the concept)
   if (toolId === SANDBOX_TOOL_ID) {
@@ -1713,23 +1886,44 @@ function convertCommandToPenStroke(
     if (entry === null) return null;
 
     const fallbackSpan = Math.max(entry * 0.0035, 1e-5);
-    const tp = isValidPrice(cmd.tp, referencePrice)
+    let tp = isValidPrice(cmd.tp, referencePrice)
       ? cmd.tp
       : isLong
         ? entry + fallbackSpan * 2
         : entry - fallbackSpan * 2;
-    const sl = isValidPrice(cmd.sl, referencePrice)
+    let sl = isValidPrice(cmd.sl, referencePrice)
       ? cmd.sl
       : isLong
         ? entry - fallbackSpan
         : entry + fallbackSpan;
+
+    // Guard against inverted TP/SL geometry relative to trade direction
+    if (isLong) {
+      if (tp <= entry && sl > entry) {
+        const tmp = tp;
+        tp = sl;
+        sl = tmp;
+      } else {
+        if (tp <= entry) tp = entry + fallbackSpan * 2;
+        if (sl >= entry) sl = entry - fallbackSpan;
+      }
+    } else {
+      if (tp >= entry && sl < entry) {
+        const tmp = tp;
+        tp = sl;
+        sl = tmp;
+      } else {
+        if (tp >= entry) tp = entry - fallbackSpan * 2;
+        if (sl <= entry) sl = entry + fallbackSpan;
+      }
+    }
 
     const tStart = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -2, granularity);
     const rawPosEnd = findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? Math.max(AI_DRAWING_FORWARD_BARS, 14), granularity);
     const minPosEnd = resolveTimeForOffset(candles, granularity, AI_DRAWING_FORWARD_BARS);
     const tEnd = cmd.bar2 !== undefined && cmd.bar2 < -2 ? rawPosEnd : Math.max(rawPosEnd, minPosEnd);
 
-    const basePosCfg = buildDefaultAiPositionConfig(isDark);
+    const basePosCfg = buildDefaultAiPositionConfig(effectiveDark, candleTheme);
     const hidePosStats = cmd.showLabel === false || cmd.posAlwaysShowStats === false;
     const posFontSize =
       typeof cmd.posFontSize === 'number'
@@ -1739,22 +1933,28 @@ function convertCommandToPenStroke(
           : basePosCfg.fontSize;
     const posOpacity =
       typeof cmd.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, cmd.fillOpacity)) : 0.14;
+    const posColor =
+      cmd.color ||
+      (isLong
+        ? candleTheme?.bullColor || (effectiveDark ? '#34d399' : '#089981')
+        : candleTheme?.bearColor || (effectiveDark ? '#fb7185' : '#f23645'));
 
     return {
       id: makeStrokeId(symbolId, isLong ? 'pos_long' : 'pos_short', idx),
       type: 'box',
       toolId,
-      color: cmd.color || (isLong ? (isDark ? '#34d399' : '#089981') : isDark ? '#fb7185' : '#f23645'),
+      ...originMeta,
+      color: posColor,
       width: 1,
       lineStyle: cmd.style ? lineStyle : 'DASHED',
       lineOpacity: 0.9,
       fillEnabled: cmd.fillEnabled !== false,
-      fillColor,
+      fillColor: posColor,
       fillOpacity: posOpacity,
       showBorder: false,
       showLabel: !hidePosStats,
       labelText: labelText || (isLong ? 'Setup BUY' : 'Setup SELL'),
-      textColor: cmd.textColor || color,
+      textColor: cmd.textColor || posColor,
       fontSize: posFontSize,
       textBold: true,
       alwaysShowStats: !hidePosStats,
@@ -1841,6 +2041,7 @@ function convertCommandToPenStroke(
       id: makeStrokeId(symbolId, toolId === 'horizontal_ray' ? 'hray' : toolId, idx),
       type: 'horizontal',
       toolId,
+      ...originMeta,
       color,
       width: 1,
       lineStyle: cmd.style ? lineStyle : 'DASHED',
@@ -1851,7 +2052,7 @@ function convertCommandToPenStroke(
       showLabel: cmd.showLabel !== undefined ? cmd.showLabel : Boolean(labelText),
       labelText,
       textColor: cmd.textColor || color,
-      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
+      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 8.5,
       textBold: cmd.bold !== false,
       textHAlign: cmd.hAlign || (toolId === 'horizontal_ray' ? 'left' : 'right'),
       textVAlign: cmd.vAlign || 'top',
@@ -1896,41 +2097,23 @@ function convertCommandToPenStroke(
     // Build table annotation config from explicit rows/cols/cells or pipe/newline-delimited label
     let annotationConfig = undefined;
     if (toolId === 'table') {
-      let tableRows = typeof cmd.rows === 'number' && cmd.rows >= 1 ? Math.min(8, Math.round(cmd.rows)) : 0;
-      let tableCols = typeof cmd.cols === 'number' && cmd.cols >= 1 ? Math.min(6, Math.round(cmd.cols)) : 0;
-      let tableCells: string[] = Array.isArray(cmd.cells) ? cmd.cells.slice(0, 48) : [];
-
-      if (tableCells.length === 0 && labelText) {
-        const parsedLines = labelText
-          .split(/\n|;/)
-          .map((line) => line.split('|').map((c) => c.trim()))
-          .filter((row) => row.some(Boolean));
-        if (parsedLines.length > 0) {
-          tableRows = Math.min(8, parsedLines.length);
-          tableCols = Math.min(6, Math.max(2, ...parsedLines.map((r) => r.length)));
-          const flat: string[] = [];
-          for (let r = 0; r < tableRows; r++) {
-            for (let c = 0; c < tableCols; c++) {
-              flat.push(parsedLines[r]?.[c] || '');
-            }
-          }
-          tableCells = flat;
-        }
-      }
-
-      if (tableRows === 0) tableRows = tableCells.length > 0 ? Math.max(1, Math.min(8, Math.ceil(tableCells.length / (tableCols || 2)))) : 2;
-      if (tableCols === 0) tableCols = 2;
+      const cleanedTable = sanitizeAiTableData(
+        typeof cmd.rows === 'number' ? cmd.rows : 0,
+        typeof cmd.cols === 'number' ? cmd.cols : 0,
+        Array.isArray(cmd.cells) ? cmd.cells.slice(0, 48) : [],
+        labelText
+      );
 
       annotationConfig = normalizeAnnotationConfig(
         {
-          tableRows,
-          tableCols,
-          tableCells,
+          tableRows: cleanedTable.rows,
+          tableCols: cleanedTable.cols,
+          tableCells: cleanedTable.cells,
           ...(cmd.tableAlign ? { tableAlign: cmd.tableAlign } : {}),
           textBgEnabled: true,
-          textBgColor: cmd.tableBgColor || (isDark ? '#161b26' : '#ffffff'),
+          textBgColor: cmd.tableBgColor || (candleTheme?.bgColor || (effectiveDark ? '#161b26' : '#ffffff')),
           textBgOpacity: typeof cmd.tableBgOpacity === 'number' ? Math.max(0.25, Math.min(1, cmd.tableBgOpacity)) : 0.94,
-          textBorderColor: cmd.tableBorderColor || (isDark ? '#363a45' : '#e2e8f0'),
+          textBorderColor: cmd.tableBorderColor || (candleTheme?.borderColor || (effectiveDark ? '#363a45' : '#e2e8f0')),
         },
         'table'
       );
@@ -1948,21 +2131,29 @@ function convertCommandToPenStroke(
         : t1 + granSec * 6
       : t1;
 
+    const defaultAnnotationTextColor =
+      toolId === 'table'
+        ? candleTheme?.textColor || (effectiveDark ? '#f1f5f9' : '#131722')
+        : toolId === 'price_label' || toolId === 'price_note' || toolId === 'comment' || toolId === 'signpost'
+          ? '#ffffff'
+          : color;
+
     return {
       id: makeStrokeId(symbolId, toolId, idx),
       type: toolId === 'anchored_vwap' ? 'line' : toolId === 'anchored_vp' ? 'box' : 'horizontal',
       toolId,
-      color,
+      ...originMeta,
+      color: toolId === 'table' ? (cmd.color || candleTheme?.neutralColor || (effectiveDark ? '#cbd5e1' : '#334155')) : color,
       width: 1,
       lineStyle,
       lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.95,
       showLabel: Boolean(labelText) || toolId === 'price_label' || toolId === 'table',
       labelText,
-      textColor: cmd.textColor || (toolId === 'price_label' || toolId === 'price_note' || toolId === 'comment' || toolId === 'signpost' ? '#ffffff' : color),
+      textColor: cmd.textColor || defaultAnnotationTextColor,
       fillColor,
       fillOpacity: typeof cmd.fillOpacity === 'number' ? cmd.fillOpacity : 0.16,
-      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
-      textBold: cmd.bold !== false,
+      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : toolId === 'table' ? 8.5 : 9,
+      textBold: toolId === 'table' ? false : cmd.bold !== false,
       ...(annotationConfig ? { annotationConfig } : {}),
       points: isTwoPointAnnotation
         ? [makePoint(t1, px), makePoint(t2Annotation, p2Annotation)]
@@ -2134,6 +2325,7 @@ function convertCommandToPenStroke(
     id: makeStrokeId(symbolId, toolId, idx),
     type: toolMeta.baseType,
     toolId,
+    ...originMeta,
     color,
     width: 1,
     lineStyle: cmd.style ? lineStyle : 'SOLID',
@@ -2143,14 +2335,14 @@ function convertCommandToPenStroke(
     fillOpacity:
       typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0
         ? Math.max(0.06, Math.min(0.85, cmd.fillOpacity))
-        : isDark
-          ? 0.18
-          : 0.15,
+        : effectiveDark
+          ? 0.16
+          : 0.13,
     showBorder: isBorderless2Pt ? false : true,
     showLabel: Boolean(labelText),
     labelText,
     textColor: cmd.textColor || color,
-    fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
+    fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 8.5,
     textBold: cmd.bold !== false,
     textHAlign: cmd.hAlign || (isBoxLike ? 'left' : 'center'),
     textVAlign: cmd.vAlign || 'top',
@@ -2193,6 +2385,7 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
     rawCommands = [],
     candles,
     isDarkTheme = true,
+    candleTheme,
     existingStrokes,
   } = params;
 
@@ -2200,6 +2393,7 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
     return { strokes: [], source: 'none', summaryLabels: [] };
   }
 
+  const effectivePalette = candleTheme || resolveAiCandleThemePalette(null, isDarkTheme);
   const strokes: PenStroke[] = [];
   const summaryLabels: string[] = [];
 
@@ -2212,7 +2406,8 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
       candles,
       granularity,
       referencePrice,
-      isDarkTheme
+      effectivePalette.isDark,
+      effectivePalette
     );
     if (converted && strokes.length < 200) {
       strokes.push(converted);
@@ -2622,7 +2817,8 @@ function applyPatchToStroke(
   candles: Candle[],
   granularity: number,
   referencePrice: number,
-  isDark: boolean
+  isDark: boolean,
+  candleTheme?: AiCandleThemePalette
 ): PenStroke {
   const next: PenStroke = {
     ...original,
@@ -2640,9 +2836,9 @@ function applyPatchToStroke(
   };
 
   if (cmd.tone && !cmd.color) {
-    next.color = getToneColor(cmd.tone, isDark);
+    next.color = getToneColor(cmd.tone, isDark, candleTheme);
     if (!cmd.fillColor && (next.type === 'box' || next.toolId === 'rectangle')) {
-      next.fillColor = getToneFillColor(cmd.tone, isDark);
+      next.fillColor = getToneFillColor(cmd.tone, isDark, candleTheme);
     }
   }
   if (cmd.color) {
@@ -2757,7 +2953,7 @@ function applyPatchToStroke(
           ...next.positionConfig,
           statsItems: { ...next.positionConfig.statsItems },
         }
-      : buildDefaultAiPositionConfig(isDark);
+      : buildDefaultAiPositionConfig(isDark, candleTheme);
     const hasPosPatch =
       cmd.showLabel !== undefined ||
       cmd.fontSize !== undefined ||
@@ -2921,6 +3117,7 @@ export interface ApplyAiDrawingMutationsParams {
   referencePrice: number;
   commands: RawAiChartDrawingCommand[];
   isDarkTheme?: boolean;
+  candleTheme?: AiCandleThemePalette;
 }
 
 export interface AiDrawingMutationResult {
@@ -2948,8 +3145,10 @@ export function applyAiDrawingMutations(
     referencePrice,
     commands,
     isDarkTheme = true,
+    candleTheme,
   } = params;
 
+  const effectivePalette = candleTheme || resolveAiCandleThemePalette(null, isDarkTheme);
   let nextStrokes = existingStrokes.map((s) => ({
     ...s,
     points: s.points.map((pt) => ({ ...pt })),
@@ -2994,7 +3193,8 @@ export function applyAiDrawingMutations(
           candles,
           granularity,
           referencePrice,
-          isDarkTheme
+          effectivePalette.isDark,
+          effectivePalette
         );
         nextStrokes[idx] = patched;
         if (!modifiedIds.includes(patched.id)) modifiedIds.push(patched.id);
@@ -3011,7 +3211,8 @@ export function applyAiDrawingMutations(
         candles,
         granularity,
         referencePrice,
-        isDarkTheme
+        effectivePalette.isDark,
+        effectivePalette
       );
       if (created) {
         const uniqueId = `${created.id}_${Date.now().toString(36).slice(-4)}`;

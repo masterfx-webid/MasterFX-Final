@@ -24,7 +24,7 @@ import {
   Trash2,
   RefreshCw,
 } from 'lucide-react';
-import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings } from '../types';
+import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings, ChartSettings } from '../types';
 import { aiChatService, ChatMessage, AppMarketContext, humanTf } from '../services/aiChatService';
 import {
   aiConfigService,
@@ -57,6 +57,7 @@ import {
   hasDestructiveDrawingCommands,
   isExplicitChartEditRequest,
   parseDirectDrawingEditFromUserMessage,
+  resolveAiCandleThemePalette,
   stripAiChartDrawBlocks,
 } from '../utils/aiChartDrawingEngine';
 import type { PenStroke } from './MasterFxChart';
@@ -71,6 +72,7 @@ export interface MasterFxAiModalProps {
   candles: Candle[];
   smcData?: SmcCalculatedOutput;
   smcSettings?: SmcMtfSettings;
+  chartSettings?: ChartSettings;
   newsHeadlines?: NewsArticleSummary[];
   upcomingEvents?: EconomicEvent[];
   activeTab?: string;
@@ -160,6 +162,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   candles,
   smcData,
   smcSettings,
+  chartSettings,
   newsHeadlines,
   upcomingEvents,
   activeTab,
@@ -1092,6 +1095,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         candles,
         smcData,
         smcSettings,
+        chartSettings,
         newsHeadlines,
         upcomingEvents,
         journalData: journalSnapshot,
@@ -1130,6 +1134,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         const isDarkUi =
           typeof document !== 'undefined' &&
           document.documentElement.classList.contains('dark');
+        const activeCandleTheme = resolveAiCandleThemePalette(chartSettings, isDarkUi);
         const hasMutationCommands = Boolean(
           response.chartDrawings?.some(
             (c) => c.action === 'modify' || c.action === 'delete' || c.action === 'clear_all'
@@ -1161,7 +1166,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             granularity,
             referencePrice: currentPrice,
             commands: mutationCommands,
-            isDarkTheme: isDarkUi,
+            isDarkTheme: activeCandleTheme.isDark,
+            candleTheme: activeCandleTheme,
           });
           if (mutResult.changed) {
             const animIds = [...mutResult.modifiedIds, ...mutResult.addedIds];
@@ -1216,7 +1222,8 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             referencePrice: currentPrice,
             rawCommands: response.chartDrawings,
             candles,
-            isDarkTheme: isDarkUi,
+            isDarkTheme: activeCandleTheme.isDark,
+            candleTheme: activeCandleTheme,
             existingStrokes: existingPenStrokes,
           });
 
@@ -1431,6 +1438,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       candles,
       smcData,
       smcSettings,
+      chartSettings,
       newsHeadlines,
       upcomingEvents,
       activeTab,

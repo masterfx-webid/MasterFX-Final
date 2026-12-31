@@ -8564,6 +8564,7 @@ export default function App() {
             candles={visibleCandles}
             smcData={smcData}
             smcSettings={smcSettings}
+            chartSettings={chartSettings}
             newsHeadlines={newsHeadlines && newsHeadlines.length > 0 ? newsHeadlines : newsPreloader.getHeadlines(currentSymbol.code)}
             upcomingEvents={economicEvents}
             activeTab={activeTab === 'news' ? newsSubTab : activeTab}

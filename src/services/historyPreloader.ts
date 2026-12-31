@@ -208,9 +208,11 @@ class HistoryPreloaderService {
   private enqueueMatrix(activeSymbolId: string, activeGranularity: number, extraSymbol?: SymbolInfo) {
     const activeSym = this.resolveSymbol(activeSymbolId, extraSymbol);
     if (activeSym) {
-      // Priority 1: Active symbol × active timeframe + up to 2 neighbor core TFs only
+      // Priority 1: Active symbol × active timeframe + nearest HTF/LTF neighbors for accurate cross-TF AI context
       this.enqueueTask(activeSym, activeGranularity, 300);
-      const neighborTfs = [60, 300, 900, 3600].filter((tf) => tf !== activeGranularity).slice(0, 2);
+      const htfNeighbors = [900, 3600, 14400, 86400].filter((tf) => tf > activeGranularity).slice(0, 2);
+      const ltfNeighbors = [300, 900, 3600].filter((tf) => tf < activeGranularity).slice(-1);
+      const neighborTfs = [...htfNeighbors, ...ltfNeighbors];
       for (const tf of neighborTfs) {
         this.enqueueTask(activeSym, tf, 200);
       }

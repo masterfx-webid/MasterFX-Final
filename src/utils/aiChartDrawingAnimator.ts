@@ -235,7 +235,7 @@ export function createAiDrawingAnimationState(
           startDelayMs: cursorMs,
           durationMs,
           shortLabel: deriveSandboxShapeLabel(kind, sh?.label),
-          accentColor: sh?.color || stroke.color || '#2dd4bf',
+          accentColor: sh?.color || stroke.color || '#089981',
         });
         cursorMs += durationMs + pauseAfterMs;
       }
@@ -257,7 +257,7 @@ export function createAiDrawingAnimationState(
       startDelayMs: cursorMs,
       durationMs,
       shortLabel: deriveShortToolLabel(stroke),
-      accentColor: stroke.color || '#2dd4bf',
+      accentColor: stroke.color || '#089981',
     });
     cursorMs += durationMs + pauseAfterMs;
   }
@@ -550,7 +550,7 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
   let cursorX: number | null = null;
   let cursorY: number | null = null;
   let cursorAngle = 0;
-  let cursorColor = '#2dd4bf';
+  let cursorColor = anim.items[0]?.accentColor || '#089981';
   let cursorLabel = 'AI';
 
   let lastFinishedIdx = -1;

@@ -287,6 +287,9 @@ export interface PenStroke {
   slPrice?: number | null;
   visibility?: DrawingVisibilityConfig;
   sandboxShapes?: AiSandboxPrimitive[];
+  /** Optional origin timeframe (seconds + short label) so AI & chart track cross-TF drawings */
+  sourceGranularity?: number;
+  timeframeTag?: string;
 }
 
 interface MasterFxChartProps {
@@ -3954,25 +3957,69 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.fill();
         }
 
-        ctx.globalAlpha = 1;
-        if (trimmedLabel) {
-          ctx.font = hFontStr;
-          ctx.fillStyle = activeTextColor;
-          ctx.textAlign = hLabelAlign;
-          ctx.textBaseline = hLabelBaseline;
-          ctx.fillText(trimmedLabel, snapTextCoord(hLabelX, activeDpr), snapTextCoord(hLabelY, activeDpr));
-        }
-
         const shouldShowPriceTag =
           toolId !== 'vertical' &&
           stroke.showPriceLabels !== false &&
           typeof pt?.price === 'number';
+        const priceTagText = shouldShowPriceTag && typeof pt?.price === 'number' ? formatPrice(pt.price, dec) : '';
+        const priceTagWidth = priceTagText
+          ? (() => {
+              ctx.save();
+              ctx.font = '600 9px "JetBrains Mono", monospace';
+              const w = ctx.measureText(priceTagText).width + 8;
+              ctx.restore();
+              return w;
+            })()
+          : 0;
+
+        ctx.globalAlpha = 1;
+        if (trimmedLabel) {
+          ctx.font = hFontStr;
+          const labelW = ctx.measureText(trimmedLabel).width;
+          const labelPadX = 4;
+          const labelPadY = 2;
+          const labelBoxH = textFontSize + labelPadY * 2;
+          // Push right-aligned labels left of the price tag so they never collide on the same edge
+          let drawLabelX = hLabelX;
+          if (toolId !== 'vertical' && hLabelAlign === 'right' && shouldShowPriceTag && priceTagWidth > 0) {
+            drawLabelX = Math.min(hLabelX, chartDrawWidth - priceTagWidth - 10);
+          }
+          // Subtle readable pill backdrop matching chart background so text stays sharp over candles/boxes
+          const boxLeft =
+            hLabelAlign === 'right'
+              ? drawLabelX - labelW - labelPadX
+              : hLabelAlign === 'center'
+                ? drawLabelX - labelW / 2 - labelPadX
+                : drawLabelX - labelPadX;
+          const boxTop =
+            hLabelBaseline === 'bottom'
+              ? hLabelY - labelBoxH + labelPadY
+              : hLabelBaseline === 'middle'
+                ? hLabelY - labelBoxH / 2
+                : hLabelY - labelPadY;
+          ctx.save();
+          ctx.fillStyle = isDarkChart ? 'rgba(19, 23, 34, 0.78)' : 'rgba(255, 255, 255, 0.84)';
+          ctx.beginPath();
+          if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(boxLeft, boxTop, labelW + labelPadX * 2, labelBoxH, 3);
+          } else {
+            ctx.rect(boxLeft, boxTop, labelW + labelPadX * 2, labelBoxH);
+          }
+          ctx.fill();
+          ctx.restore();
+
+          ctx.fillStyle = activeTextColor;
+          ctx.textAlign = hLabelAlign;
+          ctx.textBaseline = hLabelBaseline;
+          ctx.fillText(trimmedLabel, snapTextCoord(drawLabelX, activeDpr), snapTextCoord(hLabelY, activeDpr));
+        }
+
         if (shouldShowPriceTag && typeof pt?.price === 'number') {
-          const pTxt = formatPrice(pt.price, dec);
+          const pTxt = priceTagText;
           const tagCol = resolveInk(stroke.color);
           ctx.save();
           ctx.font = '600 9px "JetBrains Mono", monospace';
-          const tw = ctx.measureText(pTxt).width + 8;
+          const tw = priceTagWidth;
           const bh = 14;
           const bx = Math.max(4, chartDrawWidth - tw - 4);
           const by = Math.max(2, Math.min(plotBottomY - bh - 2, crispY - bh / 2));
@@ -5073,23 +5120,46 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'table') {
-          const rows = Math.max(1, annCfg.tableRows || 2);
-          const cols = Math.max(1, annCfg.tableCols || 2);
-          const fz = Math.max(7.5, Math.min(16, stroke.fontSize ?? 9));
-          const cellH = Math.max(16, Math.round(fz * 1.95));
+          const rawRows = Math.max(1, annCfg.tableRows || 2);
+          const rawCols = Math.max(1, annCfg.tableCols || 2);
+          // Drop completely empty trailing rows so tables never render blank hanging bands
+          const visibleRowIndices: number[] = [];
+          for (let r = 0; r < rawRows; r++) {
+            let hasContent = false;
+            for (let c = 0; c < rawCols; c++) {
+              if ((annCfg.tableCells[r * rawCols + c] || '').trim()) {
+                hasContent = true;
+                break;
+              }
+            }
+            if (hasContent) visibleRowIndices.push(r);
+          }
+          if (visibleRowIndices.length === 0) visibleRowIndices.push(0);
+
+          let cols = rawCols;
+          while (
+            cols > 1 &&
+            visibleRowIndices.every((r) => !(annCfg.tableCells[r * rawCols + (cols - 1)] || '').trim())
+          ) {
+            cols -= 1;
+          }
+          const rows = visibleRowIndices.length;
+          const fz = Math.max(7.5, Math.min(16, stroke.fontSize ?? 8.5));
+          const cellH = Math.max(16, Math.round(fz * 2.0));
           const padH = 8;
 
           ctx.save();
-          const colWidths: number[] = new Array(cols).fill(40);
+          const colWidths: number[] = new Array(cols).fill(42);
           for (let c = 0; c < cols; c++) {
-            let maxW = 36;
-            for (let r = 0; r < rows; r++) {
-              const cellTxt = (annCfg.tableCells[r * cols + c] || '').trim();
+            let maxW = 38;
+            for (let ri = 0; ri < rows; ri++) {
+              const r = visibleRowIndices[ri];
+              const cellTxt = (annCfg.tableCells[r * rawCols + c] || '').trim();
               if (!cellTxt) continue;
-              ctx.font = `${r === 0 ? '700' : stroke.textBold ? '600' : '500'} ${fz}px "Plus Jakarta Sans", sans-serif`;
+              ctx.font = `${ri === 0 ? '700' : stroke.textBold ? '600' : '500'} ${fz}px "Plus Jakarta Sans", sans-serif`;
               maxW = Math.max(maxW, Math.ceil(ctx.measureText(cellTxt).width) + padH * 2);
             }
-            colWidths[c] = Math.min(126, maxW);
+            colWidths[c] = Math.min(156, maxW);
           }
 
           let totalW = colWidths.reduce((a, b) => a + b, 0);
@@ -5129,7 +5199,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.save();
             drawRoundedTablePath();
             ctx.clip();
-            ctx.fillStyle = isDarkChart ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.05)';
+            ctx.fillStyle = isDarkChart ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.045)';
             ctx.globalAlpha = 1;
             ctx.fillRect(tblX, tblY, totalW, cellH);
             ctx.restore();
@@ -5142,8 +5212,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           drawRoundedTablePath();
           ctx.stroke();
 
-          for (let r = 1; r < rows; r++) {
-            const ry = snapStrokeCoord(tblY + r * cellH, activeDpr, 1);
+          for (let ri = 1; ri < rows; ri++) {
+            const ry = snapStrokeCoord(tblY + ri * cellH, activeDpr, 1);
             ctx.beginPath();
             ctx.moveTo(tblX, ry);
             ctx.lineTo(tblX + totalW, ry);
@@ -5160,25 +5230,45 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           }
 
           if (isSelected) {
-            ctx.strokeStyle = '#ea580c';
+            ctx.strokeStyle = chartSettingsRef.current.bullishBodyColor || '#089981';
             ctx.lineWidth = 1.4;
             drawRoundedTablePath();
             ctx.stroke();
           }
 
+          // Match candle theme colors subtly for semantic keywords; neutral high-contrast ink otherwise
+          const tblBullCol = resolveInk(chartSettingsRef.current.bullishBodyColor || (isDarkChart ? '#2dd4bf' : '#089981'));
+          const tblBearCol = resolveInk(chartSettingsRef.current.bearishBodyColor || (isDarkChart ? '#fb7185' : '#f23645'));
+          const isLegacyOrange =
+            typeof stroke.textColor === 'string' &&
+            ['#ea580c', '#f97316', '#d97706', '#c2410c'].includes(stroke.textColor.trim().toLowerCase());
+          const baseHeaderInk = !isLegacyOrange && stroke.textColor
+            ? resolveInk(stroke.textColor)
+            : isDarkChart ? '#f8fafc' : '#0f172a';
+          const baseBodyInk = isDarkChart ? '#cbd5e1' : '#334155';
+
           ctx.textBaseline = 'middle';
-          for (let r = 0; r < rows; r++) {
-            const isHeader = r === 0 && rows > 1;
+          for (let ri = 0; ri < rows; ri++) {
+            const r = visibleRowIndices[ri];
+            const isHeader = ri === 0 && rows > 1;
             ctx.font = `${stroke.textItalic ? 'italic ' : ''}${isHeader || stroke.textBold ? '700' : '500'} ${fz}px "Plus Jakarta Sans", sans-serif`;
-            ctx.fillStyle = isHeader
-              ? resolveInk(stroke.textColor || (isDarkChart ? '#f8fafc' : '#0f172a'))
-              : resolveInk(stroke.textColor || (isDarkChart ? '#cbd5e1' : '#334155'));
             let colStart = tblX;
             for (let c = 0; c < cols; c++) {
               const cw = colWidths[c];
-              const cellTxt = (annCfg.tableCells[r * cols + c] || '').trim();
+              const cellTxt = (annCfg.tableCells[r * rawCols + c] || '').trim();
               if (cellTxt) {
-                const align = annCfg.tableAlign || (c === 0 ? 'left' : 'center');
+                const lowerCell = cellTxt.toLowerCase();
+                const hasBullHint = /\b(bull|bullish|buy|long|demand|uptrend|support|sup)\b/.test(lowerCell);
+                const hasBearHint = /\b(bear|bearish|sell|short|supply|downtrend|resistance|res)\b/.test(lowerCell);
+                ctx.fillStyle =
+                  hasBullHint && !hasBearHint
+                    ? tblBullCol
+                    : hasBearHint && !hasBullHint
+                      ? tblBearCol
+                      : isHeader
+                        ? baseHeaderInk
+                        : baseBodyInk;
+                const align = annCfg.tableAlign || (c === 0 ? 'left' : 'left');
                 ctx.textAlign = align;
                 const tx =
                   align === 'left'
@@ -5186,7 +5276,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                     : align === 'right'
                       ? colStart + cw - 6
                       : colStart + cw / 2;
-                ctx.fillText(cellTxt, tx, tblY + r * cellH + cellH / 2, cw - 8);
+                ctx.fillText(cellTxt, tx, tblY + ri * cellH + cellH / 2, cw - 8);
               }
               colStart += cw;
             }
@@ -7550,12 +7640,38 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           );
         }
         if (rectText) {
+          ctx.save();
           ctx.globalAlpha = 1;
-          ctx.fillStyle = activeTextColor;
           ctx.font = rectFont;
+          const rMetrics = ctx.measureText(rectText);
+          const rPadX = 4;
+          const rPadY = 2;
+          const rBoxH = textFontSize + rPadY * 2;
+          const rBoxLeft =
+            rectHAlign === 'center'
+              ? rectTx - rMetrics.width / 2 - rPadX
+              : rectHAlign === 'right'
+                ? rectTx - rMetrics.width - rPadX
+                : rectTx - rPadX;
+          const rBoxTop =
+            rectVAlign === 'middle'
+              ? rectTy - rBoxH / 2
+              : rectVAlign === 'bottom'
+                ? rectTy - rBoxH + rPadY
+                : rectTy - rPadY;
+          ctx.fillStyle = isDarkChart ? 'rgba(19, 23, 34, 0.72)' : 'rgba(255, 255, 255, 0.80)';
+          ctx.beginPath();
+          if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(rBoxLeft, rBoxTop, rMetrics.width + rPadX * 2, rBoxH, 3);
+          } else {
+            ctx.rect(rBoxLeft, rBoxTop, rMetrics.width + rPadX * 2, rBoxH);
+          }
+          ctx.fill();
+          ctx.fillStyle = activeTextColor;
           ctx.textAlign = rectHAlign;
           ctx.textBaseline = rectBaseline;
           ctx.fillText(rectText, rectTx, rectTy);
+          ctx.restore();
         }
         ctx.restore();
         return;
