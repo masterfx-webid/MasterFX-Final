@@ -248,33 +248,33 @@ function getToneFillColor(tone: AiDrawingTone | undefined, isDark: boolean): str
  */
 export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean = false): string {
   const editHint = hasExistingDrawings
-    ? ` Untuk mengubah/hapus gambar yg ada: "action":"modify"|"delete"|"clear_all","target":"<id|label|selected|last|all>".`
+    ? `- EDIT DULU, JANGAN DUPLIKASI: Jika sudah ada gambar relevan di chart (lihat "Gambar Aktif di Chart"), UTAMAKAN "action":"modify" atau "action":"delete" dengan "target":"<id|label|selected|last|all>" agar cepat dan tidak menumpuk gambar baru.`
     : '';
   return [
-    `SANDBOX GAMBAR CHART (100% dikendalikan olehmu, TIDAK ada setup bawaan di aplikasi):`,
-    `- Pahami maksud perintah trader dulu. JANGAN menggambar jika trader hanya menyapa, tanya setting/menu, berita, atau tidak butuh visual di chart.`,
-    `- Jika trader meminta gambar/tandai/setup/pola/indikator/konsep chart (mis. "IFVG", "OB", "BOS", "FVG", "setup buy/sell", "trendline", "harmonic", "elliott", "fibo", "channel", "liquidity sweep", dll.), tambahkan 1 blok JSON tersembunyi di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
-    `- WAJIB cocok 100% dengan perintah & harga/penjelasan di jawabanmu. Jangan menambah gambar di luar yang diminta.`,
-    `- Pilih alat dari menu aplikasi lewat "tool":`,
+    `ALAT GAMBAR CHART (100% memakai alat resmi menu "Alat Gambar" aplikasi):`,
+    `- Pahami maksud trader dulu. JANGAN menggambar jika trader hanya menyapa, tanya menu/setting, berita, atau tidak butuh visual di chart.`,
+    `- Jika trader meminta mapping/gambar/tandai/setup/pola/konsep chart (mis. "mapping ict", "IFVG", "OB", "BOS", "FVG", "setup buy/sell", "trendline", "harmonic", "elliott", "fibo", "channel", "sweep", dll.), keluarkan TEPAT 1 blok JSON ringkas di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
+    `- WAJIB cocok 100% dengan analisa & harga di jawabanmu. Maksimal 1-6 gambar inti paling bersih (hindari menumpuk label/kotak).`,
+    `- WAJIB gunakan alat resmi menu Alat Gambar lewat "tool" (JANGAN membuat bentuk custom/ai_sandbox kecuali mutlak tidak bisa diwakili alat yang ada):`,
     `  * Tren: trendline, ray, info_line, extended_line, trend_angle, horizontal, horizontal_ray, vertical, cross_line, parallel_channel, regression_trend, flat_top_bottom, disjoint_channel, pitchfork, schiff_pitchfork, modified_schiff_pitchfork, inside_pitchfork`,
     `  * Fib/Gann: fib_retracement, fib_extension, fib_channel, fib_timezone, fib_speed_fan, fib_trend_time, fib_circles, fib_spiral, fib_arcs, fib_wedge, pitchfan, gann_box, gann_square_fixed, gann_square, gann_fan`,
     `  * Motif: xabcd, cypher, head_shoulders, abcd, triangle_pattern, three_drives, elliott_impulse, elliott_correction, elliott_triangle, elliott_double_combo, elliott_triple_combo, cyclic_lines, time_cycles, sine_line`,
     `  * Proyeksi/Ukur: long_position, short_position, forecast, bars_pattern, ghost_feed, projection, anchored_vwap, fixed_range_vp, anchored_vp, price_range, date_range, date_price_range`,
-    `  * Geometris: brush, highlighter, arrow_marker, arrow, arrow_up, arrow_down, rectangle, rotated_rectangle, path, circle, ellipse, polyline, triangle, arc, curve, double_curve`,
+    `  * Geometris & Bebas: brush (kuas/coretan bebas jika tidak ada alat khusus), highlighter (sorot area), arrow_marker, arrow, arrow_up, arrow_down, rectangle, rotated_rectangle, path, circle, ellipse, polyline, triangle, arc, curve, double_curve`,
     `  * Anotasi: text, anchored_text, note, price_note, pin, table, callout, comment, price_label, signpost, flag`,
-    `- Multi-titik (channel/pitchfork/harmonic/elliott/polyline/path/triangle): pakai "pts":[{"price":...,"bar":-20,"time":...},...].`,
-    `- Jika visual yang diminta TIDAK tersedia di menu alat (mis. diagram flip IFVG, skenario multi-langkah berlabel, highlight sweep+reclaim, komparasi zona kustom, dll.), buat sendiri dengan "tool":"ai_sandbox","label":"...","shapes":[{"kind":"zone|rect|line|ray|arrow|level|polyline|polygon|circle|ellipse|badge|text|callout","color":"#hex","fillColor":"#hex","fillOpacity":0.16,"style":"solid|dashed|dotted","width":1.5,"label":"...","sublabel":"...","midline":true,"arrowEnd":true,"showPrice":true,"price":0,"price1":0,"price2":0,"bar1":-20,"bar2":8,"pts":[{"price":0,"bar":-10}]}] (maks 16 shape).`,
-    `- Koordinat memakai harga & "bar" (relatif dari candle live=0, masa lalu=-N, masa depan=+N) atau "time" (unix detik) asli dari data history/MTF di atas.`,
+    `- Untuk multi-titik (channel/pitchfork/harmonic/elliott/brush/highlighter/path/polyline/triangle/curve): pakai "pts":[{"price":...,"time":...,"bar":-N},...].`,
+    `- ANCHOR CANDLE ASAL WAJIB AKURAT: Setiap rectangle (OB/FVG/IFVG/Supply/Demand), trendline, horizontal_ray (BOS/CHoCH), fib, atau channel WAJIB memakai "time1" (unix detik asli dari data Full-History/Indikator di atas) dan/atau "bar1" (-N tepat pada candle asal terjadinya setup di seluruh history). DILARANG asal menaruh di beberapa candle terakhir (-5/-10/-20) jika asalnya di masa lalu!`,
+    `- Gunakan "ai_sandbox" HANYA jika tidak ada satupun alat di atas maupun brush/highlighter/path yang memadai.`,
     editHint,
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-/** True when user explicitly asks AI to draw/mark/illustrate on the chart. */
+/** True when user explicitly asks AI to draw/mark/map/illustrate on the chart. */
 export function isExplicitChartDrawRequest(userMessage: string): boolean {
   if (!userMessage || typeof userMessage !== 'string') return false;
-  return /\b(gambar|gambarkan|menggambar|tandai|tanda\s+di\s+chart|plot|lukis|coret|sketsa|draw|chart\s*draw|tarik\s+garis|pasang\s+garis|bikin\s+garis|tampilkan\s+di\s+chart|tunjuk\w*\s+di\s+chart|area\s+di\s+chart|zona\s+di\s+chart|visualisasi\w*)\b/i.test(
+  return /\b(gambar\w*|tandai|tanda\s+di\s+chart|plot|lukis|coret\w*|sketsa|draw|chart\s*draw|mapping|petakan|tarik\s+garis|pasang\s+garis|bikin\s+garis|tampilkan\s+di\s+chart|tunjuk\w*\s+di\s+chart|area\s+di\s+chart|zona\s+di\s+chart|visualisasi\w*|ilustrasi\w*)\b/i.test(
     userMessage
   );
 }
@@ -297,14 +297,25 @@ export function isExplicitChartEditRequest(userMessage: string): boolean {
 export function buildExistingDrawingsContextSummary(
   strokes: PenStroke[],
   selectedStrokeId: string | null,
-  decimals: number
+  decimals: number,
+  candles?: Candle[]
 ): string {
   if (!Array.isArray(strokes) || strokes.length === 0) return '';
   const dec = Math.max(0, Math.min(8, decimals || 2));
+  const findBarOff = (t?: number | null): string => {
+    if (!candles || candles.length === 0 || typeof t !== 'number' || !Number.isFinite(t) || t <= 0) {
+      return '';
+    }
+    const idx = findNearestCandleIndex(candles, t);
+    return idx >= 0 ? `bar=${idx - (candles.length - 1)},t=${candles[idx].time}` : `t=${Math.floor(t)}`;
+  };
   const items = strokes.slice(-14).map((s) => {
     const isSel = selectedStrokeId && s.id === selectedStrokeId;
-    const p0 = s.points?.[0]?.price;
-    const p1 = s.points && s.points.length > 1 ? s.points[s.points.length - 1]?.price : undefined;
+    const pt0 = s.points?.[0];
+    const pt1 = s.points && s.points.length > 1 ? s.points[s.points.length - 1] : undefined;
+    const p0 = pt0?.price;
+    const p1 = pt1?.price;
+    const t0Str = findBarOff(pt0?.time);
     const posStr =
       s.toolId === 'long_position' || s.toolId === 'short_position'
         ? `entry=${typeof p0 === 'number' ? p0.toFixed(dec) : '?'} sl=${typeof s.slPrice === 'number' ? s.slPrice.toFixed(dec) : '?'} tp=${typeof s.tpPrice === 'number' ? s.tpPrice.toFixed(dec) : '?'}`
@@ -318,10 +329,10 @@ export function buildExistingDrawingsContextSummary(
     if (s.hidden) flags.push('HIDDEN');
     if (s.locked) flags.push('LOCKED');
     const lbl = s.labelText ? `"${s.labelText}"` : '(tanpa label)';
-    return `- id=${s.id} | tool=${s.toolId || s.type || 'line'} | label=${lbl} | ${posStr} | warna=${s.color} | style=${s.lineStyle || 'SOLID'} | w=${s.width}${flags.length ? ` [${flags.join(',')}]` : ''}`;
+    return `- id=${s.id} | tool=${s.toolId || s.type || 'line'} | label=${lbl} | ${posStr}${t0Str ? ` @ ${t0Str}` : ''} | warna=${s.color} | style=${s.lineStyle || 'SOLID'} | w=${s.width}${flags.length ? ` [${flags.join(',')}]` : ''}`;
   });
   const text = items.join('\n');
-  return text.length > 900 ? text.slice(0, 900) : text;
+  return text.length > 1200 ? text.slice(0, 1200) : text;
 }
 
 /** Remove any ```chart-draw ... ``` (or mangled -draw / raw tool JSON) blocks from text so chat UI and TTS stay clean. */
@@ -410,7 +421,39 @@ function normalizeToolAlias(rawTool: unknown): string | null {
     vwap: 'anchored_vwap',
     arrow_line: 'arrow',
     panah: 'arrow',
+    penanda_panah: 'arrow_marker',
+    panah_atas: 'arrow_up',
+    panah_bawah: 'arrow_down',
+    kuas: 'brush',
+    coret: 'brush',
+    coretan: 'brush',
+    sketsa: 'brush',
+    freehand: 'brush',
+    pen: 'brush',
+    pena: 'brush',
+    crayon: 'brush',
+    penanda: 'highlighter',
+    stabilo: 'highlighter',
+    highlight: 'highlighter',
+    sektor: 'projection',
+    kotak_gann: 'gann_box',
+    persegi_gann: 'gann_square',
+    kipas_gann: 'gann_fan',
+    rentang_harga: 'price_range',
+    rentang_tanggal: 'date_range',
+    fib_kanal: 'fib_channel',
+    fib_busur: 'fib_arcs',
+    fib_lingkaran: 'fib_circles',
+    fib_kipas: 'fib_speed_fan',
+    persegi_terputar: 'rotated_rectangle',
+    kurva_ganda: 'double_curve',
     note_label: 'note',
+    catatan: 'note',
+    catatan_harga: 'price_note',
+    label_harga: 'price_label',
+    komentar: 'comment',
+    tabel: 'table',
+    tanda_bendera: 'flag',
     label: 'callout',
     teks: 'text',
     lingkaran: 'circle',
@@ -740,6 +783,91 @@ function isValidPrice(price: number | undefined, refPrice: number): price is num
   return true;
 }
 
+function findNearestCandleIndex(candles: Candle[], targetTimeSec: number): number {
+  const n = candles.length;
+  if (n === 0) return -1;
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (Number(candles[mid].time) < targetTimeSec) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo > 0) {
+    const prevDiff = Math.abs(Number(candles[lo - 1].time) - targetTimeSec);
+    const curDiff = Math.abs(Number(candles[lo].time) - targetTimeSec);
+    if (prevDiff <= curDiff) return lo - 1;
+  }
+  return lo;
+}
+
+function normalizeUnixSec(candidateTime: number | undefined): number | undefined {
+  if (typeof candidateTime !== 'number' || !Number.isFinite(candidateTime) || candidateTime <= 0) {
+    return undefined;
+  }
+  const sec = candidateTime > 1e11 ? candidateTime / 1000 : candidateTime;
+  return sec > 1_000_000_000 ? sec : undefined;
+}
+
+/**
+ * Scan the entire loaded candle history to locate the real origin candle matching a price level or zone,
+ * preventing drawings without explicit time1/bar1 from collapsing onto the last few candles.
+ */
+function findOriginCandleTimeByPrice(
+  candles: Candle[],
+  price1: number,
+  price2?: number
+): number | undefined {
+  const n = candles.length;
+  if (n === 0) return undefined;
+
+  if (typeof price2 === 'number' && Number.isFinite(price2) && Math.abs(price1 - price2) > 1e-8) {
+    const lo = Math.min(price1, price2);
+    const hi = Math.max(price1, price2);
+    const zoneSpan = hi - lo;
+    // Scan from newest back, excluding only the very live bar unless it's the sole match
+    let bestIdx = -1;
+    let bestScore = Infinity;
+    for (let i = n - 2; i >= 0; i--) {
+      const c = candles[i];
+      const overlap = Math.min(c.high, hi) - Math.max(c.low, lo);
+      if (overlap > 0) {
+        const edgeErr = Math.abs(c.high - hi) + Math.abs(c.low - lo);
+        const bodyRatio = overlap / Math.max(1e-9, Math.max(zoneSpan, c.high - c.low));
+        if (edgeErr <= zoneSpan * 0.45 || bodyRatio >= 0.7) {
+          bestIdx = i;
+          break;
+        }
+        if (edgeErr < bestScore) {
+          bestScore = edgeErr;
+          bestIdx = i;
+        }
+      }
+    }
+    if (bestIdx >= 0) return Number(candles[bestIdx].time);
+  }
+
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  for (let i = n - 2; i >= 0; i--) {
+    const c = candles[i];
+    const dist = Math.min(
+      Math.abs(c.high - price1),
+      Math.abs(c.low - price1),
+      Math.abs(c.open - price1),
+      Math.abs(c.close - price1)
+    );
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+      if (dist <= Math.max(Math.abs(price1) * 0.00012, 1e-7)) {
+        break;
+      }
+    }
+  }
+  return bestIdx >= 0 ? Number(candles[bestIdx].time) : undefined;
+}
+
 function resolveTimeForOffset(candles: Candle[], granularity: number, offsetFromLast: number): number {
   const gran = Math.max(60, granularity || 300);
   if (!candles || candles.length === 0) {
@@ -760,18 +888,32 @@ function findNearestCandleTime(
   candles: Candle[],
   candidateTime: number | undefined,
   fallbackOffset: number,
-  granularity: number
+  granularity: number,
+  originPrice1?: number,
+  originPrice2?: number
 ): number {
-  if (typeof candidateTime === 'number' && Number.isFinite(candidateTime) && candidateTime > 1_000_000_000) {
-    if (candles.length === 0) return Math.floor(candidateTime);
+  const normalizedSec = normalizeUnixSec(candidateTime);
+  if (normalizedSec !== undefined) {
+    if (candles.length === 0) return Math.floor(normalizedSec);
     const first = Number(candles[0].time);
     const last = Number(candles[candles.length - 1].time);
     const gran = Math.max(60, granularity || 300);
-    if (candidateTime >= first - gran * 5 && candidateTime <= last + gran * 80) {
-      return Math.floor(candidateTime);
+    if (normalizedSec >= first - gran * 5 && normalizedSec <= last + gran * 80) {
+      // Snap historical timestamps directly onto the exact nearest real candle bar
+      if (normalizedSec <= last + gran) {
+        const idx = findNearestCandleIndex(candles, normalizedSec);
+        if (idx >= 0) return Number(candles[idx].time);
+      }
+      return Math.floor(normalizedSec);
     }
   }
-  return resolveTimeForOffset(candles, granularity, fallbackOffset);
+  // If AI omitted explicit time1/bar1 (caller passes NaN fallbackOffset sentinel), snap via full-history price match
+  if (Number.isNaN(fallbackOffset) && typeof originPrice1 === 'number' && Number.isFinite(originPrice1)) {
+    const matched = findOriginCandleTimeByPrice(candles, originPrice1, originPrice2);
+    if (matched !== undefined) return matched;
+  }
+  const safeOffset = Number.isFinite(fallbackOffset) ? fallbackOffset : -24;
+  return resolveTimeForOffset(candles, granularity, safeOffset);
 }
 
 function buildDefaultAiPositionConfig(isDark: boolean): PositionToolConfig {
@@ -1067,7 +1209,13 @@ function convertCommandToPenStroke(
         ? cmd.price1
         : null;
     if (px === null) return null;
-    const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -18, granularity);
+    const t1 = findNearestCandleTime(
+      candles,
+      cmd.time1,
+      cmd.bar1 !== undefined ? cmd.bar1 : Number.NaN,
+      granularity,
+      px
+    );
     return {
       id: makeStrokeId(symbolId, toolId === 'horizontal_ray' ? 'hray' : toolId, idx),
       type: 'horizontal',
@@ -1200,12 +1348,24 @@ function convertCommandToPenStroke(
   const isBoxLike = toolMeta.baseType === 'box';
   if (isBoxLike && Math.abs(p1 - p2) < 1e-10) return null;
 
-  const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? (toolMeta.baseType === 'fib' ? -40 : -24), granularity);
+  const t1 = findNearestCandleTime(
+    candles,
+    cmd.time1,
+    cmd.bar1 !== undefined ? cmd.bar1 : Number.NaN,
+    granularity,
+    p1,
+    isBoxLike ? p2 : undefined
+  );
   const t2 = findNearestCandleTime(
     candles,
     cmd.time2,
-    cmd.bar2 ?? (toolId === 'arrow' ? 12 : isBoxLike ? 8 : -2),
-    granularity
+    cmd.bar2 !== undefined
+      ? cmd.bar2
+      : cmd.time2 === undefined && (toolId === 'arrow' || isBoxLike)
+        ? 8
+        : Number.NaN,
+    granularity,
+    p2
   );
 
   const ptFirst = isBoxLike

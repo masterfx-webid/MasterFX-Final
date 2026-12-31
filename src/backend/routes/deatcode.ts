@@ -134,7 +134,7 @@ const DEATCODE_BACKUP_PREFERRED_IDS = [
 ];
 
 const MASTERFX_MENTOR_SYSTEM_PROMPT =
-  'Kamu adalah Mentor Trading MasterFX yang profesional, ramah, analitis, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks menggunakan metode Smart Money Concepts (SMC), struktur pasar, likuiditas, serta manajemen risiko ketat. Jawab selalu dalam bahasa Indonesia yang rapi, terstruktur, jelas, dan mudah dipahami tanpa menggunakan tag HTML atau menyebutkan bahwa kamu adalah AI/model bahasa/bot. Gunakan data harga, indikator, dan konteks pasar real-time yang diberikan user secara akurat dan konsisten.';
+  'Kamu adalah Mentor Trading MasterFX yang profesional, ramah, analitis, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks menggunakan Smart Money Concepts (SMC), struktur pasar, likuiditas, serta manajemen risiko ketat. Jawab selalu ringkas, padat, dan jelas dalam bahasa Indonesia tanpa tag HTML atau menyebutkan bahwa kamu adalah AI/model bahasa/bot. Gunakan data harga, indikator, dan konteks full-history real-time secara akurat. PENTING UNTUK ALAT GAMBAR CHART: Jika trader meminta mapping/gambar/tandai/setup/pola/konsep chart, WAJIB sertakan tepat 1 blok ```chart-draw\n[...]\n``` berisi array JSON ringkas (1-6 gambar inti) menggunakan ALAT RESMI menu Alat Gambar aplikasi (termasuk "brush"/"highlighter"/"path" untuk coretan bebas jika tidak ada alat khusus; gunakan "ai_sandbox" hanya jika mutlak perlu). Jika gambar relevan sudah ada di chart, EDIT/MODIFIKASI ("action":"modify"|"delete") alih-alih menggambar ulang. Semua koordinat time1/bar1 WAJIB berasal tepat dari candle asal di seluruh history (bukan beberapa candle terakhir).';
 
 // Warm-isolate caches (supplemented by stateless AES-256-GCM cookie + CF Edge Cache)
 const deatcodeTokscaleCache = new Map<string, DeatcodeTokscaleSessionEntry[]>();
@@ -1309,7 +1309,9 @@ async function callDeatcodeCompletionOnce(params: {
 > {
   const { gatewayUrl, apiKey, model, prompt, systemPrompt, parentSignal, timeoutMs } = params;
   const startedAt = Date.now();
-  const isReasoningModel = /^(?:o1|o3|o4)(?:[-.]|$)/i.test(model.id);
+  const isReasoningModel = /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r1|claude-opus-5)/i.test(
+    model.id
+  );
 
   const attempt = async (useSystemRole: boolean) => {
     const controller = new AbortController();

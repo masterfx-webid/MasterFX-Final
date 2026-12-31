@@ -44,6 +44,8 @@ import {
   buildAiChartDrawPromptInstruction,
   buildExistingDrawingsContextSummary,
   extractAndStripAiChartDrawBlocks,
+  isExplicitChartDrawRequest,
+  isExplicitChartEditRequest,
   stripAiChartDrawBlocks,
   type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
@@ -980,6 +982,8 @@ function analyzeFullCandleHistory(
   // Global high/low across ALL candles + average bar range (ATR proxy)
   let globalHigh = -Infinity;
   let globalLow = Infinity;
+  let globalHighIdx = 0;
+  let globalLowIdx = 0;
   let globalHighTime = first.time;
   let globalLowTime = first.time;
   let sumRange = 0;
@@ -988,23 +992,26 @@ function analyzeFullCandleHistory(
     const c = candles[i];
     if (c.high > globalHigh) {
       globalHigh = c.high;
+      globalHighIdx = i;
       globalHighTime = c.time;
     }
     if (c.low < globalLow) {
       globalLow = c.low;
+      globalLowIdx = i;
       globalLowTime = c.time;
     }
     sumRange += Math.max(0, c.high - c.low);
     sumBody += Math.abs(c.close - c.open);
   }
+  const barOff = (idx: number) => idx - (n - 1); // 0 = live, -N = past
   const avgRange = Math.max(1e-9, sumRange / n);
   const avgBody = Math.max(1e-9, sumBody / n);
   const globalSpan = Math.max(1e-9, globalHigh - globalLow);
   const posPct = Math.min(100, Math.max(0, ((effectiveLivePrice - globalLow) / globalSpan) * 100));
   const zoneLabel = posPct >= 62 ? 'PREMIUM (Area Tinggi)' : posPct <= 38 ? 'DISCOUNT (Area Bawah)' : 'EQUILIBRIUM (Tengah)';
-  const sessionExtremes = `All-Time Chart High=${globalHigh.toFixed(dec)} (${formatShortIdDateTime(globalHighTime)}) | Low=${globalLow.toFixed(dec)} (${formatShortIdDateTime(globalLowTime)}) | Range=${globalSpan.toFixed(dec)} | Posisi Harga=${posPct.toFixed(0)}% [${zoneLabel}]`;
+  const sessionExtremes = `All-Time Chart High=${globalHigh.toFixed(dec)} (bar=${barOff(globalHighIdx)}, t=${globalHighTime}, ${formatShortIdDateTime(globalHighTime)}) | Low=${globalLow.toFixed(dec)} (bar=${barOff(globalLowIdx)}, t=${globalLowTime}, ${formatShortIdDateTime(globalLowTime)}) | Range=${globalSpan.toFixed(dec)} | Posisi Harga=${posPct.toFixed(0)}% [${zoneLabel}]`;
 
-  // 4 chronological phases covering 100% of loaded history
+  // 4 chronological phases covering 100% of loaded history (with exact H/L origin bar & time)
   const phaseLines: string[] = [];
   if (n >= 16) {
     const phaseCount = Math.min(4, Math.floor(n / 4));
@@ -1016,14 +1023,22 @@ function analyzeFullCandleHistory(
       const pClose = candles[eIdx].close;
       let pH = -Infinity;
       let pL = Infinity;
+      let pHIdx = sIdx;
+      let pLIdx = sIdx;
       for (let i = sIdx; i <= eIdx; i++) {
-        if (candles[i].high > pH) pH = candles[i].high;
-        if (candles[i].low < pL) pL = candles[i].low;
+        if (candles[i].high > pH) {
+          pH = candles[i].high;
+          pHIdx = i;
+        }
+        if (candles[i].low < pL) {
+          pL = candles[i].low;
+          pLIdx = i;
+        }
       }
       const chgPct = pOpen > 0 ? (((pClose - pOpen) / pOpen) * 100).toFixed(2) : '0.00';
       const dir = pClose >= pOpen ? 'NAIK' : 'TURUN';
       phaseLines.push(
-        `  - Fase ${p + 1} (${formatShortIdDateTime(candles[sIdx].time)}–${formatShortIdDateTime(candles[eIdx].time)}, ${eIdx - sIdx + 1} bar): ${dir} ${chgPct}% | H=${pH.toFixed(dec)} L=${pL.toFixed(dec)} C=${pClose.toFixed(dec)}`
+        `  - Fase ${p + 1} (${formatShortIdDateTime(candles[sIdx].time)}–${formatShortIdDateTime(candles[eIdx].time)}, ${eIdx - sIdx + 1} bar): ${dir} ${chgPct}% | H=${pH.toFixed(dec)}(bar=${barOff(pHIdx)},t=${candles[pHIdx].time}) L=${pL.toFixed(dec)}(bar=${barOff(pLIdx)},t=${candles[pLIdx].time})`
       );
     }
   }
@@ -1067,8 +1082,8 @@ function analyzeFullCandleHistory(
     else if (isLow) swings.push({ idx: i, time: c.time, price: c.low, kind: 'L' });
   }
 
-  const recentHighs = swings.filter((s) => s.kind === 'H').slice(-4);
-  const recentLows = swings.filter((s) => s.kind === 'L').slice(-4);
+  const recentHighs = swings.filter((s) => s.kind === 'H').slice(-6);
+  const recentLows = swings.filter((s) => s.kind === 'L').slice(-6);
 
   // Determine structural trend & last BOS/CHoCH
   let structureState = 'TRANSISI / RANGING';
@@ -1084,7 +1099,6 @@ function analyzeFullCandleHistory(
   }
 
   // Detect recent BOS / CHoCH break across history (with exact bar offset & unix timestamp)
-  const barOff = (idx: number) => idx - (n - 1); // 0 = live, -N = past
   let lastBreakText = 'Belum ada penembusan swing baru.';
   if (swings.length >= 3) {
     let lastTrend: 'bull' | 'bear' | null = null;
@@ -1125,7 +1139,7 @@ function analyzeFullCandleHistory(
   }
   const bullObs: DetectedOb[] = [];
   const bearObs: DetectedOb[] = [];
-  const scanStart = Math.max(0, n - 1200); // cover huge recent window up to 1,200 bars of full history
+  const scanStart = 0; // scan 100% of ALL loaded candles for unmitigated origin Order Blocks
   const localAvgRange = Math.max(1e-9, avgRange);
   for (let i = scanStart + 1; i < n - 3; i++) {
     const obBar = candles[i];
@@ -1230,7 +1244,7 @@ function analyzeFullCandleHistory(
   // Scan nearest unmitigated FVG from full history (with exact bar offset & unix timestamp)
   let nearestBullFvg: string | null = null;
   let nearestBearFvg: string | null = null;
-  for (let i = n - 2; i >= Math.max(2, n - 500); i--) {
+  for (let i = n - 2; i >= 2; i--) {
     const c0 = candles[i - 2];
     const c2 = candles[i];
     if (!nearestBullFvg && c2.low > c0.high && c2.low - c0.high >= localAvgRange * 0.25) {
@@ -1260,8 +1274,8 @@ function analyzeFullCandleHistory(
     if (nearestBullFvg && nearestBearFvg) break;
   }
 
-  // Scan active IFVGs (Inverse Fair Value Gaps — FVGs decisively broken & flipped into S/R)
-  const allIfvgs = scanActiveIfvgs(candles, localAvgRange, effectiveLivePrice, 400);
+  // Scan active IFVGs across ENTIRE loaded history
+  const allIfvgs = scanActiveIfvgs(candles, localAvgRange, effectiveLivePrice, n);
   const sortIfvg = (a: DetectedIfvg, b: DetectedIfvg) => {
     if (a.retested !== b.retested) return a.retested ? 1 : -1;
     return a.distance - b.distance;
@@ -1293,8 +1307,8 @@ function analyzeFullCandleHistory(
     ...(phaseLines.length > 0 ? [`• Alur Kronologis Seluruh History (${phaseLines.length} Fase):\n${phaseLines.join('\n')}`] : []),
   ];
 
-  // Last 14 candles with displacement marker (up from only 6 bars!)
-  const recentSlice = candles.slice(-14);
+  // Keep last 8 candles compact so the AI stays fast and anchors drawings to full-history origins above
+  const recentSlice = candles.slice(-8);
   const candleLines = recentSlice.map((c, i) => {
     const t = formatShortIdDateTime(c.time);
     const dir = c.close >= c.open ? 'BULL' : 'BEAR';
@@ -1656,28 +1670,48 @@ export class AiChatService {
         }
       }
 
-      // E. ORDER BLOCKS & BREAKER BLOCKS (Indicator + Full-History Unmitigated OB Scan fallback)
+      // Helper to convert any unix timestamp into exact full-history bar offset & t anchor
+      const anchorTag = (rawTime?: number): string => {
+        if (typeof rawTime !== 'number' || !Number.isFinite(rawTime) || rawTime <= 0) return '';
+        const tSec = rawTime > 1e11 ? Math.floor(rawTime / 1000) : Math.floor(rawTime);
+        if (candles.length === 0) return `t=${tSec}`;
+        let lo = 0;
+        let hi = candles.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (candles[mid].time < tSec) lo = mid + 1;
+          else hi = mid;
+        }
+        if (lo > 0 && Math.abs(candles[lo - 1].time - tSec) <= Math.abs(candles[lo].time - tSec)) {
+          lo -= 1;
+        }
+        const off = lo - (candles.length - 1);
+        return `bar=${off},t=${candles[lo].time}`;
+      };
+
+      // E. ORDER BLOCKS & BREAKER BLOCKS (Indicator with exact origin bar/t + Full-History scan)
       if (inv.isObActive) {
         const bullishObs = smcData.orderBlocks?.filter((b) => b.type === 'Bull') || [];
         const bearishObs = smcData.orderBlocks?.filter((b) => b.type === 'Bear') || [];
         const formatOb = (ob: SmcOrderBlockItem) => {
           const tf = humanTf(ob.timeframeStr, granularity);
-          const kind = ob.breaker ? 'Breaker Block (BB / Pantulan Reversal)' : 'Order Block (OB)';
+          const kind = ob.breaker ? 'Breaker Block (BB)' : 'Order Block (OB)';
           const dir = ob.type === 'Bull' ? 'Bullish (Demand)' : 'Bearish (Supply)';
-          const status = ob.breaker ? '[Telah Menjadi Breaker Block]' : '[ZONA ORDER BLOCK AKTIF / BELUM TERMITIGASI]';
-          return `  • ${kind} ${dir} ${tf}: Zona [${ob.bottom.toFixed(dec)} - ${ob.top.toFixed(dec)}] ${status}`;
+          const status = ob.breaker ? '[Breaker]' : '[AKTIF/UNMITIGATED]';
+          const origin = anchorTag(ob.startTime);
+          return `  • ${kind} ${dir} ${tf}: [${ob.bottom.toFixed(dec)} - ${ob.top.toFixed(dec)}]${origin ? ` (${origin})` : ''} ${status}`;
         };
-        const obList = [...bullishObs.slice(0, 6), ...bearishObs.slice(0, 6)];
+        const obList = [...bullishObs.slice(0, 5), ...bearishObs.slice(0, 5)];
         const obBody =
           obList.length > 0
-            ? obList.map(formatOb).join('\n')
+            ? `${obList.map(formatOb).join('\n')}${historyDigest.detectedObSection ? `\n${historyDigest.detectedObSection}` : ''}`
             : historyDigest.detectedObSection || '  • Tidak ada Order Block aktif terdeteksi saat ini.';
         indicatorDetailSections.push(
           `ORDER BLOCKS (OB)${effectiveSmcSettings.showBBs ? ' & BREAKER BLOCKS (BB)' : ''}:\n${obBody}`
         );
       }
 
-      // F. FAIR VALUE GAPS (ONLY WHEN ACTIVE)
+      // F. FAIR VALUE GAPS (ONLY WHEN ACTIVE, with exact origin bar/t)
       if (inv.isFvgActive) {
         const allFvgs = [...(smcData.fvgGaps || [])].sort((a, b) => {
           if (a.mitigated !== b.mitigated) return a.mitigated ? 1 : -1;
@@ -1685,18 +1719,19 @@ export class AiChatService {
         });
         const formatFvg = (f: SmcFvgItem) => {
           const tf = humanTf(f.timeframeStr, granularity);
-          const midStr = typeof f.mid === 'number' ? ` | Midline CE 50%: ${f.mid.toFixed(dec)}` : '';
-          const status = f.mitigated ? '[Sudah Termitigasi]' : '[FRESH IMBALANCE / MAGNET HARGA]';
+          const midStr = typeof f.mid === 'number' ? ` CE=${f.mid.toFixed(dec)}` : '';
+          const status = f.mitigated ? '[Mitigated]' : '[FRESH]';
           const dir = f.type === 'bullish' ? 'Bullish (BISI)' : 'Bearish (SIBI)';
-          return `  • FVG ${dir} ${tf}: Rentang [${f.bottom.toFixed(dec)} - ${f.top.toFixed(dec)}]${midStr} ${status}`;
+          const origin = anchorTag(f.startTime);
+          return `  • FVG ${dir} ${tf}: [${f.bottom.toFixed(dec)} - ${f.top.toFixed(dec)}]${midStr}${origin ? ` (${origin})` : ''} ${status}`;
         };
         indicatorDetailSections.push(
           `FAIR VALUE GAPS (FVG):\n` +
-          (allFvgs.length > 0 ? allFvgs.slice(0, 8).map(formatFvg).join('\n') : '  • Tidak ada FVG aktif terdekat.')
+          (allFvgs.length > 0 ? allFvgs.slice(0, 6).map(formatFvg).join('\n') : '  • Tidak ada FVG aktif terdekat.')
         );
       }
 
-      // G. LIQUIDITY LEVELS (ONLY WHEN ACTIVE)
+      // G. LIQUIDITY LEVELS (ONLY WHEN ACTIVE, with exact origin bar/t)
       if (inv.isLiqActive) {
         const allLiq = [...(smcData.liquidityLevels || [])].sort((a, b) => {
           if (a.mitigated !== b.mitigated) return a.mitigated ? 1 : -1;
@@ -1704,28 +1739,30 @@ export class AiChatService {
         });
         const formatLiq = (l: SmcLiquidityLevelItem) => {
           const tf = humanTf(l.timeframeStr, granularity);
-          const label = l.type === 'buy' ? 'Buy-Side Liquidity (BSL)' : 'Sell-Side Liquidity (SSL)';
-          const status = l.mitigated ? '[Sudah Di-Sweep]' : '[LIQUIDITY POOL AKTIF / TARGET SWEEP]';
-          return `  • ${label} ${tf}: Level ${l.price.toFixed(dec)} ${status}`;
+          const label = l.type === 'buy' ? 'BSL' : 'SSL';
+          const status = l.mitigated ? '[Swept]' : '[AKTIF]';
+          const origin = anchorTag(l.startTime);
+          return `  • ${label} ${tf}: ${l.price.toFixed(dec)}${origin ? ` (${origin})` : ''} ${status}`;
         };
         indicatorDetailSections.push(
           `LIKUIDITAS (BSL & SSL):\n` +
-          (allLiq.length > 0 ? allLiq.slice(0, 8).map(formatLiq).join('\n') : '  • Belum ada pool likuiditas aktif.')
+          (allLiq.length > 0 ? allLiq.slice(0, 6).map(formatLiq).join('\n') : '  • Belum ada pool likuiditas aktif.')
         );
       }
 
-      // H. FIBONACCI ICT OTE (ONLY WHEN ACTIVE)
+      // H. FIBONACCI ICT OTE (ONLY WHEN ACTIVE, with exact swingHighTime & swingLowTime anchors)
       if (inv.isFibActive) {
         const activeFibs: string[] = [];
         const formatFibItem = (fib: NonNullable<typeof smcData.fibonacci>, label: string) => {
           const fibTf = humanTf(fib.timeframeStr, granularity);
           const dirDesc = fib.direction === 1
-            ? 'Bullish Impulse (Koreksi turun ke OTE Discount untuk Buy)'
+            ? 'Bullish Impulse'
             : fib.direction === -1
-            ? 'Bearish Impulse (Koreksi naik ke OTE Premium untuk Sell)'
-            : 'Konsolidasi / Netral';
-          return `  • Fibonacci ICT OTE ${label} [${fibTf}]: ${dirDesc}\n` +
-            `    - High=${fib.swingHigh.toFixed(dec)}, Low=${fib.swingLow.toFixed(dec)} | 0.50=${fib.fib50.toFixed(dec)}, 0.618=${fib.fib618.toFixed(dec)}, 0.705=${fib.fib705.toFixed(dec)}, 0.786=${fib.fib786.toFixed(dec)}`;
+            ? 'Bearish Impulse'
+            : 'Netral';
+          const hAnchor = anchorTag(fib.swingHighTime);
+          const lAnchor = anchorTag(fib.swingLowTime);
+          return `  • Fib OTE ${label} [${fibTf}]: ${dirDesc} | H=${fib.swingHigh.toFixed(dec)}${hAnchor ? `(${hAnchor})` : ''} L=${fib.swingLow.toFixed(dec)}${lAnchor ? `(${lAnchor})` : ''} | 0.5=${fib.fib50.toFixed(dec)}, 0.618=${fib.fib618.toFixed(dec)}, 0.705=${fib.fib705.toFixed(dec)}, 0.786=${fib.fib786.toFixed(dec)}`;
         };
         if (smcData.fibonacci && smcData.fibonacci.enabled) {
           activeFibs.push(formatFibItem(smcData.fibonacci, '#1'));
@@ -1739,11 +1776,13 @@ export class AiChatService {
         );
       }
 
-      // I. TRENDLINES (ONLY WHEN ACTIVE)
+      // I. TRENDLINES (ONLY WHEN ACTIVE, with exact x1/x2 timestamps)
       if (inv.isTlActive) {
         const tlLines = (smcData.trendlines || []).slice(-4).map((tl) => {
           const tf = humanTf(tl.timeframeStr, granularity);
-          return `  • Trendline ${tl.type.toUpperCase()} ${tf}: Dari ${tl.y1.toFixed(dec)} ke ${tl.y2.toFixed(dec)} (${tl.angle.toFixed(1)}°)`;
+          const a1 = anchorTag(tl.x1);
+          const a2 = anchorTag(tl.x2);
+          return `  • Trendline ${tl.type.toUpperCase()} ${tf}: (${tl.y1.toFixed(dec)}${a1 ? ` @ ${a1}` : ''}) -> (${tl.y2.toFixed(dec)}${a2 ? ` @ ${a2}` : ''}) [${tl.angle.toFixed(1)}°]`;
         });
         indicatorDetailSections.push(
           `GARIS TREN (TRENDLINES):\n` +
@@ -2420,7 +2459,7 @@ ${statsStr}`;
     const existingDrawingsList = Array.isArray(context.existingDrawings) ? context.existingDrawings : [];
     const hasExistingDrawings = existingDrawingsList.length > 0;
     const existingDrawingsSummary = hasExistingDrawings
-      ? buildExistingDrawingsContextSummary(existingDrawingsList, context.selectedDrawingId ?? null, dec)
+      ? buildExistingDrawingsContextSummary(existingDrawingsList, context.selectedDrawingId ?? null, dec, candles)
       : '';
     const existingDrawingsBlock = existingDrawingsSummary
       ? `\n• Gambar Aktif di Chart (${existingDrawingsList.length} objek):\n${existingDrawingsSummary}`
@@ -2456,7 +2495,7 @@ ${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa l
 • Harga Live Terkini: ${effectiveLivePrice.toFixed(dec)} (${priceDirection})
 • Day Open: ${refOpen.toFixed(dec)} | ${sessionExtremes} | 1 ${pipUnit} = ${pipInfo.pipSize}
 ${historyDigest.fullHistoryReport}
-• 14 Candlestick Terbaru (DISP = Displacement Kuat):
+• 8 Candlestick Terbaru (DISP = Displacement Kuat; untuk anchor gambar gunakan bar/t full-history di atas!):
 ${candleSummary}${existingDrawingsBlock}
 
 ==================================================
@@ -2498,15 +2537,38 @@ ${historySection}`;
 ==================================================
 ${appMenuGuideSection}`;
 
-    // When the user asks about app menus/settings (e.g. setting Robot/VPS/MT4/MT5),
-    // place the app guide right inside corePrompt so it never gets trimmed.
-    const corePromptWithGuide = isAppHelpRequest ? `${corePrompt}\n${appGuideBlock}` : corePrompt;
-    const secondaryWithGuide = isAppHelpRequest ? secondarySections : `${secondarySections}\n${appGuideBlock}`;
+    const isChartDrawOrEdit =
+      isExplicitChartDrawRequest(userMessage) || isExplicitChartEditRequest(userMessage);
+    const isPureChartEdit =
+      isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage) && hasExistingDrawings;
 
-    // Always reserve closingReminder (which holds the full AI drawing sandbox & tool catalog)
-    // so it is NEVER truncated by prompt limits on any provider.
+    // Fast-path: pure edit commands only need existing drawings + compact candle anchor context (super fast!)
+    if (isPureChartEdit) {
+      return `TUGAS EDIT GAMBAR CHART (${symCode} ${tfLabel}, Live=${effectiveLivePrice.toFixed(dec)}):
+Permintaan trader: "${userMessage}"
+${existingDrawingsBlock}
+Balas singkat 1 kalimat Bahasa Indonesia lalu sertakan tepat 1 blok \`\`\`chart-draw [...]\`\`\` memakai "action":"modify"|"delete"|"clear_all" sesuai permintaan.
+${buildAiChartDrawPromptInstruction(true)}`;
+    }
+
+    // Prune irrelevant sections (app guide, full news/calendar, Live TV) on technical/mapping requests
+    // so AI responds significantly faster and focuses 100% on full-history candle accuracy.
+    const includeMacroBlocks = isNewsRequest || (!isChartDrawOrEdit && !isStructureRequest && !isSignalRequest);
+    const compactSecondary = includeMacroBlocks
+      ? secondarySections
+      : `${historySection}`;
+
+    const corePromptWithGuide = isAppHelpRequest ? `${corePrompt}\n${appGuideBlock}` : corePrompt;
+    const secondaryWithGuide = isAppHelpRequest
+      ? secondarySections
+      : isChartDrawOrEdit || isStructureRequest || isSignalRequest
+        ? compactSecondary
+        : `${secondarySections}\n${appGuideBlock}`;
+
+    // Always reserve closingReminder (which holds the full Alat Gambar & anchor accuracy rules)
+    // while keeping total prompt lean enough for fast responses on all providers.
     const activeProvider = aiConfigService.getState().provider;
-    const maxTotalChars = activeProvider === 'deatcode' || activeProvider === 'xemarux' ? 12000 : 7500;
+    const maxTotalChars = activeProvider === 'deatcode' || activeProvider === 'xemarux' ? 7600 : 6200;
     const tailBlock = `\n\n${closingReminder}`;
     const fullBody = `${corePromptWithGuide}\n${secondaryWithGuide}`;
 
