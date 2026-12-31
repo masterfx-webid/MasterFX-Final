@@ -54,6 +54,8 @@ import {
 } from '../utils/aiChartDrawingEngine';
 import type { PenStroke } from '../components/MasterFxChart';
 import type { AiTraceCallback } from '../types/aiTrace';
+import { classifyAiIntent } from '../utils/aiStructuredSchemas';
+import { buildPrecisionChartMapSummary } from '../utils/aiChartMappingValidator';
 
 function createAbortError(message = 'Permintaan AI dibatalkan.'): Error {
   if (typeof DOMException !== 'undefined') {
@@ -2944,15 +2946,74 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     });
 
     const promptBuildStart = Date.now();
-    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
+    const classification = classifyAiIntent(userMessage);
+    let prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
+
+    // Attach precision full-history candle/SMC anchor map for chart drawing & analysis tasks
+    if (
+      (classification.intent === 'chart_draw' || classification.intent === 'chart_analysis') &&
+      candleCount > 0
+    ) {
+      const precisionChartMap = buildPrecisionChartMapSummary(
+        context.candles,
+        context.granularity,
+        context.smcData,
+        inv.activeList,
+        context.livePrice
+      );
+      prompt = `${prompt}\n\n${precisionChartMap}`;
+    }
+
+    // Attach real AST project map, hybrid retrieval, blast-radius & project memory for engineering tasks
+    let engineeringMatchedCount = 0;
+    if (classification.requiresProjectMap) {
+      try {
+        const engCtrl = new AbortController();
+        const engTimer = setTimeout(() => engCtrl.abort(), 4500);
+        const onParentStop = () => engCtrl.abort();
+        signal?.addEventListener('abort', onParentStop, { once: true });
+        try {
+          const engResp = await fetch('/api/ai/engineering/search', {
+            method: 'POST',
+            headers: aiConfigService.getRequestHeaders(),
+            credentials: 'include',
+            body: JSON.stringify({
+              query: userMessage,
+              limit: 6,
+              includePromptPackage: true,
+            }),
+            signal: engCtrl.signal,
+          });
+          if (engResp.ok) {
+            const engData = await engResp.json().catch(() => null);
+            if (engData?.ok && typeof engData.contextText === 'string' && engData.contextText.trim()) {
+              engineeringMatchedCount = Array.isArray(engData.matches) ? engData.matches.length : 0;
+              prompt = `${engData.contextText}\n\n=== KONTEKS APLIKASI & INSTRUKSI PENGGUNA ===\n${prompt}`;
+            }
+          }
+        } finally {
+          clearTimeout(engTimer);
+          signal?.removeEventListener('abort', onParentStop);
+        }
+      } catch {
+        // Non-fatal fallback on static/Worker environments without Node AST index
+      }
+    }
+
     const promptBuildMs = Math.max(1, Date.now() - promptBuildStart);
     const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
 
     emit({
       stage: 'CONTEXT',
       level: 'info',
-      message: `Prompt analisa siap dikirim (${prompt.length.toLocaleString('id-ID')} karakter)`,
-      detail: `Histori ${history.length} pesan • ${promptBuildMs} ms`,
+      message: `Prompt siap (${prompt.length.toLocaleString('id-ID')} karakter) • ${classification.intent}/${classification.complexity}`,
+      detail: [
+        `Histori ${history.length} pesan`,
+        `${promptBuildMs} ms`,
+        engineeringMatchedCount > 0 ? `${engineeringMatchedCount} file AST relevan` : '',
+      ]
+        .filter(Boolean)
+        .join(' • '),
       meta: {
         promptChars: prompt.length,
       },
@@ -3102,6 +3163,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           analysisType: activeProvider,
           aiProvider: activeProvider,
           xemaruxModel: selectedModel,
+          taskComplexity: classification.complexity,
           ...(wantStream ? { stream: true } : {}),
         }),
         signal: controller.signal,

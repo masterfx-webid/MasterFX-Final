@@ -45,6 +45,7 @@ import { AiMindMap, recordAiMindMapCommand } from './AiMindMap';
 import { AiTerminalSandbox } from './AiTerminalSandbox';
 import { VoiceSpeedDropdown } from './VoiceSpeedDropdown';
 import { journalService } from '../services/journalService';
+import { validateAiChartDrawings } from '../utils/aiChartMappingValidator';
 import {
   createInitialTraceSteps,
   type AiTraceCallbackPayload,
@@ -1216,8 +1217,43 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           typeof document !== 'undefined' &&
           document.documentElement.classList.contains('dark');
         const activeCandleTheme = resolveAiCandleThemePalette(chartSettings, isDarkUi);
+        const rawChartCommands = Array.isArray(response.chartDrawings)
+          ? response.chartDrawings
+          : [];
+        const validatedChartReport =
+          rawChartCommands.length > 0
+            ? validateAiChartDrawings(rawChartCommands, candles, granularity, currentPrice)
+            : null;
+        const validatedChartCommands = validatedChartReport ? validatedChartReport.accepted : [];
+
+        if (
+          validatedChartReport &&
+          (validatedChartReport.repairedCount > 0 ||
+            validatedChartReport.rejectedCount > 0 ||
+            validatedChartReport.deduplicatedCount > 0)
+        ) {
+          appendTraceEvent(runId, {
+            stage: 'PARSE',
+            level: validatedChartReport.rejectedCount > 0 ? 'warn' : 'info',
+            message: `Validasi gambar chart: ${validatedChartCommands.length} valid`,
+            detail: [
+              validatedChartReport.repairedCount > 0
+                ? `${validatedChartReport.repairedCount} dikoreksi`
+                : '',
+              validatedChartReport.deduplicatedCount > 0
+                ? `${validatedChartReport.deduplicatedCount} duplikat dihapus`
+                : '',
+              validatedChartReport.rejectedCount > 0
+                ? `${validatedChartReport.rejectedCount} ditolak`
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' • '),
+          });
+        }
+
         const hasMutationCommands = Boolean(
-          response.chartDrawings?.some(
+          validatedChartCommands.some(
             (c) => c.action === 'modify' || c.action === 'delete' || c.action === 'clear_all'
           )
         );
@@ -1226,7 +1262,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             ? parseDirectDrawingEditFromUserMessage(query, currentPrice)
             : [];
         const mutationCommands = hasMutationCommands
-          ? response.chartDrawings || []
+          ? validatedChartCommands
           : directEditCommands;
 
         let appliedDrawCount = 0;
@@ -1296,12 +1332,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               appliedDrawLabels = mutResult.summaryLabels;
             }
           }
-        } else if (response.chartDrawings && response.chartDrawings.length > 0) {
+        } else if (validatedChartCommands.length > 0) {
           const chartDrawResult = buildAiChartPenStrokes({
             symbolId: targetSymbolId,
             granularity,
             referencePrice: currentPrice,
-            rawCommands: response.chartDrawings,
+            rawCommands: validatedChartCommands,
             candles,
             isDarkTheme: activeCandleTheme.isDark,
             candleTheme: activeCandleTheme,

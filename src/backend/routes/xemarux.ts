@@ -8,6 +8,14 @@ export const XEMARUX_CONSOLE_URL = 'https://xemarux.com';
 export const XEMARUX_DEFAULT_GATEWAY_URL = 'https://ai.xemarux.com/v1';
 export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-4.5';
 
+export interface XemaruxModelCapabilities {
+  reasoning: boolean;
+  structuredJson: boolean;
+  fast: boolean;
+  supportsTemperature: boolean;
+  supportsSystemRole: boolean;
+}
+
 export interface XemaruxModelMeta {
   id: string;
   name: string;
@@ -22,6 +30,32 @@ export interface XemaruxModelMeta {
   blurb: string;
   plans?: string[];
   minPlan?: string;
+  capabilities?: XemaruxModelCapabilities;
+}
+
+export const REASONING_MODEL_PATTERN =
+  /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r|claude-opus-5|claude-fable|glm-?5|glm-?4\.5|kimi|minimax|qwen-?3)/i;
+
+const NO_SYSTEM_ROLE_PATTERN = /^(?:o1-mini|o1-preview)(?:[-.]|$)/i;
+
+const learnedModelQuirks = new Map<
+  string,
+  { dropStreamOptions?: boolean; dropTemperature?: boolean; dropSystemRole?: boolean; updatedAt: number }
+>();
+
+export function detectModelCapabilities(id: string, tier?: string): XemaruxModelCapabilities {
+  const cleanId = String(id || '').trim().toLowerCase();
+  const normTier = String(tier || '').trim().toLowerCase();
+  const reasoning = REASONING_MODEL_PATTERN.test(cleanId);
+  const fast = !reasoning && (normTier === 'fast' || /\b(?:mini|flash|haiku|turbo|lite|instant|small|nano)\b/.test(cleanId));
+  const quirk = learnedModelQuirks.get(cleanId);
+  return {
+    reasoning,
+    structuredJson: !/embed|whisper|tts|image|video/i.test(cleanId),
+    fast,
+    supportsTemperature: !reasoning && !quirk?.dropTemperature,
+    supportsSystemRole: !NO_SYSTEM_ROLE_PATTERN.test(cleanId) && !quirk?.dropSystemRole,
+  };
 }
 
 interface InternalXemaruxModelMeta extends XemaruxModelMeta {
@@ -940,6 +974,7 @@ function toPublicModelMeta(m: InternalXemaruxModelMeta): XemaruxModelMeta {
     blurb: m.blurb,
     ...(m.plans ? { plans: m.plans } : {}),
     ...(m.minPlan ? { minPlan: m.minPlan } : {}),
+    capabilities: detectModelCapabilities(m.id, m.tier),
   };
 }
 
@@ -1988,7 +2023,8 @@ function buildXemaruxCandidateModels(
   requestedModelId: string,
   account: XemaruxAccountInfo | null,
   apiKey: string,
-  sessionId?: string
+  sessionId?: string,
+  taskComplexity?: 'simple' | 'moderate' | 'complex'
 ): XemaruxModelMeta[] {
   const eligible = filterModelsForAccount(
     catalog.models,
@@ -2013,6 +2049,7 @@ function buildXemaruxCandidateModels(
       maxOutput: 0,
       free: false,
       blurb: '',
+      capabilities: detectModelCapabilities(requestedModelId),
     };
 
   const backups: XemaruxModelMeta[] = [];
@@ -2033,6 +2070,18 @@ function buildXemaruxCandidateModels(
   const healthyCatalog = pool
     .filter((m) => !seen.has(m.id) && !isXemaruxModelCoolingDown(m.id, nowMs))
     .sort((a, b) => {
+      const capA = a.capabilities || detectModelCapabilities(a.id, a.tier);
+      const capB = b.capabilities || detectModelCapabilities(b.id, b.tier);
+
+      // Complexity-aware routing on fallback: prefer reasoning/flagship for complex tasks, fast for simple
+      if (taskComplexity === 'complex') {
+        const scoreA = capA.reasoning ? 2 : a.tier === 'flagship' ? 2 : a.tier === 'balanced' ? 1 : 0;
+        const scoreB = capB.reasoning ? 2 : b.tier === 'flagship' ? 2 : b.tier === 'balanced' ? 1 : 0;
+        if (scoreA !== scoreB) return scoreB - scoreA;
+      } else if (taskComplexity === 'simple') {
+        if (capA.fast !== capB.fast) return capA.fast ? -1 : 1;
+      }
+
       const latA = xemaruxModelHealth.get(a.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
       const latB = xemaruxModelHealth.get(b.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
       if (Number.isFinite(latA) !== Number.isFinite(latB)) {
@@ -2589,10 +2638,9 @@ async function callXemaruxCompletionStream(params: {
     onReasoningDelta,
   } = params;
   const startedAt = Date.now();
-  const isReasoningModel =
-    /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r|claude-opus-5|claude-fable|glm-?5|glm-?4\.5|kimi|minimax|qwen-?3)/i.test(
-      model.id
-    );
+  const caps = model.capabilities || detectModelCapabilities(model.id, model.tier);
+  const quirk = learnedModelQuirks.get(model.id.toLowerCase());
+  const isReasoningModel = caps.reasoning;
 
   let emittedAny = false;
   let emittedTextLen = 0;
@@ -2690,14 +2738,34 @@ async function callXemaruxCompletionStream(params: {
     }
   };
 
-  let out = await attempt(!isReasoningModel, !isReasoningModel, true);
+  let out = await attempt(
+    caps.supportsSystemRole,
+    caps.supportsTemperature,
+    !quirk?.dropStreamOptions
+  );
   if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
     out.cleanupTimers();
-    // Router/model quirk fallback: drop stream_options/temperature/system role progressively
-    out = await attempt(true, false, false);
-    if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
+    const idLower = model.id.toLowerCase();
+    // Learn gateway/model quirk so future calls succeed on the first round-trip
+    out = await attempt(caps.supportsSystemRole, false, false);
+    if ('res' in out && out.res.ok) {
+      learnedModelQuirks.set(idLower, {
+        ...quirk,
+        dropStreamOptions: true,
+        dropTemperature: true,
+        updatedAt: Date.now(),
+      });
+    } else if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
       out.cleanupTimers();
       out = await attempt(false, false, false);
+      if ('res' in out && out.res.ok) {
+        learnedModelQuirks.set(idLower, {
+          dropStreamOptions: true,
+          dropTemperature: true,
+          dropSystemRole: true,
+          updatedAt: Date.now(),
+        });
+      }
     }
   }
 
@@ -3053,7 +3121,12 @@ export async function streamWithXemarux(
   req: Request,
   prompt: string,
   requestedModel?: string,
-  options: { env?: Env; systemPrompt?: string; signal?: AbortSignal } & XemaruxStreamCallbacks = {}
+  options: {
+    env?: Env;
+    systemPrompt?: string;
+    signal?: AbortSignal;
+    taskComplexity?: 'simple' | 'moderate' | 'complex';
+  } & XemaruxStreamCallbacks = {}
 ): Promise<
   | {
       ok: true;
@@ -3122,7 +3195,8 @@ export async function streamWithXemarux(
     primaryModelId,
     session.record.lastAccount,
     session.record.apiKey,
-    session.record.sessionId
+    session.record.sessionId,
+    options.taskComplexity
   );
   const systemPrompt = (options.systemPrompt || MASTERFX_MENTOR_SYSTEM_PROMPT).trim();
 

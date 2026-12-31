@@ -13,6 +13,7 @@ import type { ViteDevServer } from 'vite';
 import { WebSocketServer, WebSocket as WsClient } from 'ws';
 import type { Env } from './src/backend/types';
 import type { VpsOrchestrator } from './src/backend/vps/vpsOrchestrator';
+import { registerEngineeringRoutes } from './src/backend/engineering/engineeringEngine';
 
 async function expressToWebRequest(req: express.Request, signal?: AbortSignal): Promise<Request> {
   const protocol = req.protocol || 'http';
@@ -329,6 +330,9 @@ Sitemap: ${baseUrl}/sitemap.xml
     }
     return backendPromise;
   };
+
+  // Node-only AI Engineering Intelligence endpoints (TypeScript AST map, hybrid retrieval, memory, verification)
+  registerEngineeringRoutes(app);
 
   // Route all /api/* requests through the Cloudflare-compatible backend router (including /api/vps/ws-ticket)
   app.all('/api/*', async (req, res) => {
