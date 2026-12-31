@@ -325,20 +325,13 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  5) Geometris & Bebas (16): brush, highlighter, arrow_marker, arrow, arrow_up, arrow_down, rectangle, rotated_rectangle (3 pts), path, circle, ellipse, polyline, triangle (3 pts), arc (3 pts), curve, double_curve (3 pts)`,
     `  6) Anotasi (11): text, anchored_text, note, price_note, pin, table (pakai "rows","cols","cells":[...],"position":"top-left"|"bottom-left"|"top-right"|"bottom-right"), callout, comment, price_label, signpost, flag`,
     `- ATURAN TATA LETAK RAPI & ANTI-TUMPUK (WAJIB):`,
-    `  * ANTI-HALUSINASI IFVG/FVG/OB: HANYA gambar IFVG, FVG, OB, BOS, CHoCH, EQH/EQL yang BENAR-BENAR ada pada data terverifikasi Full-History/MTF/Indikator! JIKA IFVG kosong atau bertanda HIST-LUAR-LAYAR, JANGAN gambar zona IFVG fiktif. Untuk level dari TF lain, wajib tulis prefix TF (mis. "H4 Bear OB", "H1 Bear FVG").`,
-    `  * TABEL SINYAL PROFESIONAL: Taruh di ruang kosong ("position":"top-left"|"bottom-left"), JANGAN taruh di tengah candle atau di atas box R:R. WAJIB isi "rows","cols","cells" dengan baris 0 sebagai HEADER pendek, tiap sel terpisah rapi (DILARANG menggabungkan label & nilai pakai koma dalam 1 sel!), dan TANPA baris/sel kosong. Warna teks otomatis mengikuti tema candle (hijau bull, merah bear, netral label)! Contoh: {"tool":"table","position":"bottom-left","rows":4,"cols":3,"cells":["TF / Info","Arah / Nilai","Status","H1-D1 Bias","Bearish","Kuat","M15 Bias","CHoCH Bull","Counter","Entry Area","3546-3552","Demand"]}.`,
-    `  * ANTI-TABRAKAN LABEL & HARGA: Jauhkan label BSL/SSL dari sisi kanan sumbu harga aktif (pakai "hAlign":"left" atau teks singkat seperti "BSL 3579.58"). Jangan taruh teks "Bull FVG" di atas area box R:R — taruh "hAlign":"left" di tepi kiri gap. Letakkan label OB di tepi zona bawah/atas agar tidak tertimpa sumbu wick candle.`,
+    `  * TABEL & CATATAN: WAJIB taruh di ruang kosong (gunakan "position":"top-left" atau "bottom-left" sesuai bagian "Peta Tata Letak Chart"), JANGAN PERNAH menaruh table/callout/note di tengah candle aktif atau di atas box R:R!`,
     `  * BOX R:R (long_position/short_position): Jika area harga padat atau terdapat >1 setup, set "posAlwaysShowStats":false (tampil box saja) atau "posFontSize":8,"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true agar rapi & tidak menutupi candle. Beri "bar1"/"bar2" berbeda jika lebih dari 1 box R:R agar tidak bertumpuk persis.`,
-    `  * HIERARKI LABEL: Label singkat padat (maks 2-4 kata, mis. "H4 Supply", "M15 BOS", "M15 FVG"). Gunakan "fontSize":8-9.5.`,
+    `  * HIERARKI LABEL: Label singkat padat (maks 2-4 kata, mis. "H4 Supply", "M5 BOS", "M5 FVG"). Gunakan "fontSize":8-9.5, "hAlign":"right" untuk horizontal/fib dan "hAlign":"left" untuk rectangle agar tidak saling tabrakan.`,
     `  * ANCHOR CANDLE ASAL AKURAT: Setiap OB/FVG/IFVG/Supply/Demand/BOS/CHoCH/Fib/Channel/Trendline WAJIB memakai "time1" (unix detik asli dari data Full-History/MTF/Indikator) dan/atau "bar1" (-N tepat pada candle asal terjadinya). Zona rectangle aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain.`,
     `  * GAYA VISUAL: Semua garis/trendline/ray/fib/panah WAJIB tipis "width":1. Semua box/zona/rectangle/circle/ellipse/triangle WAJIB "showBorder":false dengan fill transparan halus ("fillOpacity":0.10-0.16). Warna harmonis: "tone":"bull" (hijau/teal), "tone":"bear" (merah/rose), "tone":"gold" (emas HTF/likuiditas), "tone":"violet" (ungu Fib/Harmonic/FVG khusus), "tone":"neutral" (oranye struktur/BOS/info).`,
     `- Pastikan setiap gambar cocok 100% dengan analisa & angka harga pada jawabanmu.`,
-    `- ATURAN SANDBOX GAMBAR ("ai_sandbox") — WAJIB DIPATUHI: Jika perintah pengguna TIDAK tersedia di ke-85 alat gambar resmi di atas (misalnya objek nyata, arsitektur seperti rumah joglo, pemandangan dunia/alam, gunung, pohon, matahari, hewan, karakter, logo, ilustrasi bebas, atau lukisan kuas detail), DILARANG menolak atau mengalihkan ke analisa harga! WAJIB buat kode deklaratif di sandbox memakai "tool":"ai_sandbox" dengan array "shapes":[...] langsung di dalam blok \`\`\`chart-draw [...]\`\`\`.`,
-    `  Skema primitif "shapes" pada "ai_sandbox" (gambar berurutan dari layer belakang ke depan):`,
-    `  * kind: "rect" | "zone" | "polygon" | "polyline" | "circle" | "ellipse" | "line" | "ray" | "arrow" | "level" | "text" | "badge" | "callout"`,
-    `  * Koordinat: pakai "bar1","bar2","price1","price2" untuk rect/zone/line/ray/arrow/circle/ellipse (circle: bar1/price1=pusat, bar2/price2=tepi radius); pakai "pts":[{"bar":-40,"price":3500},...] untuk polygon/polyline ("smooth":true untuk kurva kuas halus); pakai "bar","price" untuk text/badge/callout.`,
-    `  * Gaya: "color":"#hex", "fillColor":"#hex", "fillOpacity":0.05..1.0, "showBorder":true|false, "width":1..8 (tebal kuas/garis), "style":"solid"|"dashed"|"dotted", "radius":0..20, "extendRight":false (WAJIB false untuk rect/zone ilustrasi non-trading agar tidak tertarik ke kanan!), "label"/"sublabel" (opsional).`,
-    `  * Contoh singkat: \`\`\`chart-draw [{"tool":"ai_sandbox","label":"Ilustrasi Custom","extendRight":false,"shapes":[{"kind":"rect","bar1":-50,"bar2":0,"price1":3590,"price2":3560,"fillColor":"#bae6fd","fillOpacity":0.55,"showBorder":false,"extendRight":false},{"kind":"polygon","pts":[{"bar":-38,"price":3570},{"bar":-28,"price":3584},{"bar":-18,"price":3570}],"fillColor":"#8b5a2b","fillOpacity":0.95,"color":"#451a03","width":2,"showBorder":true},{"kind":"polyline","smooth":true,"width":3,"color":"#15803d","pts":[{"bar":-50,"price":3564},{"bar":-35,"price":3567},{"bar":-20,"price":3563},{"bar":-5,"price":3566}]}]}]\`\`\``,
+    `- Gunakan "ai_sandbox" HANYA jika benar-benar tidak dapat diwakili oleh ke-85 alat resmi di atas.`,
     editHint,
   ]
     .filter(Boolean)
@@ -348,77 +341,9 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
 /** True when user explicitly asks AI to draw/mark/map/illustrate on the chart. */
 export function isExplicitChartDrawRequest(userMessage: string): boolean {
   if (!userMessage || typeof userMessage !== 'string') return false;
-  return /\b(gambar\w*|tandai|tanda\s+di\s+chart|plot|lukis\w*|coret\w*|sketsa|draw|chart\s*draw|mapping|petakan|tarik\s+garis|pasang\s+garis|bikin\s+garis|tampilkan\s+di\s+chart|tunjuk\w*\s+di\s+chart|area\s+di\s+chart|zona\s+di\s+chart|visualisasi\w*|ilustrasi\w*)\b/i.test(
+  return /\b(gambar\w*|tandai|tanda\s+di\s+chart|plot|lukis|coret\w*|sketsa|draw|chart\s*draw|mapping|petakan|tarik\s+garis|pasang\s+garis|bikin\s+garis|tampilkan\s+di\s+chart|tunjuk\w*\s+di\s+chart|area\s+di\s+chart|zona\s+di\s+chart|visualisasi\w*|ilustrasi\w*)\b/i.test(
     userMessage
   );
-}
-
-/**
- * True when user asks to draw a custom/non-trading object, scene, illustration, or brush artwork
- * (or explicitly asks for sandbox code) that isn't covered by the 85 built-in trading drawing tools.
- */
-export function isCustomSandboxDrawRequest(userMessage: string): boolean {
-  if (!userMessage || typeof userMessage !== 'string') return false;
-  const text = userMessage.trim();
-  if (!text) return false;
-
-  const isDrawVerb =
-    isExplicitChartDrawRequest(text) ||
-    /\b(buat\w*|bikin\w*|design|desain|render|kode\w*)\b/i.test(text);
-  const mentionsSandboxExplicit =
-    /\b(ai_sandbox|sandbox)\b/i.test(text) && isDrawVerb;
-  if (mentionsSandboxExplicit) return true;
-
-  if (!isExplicitChartDrawRequest(text)) return false;
-
-  // Clear non-trading creative subject keywords -> always route to ai_sandbox!
-  const mentionsCreativeSubject =
-    /\b(rumah|joglo|limasan|pemandangan|panorama|alam|dunia|gunung|bukit|lembah|pohon|hutan|sungai|danau|air\s*terjun|laut|pantai|ombak|pulau|langit|awan|matahari|pelangi|bulan|bintang|senja|sunset|sunrise|bunga|taman|kebun|rumput|sawah|desa|kota|gedung|menara|jembatan|candi|masjid|gereja|pura|kastil|istana|perahu|kapal|mobil|motor|sepeda|kereta|pesawat|roket|hewan|kucing|anjing|burung|elang|ikan|paus|naga|kuda|sapi|kupu|orang|manusia|wajah|mata|tangan|karakter|anime|kartun|robot|superhero|logo|ikon|icon|bendera|peta|hati|love|kaligrafi|potret|karikatur|siluet|abstrak|kuas|cat\s+air|lukisan|diorama)\b/i.test(
-      text
-    );
-  if (mentionsCreativeSubject) return true;
-
-  // Otherwise, if it's an explicit draw request with NO trading/chart-analysis keywords, treat as custom sandbox draw
-  const mentionsTradingKeyword =
-    /\b(smc|ict|fvg|ifvg|ob\b|order\s*block|bos\b|choch|mss\b|snr|s\s*&\s*r|support|resistance|supply|demand|fib\w*|gann|elliott|harmonic|xabcd|cypher|abcd|head\s*(?:and|&)\s*shoulders|triangle|liquidity|likuiditas|bsl|ssl|eqh|eql|sweep|setup|entry|sl\b|tp\b|rr\b|r\s*:\s*r|risk\s*reward|buy|sell|long|short|mapping|channel|kanal|pitchfork|vwap|volume\s*profile|ema|sma|ma\b|bbma|killzone|sesi|candlestick|struktur|xau\w*|eur\w*|gbp\w*|usd\w*|jpy\w*|btc\w*|eth\w*|gold|emas|scalp\w*|swing|breakout|retest|reversal|bullish|bearish|tabel|table|trend\s*line|horizontal|vertical|ray|sinar)\b/i.test(
-      text
-    );
-  return !mentionsTradingKeyword;
-}
-
-/**
- * Compact coordinate frame describing the visible chart canvas so the AI can compose
- * centered, well-proportioned `ai_sandbox` illustrations with real `bar` and `price` anchors.
- */
-export function buildAiCanvasBoundsSummary(
-  candles: Candle[],
-  referencePrice: number,
-  decimals: number
-): string {
-  const dec = Math.max(0, Math.min(8, decimals || 2));
-  const slice = Array.isArray(candles) ? candles.slice(-56) : [];
-  let minLow = Infinity;
-  let maxHigh = -Infinity;
-  for (const c of slice) {
-    if (Number.isFinite(c.low) && c.low < minLow) minLow = c.low;
-    if (Number.isFinite(c.high) && c.high > maxHigh) maxHigh = c.high;
-  }
-  if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh) || maxHigh <= minLow) {
-    const ref = Number.isFinite(referencePrice) && referencePrice > 0 ? referencePrice : 100;
-    const pad = ref * 0.01;
-    minLow = ref - pad;
-    maxHigh = ref + pad;
-  }
-  const span = maxHigh - minLow;
-  const barMin = slice.length > 0 ? -Math.min(52, Math.max(24, slice.length - 2)) : -48;
-  const barMax = -2;
-  const barMid = Math.round((barMin + barMax) / 2);
-  const p = (ratio: number) => (minLow + span * ratio).toFixed(dec);
-  return [
-    `• Sumbu X (bar): kiri=${barMin}, tengah=${barMid}, kanan=${barMax} (rentang penuh ~${Math.abs(barMax - barMin)} bar; selalu pakai extendRight:false agar tidak tertarik keluar layar).`,
-    `• Sumbu Y (price): bawah/tanah=${p(0.05)}..${p(0.28)}, cakrawala/tengah=${p(0.30)}..${p(0.58)}, atap/bukit/gunung=${p(0.52)}..${p(0.84)}, langit/awan/matahari=${p(0.76)}..${p(0.98)}.`,
-    `• Rentang aman valid: ${(minLow - span * 0.1).toFixed(dec)} s/d ${(maxHigh + span * 0.1).toFixed(dec)}.`,
-  ].join('\n');
 }
 
 /** True when user asks AI to modify, restyle, move, lock, hide, tidy, or delete an existing chart drawing tool. */
@@ -580,23 +505,6 @@ export function diagnoseExistingDrawingsQuality(
         p0.price <= max24 + span60 * 0.08;
       if (nearActiveTime || inActivePrice) {
         issues.push(`Tabel "${s.labelText || s.id}" berpotensi menutupi candle aktif (sarankan geser ke "top-left" atau "bottom-left")`);
-      }
-      if (s.toolId === 'table' && s.annotationConfig) {
-        const tc = Math.max(1, s.annotationConfig.tableCols || 2);
-        const tr = Math.max(1, s.annotationConfig.tableRows || 2);
-        const cells = Array.isArray(s.annotationConfig.tableCells) ? s.annotationConfig.tableCells : [];
-        let emptyRows = 0;
-        let commaPacked = 0;
-        for (let r = 0; r < tr; r++) {
-          const rowSlice = cells.slice(r * tc, r * tc + tc).map((v) => String(v || '').trim());
-          if (rowSlice.every((v) => !v)) emptyRows++;
-          else if (rowSlice.some((v) => /^[^,|]{2,18},[^,|]{2,}$/.test(v))) commaPacked++;
-        }
-        if (emptyRows > 0 || commaPacked > 0) {
-          issues.push(
-            `Tabel "${s.labelText || s.id}" kurang rapi (${emptyRows > 0 ? `${emptyRows} baris kosong` : ''}${emptyRows > 0 && commaPacked > 0 ? ', ' : ''}${commaPacked > 0 ? 'ada sel tergabung koma' : ''}) — perbaiki dengan "action":"modify"`
-          );
-        }
       }
       for (const box of posBoxes) {
         const bp = box.points?.[0]?.price;
@@ -969,9 +877,6 @@ function resolveIndonesianColorName(input: string): string | undefined {
   if (/\b(putih|white)\b/.test(s)) return '#e2e8f0';
   if (/\b(hitam|black|gelap)\b/.test(s)) return '#131722';
   if (/\b(abu|abu-abu|gray|grey|slate|netral)\b/.test(s)) return '#64748b';
-  if (/\b(coklat|cokelat|brown|kayu|wood|jati|teak)\b/.test(s)) return '#8b5a2b';
-  if (/\b(krem|cream|beige|pasir|sand)\b/.test(s)) return '#f5deb3';
-  if (/\b(terakota|terracotta|genteng|bata)\b/.test(s)) return '#b45309';
   return undefined;
 }
 
@@ -1054,7 +959,7 @@ function parseSandboxShapes(raw: unknown): RawAiSandboxShapeCommand[] | undefine
       time2: toNum(obj.time2),
       pts: parsePointsArray(obj.pts ?? obj.points),
     });
-    if (out.length >= 320) break;
+    if (out.length >= 200) break;
   }
   return out.length > 0 ? out : undefined;
 }
@@ -1674,7 +1579,7 @@ function normalizeSandboxPrimitive(
     const p2 = raw.price2 ?? raw.price1 ?? raw.price;
     if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
     const t1 = findNearestCandleTime(candles, raw.time1 ?? raw.time, raw.bar1 ?? raw.bar ?? -20, granularity);
-    const isForwardShape = resolvedKind === 'zone' || (resolvedKind === 'rect' && raw.extendRight === true);
+    const isForwardShape = resolvedKind === 'zone' || resolvedKind === 'rect';
     const hasExplicitHistEnd =
       (typeof raw.bar2 === 'number' && raw.bar2 < -2) ||
       (candles.length > 0 &&
@@ -1701,35 +1606,20 @@ function normalizeSandboxPrimitive(
   if (anchors.length === 0) return null;
 
   const isFilledShape = SANDBOX_FILLED_KIND_SET.has(resolvedKind);
-  const resolvedExtendRight =
-    typeof raw.extendRight === 'boolean'
-      ? raw.extendRight
-      : resolvedKind === 'rect'
-        ? false
-        : undefined;
 
   return {
     kind: resolvedKind,
     color: raw.color || defaultColor,
     fillColor: raw.fillColor || raw.color || defaultFillColor,
     fillOpacity:
-      typeof raw.fillOpacity === 'number'
-        ? raw.fillOpacity <= 0
-          ? 0
-          : Math.max(0.04, Math.min(1, raw.fillOpacity))
+      typeof raw.fillOpacity === 'number' && raw.fillOpacity > 0
+        ? Math.max(0.06, Math.min(0.85, raw.fillOpacity))
         : isFilledShape
           ? 0.16
           : 0,
-    width: typeof raw.width === 'number' && Number.isFinite(raw.width)
-      ? Math.max(0.75, Math.min(8, raw.width))
-      : 1,
+    width: 1,
     style: lineStyle,
-    showBorder:
-      typeof raw.showBorder === 'boolean'
-        ? raw.showBorder
-        : isFilledShape
-          ? false
-          : undefined,
+    showBorder: isFilledShape ? false : undefined,
     label: raw.label,
     sublabel: raw.sublabel,
     textColor: raw.textColor,
@@ -1738,7 +1628,7 @@ function normalizeSandboxPrimitive(
     labelAlign: raw.labelAlign,
     labelVAlign: raw.labelVAlign,
     extendLeft: raw.extendLeft,
-    extendRight: resolvedExtendRight,
+    extendRight: raw.extendRight,
     arrowStart: raw.arrowStart,
     arrowEnd: raw.arrowEnd ?? resolvedKind === 'arrow',
     midline: raw.midline,
@@ -1805,11 +1695,9 @@ function convertCommandToPenStroke(
       textBold: cmd.bold !== false,
       points: boundingPoints,
       extendBarsForward:
-        cmd.extendRight === false || normalizedShapes.every((sh) => sh.extendRight === false)
+        typeof cmd.bar2 === 'number' && cmd.bar2 < -2
           ? 0
-          : typeof cmd.bar2 === 'number' && cmd.bar2 < -2
-            ? 0
-            : Math.max(AI_DRAWING_FORWARD_BARS, typeof cmd.bar2 === 'number' ? Math.round(cmd.bar2) : AI_DRAWING_FORWARD_BARS),
+          : Math.max(AI_DRAWING_FORWARD_BARS, typeof cmd.bar2 === 'number' ? Math.round(cmd.bar2) : AI_DRAWING_FORWARD_BARS),
       sandboxShapes: normalizedShapes,
     };
   }
@@ -2005,118 +1893,44 @@ function convertCommandToPenStroke(
       : findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -4, granularity);
     const isTwoPointAnnotation = toolId === 'price_note' || toolId === 'callout';
 
-    // Build clean, normalized table annotation config (no blank rows, splits comma-packed cells)
+    // Build table annotation config from explicit rows/cols/cells or pipe/newline-delimited label
     let annotationConfig = undefined;
     if (toolId === 'table') {
       let tableRows = typeof cmd.rows === 'number' && cmd.rows >= 1 ? Math.min(8, Math.round(cmd.rows)) : 0;
       let tableCols = typeof cmd.cols === 'number' && cmd.cols >= 1 ? Math.min(6, Math.round(cmd.cols)) : 0;
-      let rawCells: string[] = Array.isArray(cmd.cells)
-        ? cmd.cells.slice(0, 48).map((c) => String(c ?? '').trim())
-        : [];
+      let tableCells: string[] = Array.isArray(cmd.cells) ? cmd.cells.slice(0, 48) : [];
 
-      let matrix: string[][] = [];
-      if (rawCells.length > 0) {
-        const declaredCols = tableCols > 0 ? tableCols : 2;
-        const declaredRows = tableRows > 0 ? tableRows : Math.ceil(rawCells.length / declaredCols);
-        for (let r = 0; r < declaredRows; r++) {
-          const row: string[] = [];
-          for (let c = 0; c < declaredCols; c++) {
-            row.push(rawCells[r * declaredCols + c] ?? '');
-          }
-          matrix.push(row);
-        }
-      } else if (labelText) {
-        matrix = labelText
+      if (tableCells.length === 0 && labelText) {
+        const parsedLines = labelText
           .split(/\n|;/)
           .map((line) => line.split('|').map((c) => c.trim()))
           .filter((row) => row.some(Boolean));
-      }
-
-      // Auto-repair comma-packed cells like ["M15 Bias,CHoCH Bull", "HTF Bias,Bear H1-D1"]
-      const isKvCommaCell = (val: string) => {
-        if (!val.includes(',')) return false;
-        const idx = val.indexOf(',');
-        const left = val.slice(0, idx).trim();
-        const right = val.slice(idx + 1).trim();
-        if (!left || !right || left.length > 22) return false;
-        // Skip formatted decimal/thousands numbers like "3,568.20"
-        if (/^\d+$/.test(left) && /^\d/.test(right)) return false;
-        return true;
-      };
-
-      const nonEmptyMatrix = matrix.filter((r) => r.some((cell) => cell.trim().length > 0));
-      if (nonEmptyMatrix.length > 0) {
-        const kvExpanded: string[][] = [];
-        let allKvPairs = true;
-        let sawAnyComma = false;
-        for (const row of nonEmptyMatrix) {
-          const filled = row.map((v) => v.trim()).filter(Boolean);
-          if (filled.every((v) => isKvCommaCell(v))) {
-            sawAnyComma = true;
-            for (const v of filled) {
-              const idx = v.indexOf(',');
-              kvExpanded.push([v.slice(0, idx).trim(), v.slice(idx + 1).trim()]);
+        if (parsedLines.length > 0) {
+          tableRows = Math.min(8, parsedLines.length);
+          tableCols = Math.min(6, Math.max(2, ...parsedLines.map((r) => r.length)));
+          const flat: string[] = [];
+          for (let r = 0; r < tableRows; r++) {
+            for (let c = 0; c < tableCols; c++) {
+              flat.push(parsedLines[r]?.[c] || '');
             }
-          } else {
-            allKvPairs = false;
-            break;
           }
-        }
-        if (allKvPairs && sawAnyComma && kvExpanded.length > 0) {
-          matrix = [['Parameter', 'Nilai'], ...kvExpanded];
-        } else {
-          // Handle single row cells where column 1 is empty and column 0 contains "Label,Value"
-          matrix = nonEmptyMatrix.map((row) => {
-            const filledCount = row.filter((v) => v.trim().length > 0).length;
-            if (filledCount === 1 && row.length >= 2 && isKvCommaCell(row[0])) {
-              const idx = row[0].indexOf(',');
-              return [row[0].slice(0, idx).trim(), row[0].slice(idx + 1).trim(), ...row.slice(2)];
-            }
-            return row;
-          });
-        }
-      } else {
-        matrix = [];
-      }
-
-      // Drop completely empty rows & empty trailing columns
-      matrix = matrix.filter((row) => row.some((v) => v.trim().length > 0));
-      let maxUsedCol = 0;
-      for (const row of matrix) {
-        for (let c = row.length - 1; c >= 0; c--) {
-          if (row[c] && row[c].trim().length > 0) {
-            maxUsedCol = Math.max(maxUsedCol, c + 1);
-            break;
-          }
+          tableCells = flat;
         }
       }
 
-      if (matrix.length > 0) {
-        tableRows = Math.min(8, matrix.length);
-        tableCols = Math.min(6, Math.max(2, maxUsedCol || tableCols || 2));
-        const flat: string[] = [];
-        for (let r = 0; r < tableRows; r++) {
-          for (let c = 0; c < tableCols; c++) {
-            flat.push((matrix[r]?.[c] || '').trim());
-          }
-        }
-        rawCells = flat;
-      } else {
-        tableRows = 1;
-        tableCols = 2;
-        rawCells = ['Status', 'Siap'];
-      }
+      if (tableRows === 0) tableRows = tableCells.length > 0 ? Math.max(1, Math.min(8, Math.ceil(tableCells.length / (tableCols || 2)))) : 2;
+      if (tableCols === 0) tableCols = 2;
 
       annotationConfig = normalizeAnnotationConfig(
         {
           tableRows,
           tableCols,
-          tableCells: rawCells,
+          tableCells,
           ...(cmd.tableAlign ? { tableAlign: cmd.tableAlign } : {}),
           textBgEnabled: true,
-          textBgColor: cmd.tableBgColor || (isDark ? '#111827' : '#ffffff'),
-          textBgOpacity: typeof cmd.tableBgOpacity === 'number' ? Math.max(0.45, Math.min(1, cmd.tableBgOpacity)) : 0.96,
-          textBorderColor: cmd.tableBorderColor || (isDark ? '#334155' : '#cbd5e1'),
+          textBgColor: cmd.tableBgColor || (isDark ? '#161b26' : '#ffffff'),
+          textBgOpacity: typeof cmd.tableBgOpacity === 'number' ? Math.max(0.25, Math.min(1, cmd.tableBgOpacity)) : 0.94,
+          textBorderColor: cmd.tableBorderColor || (isDark ? '#363a45' : '#e2e8f0'),
         },
         'table'
       );
@@ -2144,18 +1958,10 @@ function convertCommandToPenStroke(
       lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.95,
       showLabel: Boolean(labelText) || toolId === 'price_label' || toolId === 'table',
       labelText,
-      textColor:
-        cmd.textColor ||
-        (toolId === 'table'
-          ? isDark
-            ? '#e2e8f0'
-            : '#0f172a'
-          : toolId === 'price_label' || toolId === 'price_note' || toolId === 'comment' || toolId === 'signpost'
-            ? '#ffffff'
-            : color),
+      textColor: cmd.textColor || (toolId === 'price_label' || toolId === 'price_note' || toolId === 'comment' || toolId === 'signpost' ? '#ffffff' : color),
       fillColor,
       fillOpacity: typeof cmd.fillOpacity === 'number' ? cmd.fillOpacity : 0.16,
-      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : toolId === 'table' ? 9 : 9.5,
+      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
       textBold: cmd.bold !== false,
       ...(annotationConfig ? { annotationConfig } : {}),
       points: isTwoPointAnnotation

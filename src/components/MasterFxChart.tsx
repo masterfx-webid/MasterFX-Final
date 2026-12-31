@@ -3444,8 +3444,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
           const shColor = resolveInk(sh.color || stroke.color);
           const shFill = sh.fillColor || sh.color || stroke.fillColor || stroke.color;
-          const shFillAlpha = typeof sh.fillOpacity === 'number' ? Math.max(0, Math.min(1, sh.fillOpacity)) : 0;
-          const shWidth = typeof sh.width === 'number' ? Math.max(0.75, Math.min(8, sh.width)) : 1;
+          const shFillAlpha = typeof sh.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, sh.fillOpacity)) : 0;
+          const shWidth = typeof sh.width === 'number' ? Math.max(0.75, Math.min(6, sh.width)) : 1;
           const shLw = shWidth < 1 ? snapHairlineWidth(shWidth, activeDpr) : snapLineWidth(shWidth, activeDpr);
           const shDash = lineStyleToDash(sh.style || 'SOLID', shWidth);
           const shFontPx = typeof sh.fontSize === 'number' ? Math.max(8, Math.min(18, sh.fontSize)) : 9.5;
@@ -5073,146 +5073,36 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
 
         if (toolId === 'table') {
-          const rawRows = Math.max(1, annCfg.tableRows || 2);
-          const rawCols = Math.max(1, annCfg.tableCols || 2);
-          const rawCells = Array.isArray(annCfg.tableCells) ? annCfg.tableCells : [];
-
-          // Build clean non-empty rows and auto-split legacy comma-packed cells
-          const isKvComma = (val: string) => {
-            if (!val.includes(',')) return false;
-            const ci = val.indexOf(',');
-            const left = val.slice(0, ci).trim();
-            const right = val.slice(ci + 1).trim();
-            if (!left || !right || left.length > 22) return false;
-            if (/^\d+$/.test(left) && /^\d/.test(right)) return false;
-            return true;
-          };
-
-          const rawMatrix: string[][] = [];
-          for (let r = 0; r < rawRows; r++) {
-            const rowVals: string[] = [];
-            for (let c = 0; c < rawCols; c++) {
-              rowVals.push((rawCells[r * rawCols + c] || '').trim());
-            }
-            if (rowVals.some(Boolean)) rawMatrix.push(rowVals);
-          }
-
-          let cleanMatrix: string[][] = rawMatrix;
-          if (rawMatrix.length > 0) {
-            const kvRows: string[][] = [];
-            let allKv = true;
-            let hasComma = false;
-            for (const row of rawMatrix) {
-              const filled = row.filter(Boolean);
-              if (filled.every((v) => isKvComma(v))) {
-                hasComma = true;
-                for (const v of filled) {
-                  const ci = v.indexOf(',');
-                  kvRows.push([v.slice(0, ci).trim(), v.slice(ci + 1).trim()]);
-                }
-              } else {
-                allKv = false;
-                break;
-              }
-            }
-            if (allKv && hasComma && kvRows.length > 0) {
-              cleanMatrix = [['Parameter', 'Nilai'], ...kvRows];
-            }
-          }
-          if (cleanMatrix.length === 0) {
-            ctx.restore();
-            return;
-          }
-
-          const rows = cleanMatrix.length;
-          const cols = Math.max(1, ...cleanMatrix.map((r) => r.length));
-          const fz = Math.max(8, Math.min(15, stroke.fontSize ?? 9));
-          const cellH = Math.max(19, Math.round(fz * 2.15));
-          const headerH = Math.max(21, Math.round(fz * 2.3));
-          const padH = 9;
-
-          // Pull live candle theme colors so signal tables match chart candles ("satu jiwa")
-          const candlePalette = getThemeCandlePalette();
-          const bullHex = candlePalette.bullColor || (isDarkChart ? '#22c55e' : '#089981');
-          const bearHex = candlePalette.bearColor || (isDarkChart ? '#f43f5e' : '#f23645');
-          const warnHex = isDarkChart ? '#fbbf24' : '#d97706';
-
-          const hexToRgbaStr = (hex: string, alpha: number): string => {
-            const cleaned = (hex || '').replace('#', '').trim();
-            if (cleaned.length === 3) {
-              const r = parseInt(cleaned[0] + cleaned[0], 16);
-              const g = parseInt(cleaned[1] + cleaned[1], 16);
-              const b = parseInt(cleaned[2] + cleaned[2], 16);
-              if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
-                return `rgba(${r},${g},${b},${alpha})`;
-              }
-            }
-            if (cleaned.length >= 6) {
-              const r = parseInt(cleaned.slice(0, 2), 16);
-              const g = parseInt(cleaned.slice(2, 4), 16);
-              const b = parseInt(cleaned.slice(4, 6), 16);
-              if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
-                return `rgba(${r},${g},${b},${alpha})`;
-              }
-            }
-            return `rgba(100,116,139,${alpha})`;
-          };
-
-          const classifySentiment = (txt: string): 'bull' | 'bear' | 'warn' | null => {
-            const low = txt.toLowerCase();
-            if (!low || low.length > 44) return null;
-            // Score patterns like "4B-0S" or "0B-4S"
-            const scoreMatch = low.match(/\b(\d+)\s*b\s*[-/]\s*(\d+)\s*s\b/);
-            if (scoreMatch) {
-              const bNum = Number(scoreMatch[1]);
-              const sNum = Number(scoreMatch[2]);
-              if (bNum > sNum) return 'bull';
-              if (sNum > bNum) return 'bear';
-              return 'warn';
-            }
-            const bullRe =
-              /\b(bull|bullish|buy|long|demand|support|sup|naik|uptrend|hh\/hl|profit|tp\d?|fresh|valid|kuat|discount|oversold|aktif|bos[\s-]*b|choch[\s-]*b)\b/;
-            const bearRe =
-              /\b(bear|bearish|sell|short|supply|resistance|res|turun|downtrend|lh\/ll|loss|sl|invalid|mitigated|swept|lemah|premium|overbought|bos[\s-]*s|choch[\s-]*s)\b/;
-            const warnRe =
-              /\b(wait|tunggu|netral|neutral|sideways|range|ranging|konsolidasi|pending|retest|equilibrium|transisi|campuran|counter|waspada|eq)\b/;
-            const hasBull = bullRe.test(low);
-            const hasBear = bearRe.test(low);
-            if (hasBull && !hasBear) return 'bull';
-            if (hasBear && !hasBull) return 'bear';
-            if (hasBull && hasBear) return 'warn';
-            if (warnRe.test(low)) return 'warn';
-            return null;
-          };
-
-          const rowH = (r: number) => (r === 0 && rows > 1 ? headerH : cellH);
+          const rows = Math.max(1, annCfg.tableRows || 2);
+          const cols = Math.max(1, annCfg.tableCols || 2);
+          const fz = Math.max(7.5, Math.min(16, stroke.fontSize ?? 9));
+          const cellH = Math.max(16, Math.round(fz * 1.95));
+          const padH = 8;
 
           ctx.save();
-          const colWidths: number[] = new Array(cols).fill(46);
+          const colWidths: number[] = new Array(cols).fill(40);
           for (let c = 0; c < cols; c++) {
-            let maxW = 42;
+            let maxW = 36;
             for (let r = 0; r < rows; r++) {
-              const cellTxt = (cleanMatrix[r]?.[c] || '').trim();
+              const cellTxt = (annCfg.tableCells[r * cols + c] || '').trim();
               if (!cellTxt) continue;
-              const isHdr = r === 0 && rows > 1;
-              ctx.font = `${isHdr ? '700' : c === 0 ? '600' : '700'} ${isHdr ? fz : fz}px "Plus Jakarta Sans", sans-serif`;
-              const extraDot = !isHdr && c > 0 && classifySentiment(cellTxt) ? 8 : 0;
-              maxW = Math.max(maxW, Math.ceil(ctx.measureText(cellTxt).width) + padH * 2 + extraDot);
+              ctx.font = `${r === 0 ? '700' : stroke.textBold ? '600' : '500'} ${fz}px "Plus Jakarta Sans", sans-serif`;
+              maxW = Math.max(maxW, Math.ceil(ctx.measureText(cellTxt).width) + padH * 2);
             }
-            colWidths[c] = Math.min(190, maxW);
+            colWidths[c] = Math.min(126, maxW);
           }
 
           let totalW = colWidths.reduce((a, b) => a + b, 0);
-          const maxTableW = Math.max(110, chartDrawWidth - 16);
+          const maxTableW = Math.max(96, chartDrawWidth - 16);
           if (totalW > maxTableW) {
             const scale = maxTableW / totalW;
-            for (let c = 0; c < cols; c++) colWidths[c] = Math.max(32, Math.floor(colWidths[c] * scale));
+            for (let c = 0; c < cols; c++) colWidths[c] = Math.max(28, Math.floor(colWidths[c] * scale));
             totalW = colWidths.reduce((a, b) => a + b, 0);
           }
-          const totalH = cleanMatrix.reduce((acc, _, r) => acc + rowH(r), 0);
+          const totalH = rows * cellH;
           const tblX = Math.max(6, Math.min(chartDrawWidth - totalW - 8, cx));
           const tblY = Math.max(6, Math.min(chartDrawHeight - totalH - 36, cy));
-          const radius = 8;
+          const radius = 6;
 
           const drawRoundedTablePath = () => {
             ctx.beginPath();
@@ -5228,91 +5118,38 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.closePath();
           };
 
-          // Subtle elevated card shadow & surface
-          ctx.save();
-          ctx.shadowColor = isDarkChart ? 'rgba(0,0,0,0.45)' : 'rgba(15,23,42,0.12)';
-          ctx.shadowBlur = 12;
-          ctx.shadowOffsetY = 4;
-          ctx.fillStyle = annCfg.textBgColor || (isDarkChart ? '#0f172a' : '#ffffff');
-          ctx.globalAlpha = Math.max(0.45, Math.min(1, annCfg.textBgOpacity ?? 0.96));
+          // Clean card surface with subtle elevation
+          ctx.fillStyle = annCfg.textBgColor || (isDarkChart ? '#161b26' : '#ffffff');
+          ctx.globalAlpha = Math.max(0.25, Math.min(1, annCfg.textBgOpacity ?? 0.94));
           drawRoundedTablePath();
           ctx.fill();
-          ctx.restore();
 
-          // Clip inner backgrounds (header, zebra striping, semantic candle-theme cell tints)
-          ctx.save();
-          drawRoundedTablePath();
-          ctx.clip();
-
-          let curY = tblY;
-          for (let r = 0; r < rows; r++) {
-            const rh = rowH(r);
-            const isHeader = r === 0 && rows > 1;
-            if (isHeader) {
-              ctx.fillStyle = isDarkChart ? 'rgba(30,41,59,0.96)' : 'rgba(241,245,249,0.98)';
-              ctx.globalAlpha = 1;
-              ctx.fillRect(tblX, curY, totalW, rh);
-            } else {
-              // Subtle zebra striping
-              if (r % 2 === 0) {
-                ctx.fillStyle = isDarkChart ? 'rgba(255,255,255,0.025)' : 'rgba(15,23,42,0.022)';
-                ctx.globalAlpha = 1;
-                ctx.fillRect(tblX, curY, totalW, rh);
-              }
-              // Semantic candle-theme cell tint (bull green / bear red / amber warn)
-              let colStart = tblX;
-              for (let c = 0; c < cols; c++) {
-                const cw = colWidths[c];
-                const cellTxt = (cleanMatrix[r]?.[c] || '').trim();
-                const sentiment = c > 0 || cols === 1 ? classifySentiment(cellTxt) : null;
-                if (sentiment === 'bull') {
-                  ctx.fillStyle = hexToRgbaStr(bullHex, isDarkChart ? 0.16 : 0.11);
-                  ctx.fillRect(colStart, curY, cw, rh);
-                  ctx.fillStyle = hexToRgbaStr(bullHex, 0.85);
-                  ctx.fillRect(colStart, curY + 3, 2.2, rh - 6);
-                } else if (sentiment === 'bear') {
-                  ctx.fillStyle = hexToRgbaStr(bearHex, isDarkChart ? 0.16 : 0.11);
-                  ctx.fillRect(colStart, curY, cw, rh);
-                  ctx.fillStyle = hexToRgbaStr(bearHex, 0.85);
-                  ctx.fillRect(colStart, curY + 3, 2.2, rh - 6);
-                } else if (sentiment === 'warn') {
-                  ctx.fillStyle = hexToRgbaStr(warnHex, isDarkChart ? 0.13 : 0.09);
-                  ctx.fillRect(colStart, curY, cw, rh);
-                }
-                colStart += cw;
-              }
-            }
-            curY += rh;
+          // Tinted header strip
+          if (rows > 1) {
+            ctx.save();
+            drawRoundedTablePath();
+            ctx.clip();
+            ctx.fillStyle = isDarkChart ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.05)';
+            ctx.globalAlpha = 1;
+            ctx.fillRect(tblX, tblY, totalW, cellH);
+            ctx.restore();
           }
-          ctx.restore();
 
-          // Crisp hairline outer border & inner grid dividers
           ctx.globalAlpha = 1;
-          ctx.strokeStyle = annCfg.textBorderColor || (isDarkChart ? 'rgba(71,85,105,0.65)' : 'rgba(203,213,225,0.95)');
+          ctx.strokeStyle = annCfg.textBorderColor || (isDarkChart ? '#363a45' : '#e2e8f0');
           ctx.lineWidth = snapLineWidth(1, activeDpr).width;
           ctx.setLineDash([]);
           drawRoundedTablePath();
           ctx.stroke();
 
-          let divY = tblY;
-          for (let r = 0; r < rows - 1; r++) {
-            divY += rowH(r);
-            const ry = snapStrokeCoord(divY, activeDpr, 1);
-            ctx.strokeStyle =
-              r === 0 && rows > 1
-                ? isDarkChart
-                  ? 'rgba(100,116,139,0.75)'
-                  : 'rgba(148,163,184,0.85)'
-                : isDarkChart
-                  ? 'rgba(51,65,85,0.55)'
-                  : 'rgba(226,232,240,0.95)';
+          for (let r = 1; r < rows; r++) {
+            const ry = snapStrokeCoord(tblY + r * cellH, activeDpr, 1);
             ctx.beginPath();
             ctx.moveTo(tblX, ry);
             ctx.lineTo(tblX + totalW, ry);
             ctx.stroke();
           }
           let curColX = tblX;
-          ctx.strokeStyle = isDarkChart ? 'rgba(51,65,85,0.45)' : 'rgba(226,232,240,0.85)';
           for (let c = 1; c < cols; c++) {
             curColX += colWidths[c - 1];
             const rx = snapStrokeCoord(curColX, activeDpr, 1);
@@ -5324,59 +5161,35 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
           if (isSelected) {
             ctx.strokeStyle = '#ea580c';
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 1.4;
             drawRoundedTablePath();
             ctx.stroke();
           }
 
-          // Ignore legacy flat-orange AI textColor default so semantic candle colors always shine
-          const rawTxtColor = (stroke.textColor || '').toLowerCase();
-          const isLegacyOrange = rawTxtColor === '#ea580c' || rawTxtColor === '#f97316' || !rawTxtColor;
-          const neutralHdrColor = isDarkChart ? '#f8fafc' : '#0f172a';
-          const neutralKeyColor = isDarkChart ? '#cbd5e1' : '#334155';
-          const neutralValColor = isLegacyOrange
-            ? isDarkChart
-              ? '#e2e8f0'
-              : '#1e293b'
-            : resolveInk(stroke.textColor!);
-
           ctx.textBaseline = 'middle';
-          let txtY = tblY;
           for (let r = 0; r < rows; r++) {
-            const rh = rowH(r);
             const isHeader = r === 0 && rows > 1;
+            ctx.font = `${stroke.textItalic ? 'italic ' : ''}${isHeader || stroke.textBold ? '700' : '500'} ${fz}px "Plus Jakarta Sans", sans-serif`;
+            ctx.fillStyle = isHeader
+              ? resolveInk(stroke.textColor || (isDarkChart ? '#f8fafc' : '#0f172a'))
+              : resolveInk(stroke.textColor || (isDarkChart ? '#cbd5e1' : '#334155'));
             let colStart = tblX;
             for (let c = 0; c < cols; c++) {
               const cw = colWidths[c];
-              const cellTxt = (cleanMatrix[r]?.[c] || '').trim();
+              const cellTxt = (annCfg.tableCells[r * cols + c] || '').trim();
               if (cellTxt) {
-                const sentiment = !isHeader && (c > 0 || cols === 1) ? classifySentiment(cellTxt) : null;
-                ctx.font = `${stroke.textItalic ? 'italic ' : ''}${isHeader || sentiment ? '700' : c === 0 ? '600' : '500'} ${isHeader ? fz : fz}px "Plus Jakarta Sans", sans-serif`;
-                ctx.fillStyle = isHeader
-                  ? neutralHdrColor
-                  : sentiment === 'bull'
-                    ? bullHex
-                    : sentiment === 'bear'
-                      ? bearHex
-                      : sentiment === 'warn'
-                        ? warnHex
-                        : c === 0
-                          ? neutralKeyColor
-                          : neutralValColor;
-
                 const align = annCfg.tableAlign || (c === 0 ? 'left' : 'center');
                 ctx.textAlign = align;
                 const tx =
                   align === 'left'
-                    ? colStart + (sentiment ? 9 : 7)
+                    ? colStart + 6
                     : align === 'right'
-                      ? colStart + cw - 7
-                      : colStart + cw / 2 + (sentiment ? 1 : 0);
-                ctx.fillText(cellTxt, tx, txtY + rh / 2, cw - (sentiment ? 13 : 10));
+                      ? colStart + cw - 6
+                      : colStart + cw / 2;
+                ctx.fillText(cellTxt, tx, tblY + r * cellH + cellH / 2, cw - 8);
               }
               colStart += cw;
             }
-            txtY += rh;
           }
           ctx.restore();
           ctx.restore();

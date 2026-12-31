@@ -41,13 +41,11 @@ import {
   XemaruxAccountInfo,
 } from './aiConfigService';
 import {
-  buildAiCanvasBoundsSummary,
   buildAiChartDrawPromptInstruction,
   buildChartLayoutContextSummary,
   buildExistingDrawingsContextSummary,
   diagnoseExistingDrawingsQuality,
   extractAndStripAiChartDrawBlocks,
-  isCustomSandboxDrawRequest,
   isExplicitChartDrawRequest,
   isExplicitChartEditRequest,
   stripAiChartDrawBlocks,
@@ -682,17 +680,11 @@ interface DetectedIfvg {
   kind: 'Bull IFVG' | 'Bear IFVG'; // Bull IFVG = flipped support (was Bear FVG); Bear IFVG = flipped resistance (was Bull FVG)
   bottom: number;
   top: number;
-  gapSize: number;
-  gapAtrRatio: number;
   formIdx: number;
   formTime: number;
-  c0Time: number;
-  c2Time: number;
   flipIdx: number;
   flipTime: number;
-  flipClose: number;
   retested: boolean;
-  onVisibleChart: boolean;
   distance: number;
 }
 
@@ -706,42 +698,18 @@ function scanActiveIfvgs(
   if (n < 6) return [];
   const localAvgRange = Math.max(1e-9, avgRange);
   const start = Math.max(2, n - maxLookback);
-  const visibleStartIdx = Math.max(0, n - 75);
-  let visMin = Infinity;
-  let visMax = -Infinity;
-  for (let i = visibleStartIdx; i < n; i++) {
-    const c = candles[i];
-    if (Number.isFinite(c.low) && c.low < visMin) visMin = c.low;
-    if (Number.isFinite(c.high) && c.high > visMax) visMax = c.high;
-  }
   const results: DetectedIfvg[] = [];
-  const minGap = localAvgRange * 0.25; // Reject invisible micro-slivers
 
   for (let i = start; i < n - 1; i++) {
     const c0 = candles[i - 2];
-    const midBar = candles[i - 1];
     const c2 = candles[i];
-    if (
-      !c0 ||
-      !midBar ||
-      !c2 ||
-      !Number.isFinite(c0.high) ||
-      !Number.isFinite(c0.low) ||
-      !Number.isFinite(c2.high) ||
-      !Number.isFinite(c2.low) ||
-      c0.low <= 0 ||
-      c2.low <= 0
-    ) {
-      continue;
-    }
+    const midBar = candles[i - 1];
+    if (!c0 || !c2 || !midBar) continue;
 
-    // 1. Bullish FVG (c2.low > c0.high) -> clean close below bottom => Bearish IFVG (Resistance)
-    const bullGap = c2.low - c0.high;
-    if (bullGap >= minGap) {
+    // 1. Bullish FVG -> closed below bottom => Bearish IFVG (Resistance)
+    if (c2.low > c0.high && c2.low - c0.high >= localAvgRange * 0.2) {
       const bot = c0.high;
       const top = c2.low;
-      const midBodyOk = Math.abs(midBar.close - midBar.open) >= localAvgRange * 0.25;
-      if (!midBodyOk) continue;
       let flipIdx = -1;
       for (let j = i + 1; j < n; j++) {
         if (candles[j].close < bot) {
@@ -762,37 +730,25 @@ function scanActiveIfvgs(
           }
         }
         if (!invalidated) {
-          const overlapsVisPrice =
-            Number.isFinite(visMin) && Number.isFinite(visMax) && top >= visMin && bot <= visMax;
-          const onVisibleChart = (i - 1 >= visibleStartIdx || flipIdx >= visibleStartIdx) && overlapsVisPrice;
           results.push({
             kind: 'Bear IFVG',
             bottom: bot,
             top,
-            gapSize: bullGap,
-            gapAtrRatio: bullGap / localAvgRange,
             formIdx: i - 1,
             formTime: midBar.time,
-            c0Time: c0.time,
-            c2Time: c2.time,
             flipIdx,
             flipTime: candles[flipIdx].time,
-            flipClose: candles[flipIdx].close,
             retested,
-            onVisibleChart,
             distance: Math.abs(effectiveLivePrice - (bot + top) / 2),
           });
         }
       }
     }
 
-    // 2. Bearish FVG (c2.high < c0.low) -> clean close above top => Bullish IFVG (Support)
-    const bearGap = c0.low - c2.high;
-    if (bearGap >= minGap) {
+    // 2. Bearish FVG -> closed above top => Bullish IFVG (Support)
+    if (c2.high < c0.low && c0.low - c2.high >= localAvgRange * 0.2) {
       const bot = c2.high;
       const top = c0.low;
-      const midBodyOk = Math.abs(midBar.close - midBar.open) >= localAvgRange * 0.25;
-      if (!midBodyOk) continue;
       let flipIdx = -1;
       for (let j = i + 1; j < n; j++) {
         if (candles[j].close > top) {
@@ -813,24 +769,15 @@ function scanActiveIfvgs(
           }
         }
         if (!invalidated) {
-          const overlapsVisPrice =
-            Number.isFinite(visMin) && Number.isFinite(visMax) && top >= visMin && bot <= visMax;
-          const onVisibleChart = (i - 1 >= visibleStartIdx || flipIdx >= visibleStartIdx) && overlapsVisPrice;
           results.push({
             kind: 'Bull IFVG',
             bottom: bot,
             top,
-            gapSize: bearGap,
-            gapAtrRatio: bearGap / localAvgRange,
             formIdx: i - 1,
             formTime: midBar.time,
-            c0Time: c0.time,
-            c2Time: c2.time,
             flipIdx,
             flipTime: candles[flipIdx].time,
-            flipClose: candles[flipIdx].close,
             retested,
-            onVisibleChart,
             distance: Math.abs(effectiveLivePrice - (bot + top) / 2),
           });
         }
@@ -905,15 +852,12 @@ function buildMultiTimeframeDigest(
     }
   }
 
-  // Prioritize key institutional timeframes (excluding active TF), ordered HTF -> LTF for clarity
-  const priorityOrder = [604800, 86400, 14400, 3600, 1800, 900, 300, 180, 60];
+  // Prioritize key institutional timeframes (excluding active TF)
+  const priorityOrder = [900, 3600, 14400, 86400, 300, 1800, 60, 604800, 180];
   const lines: string[] = [];
-  let bullTfCount = 0;
-  let bearTfCount = 0;
-  const htfBiases: string[] = [];
 
   for (const gran of priorityOrder) {
-    if (lines.length >= 7) break;
+    if (lines.length >= 6) break;
     if (gran === activeGranularity) continue;
     const meta = MTF_CANDIDATES.find((t) => t.gran === gran);
     if (!meta) continue;
@@ -941,9 +885,7 @@ function buildMultiTimeframeDigest(
     if (!bars || bars.length < 6) continue;
 
     const bn = bars.length;
-    const bOff = (idx: number) => idx - (bn - 1);
     let sumRange = 0;
-    let sumBody = 0;
     let gH = -Infinity;
     let gL = Infinity;
     const closes: number[] = new Array(bn);
@@ -952,14 +894,9 @@ function buildMultiTimeframeDigest(
       if (bar.high > gH) gH = bar.high;
       if (bar.low < gL) gL = bar.low;
       sumRange += Math.max(0, bar.high - bar.low);
-      sumBody += Math.abs(bar.close - bar.open);
       closes[i] = bar.close;
     }
     const avgR = Math.max(1e-9, sumRange / bn);
-    const avgB = Math.max(1e-9, sumBody / bn);
-    const span = Math.max(1e-9, gH - gL);
-    const posPct = Math.round(Math.min(100, Math.max(0, ((effectiveLivePrice - gL) / span) * 100)));
-    const zoneTag = posPct >= 62 ? 'Prem' : posPct <= 38 ? 'Disc' : 'Eq';
     const lastC = closes[bn - 1];
     const ema20 = calcSimpleEma(closes, Math.min(20, Math.max(5, Math.floor(bn / 2))));
     const ema50 = bn >= 30 ? calcSimpleEma(closes, Math.min(50, Math.floor(bn * 0.7))) : null;
@@ -980,15 +917,10 @@ function buildMultiTimeframeDigest(
             ? 'BULL'
             : 'BEAR';
 
-    if (bias.startsWith('BULL')) bullTfCount++;
-    else bearTfCount++;
-    if (gran >= 3600) htfBiases.push(`${meta.label}:${bias.startsWith('BULL') ? 'B' : 'S'}`);
-
-    // Swings + last BOS/CHoCH on this TF
+    // Quick swings
     const pLen = bn >= 120 ? 4 : bn >= 40 ? 3 : 2;
-    const swH: Array<{ idx: number; price: number; time: number }> = [];
-    const swL: Array<{ idx: number; price: number; time: number }> = [];
-    const allSwings: Array<{ idx: number; price: number; time: number; kind: 'H' | 'L' }> = [];
+    const swH: number[] = [];
+    const swL: number[] = [];
     for (let i = pLen; i < bn - pLen; i++) {
       let isH = true;
       let isL = true;
@@ -998,133 +930,67 @@ function buildMultiTimeframeDigest(
         if (bars[j].low <= bars[i].low) isL = false;
         if (!isH && !isL) break;
       }
-      if (isH) {
-        swH.push({ idx: i, price: bars[i].high, time: bars[i].time });
-        allSwings.push({ idx: i, price: bars[i].high, time: bars[i].time, kind: 'H' });
-      } else if (isL) {
-        swL.push({ idx: i, price: bars[i].low, time: bars[i].time });
-        allSwings.push({ idx: i, price: bars[i].low, time: bars[i].time, kind: 'L' });
-      }
+      if (isH) swH.push(bars[i].high);
+      else if (isL) swL.push(bars[i].low);
     }
     let struct = 'RNG';
     if (swH.length >= 2 && swL.length >= 2) {
-      const hUp = swH[swH.length - 1].price > swH[swH.length - 2].price;
-      const lUp = swL[swL.length - 1].price > swL[swL.length - 2].price;
+      const hUp = swH[swH.length - 1] > swH[swH.length - 2];
+      const lUp = swL[swL.length - 1] > swL[swL.length - 2];
       struct = hUp && lUp ? 'HH/HL' : !hUp && !lUp ? 'LH/LL' : hUp ? 'HH/LL' : 'LH/HL';
     }
 
-    let brkTag = '';
-    if (allSwings.length >= 3) {
-      let lt: 'b' | 's' | null = null;
-      let aH: { idx: number; price: number } | null = null;
-      let aL: { idx: number; price: number } | null = null;
-      let sp = 0;
-      for (let i = 0; i < bn; i++) {
-        while (sp < allSwings.length && allSwings[sp].idx < i) {
-          if (allSwings[sp].kind === 'H') aH = allSwings[sp];
-          else aL = allSwings[sp];
-          sp++;
-        }
-        if (aH && bars[i].close > aH.price) {
-          brkTag = ` | ${lt === 's' ? 'CHoCH-B' : 'BOS-B'}@${aH.price.toFixed(dec)}(b${bOff(i)})`;
-          lt = 'b';
-          aH = null;
-        } else if (aL && bars[i].close < aL.price) {
-          brkTag = ` | ${lt === 'b' ? 'CHoCH-S' : 'BOS-S'}@${aL.price.toFixed(dec)}(b${bOff(i)})`;
-          lt = 's';
-          aL = null;
-        }
-      }
-    }
+    const latestH = swH.length > 0 ? swH[swH.length - 1] : gH;
+    const latestL = swL.length > 0 ? swL[swL.length - 1] : gL;
 
-    const latestH = swH.length > 0 ? swH[swH.length - 1] : { price: gH, idx: bn - 1, time: bars[bn - 1].time };
-    const latestL = swL.length > 0 ? swL[swL.length - 1] : { price: gL, idx: bn - 1, time: bars[bn - 1].time };
-
-    // Key verified zones on this TF: nearest fresh OB + nearest fresh FVG + verified IFVG
-    const zoneParts: string[] = [];
-    // Nearest fresh OB (displacement-backed, unmitigated)
-    for (let i = bn - 4; i >= Math.max(1, bn - 100); i--) {
-      const ob = bars[i];
-      const imp1 = bars[i + 1];
-      const imp2 = bars[i + 2];
-      if (!imp1 || !imp2) continue;
-      const body1 = imp1.close - imp1.open;
-      const isStrong = Math.abs(body1) >= Math.max(avgB * 1.45, avgR * 0.78);
-      if (isStrong && body1 > 0 && ob.close < ob.open && imp2.close > ob.high) {
-        let broken = false;
-        for (let j = i + 3; j < bn; j++) {
-          if (bars[j].close < ob.low) { broken = true; break; }
-        }
-        if (!broken) {
-          zoneParts.push(`OB-B[${ob.low.toFixed(dec)}-${ob.high.toFixed(dec)}](b${bOff(i)},t=${ob.time})`);
-          break;
-        }
-      } else if (isStrong && body1 < 0 && ob.close > ob.open && imp2.close < ob.low) {
-        let broken = false;
-        for (let j = i + 3; j < bn; j++) {
-          if (bars[j].close > ob.high) { broken = true; break; }
-        }
-        if (!broken) {
-          zoneParts.push(`OB-S[${ob.low.toFixed(dec)}-${ob.high.toFixed(dec)}](b${bOff(i)},t=${ob.time})`);
-          break;
-        }
-      }
-    }
-
-    // Nearest fresh FVG on this TF
-    for (let i = bn - 2; i >= Math.max(2, bn - 80); i--) {
-      const c0 = bars[i - 2];
-      const c2 = bars[i];
-      if (c2.low > c0.high && c2.low - c0.high >= avgR * 0.28) {
-        let filled = false;
-        for (let j = i + 1; j < bn; j++) {
-          if (bars[j].low <= c0.high) { filled = true; break; }
-        }
-        if (!filled) {
-          zoneParts.push(`FVG-B[${c0.high.toFixed(dec)}-${c2.low.toFixed(dec)}](b${bOff(i - 1)})`);
-          break;
-        }
-      }
-      if (c2.high < c0.low && c0.low - c2.high >= avgR * 0.28) {
-        let filled = false;
-        for (let j = i + 1; j < bn; j++) {
-          if (bars[j].high >= c0.low) { filled = true; break; }
-        }
-        if (!filled) {
-          zoneParts.push(`FVG-S[${c2.high.toFixed(dec)}-${c0.low.toFixed(dec)}](b${bOff(i - 1)})`);
-          break;
-        }
-      }
-    }
-
-    // Verified active IFVG on this TF (only strict gap >= 0.25 ATR)
+    // Quick nearest fresh FVG or active IFVG on this TF
+    let keyZone = '';
     const tfIfvgs = scanActiveIfvgs(bars, avgR, effectiveLivePrice, 120);
     if (tfIfvgs.length > 0) {
       tfIfvgs.sort((a, b) => a.distance - b.distance);
       const topIfvg = tfIfvgs[0];
-      zoneParts.push(
-        `${topIfvg.kind}[${topIfvg.bottom.toFixed(dec)}-${topIfvg.top.toFixed(dec)}](b${bOff(topIfvg.formIdx)}→${bOff(topIfvg.flipIdx)},${topIfvg.retested ? 'R' : 'F'})`
-      );
+      keyZone = ` | ${topIfvg.kind}[${topIfvg.bottom.toFixed(dec)}-${topIfvg.top.toFixed(dec)}]`;
+    } else {
+      for (let i = bn - 2; i >= Math.max(2, bn - 80); i--) {
+        const c0 = bars[i - 2];
+        const c2 = bars[i];
+        if (c2.low > c0.high && c2.low - c0.high >= avgR * 0.25) {
+          let filled = false;
+          for (let j = i + 1; j < bn; j++) {
+            if (bars[j].low <= c0.high) {
+              filled = true;
+              break;
+            }
+          }
+          if (!filled) {
+            keyZone = ` | BullFVG[${c0.high.toFixed(dec)}-${c2.low.toFixed(dec)}]`;
+            break;
+          }
+        }
+        if (c2.high < c0.low && c0.low - c2.high >= avgR * 0.25) {
+          let filled = false;
+          for (let j = i + 1; j < bn; j++) {
+            if (bars[j].high >= c0.low) {
+              filled = true;
+              break;
+            }
+          }
+          if (!filled) {
+            keyZone = ` | BearFVG[${c2.high.toFixed(dec)}-${c0.low.toFixed(dec)}]`;
+            break;
+          }
+        }
+      }
     }
 
-    const keyZones = zoneParts.length > 0 ? ` | ${zoneParts.join(' ')}` : '';
     lines.push(
-      `• [${meta.label}·${bn}b/${sourceTag}] ${bias} ${struct} ${zoneTag}${posPct}% | SwH=${latestH.price.toFixed(dec)}(b${bOff(latestH.idx)}) SwL=${latestL.price.toFixed(dec)}(b${bOff(latestL.idx)})${brkTag}${keyZones}`
+      `• [${meta.label} · ${bn}b/${sourceTag}] Bias=${bias} Struct=${struct} SwH=${latestH.toFixed(dec)} SwL=${latestL.toFixed(dec)}${keyZone}`
     );
   }
 
-  if (lines.length === 0) {
-    return '• Hanya timeframe aktif yang saat ini tersimpan di cache (analisis penuh dilakukan di TF aktif).';
-  }
-
-  const consensus =
-    bullTfCount > bearTfCount
-      ? `Dominan BULLISH (${bullTfCount}B-${bearTfCount}S)`
-      : bearTfCount > bullTfCount
-        ? `Dominan BEARISH (${bullTfCount}B-${bearTfCount}S)`
-        : `CAMPURAN/KONFLIK (${bullTfCount}B-${bearTfCount}S)`;
-  const htfSummary = htfBiases.length > 0 ? ` | HTF: ${htfBiases.join(', ')}` : '';
-  return `• Konsensus Lintas-TF: ${consensus}${htfSummary}\n${lines.join('\n')}`;
+  return lines.length > 0
+    ? lines.join('\n')
+    : '• Hanya timeframe aktif yang saat ini tersimpan di cache (analisis penuh dilakukan di TF aktif).';
 }
 
 /**
@@ -1422,107 +1288,42 @@ function analyzeFullCandleHistory(
       ? `HASIL PINDAI FULL-HISTORY ORDER BLOCK (DARI ${n.toLocaleString('id-ID')} CANDLE, DISPLACEMENT + BELUM TERMITIGASI):\n${detectedObLines.join('\n')}`
       : '';
 
-  // Scan multiple nearest unmitigated FVGs from full history (up to 3 Bullish + 3 Bearish) with visibility flag
-  const visStartIdx = Math.max(0, n - 75);
-  let visMin = Infinity;
-  let visMax = -Infinity;
-  for (let i = visStartIdx; i < n; i++) {
-    if (candles[i].low < visMin) visMin = candles[i].low;
-    if (candles[i].high > visMax) visMax = candles[i].high;
-  }
-  const visSpan = Math.max(1e-9, visMax - visMin);
-  const visPosPct = Math.round(Math.min(100, Math.max(0, ((effectiveLivePrice - visMin) / visSpan) * 100)));
-  const visZone = visPosPct >= 62 ? 'PREMIUM' : visPosPct <= 38 ? 'DISCOUNT' : 'EQUILIBRIUM';
-  const visibleSummary = `Layar Aktif (~${Math.min(75, n)} bar): L=${visMin.toFixed(dec)} – H=${visMax.toFixed(dec)} | Posisi Harga=${visPosPct}% [${visZone}]`;
-
-  const bullFvgs: string[] = [];
-  const bearFvgs: string[] = [];
+  // Scan nearest unmitigated FVG from full history (with exact bar offset & unix timestamp)
+  let nearestBullFvg: string | null = null;
+  let nearestBearFvg: string | null = null;
   for (let i = n - 2; i >= 2; i--) {
     const c0 = candles[i - 2];
-    const mid = candles[i - 1];
     const c2 = candles[i];
-    const bullGap = c2.low - c0.high;
-    if (bullFvgs.length < 3 && bullGap >= localAvgRange * 0.25) {
+    if (!nearestBullFvg && c2.low > c0.high && c2.low - c0.high >= localAvgRange * 0.25) {
       let filled = false;
-      let partialPct = 0;
       for (let j = i + 1; j < n; j++) {
         if (candles[j].low <= c0.high) {
           filled = true;
           break;
         }
-        if (candles[j].low < c2.low) {
-          partialPct = Math.max(partialPct, Math.round(((c2.low - candles[j].low) / bullGap) * 100));
-        }
       }
       if (!filled) {
-        const visTag = i - 1 >= visStartIdx || (c2.low >= visMin && c0.high <= visMax) ? 'DI-LAYAR' : 'HIST';
-        const status = partialPct > 0 ? `TERISI ${partialPct}%` : 'FRESH';
-        bullFvgs.push(`BullFVG[${c0.high.toFixed(dec)}-${c2.low.toFixed(dec)}](bar=${barOff(i - 1)},t=${mid.time},${(bullGap / localAvgRange).toFixed(1)}ATR,${status},${visTag})`);
+        nearestBullFvg = `Bullish FVG [${c0.high.toFixed(dec)} - ${c2.low.toFixed(dec)}] (bar=${barOff(i - 1)}, t=${candles[i - 1].time})`;
       }
     }
-    const bearGap = c0.low - c2.high;
-    if (bearFvgs.length < 3 && bearGap >= localAvgRange * 0.25) {
+    if (!nearestBearFvg && c2.high < c0.low && c0.low - c2.high >= localAvgRange * 0.25) {
       let filled = false;
-      let partialPct = 0;
       for (let j = i + 1; j < n; j++) {
         if (candles[j].high >= c0.low) {
           filled = true;
           break;
         }
-        if (candles[j].high > c2.high) {
-          partialPct = Math.max(partialPct, Math.round(((candles[j].high - c2.high) / bearGap) * 100));
-        }
       }
       if (!filled) {
-        const visTag = i - 1 >= visStartIdx || (c0.low >= visMin && c2.high <= visMax) ? 'DI-LAYAR' : 'HIST';
-        const status = partialPct > 0 ? `TERISI ${partialPct}%` : 'FRESH';
-        bearFvgs.push(`BearFVG[${c2.high.toFixed(dec)}-${c0.low.toFixed(dec)}](bar=${barOff(i - 1)},t=${mid.time},${(bearGap / localAvgRange).toFixed(1)}ATR,${status},${visTag})`);
+        nearestBearFvg = `Bearish FVG [${c2.high.toFixed(dec)} - ${c0.low.toFixed(dec)}] (bar=${barOff(i - 1)}, t=${candles[i - 1].time})`;
       }
     }
-    if (bullFvgs.length >= 3 && bearFvgs.length >= 3) break;
+    if (nearestBullFvg && nearestBearFvg) break;
   }
 
-  // Scan EQH / EQL liquidity pools from swing clusters
-  const eqTol = localAvgRange * 0.4;
-  const detectEqPools = (pts: SwingPt[], kind: 'EQH/BSL' | 'EQL/SSL'): string[] => {
-    const out: string[] = [];
-    const used = new Set<number>();
-    for (let i = pts.length - 1; i >= 0 && out.length < 2; i--) {
-      if (used.has(i)) continue;
-      const base = pts[i];
-      const cluster = [base];
-      used.add(i);
-      for (let j = i - 1; j >= 0; j--) {
-        if (used.has(j)) continue;
-        if (Math.abs(pts[j].price - base.price) <= eqTol) {
-          cluster.push(pts[j]);
-          used.add(j);
-        }
-      }
-      if (cluster.length >= 2) {
-        const avgP = cluster.reduce((a, b) => a + b.price, 0) / cluster.length;
-        const newestIdx = Math.max(...cluster.map((x) => x.idx));
-        let swept = false;
-        for (let k = newestIdx + 1; k < n; k++) {
-          if (kind === 'EQH/BSL' ? candles[k].high > avgP + eqTol * 0.5 : candles[k].low < avgP - eqTol * 0.5) {
-            swept = true;
-            break;
-          }
-        }
-        out.push(`${kind}@${avgP.toFixed(dec)}(${cluster.length}x,bar=${barOff(newestIdx)},t=${candles[newestIdx].time},${swept ? 'SWEPT' : 'AKTIF'})`);
-      }
-    }
-    return out;
-  };
-  const eqPools = [
-    ...detectEqPools(swings.filter((s) => s.kind === 'H'), 'EQH/BSL'),
-    ...detectEqPools(swings.filter((s) => s.kind === 'L'), 'EQL/SSL'),
-  ];
-
-  // Scan active IFVGs across ENTIRE loaded history (strict gap >= 0.25 ATR + visibility flag)
+  // Scan active IFVGs across ENTIRE loaded history
   const allIfvgs = scanActiveIfvgs(candles, localAvgRange, effectiveLivePrice, n);
   const sortIfvg = (a: DetectedIfvg, b: DetectedIfvg) => {
-    if (a.onVisibleChart !== b.onVisibleChart) return a.onVisibleChart ? -1 : 1;
     if (a.retested !== b.retested) return a.retested ? 1 : -1;
     return a.distance - b.distance;
   };
@@ -1530,9 +1331,8 @@ function analyzeFullCandleHistory(
   const topBearIfvgs = allIfvgs.filter((x) => x.kind === 'Bear IFVG').sort(sortIfvg).slice(0, 2);
   const activeIfvgList = [...topBullIfvgs, ...topBearIfvgs].map(
     (x) =>
-      `${x.kind} (${x.kind === 'Bull IFVG' ? 'Sup' : 'Res'}) [${x.bottom.toFixed(dec)}-${x.top.toFixed(dec)}] gap=${x.gapSize.toFixed(dec)}(${x.gapAtrRatio.toFixed(1)}ATR) bar=${barOff(x.formIdx)}→flip=${barOff(x.flipIdx)} t=${x.formTime} [${x.retested ? 'RETEST' : 'FRESH'},${x.onVisibleChart ? 'DI-LAYAR' : 'HIST-LUAR-LAYAR'}]`
+      `${x.kind} (${x.kind === 'Bull IFVG' ? 'Sup' : 'Res'}) [${x.bottom.toFixed(dec)}-${x.top.toFixed(dec)}] bar=${barOff(x.formIdx)}→flip=${barOff(x.flipIdx)} t=${x.formTime} [${x.retested ? 'RETEST' : 'FRESH'}]`
   );
-  const hasVisibleIfvg = [...topBullIfvgs, ...topBearIfvgs].some((x) => x.onVisibleChart);
 
   const swingHighStr =
     recentHighs.map((s) => `${s.price.toFixed(dec)} (bar=${barOff(s.idx)}, t=${s.time})`).join(', ') || '-';
@@ -1541,57 +1341,30 @@ function analyzeFullCandleHistory(
 
   const reportParts = [
     `• Cakupan Penuh History Chart: ${n.toLocaleString('id-ID')} candle | ${rangeText} | ATR Avg Range=${avgRange.toFixed(dec)}`,
-    `• ${visibleSummary}`,
     ...(windowStats.length > 0 ? [`• Ringkasan Rentang: ${windowStats.join(' | ')}`] : []),
     `• Struktur Pasar (${n.toLocaleString('id-ID')} candle): ${structureState} | Event Terakhir: ${lastBreakText}`,
     `• Swing High Utama: ${swingHighStr}`,
     `• Swing Low Utama: ${swingLowStr}`,
-    ...(eqPools.length > 0 ? [`• Pool Likuiditas EQH/EQL Terverifikasi: ${eqPools.join(' | ')}`] : []),
-    ...((bullFvgs.length > 0 || bearFvgs.length > 0)
-      ? [`• FVG Terverifikasi (≥0.25 ATR, belum termitigasi): ${[...bullFvgs, ...bearFvgs].join(' | ')}`]
-      : [`• FVG Terverifikasi: Tidak ada FVG aktif ≥0.25 ATR.`]),
+    ...(nearestBullFvg || nearestBearFvg
+      ? [`• FVG Fresh Terdekat: ${[nearestBullFvg, nearestBearFvg].filter(Boolean).join(' | ')}`]
+      : []),
     ...(activeIfvgList.length > 0
-      ? [`• IFVG Terverifikasi (FVG Flip S/R ≥0.25 ATR)${!hasVisibleIfvg ? ' [PERHATIAN: tidak ada yang di layar 75 bar terbaru]' : ''}: ${activeIfvgList.join(' | ')}`]
-      : [`• IFVG Terverifikasi (FVG Flip S/R): KOSONG — TIDAK ADA IFVG valid pada TF ini! DILARANG mengarang/menggambar zona IFVG.`]),
+      ? [`• IFVG Aktif (FVG Flip S/R): ${activeIfvgList.join(' | ')}`]
+      : [`• IFVG Aktif (FVG Flip S/R): Tidak ada FVG yang ter-flip valid saat ini.`]),
     ...(phaseLines.length > 0 ? [`• Alur Kronologis Seluruh History (${phaseLines.length} Fase):\n${phaseLines.join('\n')}`] : []),
   ];
 
-  // Forensic per-candle anatomy on the last 14 candles (body%, upper/lower wick%, patterns)
-  const sliceCount = Math.min(14, n);
-  const startIdx = n - sliceCount;
-  const candleLines: string[] = [];
-  for (let i = startIdx; i < n; i++) {
-    const c = candles[i];
-    const prev = i > 0 ? candles[i - 1] : null;
+  // Keep last 8 candles compact so the AI stays fast and anchors drawings to full-history origins above
+  const recentSlice = candles.slice(-8);
+  const candleLines = recentSlice.map((c, i) => {
     const t = formatShortIdDateTime(c.time);
-    const range = Math.max(1e-9, c.high - c.low);
-    const body = Math.abs(c.close - c.open);
-    const uWick = Math.max(0, c.high - Math.max(c.open, c.close));
-    const lWick = Math.max(0, Math.min(c.open, c.close) - c.low);
-    const bodyPct = Math.round((body / range) * 100);
-    const uPct = Math.round((uWick / range) * 100);
-    const lPct = Math.round((lWick / range) * 100);
     const dir = c.close >= c.open ? 'BULL' : 'BEAR';
-    const tags: string[] = [];
-    if (body >= Math.max(avgBody * 1.6, localAvgRange * 0.85)) tags.push('DISP');
-    if (bodyPct <= 14) tags.push('DOJI');
-    if (lPct >= 55 && bodyPct <= 35) tags.push('PIN-BULL');
-    if (uPct >= 55 && bodyPct <= 35) tags.push('PIN-BEAR');
-    if (prev) {
-      if (c.high > prev.high && c.close < prev.high && c.close < c.open) tags.push('SWEEP-H');
-      if (c.low < prev.low && c.close > prev.low && c.close > c.open) tags.push('SWEEP-L');
-      if (c.high <= prev.high && c.low >= prev.low) tags.push('INSIDE');
-      if (c.high > prev.high && c.low < prev.low) tags.push('OUTSIDE');
-      const prevBody = Math.abs(prev.close - prev.open);
-      if (c.close > c.open && prev.close < prev.open && c.close >= prev.open && c.open <= prev.close && body > prevBody * 1.05) tags.push('ENGULF-B');
-      if (c.close < c.open && prev.close > prev.open && c.close <= prev.open && c.open >= prev.close && body > prevBody * 1.05) tags.push('ENGULF-S');
-    }
-    const barOffNum = i - (n - 1);
-    const tag = barOffNum === 0 ? '[LIVE]' : `[${barOffNum}]`;
-    candleLines.push(
-      `  ${tag} ${t}: O=${c.open.toFixed(dec)} H=${c.high.toFixed(dec)} L=${c.low.toFixed(dec)} C=${c.close.toFixed(dec)} | ${dir} b${bodyPct}% uW${uPct}% lW${lPct}%${tags.length ? ` {${tags.join(',')}}` : ''}`
-    );
-  }
+    const bodySize = Math.abs(c.close - c.open);
+    const dispTag = bodySize >= Math.max(avgBody * 1.6, localAvgRange * 0.85) ? ' DISP' : '';
+    const barIndex = recentSlice.length - 1 - i;
+    const tag = barIndex === 0 ? '[LIVE]' : `[-${barIndex}]`;
+    return `  ${tag} ${t}: O=${c.open.toFixed(dec)}, H=${c.high.toFixed(dec)}, L=${c.low.toFixed(dec)}, C=${c.close.toFixed(dec)} (${dir}${dispTag})`;
+  });
 
   return {
     candleCount: n,
@@ -2777,11 +2550,8 @@ Anda adalah MENTOR TRADING MASTERFX senior Indonesia (BUKAN AI/bot). Gunakan pan
 ${intentRule}
 ${antiRepetitionRule}
 - Jika hanya menyapa ("Halo", "Pagi", dll.), balas hangat dan singkat tanpa laporan pasar panjang.
-- Jika trader meminta menggambar objek/ilustrasi/pemandangan/kuas bebas yang tidak tersedia di 85 alat gambar chart resmi, DILARANG menolak atau mengalihkan ke analisa harga — langsung buat kodenya memakai "tool":"ai_sandbox" dengan "shapes":[...] di dalam blok \`\`\`chart-draw [...]\`\`\`.
 - Jangan mengarang rilis kalender jika Hari Ini 0 agenda, dan jangan mengarang indikator yang berstatus NONAKTIF.
-- AKURASI FORENSIK & ANTI-HALUSINASI (AI DAN CHART SATU JIWA): WAJIB verifikasi setiap IFVG, FVG, OB, BOS, CHoCH, EQH/EQL terhadap data terverifikasi di bawah ini sebelum menyebut atau menggambarnya. JIKA bagian "IFVG Terverifikasi" menyatakan KOSONG atau tidak terlihat di layar (\`HIST-LUAR-LAYAR\`), DILARANG KERAS mengarang atau menggambar zona IFVG fiktif — katakan jujur tidak ada IFVG valid yang terlihat di layar! Untuk setiap analisa lintas-timeframe, sebutkan sumber TF secara eksplisit (mis. "H4 Bear OB", "H1 Bear FVG", "M15 Bull FVG").
-- TABEL SINYAL PROFESIONAL: Jika menyertakan alat \`table\`, wajib gunakan array \`rows\`, \`cols\`, \`cells\` rapi (baris 0 = header pendek, kolom terpisah jelas tanpa koma sebagai pemisah kolom, dan TANPA baris/sel kosong).
-${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa lengkap dari SELURUH ${historyDigest.candleCount.toLocaleString('id-ID')} candle di chart (${historyDigest.rangeText}), lengkap dengan anatomi tiap candle, swing high/low, struktur BOS/CHoCH, EQH/EQL, FVG/IFVG terverifikasi, displacement, dan Order Block belum termitigasi. DILARANG mengatakan "rangkaian candle singkat", "data candle terbatas", atau menolak menetapkan area kunci ketika data di bawah sudah tersedia!` : ''}
+${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa lengkap dari SELURUH ${historyDigest.candleCount.toLocaleString('id-ID')} candle di chart (${historyDigest.rangeText}), lengkap dengan swing high/low, struktur BOS/CHoCH, displacement, dan Order Block belum termitigasi. DILARANG mengatakan "rangkaian candle singkat", "data candle terbatas", atau menolak menetapkan area kunci ketika data di bawah sudah tersedia!` : ''}
 
 ==================================================
 1. STATUS INSTRUMEN & ANALISA SELURUH RIWAYAT CANDLE (${historyDigest.candleCount.toLocaleString('id-ID')} BAR)
@@ -2792,11 +2562,11 @@ ${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa l
 • Harga Live Terkini: ${effectiveLivePrice.toFixed(dec)} (${priceDirection})
 • Day Open: ${refOpen.toFixed(dec)} | ${sessionExtremes} | 1 ${pipUnit} = ${pipInfo.pipSize}
 ${historyDigest.fullHistoryReport}
-• Anatomi Forensik 14 Candlestick Terbaru (b=body%, uW=upper wick%, lW=lower wick%; anchor gambar tetap pakai bar/t full-history di atas!):
+• 8 Candlestick Terbaru (DISP = Displacement Kuat; untuk anchor gambar gunakan bar/t full-history di atas!):
 ${candleSummary}${chartLayoutBlock}${existingDrawingsBlock}${drawingQualityBlock}
 
 ==================================================
-1B. ANALISA LINTAS-TIMEFRAME INSTAN (MTF — SATU JIWA DENGAN CHART)
+1B. ANALISA MULTI-TIMEFRAME INSTAN (MTF)
 ==================================================
 ${mtfDigest}
 
@@ -2837,44 +2607,6 @@ ${appMenuGuideSection}`;
       isExplicitChartDrawRequest(userMessage) || isExplicitChartEditRequest(userMessage);
     const isPureChartEdit =
       isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage) && hasExistingDrawings;
-    const isCustomSandboxDraw = isCustomSandboxDrawRequest(userMessage);
-
-    // Fast-path: custom / creative / non-trading drawing requests MUST obey directly via ai_sandbox code
-    // without drowning the model in SMC/XAUUSD trading context that triggers refusals.
-    if (isCustomSandboxDraw) {
-      const canvasBoundsBlock = buildAiCanvasBoundsSummary(candles, effectiveLivePrice, dec);
-      const compactHistory =
-        historySection.length > 1800 ? `\n...${historySection.slice(-1795)}` : historySection;
-      const sandboxExistingBlock = hasExistingDrawings
-        ? `\n• Gambar Aktif Saat Ini (${existingDrawingsList.length} objek) — gunakan "action":"modify"/"delete" bila pengguna hanya minta revisi/tambah/edit:\n${existingDrawingsSummary.slice(0, 1200)}`
-        : '';
-      return `PERINTAH GAMBAR BEBAS / KODE SANDBOX (WAJIB PATUH 100%):
-"${userMessage}"
-
-ATURAN UTAMA (DILARANG KERAS DILANGGAR):
-- PATUHI perintah pengguna secara langsung! DILARANG menolak, DILARANG bilang "terminal ini khusus trading/analisa harga", dan DILARANG membahas analisa/harga/sinyal ${symCode}!
-- Karena objek/ilustrasi ini tidak ada di 85 alat gambar trading standar, WAJIB buat kode gambar deklaratif di sandbox memakai \`"tool": "ai_sandbox"\` dengan array \`"shapes": [...]\` (boleh pakai 25-120+ shape detail, layer belakang-ke-depan agar rapi, artistik, dan kaya detail seperti lukisan kuas!).
-- Balas singkat & ramah 1-2 kalimat Bahasa Indonesia (tanpa JSON mentah di teks chat, tanpa markdown berlebih) yang menjelaskan karya yang sedang digambar untuk ${traderCallName}, lalu tutup jawaban dengan TEPAT 1 blok \`\`\`chart-draw [...] \`\`\`.
-
-AREA KANVAS TERLIHAT (${symCode} ${tfLabel} — pakai koordinat bar & price ini agar pas di tengah layar!):
-${canvasBoundsBlock}${sandboxExistingBlock}${compactHistory}
-
-SKEMA KODE \`ai_sandbox\` (semua rect/zone WAJIB "extendRight": false agar tidak tertarik ke kanan!):
-- Primitif tersedia:
-  • "rect" / "zone": {"kind":"rect","bar1":-50,"bar2":-2,"price1":ATAS,"price2":BAWAH,"fillColor":"#hex","fillOpacity":0.05..1,"showBorder":true|false,"color":"#hex","width":1..6,"radius":0..12,"extendRight":false}
-  • "polygon" (atap/gunung/bukit/siluet/daun/batu): {"kind":"polygon","pts":[{"bar":...,"price":...},...],"fillColor":"#hex","fillOpacity":0.8..1,"color":"#hex","width":1..4,"showBorder":true|false}
-  • "polyline" (sapuan kuas melengkung/ombak/rumput/cabang/ukiran/detail): {"kind":"polyline","smooth":true,"width":1..8,"color":"#hex","pts":[{"bar":...,"price":...},...]}
-  • "circle" (matahari/bulan/roda/buah): {"kind":"circle","bar1":PUSAT,"bar2":TEPI,"price1":PUSAT,"price2":PUSAT,"fillColor":"#hex","fillOpacity":0.95,"showBorder":false}
-  • "ellipse" (awan/semak/tajuk pohon/danau): {"kind":"ellipse","bar1":KIRI,"bar2":KANAN,"price1":ATAS,"price2":BAWAH,"fillColor":"#hex","fillOpacity":0.85,"showBorder":false}
-  • "line" / "arrow" (tiang soko guru/pilar/pagar/sinar/burung/jendela/kisi-kisi): {"kind":"line","bar1":...,"bar2":...,"price1":...,"price2":...,"color":"#hex","width":1..6,"style":"solid"|"dashed"|"dotted"}
-  • "text" / "badge": {"kind":"text","bar":...,"price":...,"label":"...","textColor":"#hex","fontSize":9..14,"bold":true}
-- Susun berurutan: 1) langit/gradasi & matahari/awan → 2) gunung/bukit/alam jauh → 3) tanah/halaman/sungai/jalan → 4) struktur utama objek (mis. pendopo, dinding, tiang, atap bertingkat/tumpang khas joglo) → 5) detail halus (pintu, jendela, kisi kayu, pohon, rumput, burung, sapuan kuas highlight/bayangan).
-- Pastikan JSON valid 100% (tanpa komentar //, tanpa trailing comma, semua key & string pakai kutip ganda "").
-- Keluarkan TEPAT 1 blok:
-\`\`\`chart-draw
-[{"tool":"ai_sandbox","label":"Judul Karya","extendRight":false,"shapes":[...]}]
-\`\`\``;
-    }
 
     // Fast-path: pure edit commands keep full conversation continuity + drawing defect diagnostics
     if (isPureChartEdit) {
@@ -2901,8 +2633,8 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     const activeProvider = aiConfigService.getState().provider;
     const isProviderRich = activeProvider === 'deatcode' || activeProvider === 'xemarux';
     const maxTotalChars = isChartDrawOrEdit
-      ? isProviderRich ? 19500 : 14500
-      : isProviderRich ? 14000 : 10500;
+      ? isProviderRich ? 17500 : 13000
+      : isProviderRich ? 12500 : 9600;
     const reservedHistory =
       historySection.length > 2800 ? `\n...${historySection.slice(-2795)}` : historySection;
     const tailBlock = `${reservedHistory ? `\n${reservedHistory}` : ''}\n${closingReminder}`;
