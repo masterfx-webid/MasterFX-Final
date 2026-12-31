@@ -79,7 +79,6 @@ const NewsHubView = lazy(() => import('./components/NewsHubView').then((m) => ({
 const JournalTradingView = lazy(() => import('./components/JournalTradingView').then((m) => ({ default: m.JournalTradingView })));
 const MessagesView = lazy(() => import('./components/MessagesView').then((m) => ({ default: m.MessagesView })));
 const SignalsView = lazy(() => import('./components/SignalsView').then((m) => ({ default: m.SignalsView })));
-const MappingView = lazy(() => import('./components/MappingView').then((m) => ({ default: m.MappingView })));
 const ChartSettingsPage = lazy(() => import('./components/ChartSettingsPage').then((m) => ({ default: m.ChartSettingsPage })));
 const SmcMtfModal = lazy(() => import('./components/SmcMtfModal').then((m) => ({ default: m.SmcMtfModal })));
 const ChartSnapshotModal = lazy(() => import('./components/ChartSnapshotModal').then((m) => ({ default: m.ChartSnapshotModal })));
@@ -124,7 +123,6 @@ const MasterFxAiModal = lazy(() => import('./components/MasterFxAiModal').then((
 const AiSettingsPage = lazy(() => import('./components/AiSettingsPage').then((m) => ({ default: m.AiSettingsPage })));
 import { ChatMessage } from './services/aiChatService';
 import { AI_PLAN_STROKE_ID_PREFIX } from './utils/aiChartDrawingEngine';
-import { useAutoMappingController } from './hooks/useAutoMappingController';
 const OnboardingLandingPage = lazy(() => import('./components/OnboardingLandingPage').then((m) => ({ default: m.OnboardingLandingPage })));
 import { AlertCircle, ChevronLeft, Megaphone, RefreshCw, Users, X } from 'lucide-react';
 import {
@@ -162,13 +160,6 @@ const BrokerHmrModal = lazy(() => import('./components/BrokerHmrModal').then((m)
 import { evaluateBrokerHmrStatus } from './services/brokerHmrService';
 import { BTN_PRIMARY_FINTECH } from './utils/buttonStyles';
 import { ChartOrderDraft } from './components/BacktestChartOrderOverlay';
-import {
-  AutoMappingOrderPlan,
-  classifyOrderKind,
-  formatOrderKindLabel,
-  formatOrderTicketText,
-  orderKindToDraftSpec,
-} from './services/aiAutoMappingService';
 import {
   BacktestExecutionEvent,
   calculatePositionPnl,
@@ -363,7 +354,6 @@ export default function App() {
       ) {
         return 'news';
       }
-      if (p.includes('/mapping')) return 'mapping';
       if (p.includes('/signals') || p.includes('/sinyal')) return 'signals';
       if (p.includes('/journal') || p.includes('/jurnal')) return 'journal';
       if (p.includes('/messages') || p.includes('/pesan')) return 'messages';
@@ -729,16 +719,9 @@ export default function App() {
   }, []);
 
   const handleApplyAiChartDrawings = useCallback(
-    (
-      symbolId: string,
-      strokes: PenStroke[],
-      options?: { animate?: boolean; navigateToChart?: boolean }
-    ) => {
-      const shouldNavigate = options?.navigateToChart !== false;
-      if (shouldNavigate) {
-        setIsAiAnalysisOpen(false);
-        setActiveTab('chart');
-      }
+    (symbolId: string, strokes: PenStroke[], options?: { animate?: boolean }) => {
+      setIsAiAnalysisOpen(false);
+      setActiveTab('chart');
       if (penHistoryActionsRef.current?.replaceAiPlanStrokes) {
         penHistoryActionsRef.current.replaceAiPlanStrokes(symbolId, strokes, {
           animate: options?.animate !== false,
@@ -764,13 +747,10 @@ export default function App() {
     (
       symbolId: string,
       nextStrokes: PenStroke[],
-      options?: { animateIds?: string[]; label?: string; navigateToChart?: boolean }
+      options?: { animateIds?: string[]; label?: string }
     ) => {
-      const shouldNavigate = options?.navigateToChart !== false;
-      if (shouldNavigate) {
-        setIsAiAnalysisOpen(false);
-        setActiveTab('chart');
-      }
+      setIsAiAnalysisOpen(false);
+      setActiveTab('chart');
       if (penHistoryActionsRef.current?.applyAllPenStrokes) {
         penHistoryActionsRef.current.applyAllPenStrokes(symbolId, nextStrokes, options);
         return;
@@ -1324,10 +1304,6 @@ export default function App() {
           setActiveTab('news');
           return;
         }
-        if (tabParam === 'mapping') {
-          setActiveTab('mapping');
-          return;
-        }
         if (tabParam === 'signals' || tabParam === 'vps') {
           setActiveTab('signals');
           setSignalsDeepLinkRequest({
@@ -1490,8 +1466,7 @@ export default function App() {
       } else if (p.includes('/tv') || p.includes('/live')) {
         setNewsSubTab('tv');
         setActiveTab('news');
-      } else if (p.includes('/mapping')) setActiveTab('mapping');
-      else if (p.includes('/signals') || p.includes('/sinyal')) setActiveTab('signals');
+      } else if (p.includes('/signals') || p.includes('/sinyal')) setActiveTab('signals');
       else if (p.includes('/journal') || p.includes('/jurnal')) setActiveTab('journal');
       else if (p.includes('/messages') || p.includes('/pesan')) setActiveTab('messages');
       else if (p.includes('/account') || p.includes('/akun')) setActiveTab('account');
@@ -6237,38 +6212,6 @@ export default function App() {
     return dayOpenPrice;
   }, [isReplayActive, visibleCandles, currentSymbol, activeLivePrice, dayOpenPrice]);
 
-  const {
-    autoMappingEnabled,
-    autoMappingRunning,
-    runAutoMappingNow,
-    cancelAutoMappingRun,
-  } = useAutoMappingController({
-    currentSymbol,
-    livePrice: activeLivePrice,
-    dayOpenPrice: activeDayOpenPrice,
-    granularity,
-    candles: visibleCandles,
-    smcData,
-    smcSettings,
-    chartSettings,
-    newsHeadlines: newsHeadlines && newsHeadlines.length > 0 ? newsHeadlines : newsPreloader.getHeadlines(currentSymbol.code),
-    upcomingEvents: economicEvents,
-    existingPenStrokes: penHistoryState.strokes,
-    isDarkTheme: isDark,
-    isHistoryReady,
-    onApplyAiChartDrawings: handleApplyAiChartDrawings,
-    onApplyAllChartDrawings: handleApplyAllChartDrawings,
-  });
-
-  const existingAiMappingStrokes = React.useMemo(
-    () =>
-      penHistoryState.strokes.filter(
-        (s) => typeof s.id === 'string' && s.id.startsWith(AI_PLAN_STROKE_ID_PREFIX)
-      ),
-    [penHistoryState.strokes]
-  );
-  const existingAiMappingCount = existingAiMappingStrokes.length;
-
   // Seed / reset liveBrokerQuote immediately when switching symbol or broker session
   useEffect(() => {
     if (!journalSession || isReplayActive) {
@@ -6900,162 +6843,6 @@ export default function App() {
     ]
   );
 
-  const pendingMappingOrderRef = useRef<{
-    symbolId: string;
-    draft: QuickOrderChartDraft;
-  } | null>(null);
-
-  const handleCopyMappingToOrder = useCallback(
-    (payload: {
-      symbolId?: string;
-      symbolCode?: string;
-      granularity?: number;
-      strokes?: PenStroke[];
-      orderPlan?: AutoMappingOrderPlan | null;
-      navigateOnly?: boolean;
-    }) => {
-      const activePool = activeAvailableSymbolsRef.current;
-      const targetSymbol =
-        (payload.symbolId
-          ? activePool.find((s) => s.id === payload.symbolId) ||
-            findAnySymbol(payload.symbolId, activePool) ||
-            findSymbolById(payload.symbolId)
-          : null) ||
-        (payload.symbolCode ? findAnySymbol(payload.symbolCode, activePool) : null) ||
-        currentSymbolRef.current;
-
-      const isSymbolChanged = targetSymbol.id !== currentSymbolRef.current.id;
-
-      // 1. Exit replay/cut mode cleanly so copied mapping & order reflect live chart
-      if (isReplayActiveRef.current) {
-        isReplayActiveRef.current = false;
-        setIsReplayActive(false);
-      }
-      setIsCutMode(false);
-      setIsPlaying(false);
-      setIsAiAnalysisOpen(false);
-
-      // 2. Switch symbol if mapping belongs to a different pair
-      if (isSymbolChanged) {
-        handleSelectSymbol(targetSymbol);
-      }
-
-      // 3. Copy the mapping strokes directly onto the live chart
-      if (Array.isArray(payload.strokes) && payload.strokes.length > 0) {
-        handleApplyAiChartDrawings(targetSymbol.id, payload.strokes, {
-          animate: true,
-          navigateToChart: true,
-        });
-      } else {
-        setActiveTab('chart');
-      }
-
-      if (payload.navigateOnly || !payload.orderPlan) {
-        showBacktestToast(
-          'success',
-          `Mapping ${targetSymbol.code} disalin ke chart live.`
-        );
-        return;
-      }
-
-      const plan = payload.orderPlan;
-      // 4. Resolve live reference price and re-classify Market / Limit / Stop accurately
-      const refLivePx = !isSymbolChanged
-        ? activeLivePrice && activeLivePrice > 0
-          ? activeLivePrice
-          : activeBrokerSpread?.bid && activeBrokerSpread.bid > 0
-            ? activeBrokerSpread.bid
-            : targetSymbol.defaultPrice ?? plan.entryPrice
-        : null;
-
-      const effectiveKind =
-        refLivePx !== null
-          ? classifyOrderKind(plan.side, plan.entryPrice, refLivePx, targetSymbol.decimals)
-          : plan.orderKind;
-      const spec = orderKindToDraftSpec(effectiveKind);
-
-      const baseEntryPx =
-        spec.orderMode === 'market' && refLivePx !== null
-          ? spec.side === 'BUY' && activeBrokerSpread
-            ? refLivePx + Math.max(0, activeBrokerSpread.spreadPrice)
-            : refLivePx
-          : plan.entryPrice;
-      const entryPx = Number(baseEntryPx.toFixed(targetSymbol.decimals));
-
-      let validTp =
-        plan.takeProfit !== null && Number.isFinite(plan.takeProfit) && plan.takeProfit > 0
-          ? Number(plan.takeProfit.toFixed(targetSymbol.decimals))
-          : null;
-      let validSl =
-        plan.stopLoss !== null && Number.isFinite(plan.stopLoss) && plan.stopLoss > 0
-          ? Number(plan.stopLoss.toFixed(targetSymbol.decimals))
-          : null;
-
-      if (spec.side === 'BUY') {
-        if (validTp !== null && validTp <= entryPx) validTp = null;
-        if (validSl !== null && validSl >= entryPx) validSl = null;
-      } else {
-        if (validTp !== null && validTp >= entryPx) validTp = null;
-        if (validSl !== null && validSl <= entryPx) validSl = null;
-      }
-
-      const lots = Math.max(
-        0.01,
-        Math.min(100, Number((backtestAccount.defaultLots || 0.1).toFixed(2)))
-      );
-
-      const draft: QuickOrderChartDraft = {
-        side: spec.side,
-        orderMode: spec.orderMode,
-        pendingType: spec.pendingType,
-        entryPrice: entryPx,
-        lots,
-        takeProfit: validTp,
-        stopLoss: validSl,
-      };
-
-      setChartOrderDraft(null);
-      if (isSymbolChanged) {
-        pendingMappingOrderRef.current = { symbolId: targetSymbol.id, draft };
-      } else {
-        pendingMappingOrderRef.current = null;
-        setNewOrderDraft(draft);
-      }
-
-      // 5. Copy clean order ticket text to clipboard (non-blocking)
-      try {
-        const ticket = formatOrderTicketText(
-          {
-            ...plan,
-            entryPrice: entryPx,
-            stopLoss: validSl,
-            takeProfit: validTp,
-            orderKind: effectiveKind,
-          },
-          refLivePx
-        );
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(ticket).catch(() => {});
-        }
-      } catch {
-        // ignore clipboard permission errors
-      }
-
-      showBacktestToast(
-        'success',
-        `Mapping disalin · ${formatOrderKindLabel(effectiveKind)} @ ${formatPrice(entryPx, targetSymbol.decimals)} siap diorder.`
-      );
-    },
-    [
-      handleSelectSymbol,
-      handleApplyAiChartDrawings,
-      activeLivePrice,
-      activeBrokerSpread,
-      backtestAccount.defaultLots,
-      showBacktestToast,
-    ]
-  );
-
   const handleChangeBacktestDefaultLots = useCallback((lots: number) => {
     const safe = Math.max(0.01, Math.min(100, Number(lots.toFixed(2))));
     setBacktestAccount((prev) => ({ ...prev, defaultLots: safe }));
@@ -7637,15 +7424,6 @@ export default function App() {
 
   useEffect(() => {
     setChartOrderDraft(null);
-    if (
-      pendingMappingOrderRef.current &&
-      pendingMappingOrderRef.current.symbolId === currentSymbol.id
-    ) {
-      const next = pendingMappingOrderRef.current.draft;
-      pendingMappingOrderRef.current = null;
-      setNewOrderDraft(next);
-      return;
-    }
     setNewOrderDraft(null);
   }, [currentSymbol.id]);
 
@@ -8128,29 +7906,6 @@ export default function App() {
           />
         </div>
 
-        {/* AI AUTO-MAPPING CHART LIVE */}
-        {activeTab === 'mapping' && (
-          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
-            <Suspense fallback={null}>
-              <MappingView
-                isActive={true}
-                currentSymbol={currentSymbol}
-                livePrice={activeLivePrice}
-                granularity={granularity}
-                existingAiDrawingCount={existingAiMappingCount}
-                existingAiStrokes={existingAiMappingStrokes}
-                onRunNow={runAutoMappingNow}
-                onCancelRun={cancelAutoMappingRun}
-                onClearAiMappings={() => handleClearAiExecutionPlan(currentSymbol.id)}
-                onNavigateToChart={() => setActiveTab('chart')}
-                onOpenAiSettings={() => setIsAiSettingsOpen(true)}
-                onOpenPairPicker={handleOpenPairPage}
-                onCopyMappingToOrder={handleCopyMappingToOrder}
-              />
-            </Suspense>
-          </div>
-        )}
-
         {/* AUTO SIGNAL & SIGNAL HISTORY (unmounted when inactive to free low-RAM mobile memory) */}
         {activeTab === 'signals' && (
           <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
@@ -8438,8 +8193,6 @@ export default function App() {
                           onSelectTab={handleSelectTab}
                           isChartTab={true}
                           communityUnreadCount={communityUnread.totalUnreadCount}
-                          autoMappingEnabled={autoMappingEnabled}
-                          autoMappingRunning={autoMappingRunning}
                         />
                       ) : undefined
                     }
@@ -8478,8 +8231,6 @@ export default function App() {
                 onSelectTab={handleSelectTab}
                 isChartTab={activeTab === 'chart'}
                 communityUnreadCount={communityUnread.totalUnreadCount}
-                autoMappingEnabled={autoMappingEnabled}
-                autoMappingRunning={autoMappingRunning}
               />
             </div>
           )}

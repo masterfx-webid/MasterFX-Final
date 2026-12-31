@@ -75,14 +75,6 @@ export function cleanAiResponseText(raw: string): string {
     return full;
   });
 
-  // Preserve non-chart-draw code fences (HTML, SVG, JS, Python, Pine, MQL, etc.) verbatim
-  const preservedCodeBlocks: string[] = [];
-  text = text.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (full, lang: string, body: string) => {
-    const idx = preservedCodeBlocks.length;
-    preservedCodeBlocks.push(`\`\`\`${lang || ''}\n${body}\`\`\``);
-    return `\n__MFX_CODE_BLOCK_${idx}__\n`;
-  });
-
   // Decode Unicode escapes like \u003c, \u003e, etc. (with or without multiple backslashes)
   text = text
     .replace(/\\+u003c/gi, '<')
@@ -108,7 +100,7 @@ export function cleanAiResponseText(raw: string): string {
   text = text.replace(/<\/?[a-zA-Z0-9]+(?:\s+[^>]*)?>/gi, '');
   text = text.replace(/<[^>]*>/g, '');
 
-  // Remove stray markdown code fence markers if any
+  // Remove markdown code fence blocks if any
   text = text.replace(/```[a-zA-Z]*\n?/g, '').replace(/```/g, '');
   // Remove markdown heading hashes (### Title -> Title)
   text = text.replace(/^#{1,6}\s*/gm, '');
@@ -135,14 +127,6 @@ export function cleanAiResponseText(raw: string): string {
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-
-  // Restore preserved code blocks verbatim
-  if (preservedCodeBlocks.length > 0) {
-    text = text.replace(/__MFX_CODE_BLOCK_(\d+)__/g, (_m, iStr: string) => {
-      const idx = Number(iStr);
-      return preservedCodeBlocks[idx] || '';
-    });
-  }
 
   // Restore preserved chart-draw blocks verbatim AFTER punctuation/whitespace cleanup
   if (preservedDrawBlocks.length > 0) {

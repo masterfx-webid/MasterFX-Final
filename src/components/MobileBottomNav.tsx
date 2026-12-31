@@ -3,7 +3,6 @@ import { NavigationTab } from '../types';
 import {
   BarChart2,
   Bot,
-  Layers,
   Newspaper,
   BookOpen,
   Users,
@@ -40,8 +39,6 @@ export interface MobileBottomNavProps {
   isChartTab?: boolean;
   variant?: 'floating' | 'inline';
   communityUnreadCount?: number;
-  autoMappingEnabled?: boolean;
-  autoMappingRunning?: boolean;
 }
 
 interface NavItem {
@@ -54,7 +51,6 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'account', tab: 'account', label: 'Akun', icon: AccountGridIcon, title: 'Menu Akun Trading & Simulasi' },
-  { id: 'mapping', tab: 'mapping', label: 'Mapping', icon: Layers, title: 'AI Auto-Mapping Chart Live' },
   { id: 'chart', tab: 'chart', label: 'Chart', icon: BarChart2, title: 'Grafik Interaktif' },
   { id: 'signals', tab: 'signals', label: 'Robot', icon: Bot, title: 'Robot Trading & Auto Signal' },
   { id: 'news', tab: 'news', label: 'News', icon: Newspaper, title: 'Berita, Kalender Ekonomi & Live TV' },
@@ -67,8 +63,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
   onSelectTab,
   variant = 'floating',
   communityUnreadCount = 0,
-  autoMappingEnabled = false,
-  autoMappingRunning = false,
 }) => {
   const triggerHaptic = () => {
     try {
@@ -94,10 +88,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
       className={
         isInline
           ? 'pointer-events-auto relative w-full h-[40px] bg-transparent touch-manipulation'
-          : 'pointer-events-auto relative w-full max-w-3xl mx-auto h-[52px] px-1 rounded-full fintech-capsule !bg-white/[0.97] dark:!bg-[#131722]/[0.97] touch-manipulation'
+          : 'pointer-events-auto relative w-full max-w-3xl mx-auto h-[52px] px-1.5 rounded-full fintech-capsule touch-manipulation'
       }
     >
-      <div className="relative grid grid-cols-7 items-center h-full">
+      <div className="relative grid grid-cols-6 items-center h-full">
         {NAV_ITEMS.map((item, idx) => {
           const Icon = item.icon;
           const isActive = idx === activeIndex;
@@ -115,7 +109,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
               aria-label={item.title}
               aria-current={isActive ? 'page' : undefined}
               className={`relative z-10 min-w-0 flex flex-col items-center justify-center rounded-full touch-manipulation select-none ${
-                isInline ? 'gap-[2px] px-0.5 h-[36px]' : 'gap-[2px] px-0.5 h-[42px]'
+                isInline ? 'gap-[2px] px-1 h-[36px]' : 'gap-[2px] h-[42px]'
               } cursor-pointer transition-colors duration-150 active:scale-95 ${
                 isActive
                   ? 'text-[#ea580c] dark:text-[#fb923c]'
@@ -125,19 +119,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
               <span className="relative inline-flex items-center justify-center shrink-0">
                 <Icon
                   className={`${
-                    isInline ? 'w-[15.5px] h-[15.5px]' : 'w-[17px] h-[17px]'
+                    isInline ? 'w-[16px] h-[16px]' : 'w-[18px] h-[18px]'
                   } shrink-0`}
                 />
-                {item.id === 'mapping' && (autoMappingEnabled || autoMappingRunning) && (
-                  <span
-                    aria-label="Auto-Mapping aktif"
-                    className={`absolute -top-0.5 -right-1 w-[7px] h-[7px] rounded-full border border-white dark:border-[#131722] ${
-                      autoMappingRunning
-                        ? 'bg-[#ea580c] animate-ping'
-                        : 'bg-[#089981]'
-                    }`}
-                  />
-                )}
                 {item.id === 'messages' && communityUnreadCount > 0 && (
                   <span
                     aria-label={`${communityUnreadCount} pesan belum dibaca`}
@@ -150,8 +134,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
               <span
                 className={`relative ${
                   isInline
-                    ? 'text-[8.5px] leading-none tracking-tight'
-                    : 'text-[8.75px] leading-none tracking-tight'
+                    ? 'text-[9px] leading-none tracking-tight'
+                    : 'text-[9.5px] leading-none tracking-tight'
                 } whitespace-nowrap ${
                   isActive ? 'font-bold' : 'font-medium'
                 }`}

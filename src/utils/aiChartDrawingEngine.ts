@@ -449,7 +449,7 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  * GAYA VISUAL HARMONIS TEMA CANDLE: Semua garis/trendline/ray/fib/panah WAJIB tipis "width":1. Semua box/zona/rectangle/circle/ellipse/triangle WAJIB "showBorder":false dengan fill transparan halus ("fillOpacity":0.10-0.16). JANGAN memaksa warna hex manual oranye/coklat — gunakan "tone" agar warna OTOMATIS mengikuti warna candle aktif trader: "tone":"bull" (warna candle naik), "tone":"bear" (warna candle turun), "tone":"neutral" (tinta netral kontras untuk struktur/BOS/CHoCH/tabel), "tone":"gold" (emas halus HTF/likuiditas), "tone":"violet" (ungu halus Fib/Harmonic/IFVG).`,
     `  * KONSISTENSI & AKURASI WAJIB (CEK SEBELUM EMIT): (1) Status Premium/Discount WAJIB memakai "Active Dealing Range" (swing leg terakhir), BUKAN tertukar dengan rentang all-time! (2) Narasi HTF Bias & skor B/S di tabel WAJIB selaras 100% dengan data MTF & Konfluensi (dilarang menulis "Bear" bila skor menunjukkan mayoritas Bull). (3) Dilarang menggambar Setup Counter-Trend (mis. Short saat CHoCH Bull + Bull FVG fresh kuat) kecuali secara eksplisit diberi alasan sweep/konfirmasi & invalidasi ketat. (4) Untuk zona/level lintas timeframe (mis. H1/H4/D1), selalu sertakan tag TF pada label (mis. "H1 OB", "H4 BSL", "M15 FVG"). (5) Tabel WAJIB tanpa baris kosong dan tanpa tanda koma sebagai pemisah kolom (pakai array "cells" bersih sesuai jumlah "rows"x"cols").`,
     `- Pastikan setiap gambar cocok 100% dengan analisa & angka harga pada jawabanmu.`,
-    `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai "ai_sandbox" ("polygon", "polyline", "rect" dengan "extendRight":false, "circle", "ellipse", "line", "text", "smooth":true, warna hex nyata, "fillOpacity":0.45-0.95, "showBorder":true/false, "width":1.5-3) dan/atau alat resmi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve").`,
+    `- Gunakan "ai_sandbox" HANYA jika benar-benar tidak dapat diwakili oleh ke-85 alat resmi di atas.`,
     editHint,
   ]
     .filter(Boolean)
@@ -476,58 +476,6 @@ export function isExplicitChartEditRequest(userMessage: string): boolean {
       userMessage
     );
   return mentionsEditVerb && mentionsDrawingTarget;
-}
-
-export interface CreativeDrawCanvasBounds {
-  barLeft: number;
-  barRight: number;
-  barCenter: number;
-  barSpan: number;
-  priceBottom: number;
-  priceTop: number;
-  priceCenter: number;
-  priceSpan: number;
-  decimals: number;
-}
-
-/**
- * Computes clean visible chart canvas coordinates (bar offsets & price range)
- * so the AI can compose creative/freehand illustrations (joglo, landscape, logo, diagram)
- * neatly centered inside the viewport without distorting the chart scale.
- */
-export function buildCreativeDrawCanvasBounds(
-  candles: Candle[],
-  decimals: number
-): CreativeDrawCanvasBounds | null {
-  if (!Array.isArray(candles) || candles.length === 0) return null;
-  const slice = candles.slice(-60);
-  let low = Infinity;
-  let high = -Infinity;
-  for (const c of slice) {
-    if (Number.isFinite(c.low) && c.low < low) low = c.low;
-    if (Number.isFinite(c.high) && c.high > high) high = c.high;
-  }
-  if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) return null;
-  const rawSpan = high - low;
-  const priceBottom = Number((low + rawSpan * 0.08).toFixed(decimals));
-  const priceTop = Number((high - rawSpan * 0.08).toFixed(decimals));
-  const priceSpan = Math.max(priceTop - priceBottom, rawSpan * 0.5);
-  const priceCenter = Number(((priceBottom + priceTop) / 2).toFixed(decimals));
-  const visibleBars = Math.max(24, Math.min(54, slice.length - 2));
-  const barRight = -3;
-  const barLeft = -(barRight * -1 + visibleBars - 4);
-  const barCenter = Math.round((barLeft + barRight) / 2);
-  return {
-    barLeft,
-    barRight,
-    barCenter,
-    barSpan: barRight - barLeft,
-    priceBottom,
-    priceTop,
-    priceCenter,
-    priceSpan: Number(priceSpan.toFixed(decimals)),
-    decimals,
-  };
 }
 
 /** Concise layout map telling AI where active candles live and which corners are empty for tables/notes. */
@@ -1049,8 +997,6 @@ function resolveIndonesianColorName(input: string): string | undefined {
   if (/\b(putih|white)\b/.test(s)) return '#e2e8f0';
   if (/\b(hitam|black|gelap)\b/.test(s)) return '#131722';
   if (/\b(abu|abu-abu|gray|grey|slate|netral)\b/.test(s)) return '#64748b';
-  if (/\b(coklat|cokelat|brown|kayu|wood|tan|sienna|terracotta|genteng)\b/.test(s)) return '#8b5a2b';
-  if (/\b(krem|cream|beige)\b/.test(s)) return '#e7d5b8';
   return undefined;
 }
 
@@ -1829,32 +1775,20 @@ function normalizeSandboxPrimitive(
   if (anchors.length === 0) return null;
 
   const isFilledShape = SANDBOX_FILLED_KIND_SET.has(resolvedKind);
-  const resolvedWidth =
-    typeof raw.width === 'number' && Number.isFinite(raw.width)
-      ? Math.max(0.5, Math.min(8, raw.width))
-      : 1;
-  const resolvedShowBorder =
-    typeof raw.showBorder === 'boolean'
-      ? raw.showBorder
-      : isFilledShape
-        ? false
-        : undefined;
 
   return {
     kind: resolvedKind,
     color: raw.color || defaultColor,
     fillColor: raw.fillColor || raw.color || defaultFillColor,
     fillOpacity:
-      typeof raw.fillOpacity === 'number' && raw.fillOpacity >= 0
-        ? raw.fillOpacity === 0
-          ? 0
-          : Math.max(0.04, Math.min(0.98, raw.fillOpacity))
+      typeof raw.fillOpacity === 'number' && raw.fillOpacity > 0
+        ? Math.max(0.06, Math.min(0.85, raw.fillOpacity))
         : isFilledShape
           ? 0.16
           : 0,
-    width: resolvedWidth,
+    width: 1,
     style: lineStyle,
-    showBorder: resolvedShowBorder,
+    showBorder: isFilledShape ? false : undefined,
     label: raw.label,
     sublabel: raw.sublabel,
     textColor: raw.textColor,
@@ -1916,27 +1850,16 @@ function convertCommandToPenStroke(
     const allAnchors = normalizedShapes.flatMap((sh) => sh.points);
     const boundingPoints = allAnchors.slice(0, 200).map((a) => makePoint(a.time ?? null, a.price));
 
-    const hasAnyExtendingRect = normalizedShapes.some(
-      (sh) => (sh.kind === 'zone' || sh.kind === 'rect') && sh.extendRight !== false
-    );
-    const shouldStayBounded =
-      cmd.extendRight === false ||
-      (typeof cmd.bar2 === 'number' && cmd.bar2 < -2) ||
-      !hasAnyExtendingRect;
-
     return {
       id: makeStrokeId(symbolId, 'sandbox', idx),
       type: 'free',
       toolId: SANDBOX_TOOL_ID,
       color,
-      width: typeof cmd.width === 'number' ? Math.max(0.5, Math.min(8, cmd.width)) : 1,
+      width: 1,
       lineStyle,
       lineOpacity: typeof cmd.opacity === 'number' ? Math.max(0.1, Math.min(1, cmd.opacity)) : 1,
       fillColor,
-      fillOpacity:
-        typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0
-          ? Math.max(0.06, Math.min(0.98, cmd.fillOpacity))
-          : 0.16,
+      fillOpacity: typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0 ? Math.max(0.06, Math.min(0.85, cmd.fillOpacity)) : 0.16,
       showBorder: false,
       showLabel: Boolean(labelText),
       labelText: labelText || 'AI Diagram',
@@ -1944,9 +1867,10 @@ function convertCommandToPenStroke(
       fontSize: typeof cmd.fontSize === 'number' ? Math.max(8, Math.min(18, cmd.fontSize)) : 9.5,
       textBold: cmd.bold !== false,
       points: boundingPoints,
-      extendBarsForward: shouldStayBounded
-        ? 0
-        : Math.max(AI_DRAWING_FORWARD_BARS, typeof cmd.bar2 === 'number' ? Math.round(cmd.bar2) : AI_DRAWING_FORWARD_BARS),
+      extendBarsForward:
+        typeof cmd.bar2 === 'number' && cmd.bar2 < -2
+          ? 0
+          : Math.max(AI_DRAWING_FORWARD_BARS, typeof cmd.bar2 === 'number' ? Math.round(cmd.bar2) : AI_DRAWING_FORWARD_BARS),
       sandboxShapes: normalizedShapes,
     };
   }
@@ -2257,38 +2181,23 @@ function convertCommandToPenStroke(
 
     if (builtPts.length >= 2) {
       const isBorderlessMulti = isBorderlessAiBoxTool(toolId, toolMeta.baseType);
-      const isFreehandOrShape =
-        toolId === 'brush' ||
-        toolId === 'highlighter' ||
-        toolId === 'path' ||
-        toolId === 'polyline' ||
-        toolId === 'curve' ||
-        toolId === 'double_curve' ||
-        toolId === 'arc' ||
-        toolId === 'triangle' ||
-        toolId === 'circle' ||
-        toolId === 'ellipse';
-      const resolvedMultiWidth =
-        isFreehandOrShape && typeof cmd.width === 'number' && Number.isFinite(cmd.width)
-          ? Math.max(0.5, Math.min(8, cmd.width))
-          : 1;
       return {
         id: makeStrokeId(symbolId, toolId, idx),
         type: toolMeta.baseType,
         toolId,
         color,
-        width: resolvedMultiWidth,
+        width: 1,
         lineStyle: cmd.style ? lineStyle : 'SOLID',
         lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.94,
         fillEnabled: cmd.fillEnabled !== false,
         fillColor,
         fillOpacity:
           typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0
-            ? Math.max(0.06, Math.min(0.98, cmd.fillOpacity))
+            ? Math.max(0.06, Math.min(0.85, cmd.fillOpacity))
             : isDark
               ? 0.18
               : 0.15,
-        showBorder: typeof cmd.showBorder === 'boolean' ? cmd.showBorder : isBorderlessMulti ? false : true,
+        showBorder: isBorderlessMulti ? false : true,
         showLabel: Boolean(labelText),
         labelText,
         textColor: cmd.textColor || color,
@@ -2412,42 +2321,24 @@ function convertCommandToPenStroke(
     }
   }
 
-  const isCreative2Pt =
-    toolId === 'rectangle' ||
-    toolId === 'rotated_rectangle' ||
-    toolId === 'circle' ||
-    toolId === 'ellipse' ||
-    toolId === 'triangle' ||
-    toolId === 'arc' ||
-    toolId === 'curve' ||
-    toolId === 'double_curve' ||
-    toolId === 'brush' ||
-    toolId === 'highlighter' ||
-    toolId === 'path' ||
-    toolId === 'polyline';
-  const resolved2PtWidth =
-    isCreative2Pt && typeof cmd.width === 'number' && Number.isFinite(cmd.width)
-      ? Math.max(0.5, Math.min(8, cmd.width))
-      : 1;
-
   return {
     id: makeStrokeId(symbolId, toolId, idx),
     type: toolMeta.baseType,
     toolId,
     ...originMeta,
     color,
-    width: resolved2PtWidth,
+    width: 1,
     lineStyle: cmd.style ? lineStyle : 'SOLID',
     lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.94,
     fillEnabled: cmd.fillEnabled !== false,
     fillColor,
     fillOpacity:
       typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0
-        ? Math.max(0.06, Math.min(0.98, cmd.fillOpacity))
+        ? Math.max(0.06, Math.min(0.85, cmd.fillOpacity))
         : effectiveDark
           ? 0.16
           : 0.13,
-    showBorder: typeof cmd.showBorder === 'boolean' ? cmd.showBorder : isBorderless2Pt ? false : true,
+    showBorder: isBorderless2Pt ? false : true,
     showLabel: Boolean(labelText),
     labelText,
     textColor: cmd.textColor || color,
@@ -2458,7 +2349,7 @@ function convertCommandToPenStroke(
     extendLeft: typeof cmd.extendLeft === 'boolean' ? cmd.extendLeft : toolId === 'extended_line',
     extendRight: typeof cmd.extendRight === 'boolean' ? cmd.extendRight : toolId === 'ray' || toolId === 'extended_line',
     ...(isForwardZone
-      ? { extendBarsForward: hasExplicitHistoricalEnd || cmd.extendRight === false ? 0 : forwardTargetBars }
+      ? { extendBarsForward: hasExplicitHistoricalEnd ? 0 : forwardTargetBars }
       : {}),
     arrowHead: toolId === 'arrow' || toolId === 'arrow_marker',
     rightArrow: toolId === 'arrow' || toolId === 'arrow_marker',
