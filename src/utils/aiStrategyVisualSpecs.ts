@@ -276,7 +276,7 @@ export function buildStrategyVisualReference(
     !hasExplicitSetupRequest && effectiveSpecs.some((s) => s.suppressAutoRrBox);
 
   const lines: string[] = [
-    `REFERENSI VISUAL INSTITUSIONAL WAJIB (MULTI-SUMBER STANDAR TRADINGVIEW/LUXALGO/ICT — BUKAN PRESET BAWAAN):`,
+    `KONTRAK RENDER KANVAS & REFERENSI VISUAL (PRIORITASKAN REFERENSI WEB LIVE di blok <live_web_references> sebagai sumber utama metodologi, definisi, dan aturan strategi — gunakan panduan di bawah hanya sebagai format koordinat & primitif kanvas agar hasil gambar tajam dan profesional!):`,
     ...effectiveSpecs.map((spec) =>
       [`▸ ${spec.title}:`, ...spec.rules.map((r) => `  - ${r}`)].join('\n')
     ),

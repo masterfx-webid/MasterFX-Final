@@ -3174,6 +3174,35 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         });
       }
 
+      if (Array.isArray(data?.liveResearch?.sources) && data.liveResearch.sources.length > 0) {
+        const srcs = data.liveResearch.sources as Array<{
+          source?: string;
+          title?: string;
+          url?: string;
+          scrapedFullPage?: boolean;
+        }>;
+        const sourceNames = Array.from(
+          new Set(srcs.map((s) => String(s.source || '').trim()).filter(Boolean))
+        ).join(', ');
+        const scrapedCount = srcs.filter((s) => s.scrapedFullPage).length;
+        const rMs =
+          typeof data.liveResearch.elapsedMs === 'number'
+            ? `${Math.round(data.liveResearch.elapsedMs)} ms`
+            : '';
+        emit({
+          stage: 'SCAN',
+          level: 'success',
+          message: `Riset web live: ${srcs.length} referensi (${sourceNames || 'Web'})`,
+          detail: [
+            scrapedCount > 0 ? `${scrapedCount} halaman di-scrape penuh` : 'ringkasan pencarian live',
+            data.liveResearch.fromCache ? 'cache riset 5 mnt' : rMs,
+            data.liveResearch.query ? `query: "${String(data.liveResearch.query).slice(0, 60)}"` : '',
+          ]
+            .filter(Boolean)
+            .join(' • '),
+        });
+      }
+
       emit({
         stage: 'PARSE',
         level: 'info',

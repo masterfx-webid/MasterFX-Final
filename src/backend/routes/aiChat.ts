@@ -1,6 +1,11 @@
 import { errorResponse, corsHeadersForRequest } from '../utils';
 import { Env } from '../types';
 import { generateWithXemarux } from './xemarux';
+import {
+  fetchLiveStrategyReferences,
+  shouldRunLiveStrategyResearch,
+  type LiveStrategyResearchResult,
+} from '../services/liveStrategyScraper';
 
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
@@ -275,6 +280,7 @@ export async function generateWithActiveAi(
 export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<Response> {
   try {
     let prompt = '';
+    let userMessage = '';
     let symbol = '';
     let analysisType = '';
     let requestedXemaruxModelParam = '';
@@ -283,6 +289,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       try {
         const body = await req.json();
         prompt = typeof body?.prompt === 'string' ? body.prompt : '';
+        userMessage = typeof body?.userMessage === 'string' ? body.userMessage.trim() : '';
         symbol = typeof body?.symbol === 'string' ? body.symbol : '';
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
         requestedXemaruxModelParam =
@@ -294,6 +301,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     if (!prompt) {
       prompt = url.searchParams.get('prompt') || '';
+      userMessage = url.searchParams.get('userMessage') || userMessage;
       symbol = url.searchParams.get('symbol') || symbol;
       analysisType = url.searchParams.get('analysisType') || analysisType;
     }
@@ -302,7 +310,23 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       return errorResponse('Parameter prompt diperlukan', 400);
     }
 
-    const aiRes = await generateWithActiveAi(req, prompt.trim(), {
+    // Live multi-source web scraping for trading strategy methodology & visual conventions
+    let liveResearch: LiveStrategyResearchResult | null = null;
+    const researchTarget = userMessage || prompt.slice(0, 400);
+    if (shouldRunLiveStrategyResearch(researchTarget)) {
+      try {
+        liveResearch = await fetchLiveStrategyReferences(researchTarget, symbol || undefined);
+      } catch {
+        liveResearch = null;
+      }
+    }
+
+    const effectivePrompt =
+      liveResearch && liveResearch.promptBlock
+        ? `${prompt.trim()}\n\n${liveResearch.promptBlock}`
+        : prompt.trim();
+
+    const aiRes = await generateWithActiveAi(req, effectivePrompt, {
       env,
       preferredProvider: 'xemarux',
       xemaruxModel: requestedXemaruxModelParam,
@@ -352,6 +376,21 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       analysisType,
       timestamp: new Date().toISOString(),
       xemaruxAccount: aiRes.xemaruxAccount,
+      ...(liveResearch && liveResearch.sources.length > 0
+        ? {
+            liveResearch: {
+              query: liveResearch.query,
+              elapsedMs: liveResearch.elapsedMs,
+              fromCache: liveResearch.fromCache,
+              sources: liveResearch.sources.map((s) => ({
+                source: s.source,
+                title: s.title,
+                url: s.url,
+                scrapedFullPage: s.scrapedFullPage,
+              })),
+            },
+          }
+        : {}),
       ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
     };
 
