@@ -2156,11 +2156,52 @@ function extractChartDrawFromToolCalls(message: any): string {
   return `\`\`\`chart-draw\n${JSON.stringify(commands.slice(0, 200))}\n\`\`\``;
 }
 
+const CONTINUATION_PROMPT =
+  'Lanjutkan langsung tepat dari akhir teks di atas sampai selesai sepenuhnya. Jangan mengulang kata atau bagian yang sudah tertulis, jangan beri pengantar atau permintaan maaf, dan pertahankan format yang sama (jika sedang di tengah tabel Markdown atau blok kode, selesaikan baris dan penutupnya sampai tuntas).';
+
+function isLengthFinishReason(reason: string): boolean {
+  const r = String(reason || '').trim().toLowerCase();
+  return r === 'length' || r === 'max_tokens' || r === 'max_output_tokens' || r === 'incomplete';
+}
+
+function isNormalStopReason(reason: string): boolean {
+  const r = String(reason || '').trim().toLowerCase();
+  return (
+    r === 'stop' ||
+    r === 'end_turn' ||
+    r === 'stop_sequence' ||
+    r === 'tool_calls' ||
+    r === 'function_call' ||
+    r === 'content_filter'
+  );
+}
+
+function findExactSuffixPrefixOverlap(existing: string, incoming: string): number {
+  if (!existing || !incoming) return 0;
+  const maxCheck = Math.min(existing.length, incoming.length, 400);
+  for (let len = maxCheck; len >= 4; len--) {
+    if (existing.endsWith(incoming.slice(0, len))) {
+      return len;
+    }
+  }
+  return 0;
+}
+
+function couldBeSuffixPrefixOverlap(existing: string, pendingPrefix: string): boolean {
+  if (!existing || !pendingPrefix || pendingPrefix.length > 240) return false;
+  const tail = existing.slice(-400);
+  const idx = tail.indexOf(pendingPrefix);
+  if (idx === -1) return false;
+  // Wait only if pendingPrefix could still grow to match the END of existing
+  return idx + pendingPrefix.length <= tail.length;
+}
+
 function parseSseOrJsonCompletion(rawText: string, contentType: string): {
   text: string;
   resolvedModel: string;
   promptTokens: number;
   completionTokens: number;
+  finishReason: string;
 } {
   const trimmed = (rawText || '').trim();
   const looksLikeSse =
@@ -2172,6 +2213,7 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
     let resolvedModel = '';
     let promptTokens = 0;
     let completionTokens = 0;
+    let finishReason = '';
     const lines = trimmed.split(/\r?\n/);
     for (const line of lines) {
       const cleanLine = line.trim();
@@ -2182,6 +2224,14 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
         const chunk = JSON.parse(payload);
         if (typeof chunk?.model === 'string' && chunk.model.trim()) {
           resolvedModel = chunk.model.trim();
+        }
+        const fr =
+          chunk?.choices?.[0]?.finish_reason ??
+          chunk?.choices?.[0]?.stop_reason ??
+          chunk?.delta?.stop_reason ??
+          chunk?.stop_reason;
+        if (typeof fr === 'string' && fr) {
+          finishReason = fr;
         }
         const delta = chunk?.choices?.[0]?.delta?.content ?? chunk?.delta?.text ?? chunk?.choices?.[0]?.text;
         if (typeof delta === 'string') text += delta;
@@ -2198,6 +2248,7 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
       resolvedModel,
       promptTokens,
       completionTokens,
+      finishReason,
     };
   }
 
@@ -2205,7 +2256,7 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
   try {
     data = JSON.parse(trimmed) as Record<string, any>;
   } catch {
-    return { text: '', resolvedModel: '', promptTokens: 0, completionTokens: 0 };
+    return { text: '', resolvedModel: '', promptTokens: 0, completionTokens: 0, finishReason: '' };
   }
 
   const choiceMsg = data?.choices?.[0]?.message;
@@ -2234,11 +2285,19 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
     text = `${text}\n\n${toolDrawBlock}`.trim();
   }
 
+  const finishReason = String(
+    data?.choices?.[0]?.finish_reason ??
+      data?.choices?.[0]?.stop_reason ??
+      data?.stop_reason ??
+      ''
+  ).trim();
+
   return {
     text,
     resolvedModel: typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : '',
     promptTokens: Number(data?.usage?.prompt_tokens ?? data?.usage?.input_tokens) || 0,
     completionTokens: Number(data?.usage?.completion_tokens ?? data?.usage?.output_tokens) || 0,
+    finishReason,
   };
 }
 
@@ -2599,24 +2658,22 @@ export async function generateWithXemarux(
 }
 
 export interface XemaruxStreamCallbacks {
-  onMeta?: (info: { model: string; modelName: string; fallbackFrom?: string }) => void;
+  onMeta?: (info: {
+    model: string;
+    modelName: string;
+    fallbackFrom?: string;
+    preserveStream?: boolean;
+  }) => void;
+  onContinue?: (info: {
+    model: string;
+    reason: 'length' | 'stalled' | 'incomplete';
+    attempt: number;
+  }) => void;
   onTextDelta?: (delta: string) => void;
   onReasoningDelta?: (delta: string) => void;
 }
 
-async function callXemaruxCompletionStream(params: {
-  gatewayUrl: string;
-  apiKey: string;
-  model: XemaruxModelMeta;
-  prompt: string;
-  systemPrompt: string;
-  parentSignal?: AbortSignal;
-  firstTokenTimeoutMs: number;
-  totalTimeoutMs: number;
-  reasoningEffort?: 'low' | 'medium' | 'high';
-  onTextDelta?: (delta: string) => void;
-  onReasoningDelta?: (delta: string) => void;
-}): Promise<
+type XemaruxStreamAttemptResult =
   | {
       ok: true;
       text: string;
@@ -2624,6 +2681,11 @@ async function callXemaruxCompletionStream(params: {
       promptTokens: number;
       completionTokens: number;
       elapsedMs: number;
+      finishReason: string;
+      sawDone: boolean;
+      truncated: boolean;
+      stalled: boolean;
+      incomplete: boolean;
     }
   | {
       ok: false;
@@ -2633,17 +2695,38 @@ async function callXemaruxCompletionStream(params: {
       retryable?: boolean;
       emittedAny?: boolean;
       emittedTextLen?: number;
-    }
-> {
+      emittedText?: string;
+      finishReason?: string;
+      stalled?: boolean;
+      promptTokens?: number;
+      completionTokens?: number;
+      resolvedModel?: string;
+    };
+
+async function callXemaruxCompletionStream(params: {
+  gatewayUrl: string;
+  apiKey: string;
+  model: XemaruxModelMeta;
+  prompt: string;
+  systemPrompt: string;
+  messagesOverride?: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  parentSignal?: AbortSignal;
+  firstTokenTimeoutMs: number;
+  totalTimeoutMs?: number;
+  reasoningEffort?: 'low' | 'medium' | 'high';
+  onTextDelta?: (delta: string) => void;
+  onReasoningDelta?: (delta: string) => void;
+}): Promise<XemaruxStreamAttemptResult> {
   const {
     gatewayUrl,
     apiKey,
     model,
     prompt,
     systemPrompt,
+    messagesOverride,
     parentSignal,
     firstTokenTimeoutMs,
-    totalTimeoutMs,
+    totalTimeoutMs = 0,
     reasoningEffort,
     onTextDelta,
     onReasoningDelta,
@@ -2661,7 +2744,10 @@ async function callXemaruxCompletionStream(params: {
   let reasoningLen = 0;
   let upstreamStreamError = '';
   let finishReason = '';
-  const idleTimeoutMs = isReasoningModel ? 120_000 : 90_000;
+  let sawDone = false;
+  // Fast stall detection once text has started streaming so we auto-continue quickly instead of hanging
+  const thinkingIdleTimeoutMs = isReasoningModel ? 75_000 : 50_000;
+  const streamingIdleTimeoutMs = 35_000;
 
   const readUpstreamErrorDetail = async (resp: Response): Promise<string> => {
     try {
@@ -2706,24 +2792,47 @@ async function callXemaruxCompletionStream(params: {
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     const resetIdleTimer = () => {
       if (idleTimer) clearTimeout(idleTimer);
+      const waitMs = emittedTextLen > 0 ? streamingIdleTimeoutMs : thinkingIdleTimeoutMs;
       idleTimer = setTimeout(() => {
         timedOutReason = 'idle';
         controller.abort();
-      }, idleTimeoutMs);
+      }, waitMs);
     };
-    const totalTimer = setTimeout(() => {
-      timedOutReason = 'total';
-      controller.abort();
-    }, totalTimeoutMs);
+    const totalTimer =
+      totalTimeoutMs > 0
+        ? setTimeout(() => {
+            timedOutReason = 'total';
+            controller.abort();
+          }, totalTimeoutMs)
+        : null;
     const onAbort = () => controller.abort();
     parentSignal?.addEventListener('abort', onAbort, { once: true });
 
-    const messages = useSystemRole
-      ? [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: prompt },
-        ]
-      : [{ role: 'user', content: `${systemPrompt}\n\n${prompt}` }];
+    const messages = messagesOverride
+      ? useSystemRole
+        ? messagesOverride
+        : (() => {
+            const sysParts = messagesOverride
+              .filter((m) => m.role === 'system')
+              .map((m) => m.content)
+              .join('\n\n')
+              .trim();
+            const rest = messagesOverride
+              .filter((m) => m.role !== 'system')
+              .map((m) => ({ ...m }));
+            if (sysParts && rest.length > 0 && rest[0].role === 'user') {
+              rest[0].content = `${sysParts}\n\n${rest[0].content}`;
+            } else if (sysParts) {
+              rest.unshift({ role: 'user', content: sysParts });
+            }
+            return rest;
+          })()
+      : useSystemRole
+        ? [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: prompt },
+          ]
+        : [{ role: 'user', content: `${systemPrompt}\n\n${prompt}` }];
 
     const body: Record<string, any> = {
       model: model.id,
@@ -2746,7 +2855,9 @@ async function callXemaruxCompletionStream(params: {
         clearTimeout(idleTimer);
         idleTimer = null;
       }
-      clearTimeout(totalTimer);
+      if (totalTimer) {
+        clearTimeout(totalTimer);
+      }
       parentSignal?.removeEventListener('abort', onAbort);
     };
 
@@ -2932,6 +3043,11 @@ async function callXemaruxCompletionStream(params: {
       promptTokens: parsed.promptTokens,
       completionTokens: parsed.completionTokens,
       elapsedMs,
+      finishReason: parsed.finishReason || 'stop',
+      sawDone: true,
+      truncated: isLengthFinishReason(parsed.finishReason),
+      stalled: false,
+      incomplete: false,
     };
   }
 
@@ -2951,6 +3067,7 @@ async function callXemaruxCompletionStream(params: {
         };
       }
       emittedAny = true;
+      emittedTextLen += text.length;
       onTextDelta?.(text);
       const elapsedMs = Math.max(1, Date.now() - startedAt);
       recordXemaruxModelSuccess(model.id, elapsedMs);
@@ -2961,6 +3078,11 @@ async function callXemaruxCompletionStream(params: {
         promptTokens: parsed.promptTokens,
         completionTokens: parsed.completionTokens,
         elapsedMs,
+        finishReason: parsed.finishReason || 'stop',
+        sawDone: true,
+        truncated: isLengthFinishReason(parsed.finishReason),
+        stalled: false,
+        incomplete: false,
       };
     } catch {
       cleanupTimers();
@@ -2992,7 +3114,11 @@ async function callXemaruxCompletionStream(params: {
       if (!cleanLine || cleanLine.startsWith(':')) return;
       if (!cleanLine.startsWith('data:')) return;
       const payload = cleanLine.slice(5).trim();
-      if (!payload || payload === '[DONE]') return;
+      if (!payload) return;
+      if (payload === '[DONE]') {
+        sawDone = true;
+        return;
+      }
       try {
         const chunk = JSON.parse(payload);
         if (chunk?.error) {
@@ -3013,8 +3139,13 @@ async function callXemaruxCompletionStream(params: {
           completionTokens = Number(chunk.usage.completion_tokens ?? chunk.usage.output_tokens) || completionTokens;
         }
         const choice = chunk?.choices?.[0];
-        if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
-          finishReason = choice.finish_reason;
+        const fr =
+          choice?.finish_reason ??
+          choice?.stop_reason ??
+          chunk?.delta?.stop_reason ??
+          chunk?.stop_reason;
+        if (typeof fr === 'string' && fr) {
+          finishReason = fr;
         }
         const deltaObj = choice?.delta;
 
@@ -3028,6 +3159,7 @@ async function callXemaruxCompletionStream(params: {
             clearTimeout(firstTimer);
           }
           reasoningLen += reasoningDelta.length;
+          resetIdleTimer();
           onReasoningDelta?.(reasoningDelta);
         }
 
@@ -3046,6 +3178,7 @@ async function callXemaruxCompletionStream(params: {
           }
           fullText += textDelta;
           emittedTextLen += textDelta.length;
+          resetIdleTimer();
           onTextDelta?.(textDelta);
         }
 
@@ -3061,6 +3194,7 @@ async function callXemaruxCompletionStream(params: {
                 emittedAny = true;
                 clearTimeout(firstTimer);
               }
+              resetIdleTimer();
               onTextDelta?.(argChunk);
             }
           }
@@ -3073,9 +3207,8 @@ async function callXemaruxCompletionStream(params: {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      resetIdleTimer();
       const decoded = decoder.decode(value, { stream: true });
-      if (rawFallbackBuf.length < 2_000_000) rawFallbackBuf += decoded;
+      if (rawFallbackBuf.length < 20_000_000) rawFallbackBuf += decoded;
       buffer += decoded;
       let nlIdx = buffer.indexOf('\n');
       while (nlIdx !== -1) {
@@ -3097,24 +3230,48 @@ async function callXemaruxCompletionStream(params: {
         error: 'Permintaan dibatalkan oleh klien.',
         emittedAny,
         emittedTextLen,
+        emittedText: fullText,
+        finishReason,
+        promptTokens,
+        completionTokens,
+        resolvedModel,
       };
     }
     const reason = getTimedOutReason();
-    if (emittedTextLen > 24 && !reason) {
-      // Partial stream ended early after delivering real content — salvage cleanly
-    } else {
-      recordXemaruxModelFailure(model.id, 30_000);
+    if (emittedTextLen > 0) {
+      // Partial stream stopped/stalled after emitting real content — mark stalled/incomplete so orchestrator auto-continues
+      const elapsedMs = Math.max(1, Date.now() - startedAt);
       return {
-        ok: false,
-        status: reason ? 504 : 502,
-        error: reason
-          ? 'Permintaan ke XemaruX timeout. Mencoba model lain.'
-          : upstreamStreamError || 'Aliran respons XemaruX terputus.',
-        retryable: emittedTextLen <= 24,
-        emittedAny,
-        emittedTextLen,
+        ok: true,
+        text: stripThinkingTags(fullText),
+        resolvedModel: resolvedModel || model.id,
+        promptTokens,
+        completionTokens,
+        elapsedMs,
+        finishReason,
+        sawDone,
+        truncated: isLengthFinishReason(finishReason),
+        stalled: Boolean(reason),
+        incomplete: true,
       };
     }
+    recordXemaruxModelFailure(model.id, 30_000);
+    return {
+      ok: false,
+      status: reason ? 504 : 502,
+      error: reason
+        ? 'Permintaan ke XemaruX timeout. Mencoba model lain.'
+        : upstreamStreamError || 'Aliran respons XemaruX terputus.',
+      retryable: true,
+      emittedAny,
+      emittedTextLen,
+      emittedText: fullText,
+      finishReason,
+      stalled: Boolean(reason),
+      promptTokens,
+      completionTokens,
+      resolvedModel,
+    };
   } finally {
     cleanupTimers();
   }
@@ -3138,16 +3295,19 @@ async function callXemaruxCompletionStream(params: {
       resolvedModel = parsed.resolvedModel || resolvedModel;
       promptTokens = parsed.promptTokens || promptTokens;
       completionTokens = parsed.completionTokens || completionTokens;
+      finishReason = parsed.finishReason || finishReason;
+      sawDone = true;
+      emittedTextLen += fullText.length;
       onTextDelta?.(fullText);
     }
   }
 
-  const cleanedText = stripThinkingTags(fullText).trim();
-  if (!cleanedText || isDegenerateXemaruxResponse(cleanedText)) {
+  const cleanedText = stripThinkingTags(fullText);
+  if (!cleanedText.trim() || (!messagesOverride && isDegenerateXemaruxResponse(cleanedText))) {
     recordXemaruxModelFailure(model.id, 45_000);
     const errDetail = upstreamStreamError
       ? upstreamStreamError
-      : reasoningLen > 0 && finishReason === 'length'
+      : reasoningLen > 0 && isLengthFinishReason(finishReason)
         ? `Model "${model.id}" kehabisan batas token saat berpikir. Mencoba model lain.`
         : reasoningLen > 0
           ? `Model "${model.id}" terputus saat berpikir sebelum menghasilkan jawaban. Mencoba model lain.`
@@ -3159,8 +3319,18 @@ async function callXemaruxCompletionStream(params: {
       retryable: emittedTextLen <= 24,
       emittedAny,
       emittedTextLen,
+      emittedText: fullText,
+      finishReason,
+      promptTokens,
+      completionTokens,
+      resolvedModel,
     };
   }
+
+  const truncated = isLengthFinishReason(finishReason);
+  const incomplete =
+    Boolean(upstreamStreamError) ||
+    (!isNormalStopReason(finishReason) && !sawDone && !truncated);
 
   const elapsedMs = Math.max(1, Date.now() - startedAt);
   recordXemaruxModelSuccess(model.id, elapsedMs);
@@ -3171,6 +3341,11 @@ async function callXemaruxCompletionStream(params: {
     promptTokens,
     completionTokens,
     elapsedMs,
+    finishReason,
+    sawDone,
+    truncated,
+    stalled: false,
+    incomplete,
   };
 }
 
@@ -3283,25 +3458,178 @@ export async function streamWithXemarux(
       systemPrompt,
       parentSignal: activeSignal,
       firstTokenTimeoutMs: i === 0 ? 60_000 : 35_000,
-      totalTimeoutMs: 600_000,
+      totalTimeoutMs: 0,
       reasoningEffort: options.reasoningEffort,
       onTextDelta: options.onTextDelta,
       onReasoningDelta: options.onReasoningDelta,
     });
 
     if (result.ok) {
-      const priceIn = candidate.priceInput || 0;
-      const priceOut = candidate.priceOutput || 0;
+      let accumulatedText = result.text;
+      let totalPromptTokens = result.promptTokens;
+      let totalCompletionTokens = result.completionTokens;
+      let totalElapsedMs = result.elapsedMs;
+      let activeCandidate = candidate;
+      let activeResolvedModel = result.resolvedModel;
+      let needsContinue = result.truncated || result.stalled || result.incomplete;
+      let lastContinueReason: 'length' | 'stalled' | 'incomplete' = result.truncated
+        ? 'length'
+        : result.stalled
+          ? 'stalled'
+          : 'incomplete';
+
+      // Seamless unlimited auto-continuation loop: stops only when the model finishes genuinely,
+      // the user cancels, or consecutive continuation attempts make zero forward progress.
+      let continuationAttempt = 0;
+      let zeroProgressStreak = 0;
+      let candidateOrder = [candidate, ...candidateModels.filter((m) => m.id !== candidate.id)];
+      let contModelIdx = 0;
+
+      while (needsContinue && !activeSignal?.aborted && zeroProgressStreak < 3) {
+        continuationAttempt += 1;
+        const contModel = candidateOrder[contModelIdx % candidateOrder.length];
+        options.onContinue?.({
+          model: contModel.id,
+          reason: lastContinueReason,
+          attempt: continuationAttempt,
+        });
+        if (contModel.id !== activeCandidate.id) {
+          options.onMeta?.({
+            model: contModel.id,
+            modelName: contModel.name || contModel.id,
+            fallbackFrom: activeCandidate.id,
+            preserveStream: true,
+          });
+        }
+
+        // Overlap-safe streaming emitter for the continuation chunk
+        const tailSnapshot = accumulatedText;
+        let prefixDecided = false;
+        let pendingPrefix = '';
+        let emittedDeltaThisRound = '';
+
+        const flushPendingPrefix = (force: boolean) => {
+          if (prefixDecided || !pendingPrefix) return;
+          if (!force && couldBeSuffixPrefixOverlap(tailSnapshot, pendingPrefix)) {
+            return;
+          }
+          const overlap = findExactSuffixPrefixOverlap(tailSnapshot, pendingPrefix);
+          if (overlap > 0) {
+            const rest = pendingPrefix.slice(overlap);
+            pendingPrefix = '';
+            prefixDecided = true;
+            if (rest) {
+              emittedDeltaThisRound += rest;
+              options.onTextDelta?.(rest);
+            }
+            return;
+          }
+          const emitStr = pendingPrefix;
+          pendingPrefix = '';
+          prefixDecided = true;
+          emittedDeltaThisRound += emitStr;
+          options.onTextDelta?.(emitStr);
+        };
+
+        const contResult = await callXemaruxCompletionStream({
+          gatewayUrl: catalog.gatewayUrl,
+          apiKey: session.record.apiKey,
+          model: contModel,
+          prompt,
+          systemPrompt,
+          messagesOverride: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: prompt },
+            { role: 'assistant', content: accumulatedText },
+            { role: 'user', content: CONTINUATION_PROMPT },
+          ],
+          parentSignal: activeSignal,
+          firstTokenTimeoutMs: contModelIdx === 0 ? 45_000 : 30_000,
+          totalTimeoutMs: 0,
+          reasoningEffort: options.reasoningEffort,
+          onTextDelta: (delta) => {
+            if (!delta) return;
+            if (!prefixDecided) {
+              pendingPrefix += delta;
+              flushPendingPrefix(false);
+            } else {
+              emittedDeltaThisRound += delta;
+              options.onTextDelta?.(delta);
+            }
+          },
+          onReasoningDelta: options.onReasoningDelta,
+        });
+
+        flushPendingPrefix(true);
+
+        if (activeSignal?.aborted) {
+          break;
+        }
+
+        if (!contResult.ok) {
+          const contFail = contResult as Extract<XemaruxStreamAttemptResult, { ok: false }>;
+          if (contFail.fatalAuthOrBilling) {
+            // Preserve already delivered partial text rather than discarding the response
+            break;
+          }
+          zeroProgressStreak += 1;
+          contModelIdx += 1;
+          lastContinueReason = contFail.stalled ? 'stalled' : 'incomplete';
+          continue;
+        }
+
+        const appendedText = emittedDeltaThisRound;
+        totalPromptTokens += contResult.promptTokens;
+        totalCompletionTokens += contResult.completionTokens;
+        totalElapsedMs += contResult.elapsedMs;
+        activeCandidate = contModel;
+        activeResolvedModel = contResult.resolvedModel || activeResolvedModel;
+
+        if (appendedText.trim().length === 0) {
+          zeroProgressStreak += 1;
+          if (!contResult.truncated && !contResult.stalled && !contResult.incomplete) {
+            needsContinue = false;
+            break;
+          }
+          contModelIdx += 1;
+          lastContinueReason = contResult.truncated
+            ? 'length'
+            : contResult.stalled
+              ? 'stalled'
+              : 'incomplete';
+          continue;
+        }
+
+        zeroProgressStreak = 0;
+        accumulatedText += appendedText;
+        needsContinue = contResult.truncated || contResult.stalled || contResult.incomplete;
+        lastContinueReason = contResult.truncated
+          ? 'length'
+          : contResult.stalled
+            ? 'stalled'
+            : 'incomplete';
+        if (contResult.stalled || contResult.incomplete) {
+          // Rotate to a healthy backup on the next attempt if this model keeps stalling
+          contModelIdx += 1;
+        } else {
+          // Keep using the same working model for clean multi-part continuations
+          candidateOrder = [contModel, ...candidateOrder.filter((m) => m.id !== contModel.id)];
+          contModelIdx = 0;
+        }
+      }
+
+      const priceIn = activeCandidate.priceInput || 0;
+      const priceOut = activeCandidate.priceOutput || 0;
       const costUsd =
-        (result.promptTokens / 1_000_000) * priceIn +
-        (result.completionTokens / 1_000_000) * priceOut;
+        (totalPromptTokens / 1_000_000) * priceIn +
+        (totalCompletionTokens / 1_000_000) * priceOut;
 
       session.record.usageLogs.push({
         dateKey: toDateKeyUtc(new Date()),
-        model: candidate.id,
-        resolved: result.resolvedModel,
-        promptTokens: result.promptTokens,
-        completionTokens: result.completionTokens,
+        model: activeCandidate.id,
+        resolved: activeResolvedModel,
+        promptTokens: totalPromptTokens,
+        completionTokens: totalCompletionTokens,
         costUsd,
       });
       await saveUsageLogs(
@@ -3318,28 +3646,20 @@ export async function streamWithXemarux(
 
       return {
         ok: true,
-        text: result.text,
-        model: candidate.id,
-        modelName: candidate.name || candidate.id,
-        ...(candidate.id !== primaryModelId ? { fallbackFrom: primaryModelId } : {}),
-        elapsedMs: result.elapsedMs,
+        text: accumulatedText,
+        model: activeCandidate.id,
+        modelName: activeCandidate.name || activeCandidate.id,
+        ...(activeCandidate.id !== primaryModelId ? { fallbackFrom: primaryModelId } : {}),
+        elapsedMs: totalElapsedMs,
         account: accRes.ok ? accRes.account : session.record.lastAccount,
-        promptTokens: result.promptTokens || undefined,
-        completionTokens: result.completionTokens || undefined,
+        promptTokens: totalPromptTokens || undefined,
+        completionTokens: totalCompletionTokens || undefined,
         setCookieHeader: refreshed.setCookieHeader,
         sessionToken: refreshed.sessionToken,
       };
     }
 
-    const fail = result as {
-      ok: false;
-      status: number;
-      error: string;
-      fatalAuthOrBilling?: boolean;
-      retryable?: boolean;
-      emittedAny?: boolean;
-      emittedTextLen?: number;
-    };
+    const fail = result as Extract<XemaruxStreamAttemptResult, { ok: false }>;
     lastError = { status: fail.status, error: fail.error };
     if (fail.fatalAuthOrBilling) {
       if (fail.status === 401) {

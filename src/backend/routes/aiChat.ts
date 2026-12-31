@@ -291,7 +291,6 @@ interface AiStreamJob {
 
 const AI_STREAM_JOB_MAX_COUNT = 200;
 const AI_STREAM_JOB_TTL_MS = 5 * 60_000;
-const AI_STREAM_JOB_MAX_AGE_MS = 30 * 60_000;
 const AI_STREAM_PING_MS = 4_000;
 
 const aiStreamJobs = new Map<string, AiStreamJob>();
@@ -345,13 +344,7 @@ function pruneAiStreamJobs(): void {
   const now = Date.now();
   for (const [id, job] of aiStreamJobs.entries()) {
     const expiredDone = job.done && job.finishedAt && now - job.finishedAt > AI_STREAM_JOB_TTL_MS;
-    const expiredAge = now - job.createdAt > AI_STREAM_JOB_MAX_AGE_MS;
-    if (expiredDone || expiredAge) {
-      if (!job.done) {
-        try {
-          job.abortController.abort();
-        } catch {}
-      }
+    if (expiredDone) {
       aiStreamJobs.delete(id);
     }
   }
@@ -676,6 +669,16 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                 model: info.model,
                 modelName: info.modelName,
                 ...(info.fallbackFrom ? { fallbackFrom: info.fallbackFrom } : {}),
+                ...(info.preserveStream ? { preserveStream: true } : {}),
+              });
+            },
+            onContinue: (info) => {
+              pushJobEvent(job, {
+                type: 'continuing',
+                jobId: job.id,
+                model: info.model,
+                reason: info.reason,
+                attempt: info.attempt,
               });
             },
             onReasoningDelta: (delta) => {

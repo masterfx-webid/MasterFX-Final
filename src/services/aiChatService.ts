@@ -99,6 +99,7 @@ export interface AiStreamChunkPayload {
   model?: string;
   modelName?: string;
   fallbackFrom?: string;
+  preserveStream?: boolean;
 }
 
 export interface AiSendOptions {
@@ -3280,28 +3281,29 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       let data: any = {};
 
       if (resp.ok && wantStream && contentType.includes('text/event-stream') && resp.body) {
-        // Uninterrupted SSE streaming with transparent resume & partial-output salvage
+        // Uninterrupted SSE streaming with unlimited transparent resume & partial-output salvage
         let lastSeq = 0;
         let streamError: { status?: number; message?: string } | null = null;
         let donePayload: any = null;
         let currentResp: Response = resp;
         let reconnectAttempts = 0;
-        const maxReconnects = 20;
+        let consecutiveFetchFailures = 0;
         let accumulatedStreamText = '';
         let resolvedStreamModel = selectedModel;
         let resolvedStreamModelName = selectedModel;
+        const streamIdleTimeoutMs = 120_000;
 
         const handleSseLine = (rawLine: string) => {
           const clean = rawLine.trim();
           if (!clean) return;
           if (clean.startsWith(':')) {
-            resetIdleTimer(90_000);
+            resetIdleTimer(streamIdleTimeoutMs);
             return;
           }
           if (!clean.startsWith('data:')) return;
           const payloadStr = clean.slice(5).trim();
           if (!payloadStr || payloadStr === '[DONE]') return;
-          resetIdleTimer(90_000);
+          resetIdleTimer(streamIdleTimeoutMs);
           try {
             const evt = JSON.parse(payloadStr);
             if (evt?.jobId && typeof evt.jobId === 'string') {
@@ -3323,10 +3325,29 @@ ${buildAiChartDrawPromptInstruction(true)}`;
             if (evt?.type === 'start') {
               return;
             }
+            if (evt?.type === 'continuing') {
+              const reasonLabel =
+                evt.reason === 'length'
+                  ? 'mencapai batas keluaran segmen'
+                  : evt.reason === 'stalled'
+                    ? 'aliran sempat terhenti'
+                    : 'koneksi terpotong';
+              emit({
+                stage: 'RETRY',
+                level: 'warn',
+                message: `Melanjutkan respons otomatis (${String(evt.model || resolvedStreamModel)}, bagian ${Number(evt.attempt) || 1})`,
+                detail: `Alasan: ${reasonLabel}`,
+                meta: {
+                  model: String(evt.model || resolvedStreamModel),
+                },
+              });
+              return;
+            }
             if (evt?.type === 'model' && evt.model) {
               resolvedStreamModel = String(evt.model);
               resolvedStreamModelName = evt.modelName ? String(evt.modelName) : resolvedStreamModel;
-              if (evt.fallbackFrom) {
+              const shouldPreserve = Boolean(evt.preserveStream) || accumulatedStreamText.length > 0;
+              if (evt.fallbackFrom && !shouldPreserve) {
                 accumulatedStreamText = '';
               }
               options?.onStreamChunk?.({
@@ -3334,12 +3355,14 @@ ${buildAiChartDrawPromptInstruction(true)}`;
                 model: resolvedStreamModel,
                 modelName: evt.modelName ? String(evt.modelName) : undefined,
                 fallbackFrom: evt.fallbackFrom ? String(evt.fallbackFrom) : undefined,
+                preserveStream: Boolean(evt.preserveStream),
               });
               if (evt.fallbackFrom && evt.model !== selectedModel) {
                 emit({
                   stage: 'FALLBACK',
                   level: 'warn',
                   message: `Beralih model: ${String(evt.fallbackFrom)} → ${String(evt.model)}`,
+                  detail: shouldPreserve ? 'Melanjutkan teks yang sudah diterima' : undefined,
                   meta: {
                     model: String(evt.model),
                     fallbackFrom: String(evt.fallbackFrom),
@@ -3363,7 +3386,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
         const consumeLeg = async (legResp: Response): Promise<void> => {
           if (!legResp.body) return;
-          resetIdleTimer(90_000);
+          resetIdleTimer(streamIdleTimeoutMs);
           const reader = legResp.body.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
@@ -3398,11 +3421,10 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           !streamError &&
           activeJobId &&
           !signal?.aborted &&
-          !controller.signal.aborted &&
-          reconnectAttempts < maxReconnects
+          !controller.signal.aborted
         ) {
           reconnectAttempts += 1;
-          const backoffMs = Math.min(800, 60 + reconnectAttempts * 40);
+          const backoffMs = Math.min(2000, 60 + Math.min(reconnectAttempts, 20) * 60);
           await new Promise<void>((resolve) => {
             const t = setTimeout(resolve, backoffMs);
             const onStop = () => {
@@ -3414,7 +3436,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           if (signal?.aborted || controller.signal.aborted) break;
 
           timedOut = false;
-          resetIdleTimer(90_000);
+          resetIdleTimer(streamIdleTimeoutMs);
           const resumeUrl = `/api/ai/chat/stream?jobId=${encodeURIComponent(activeJobId)}&after=${lastSeq}`;
           let nextResp: Response | null = null;
           try {
@@ -3429,12 +3451,16 @@ ${buildAiChartDrawPromptInstruction(true)}`;
             });
           } catch (fetchErr) {
             if (signal?.aborted || controller.signal.aborted) throw fetchErr;
+            consecutiveFetchFailures += 1;
+            if (consecutiveFetchFailures >= 12) {
+              break;
+            }
             continue;
           }
 
           if (nextResp.status === 404 || nextResp.status === 403 || nextResp.status === 401) {
-            // If we already received meaningful streamed content before proxy/isolate reset, salvage it cleanly!
-            if (nextResp.status === 404 && accumulatedStreamText.trim().length >= 80) {
+            // If we already received streamed content before proxy/isolate reset, salvage it cleanly!
+            if (nextResp.status === 404 && accumulatedStreamText.trim().length >= 1) {
               donePayload = {
                 type: 'done',
                 status: true,
@@ -3457,8 +3483,13 @@ ${buildAiChartDrawPromptInstruction(true)}`;
             break;
           }
           if (!nextResp.ok) {
+            consecutiveFetchFailures += 1;
+            if (consecutiveFetchFailures >= 12) {
+              break;
+            }
             continue;
           }
+          consecutiveFetchFailures = 0;
           currentResp = nextResp;
           await consumeLeg(currentResp);
         }
@@ -3471,7 +3502,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           throw new Error(errInfo.message || `${providerLabel} AI gagal merespons.`);
         }
         if (!donePayload) {
-          if (accumulatedStreamText.trim().length >= 80) {
+          if (accumulatedStreamText.trim().length >= 1) {
             donePayload = {
               type: 'done',
               status: true,
