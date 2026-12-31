@@ -30,14 +30,6 @@ import {
 } from './routes/tvHealth';
 import { handleAiChat } from './routes/aiChat';
 import {
-  handleDeatcodeModels,
-  handleDeatcodeLogin,
-  handleDeatcodeStatus,
-  handleDeatcodeLogout,
-  handleDeatcodeCheckModel,
-  handleDeatcodeTokscale,
-} from './routes/deatcode';
-import {
   handleXemaruxModels,
   handleXemaruxLogin,
   handleXemaruxStatus,
@@ -126,7 +118,6 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   // Handle CORS preflight
   if (method === 'OPTIONS') {
     if (
-      pathname.startsWith('/api/ai/deatcode/') ||
       pathname.startsWith('/api/ai/xemarux/') ||
       pathname === '/api/ai/chat'
     ) {
@@ -367,26 +358,6 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     return handleEvents(req, url);
   }
 
-  // Deatcode AI Proxy & Session Routes
-  if (pathname === '/api/ai/deatcode/models') {
-    return handleDeatcodeModels(req, url);
-  }
-  if (pathname === '/api/ai/deatcode/login' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleDeatcodeLogin(req, env);
-  }
-  if (pathname === '/api/ai/deatcode/status' && (method === 'GET' || method === 'OPTIONS')) {
-    return handleDeatcodeStatus(req, env);
-  }
-  if (pathname === '/api/ai/deatcode/logout' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleDeatcodeLogout(req, env);
-  }
-  if (pathname === '/api/ai/deatcode/check-model' && (method === 'POST' || method === 'OPTIONS')) {
-    return handleDeatcodeCheckModel(req, env);
-  }
-  if (pathname === '/api/ai/deatcode/tokscale' && (method === 'GET' || method === 'OPTIONS')) {
-    return handleDeatcodeTokscale(req, url, env);
-  }
-
   // XemaruX AI Proxy & Session Routes
   if (pathname === '/api/ai/xemarux/models') {
     return handleXemaruxModels(req, url, env);
@@ -407,7 +378,7 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     return handleXemaruxUsage(req, url, env);
   }
 
-  // Unified Active AI Chat Endpoint (Deatcode / XemaruX)
+  // Unified Active AI Chat Endpoint (XemaruX)
   if (pathname === '/api/ai/chat') {
     return handleAiChat(req, url, env);
   }
