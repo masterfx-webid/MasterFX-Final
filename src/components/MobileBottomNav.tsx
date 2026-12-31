@@ -94,7 +94,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
       className={
         isInline
           ? 'pointer-events-auto relative w-full h-[40px] bg-transparent touch-manipulation'
-          : 'pointer-events-auto relative w-full max-w-3xl mx-auto h-[52px] px-1 rounded-full fintech-capsule touch-manipulation'
+          : 'pointer-events-auto relative w-full max-w-3xl mx-auto h-[52px] px-1 rounded-full fintech-capsule !bg-white/[0.97] dark:!bg-[#131722]/[0.97] touch-manipulation'
       }
     >
       <div className="relative grid grid-cols-7 items-center h-full">

@@ -89,9 +89,6 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
 export interface AiSendOptions {
   onTrace?: AiTraceCallback;
   skipCache?: boolean;
-  providerOverride?: 'deatcode' | 'xemarux';
-  modelOverride?: string;
-  strictMappingMode?: boolean;
 }
 
 /**
@@ -2942,18 +2939,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
     const promptBuildStart = Date.now();
     const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
-    const finalPrompt = options.strictMappingMode
-      ? `${prompt}
-
-==================================================
-MODE AUTO-MAPPING KETAT (PRIORITAS TERTINGGI!)
-==================================================
-Anda sedang dijalankan oleh mesin AUTO-MAPPING OTOMATIS pada chart live (${symCode} ${tfLabel}, harga ${context.livePrice}).
-- IKUTI **HANYA** perintah spesifik berikut: "${userMessage.trim()}"
-- DILARANG menambahkan objek/alat gambar lain yang TIDAK diminta pada perintah (contoh: jika diminta "Supply & Demand" saja, JANGAN gambar Fibonacci, Box R:R, Tabel, Trendline, atau anotasi tambahan yang tidak diminta!).
-- Pastikan semua zona/garis tepat pada candle asal di riwayat penuh (bar1/time1 akurat), warna mengikuti "tone" tema candle, label singkat tanpa bingkai belakang, rapi anti-tumpuk.
-- Berikan maksimal 1–2 kalimat ringkas Bahasa Indonesia berisi daftar level/zona yang digambar, lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.`
-      : prompt;
     const promptBuildMs = Math.max(1, Date.now() - promptBuildStart);
     const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
 
@@ -2963,7 +2948,7 @@ Anda sedang dijalankan oleh mesin AUTO-MAPPING OTOMATIS pada chart live (${symCo
       message: `Prompt analisa siap dikirim (${prompt.length.toLocaleString('id-ID')} karakter)`,
       detail: `Histori ${history.length} pesan • ${promptBuildMs} ms`,
       meta: {
-        promptChars: finalPrompt.length,
+        promptChars: prompt.length,
       },
     });
 
@@ -2972,9 +2957,7 @@ Anda sedang dijalankan oleh mesin AUTO-MAPPING OTOMATIS pada chart live (${symCo
     }
 
     let currentCfg = aiConfigService.getState();
-    const hasProviderOverride =
-      options.providerOverride === 'deatcode' || options.providerOverride === 'xemarux';
-    let activeProvider = hasProviderOverride ? options.providerOverride! : currentCfg.provider;
+    let activeProvider = currentCfg.provider;
 
     // Ensure session state is restored before failing, respecting abort signal
     if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
@@ -3000,8 +2983,7 @@ Anda sedang dijalankan oleh mesin AUTO-MAPPING OTOMATIS pada chart live (${symCo
     }
 
     // If preferred provider is disconnected, try restoring & switching to the other provider
-    // (Skip auto-switching away when the caller explicitly requested a specific providerOverride.)
-    if (!hasProviderOverride && activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
+    if (activeProvider === 'xemarux' && !currentCfg.xemaruxConnected) {
       if (!currentCfg.deatcodeConnected) {
         emit({
           stage: 'SESSION',
@@ -3020,7 +3002,7 @@ Anda sedang dijalankan oleh mesin AUTO-MAPPING OTOMATIS pada chart live (${symCo
           message: 'Otomatis beralih ke provider Deatcode',
         });
       }
-    } else if (!hasProviderOverride && activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
+    } else if (activeProvider === 'deatcode' && !currentCfg.deatcodeConnected) {
       if (!currentCfg.xemaruxConnected) {
         emit({
           stage: 'SESSION',
@@ -3057,18 +3039,15 @@ Anda sedang dijalankan oleh mesin AUTO-MAPPING OTOMATIS pada chart live (${symCo
     }
 
     const isDeatcode = activeProvider === 'deatcode';
-    const overrideModel = (options.modelOverride || '').trim();
-    const selectedModel = overrideModel
-      ? overrideModel
-      : isDeatcode
-        ? (currentCfg.deatcodeModel || '').trim() || 'claude-sonnet-4.6'
-        : (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-5.5';
+    const selectedModel = isDeatcode
+      ? (currentCfg.deatcodeModel || '').trim() || 'claude-sonnet-4.6'
+      : (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-5.5';
     const existingCount = Array.isArray(context.existingDrawings) ? context.existingDrawings.length : 0;
     const isFollowUpChartAction =
       isExplicitChartEditRequest(userMessage) ||
       (existingCount > 0 && isExplicitChartDrawRequest(userMessage));
     const lastHistTail = history.length > 0 ? (history[history.length - 1]?.content || '').slice(0, 48) : '';
-    const cacheKey = `${activeProvider}:${selectedModel}:${symCode}:${context.granularity}:${inv.signature}:d${existingCount}:h${history.length}:${options.strictMappingMode ? 'm' : 'c'}:${lastHistTail}:${userMessage.trim().toLowerCase()}`;
+    const cacheKey = `${activeProvider}:${selectedModel}:${symCode}:${context.granularity}:${inv.signature}:d${existingCount}:h${history.length}:${lastHistTail}:${userMessage.trim().toLowerCase()}`;
 
     if (!options.skipCache && !isFollowUpChartAction) {
       const cached = aiResponseCache.get(cacheKey);
@@ -3139,13 +3118,10 @@ Anda sedang dijalankan oleh mesin AUTO-MAPPING OTOMATIS pada chart live (${symCo
         method: 'POST',
         headers: aiConfigService.getRequestHeaders({
           'X-MasterFX-AI-Provider': activeProvider,
-          ...(isDeatcode
-            ? { 'X-Deatcode-Model': selectedModel }
-            : { 'X-Xemarux-Model': selectedModel }),
         }),
         credentials: 'include',
         body: JSON.stringify({
-          prompt: finalPrompt,
+          prompt,
           symbol: symCode,
           userMessage: userMessage.trim(),
           analysisType: activeProvider,

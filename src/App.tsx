@@ -163,6 +163,13 @@ import { evaluateBrokerHmrStatus } from './services/brokerHmrService';
 import { BTN_PRIMARY_FINTECH } from './utils/buttonStyles';
 import { ChartOrderDraft } from './components/BacktestChartOrderOverlay';
 import {
+  AutoMappingOrderPlan,
+  classifyOrderKind,
+  formatOrderKindLabel,
+  formatOrderTicketText,
+  orderKindToDraftSpec,
+} from './services/aiAutoMappingService';
+import {
   BacktestExecutionEvent,
   calculatePositionPnl,
   cancelPendingOrder,
@@ -6253,13 +6260,14 @@ export default function App() {
     onApplyAllChartDrawings: handleApplyAllChartDrawings,
   });
 
-  const existingAiMappingCount = React.useMemo(
+  const existingAiMappingStrokes = React.useMemo(
     () =>
       penHistoryState.strokes.filter(
         (s) => typeof s.id === 'string' && s.id.startsWith(AI_PLAN_STROKE_ID_PREFIX)
-      ).length,
+      ),
     [penHistoryState.strokes]
   );
+  const existingAiMappingCount = existingAiMappingStrokes.length;
 
   // Seed / reset liveBrokerQuote immediately when switching symbol or broker session
   useEffect(() => {
@@ -6892,6 +6900,162 @@ export default function App() {
     ]
   );
 
+  const pendingMappingOrderRef = useRef<{
+    symbolId: string;
+    draft: QuickOrderChartDraft;
+  } | null>(null);
+
+  const handleCopyMappingToOrder = useCallback(
+    (payload: {
+      symbolId?: string;
+      symbolCode?: string;
+      granularity?: number;
+      strokes?: PenStroke[];
+      orderPlan?: AutoMappingOrderPlan | null;
+      navigateOnly?: boolean;
+    }) => {
+      const activePool = activeAvailableSymbolsRef.current;
+      const targetSymbol =
+        (payload.symbolId
+          ? activePool.find((s) => s.id === payload.symbolId) ||
+            findAnySymbol(payload.symbolId, activePool) ||
+            findSymbolById(payload.symbolId)
+          : null) ||
+        (payload.symbolCode ? findAnySymbol(payload.symbolCode, activePool) : null) ||
+        currentSymbolRef.current;
+
+      const isSymbolChanged = targetSymbol.id !== currentSymbolRef.current.id;
+
+      // 1. Exit replay/cut mode cleanly so copied mapping & order reflect live chart
+      if (isReplayActiveRef.current) {
+        isReplayActiveRef.current = false;
+        setIsReplayActive(false);
+      }
+      setIsCutMode(false);
+      setIsPlaying(false);
+      setIsAiAnalysisOpen(false);
+
+      // 2. Switch symbol if mapping belongs to a different pair
+      if (isSymbolChanged) {
+        handleSelectSymbol(targetSymbol);
+      }
+
+      // 3. Copy the mapping strokes directly onto the live chart
+      if (Array.isArray(payload.strokes) && payload.strokes.length > 0) {
+        handleApplyAiChartDrawings(targetSymbol.id, payload.strokes, {
+          animate: true,
+          navigateToChart: true,
+        });
+      } else {
+        setActiveTab('chart');
+      }
+
+      if (payload.navigateOnly || !payload.orderPlan) {
+        showBacktestToast(
+          'success',
+          `Mapping ${targetSymbol.code} disalin ke chart live.`
+        );
+        return;
+      }
+
+      const plan = payload.orderPlan;
+      // 4. Resolve live reference price and re-classify Market / Limit / Stop accurately
+      const refLivePx = !isSymbolChanged
+        ? activeLivePrice && activeLivePrice > 0
+          ? activeLivePrice
+          : activeBrokerSpread?.bid && activeBrokerSpread.bid > 0
+            ? activeBrokerSpread.bid
+            : targetSymbol.defaultPrice ?? plan.entryPrice
+        : null;
+
+      const effectiveKind =
+        refLivePx !== null
+          ? classifyOrderKind(plan.side, plan.entryPrice, refLivePx, targetSymbol.decimals)
+          : plan.orderKind;
+      const spec = orderKindToDraftSpec(effectiveKind);
+
+      const baseEntryPx =
+        spec.orderMode === 'market' && refLivePx !== null
+          ? spec.side === 'BUY' && activeBrokerSpread
+            ? refLivePx + Math.max(0, activeBrokerSpread.spreadPrice)
+            : refLivePx
+          : plan.entryPrice;
+      const entryPx = Number(baseEntryPx.toFixed(targetSymbol.decimals));
+
+      let validTp =
+        plan.takeProfit !== null && Number.isFinite(plan.takeProfit) && plan.takeProfit > 0
+          ? Number(plan.takeProfit.toFixed(targetSymbol.decimals))
+          : null;
+      let validSl =
+        plan.stopLoss !== null && Number.isFinite(plan.stopLoss) && plan.stopLoss > 0
+          ? Number(plan.stopLoss.toFixed(targetSymbol.decimals))
+          : null;
+
+      if (spec.side === 'BUY') {
+        if (validTp !== null && validTp <= entryPx) validTp = null;
+        if (validSl !== null && validSl >= entryPx) validSl = null;
+      } else {
+        if (validTp !== null && validTp >= entryPx) validTp = null;
+        if (validSl !== null && validSl <= entryPx) validSl = null;
+      }
+
+      const lots = Math.max(
+        0.01,
+        Math.min(100, Number((backtestAccount.defaultLots || 0.1).toFixed(2)))
+      );
+
+      const draft: QuickOrderChartDraft = {
+        side: spec.side,
+        orderMode: spec.orderMode,
+        pendingType: spec.pendingType,
+        entryPrice: entryPx,
+        lots,
+        takeProfit: validTp,
+        stopLoss: validSl,
+      };
+
+      setChartOrderDraft(null);
+      if (isSymbolChanged) {
+        pendingMappingOrderRef.current = { symbolId: targetSymbol.id, draft };
+      } else {
+        pendingMappingOrderRef.current = null;
+        setNewOrderDraft(draft);
+      }
+
+      // 5. Copy clean order ticket text to clipboard (non-blocking)
+      try {
+        const ticket = formatOrderTicketText(
+          {
+            ...plan,
+            entryPrice: entryPx,
+            stopLoss: validSl,
+            takeProfit: validTp,
+            orderKind: effectiveKind,
+          },
+          refLivePx
+        );
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(ticket).catch(() => {});
+        }
+      } catch {
+        // ignore clipboard permission errors
+      }
+
+      showBacktestToast(
+        'success',
+        `Mapping disalin · ${formatOrderKindLabel(effectiveKind)} @ ${formatPrice(entryPx, targetSymbol.decimals)} siap diorder.`
+      );
+    },
+    [
+      handleSelectSymbol,
+      handleApplyAiChartDrawings,
+      activeLivePrice,
+      activeBrokerSpread,
+      backtestAccount.defaultLots,
+      showBacktestToast,
+    ]
+  );
+
   const handleChangeBacktestDefaultLots = useCallback((lots: number) => {
     const safe = Math.max(0.01, Math.min(100, Number(lots.toFixed(2))));
     setBacktestAccount((prev) => ({ ...prev, defaultLots: safe }));
@@ -7473,6 +7637,15 @@ export default function App() {
 
   useEffect(() => {
     setChartOrderDraft(null);
+    if (
+      pendingMappingOrderRef.current &&
+      pendingMappingOrderRef.current.symbolId === currentSymbol.id
+    ) {
+      const next = pendingMappingOrderRef.current.draft;
+      pendingMappingOrderRef.current = null;
+      setNewOrderDraft(next);
+      return;
+    }
     setNewOrderDraft(null);
   }, [currentSymbol.id]);
 
@@ -7965,12 +8138,14 @@ export default function App() {
                 livePrice={activeLivePrice}
                 granularity={granularity}
                 existingAiDrawingCount={existingAiMappingCount}
+                existingAiStrokes={existingAiMappingStrokes}
                 onRunNow={runAutoMappingNow}
                 onCancelRun={cancelAutoMappingRun}
                 onClearAiMappings={() => handleClearAiExecutionPlan(currentSymbol.id)}
                 onNavigateToChart={() => setActiveTab('chart')}
                 onOpenAiSettings={() => setIsAiSettingsOpen(true)}
                 onOpenPairPicker={handleOpenPairPage}
+                onCopyMappingToOrder={handleCopyMappingToOrder}
               />
             </Suspense>
           </div>

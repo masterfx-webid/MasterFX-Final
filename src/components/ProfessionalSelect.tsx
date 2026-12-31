@@ -26,7 +26,9 @@ export interface ProfessionalSelectProps {
   iconType?: 'time' | 'settings' | 'none';
   showCategoryTabs?: boolean;
   searchable?: boolean;
+  searchPlaceholder?: string;
   menuPlacement?: 'bottom' | 'top';
+  menuZIndexClass?: string;
 }
 
 export const PROFESSIONAL_TIMEFRAME_OPTIONS: SelectOption[] = [
@@ -62,7 +64,9 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
   buttonClassName = '',
   align = 'auto',
   searchable = false,
+  searchPlaceholder = 'Cari pilihan...',
   menuPlacement = 'bottom',
+  menuZIndexClass = 'z-[240]',
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -277,7 +281,7 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
                   width: `${popoverPos.width}px`,
                   maxHeight: `${popoverPos.maxHeight}px`,
                 }}
-                className="z-[240] rounded-xl fintech-popover flex flex-col overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]"
+                className={`${menuZIndexClass} rounded-xl fintech-popover flex flex-col overflow-hidden font-['Plus_Jakarta_Sans',sans-serif]`}
               >
                 {searchable && options.length > 6 && (
                   <div className="p-2 border-b border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f0f0f0]/90 dark:bg-[#1e222d]/90 shrink-0">
@@ -287,8 +291,8 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Cari jenis MA..."
-                        aria-label="Cari jenis Moving Average"
+                        placeholder={searchPlaceholder}
+                        aria-label={searchPlaceholder}
                         className="w-full min-w-0 bg-transparent text-[11px] font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#737373] focus:outline-none select-text"
                       />
                       {searchQuery && (
