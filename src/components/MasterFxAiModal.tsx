@@ -1648,12 +1648,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           aria-label="Navigasi Panel AI"
           className="relative z-30 shrink-0 px-3 sm:px-4 pb-2 select-none"
         >
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-full fintech-capsule">
+          <div className="grid grid-cols-3 gap-0.5 sm:gap-1 p-1 rounded-full fintech-capsule">
             <button
               type="button"
               id="tab_ai_assistant"
               onClick={() => setCenterMode('anime')}
-              className={`h-7 px-2 rounded-full text-[10px] font-mono-num font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.98] ${
+              className={`h-7 px-1 sm:px-2 rounded-full text-[9.5px] sm:text-[10px] font-mono-num font-bold uppercase tracking-wide sm:tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer active:scale-[0.98] ${
                 centerMode === 'anime'
                   ? BTN_TAB_ACTIVE_FINTECH
                   : 'text-[#525252] dark:text-[#9ca3af] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
@@ -1667,7 +1667,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               type="button"
               id="tab_ai_history"
               onClick={() => setCenterMode('history')}
-              className={`h-7 px-2 rounded-full text-[10px] font-mono-num font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.98] ${
+              className={`h-7 px-1 sm:px-2 rounded-full text-[9.5px] sm:text-[10px] font-mono-num font-bold uppercase tracking-wide sm:tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer active:scale-[0.98] ${
                 centerMode === 'history'
                   ? BTN_TAB_ACTIVE_FINTECH
                   : 'text-[#525252] dark:text-[#9ca3af] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
@@ -1681,7 +1681,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               type="button"
               id="tab_ai_terminal"
               onClick={() => setCenterMode('terminal')}
-              className={`h-7 px-2 rounded-full text-[10px] font-mono-num font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.98] relative ${
+              className={`h-7 px-1 sm:px-2 rounded-full text-[9.5px] sm:text-[10px] font-mono-num font-bold uppercase tracking-wide sm:tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer active:scale-[0.98] relative ${
                 centerMode === 'terminal'
                   ? BTN_TAB_ACTIVE_FINTECH
                   : 'text-[#525252] dark:text-[#9ca3af] hover:text-[#131722] dark:hover:text-[#e5e5e5]'
@@ -1862,23 +1862,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 transition={{ duration: 0.16 }}
                 className="relative flex-1 flex flex-col w-full min-h-0 overflow-hidden"
               >
-                <AiTerminalSandbox
-                  runs={traceRuns}
-                  activeRunId={activeRunId}
-                  symbolDisplay={symDisplay}
-                  providerLabel={isXemaruxActive ? 'xemarux' : 'deatcode'}
-                  modelName={isXemaruxActive ? activeXemaruxModelName : activeDeatcodeModelName}
-                  isLoading={isLoading}
-                  onStop={handleStopAiOutput}
-                  onRetry={(q) => handleSendMessage(q, { skipCache: true })}
-                  onClear={() => {
-                    if (!isLoadingRef.current) {
-                      setTraceRuns([]);
-                      setActiveRunId(null);
-                      activeRunIdRef.current = null;
-                    }
-                  }}
-                />
+                <AiTerminalSandbox runs={traceRuns} />
               </motion.div>
             ) : (
               <motion.div

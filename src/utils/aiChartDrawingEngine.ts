@@ -11,6 +11,8 @@ import {
 } from './drawingToolsEngine';
 
 export const AI_PLAN_STROKE_ID_PREFIX = 'ai_plan_';
+/** Match SMC/OB/FVG/Liq indicators in smcMtfEngine & smcCanvasRenderer (+10 bar index forward projection) */
+export const AI_DRAWING_FORWARD_BARS = 10;
 
 /** Safe declarative primitive types the AI Sandbox can render directly on the chart canvas. */
 export type AiSandboxPrimitiveKind =
@@ -294,7 +296,7 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  * Geometris & Bebas: brush (kuas/coretan bebas jika tidak ada alat khusus), highlighter (sorot area), arrow_marker, arrow, arrow_up, arrow_down, rectangle, rotated_rectangle, path, circle, ellipse, polyline, triangle, arc, curve, double_curve`,
     `  * Anotasi: text, anchored_text, note, price_note, pin, table, callout, comment, price_label, signpost, flag`,
     `- Untuk multi-titik (channel/pitchfork/harmonic/elliott/brush/highlighter/path/polyline/triangle/curve): pakai "pts":[{"price":...,"time":...,"bar":-N},...].`,
-    `- ANCHOR CANDLE ASAL WAJIB AKURAT: Setiap rectangle (OB/FVG/IFVG/Supply/Demand), trendline, horizontal_ray (BOS/CHoCH), fib, atau channel WAJIB memakai "time1" (unix detik asli dari data Full-History/Indikator di atas) dan/atau "bar1" (-N tepat pada candle asal terjadinya setup di seluruh history). DILARANG asal menaruh di beberapa candle terakhir (-5/-10/-20) jika asalnya di masa lalu!`,
+    `- ANCHOR CANDLE ASAL WAJIB AKURAT: Setiap rectangle (OB/FVG/IFVG/Supply/Demand), trendline, horizontal_ray (BOS/CHoCH), fib, atau channel WAJIB memakai "time1" (unix detik asli dari data Full-History/Indikator di atas) dan/atau "bar1" (-N tepat pada candle asal terjadinya setup di seluruh history). Zona rectangle aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain (tidak perlu memaksa bar2: 0). DILARANG asal menaruh di beberapa candle terakhir (-5/-10/-20) jika asalnya di masa lalu!`,
     `- GAYA PROFESIONAL: Semua garis/trendline/ray/fib/panah WAJIB tipis "width": 1. Semua box/zona/rectangle/OB/FVG/IFVG/circle/ellipse/triangle/area WAJIB tanpa garis tepi "showBorder": false dengan fill transparan yang halus. Warna default mengikuti tema candle ("tone":"bull" untuk bullish, "tone":"bear" untuk bearish) atau orange brand (#ea580c) untuk netral — JANGAN pakai hitam/abu gelap kecuali trader memintanya.`,
     `- Gunakan "ai_sandbox" HANYA jika tidak ada satupun alat di atas maupun brush/highlighter/path yang memadai.`,
     editHint,
@@ -1059,7 +1061,26 @@ function normalizeSandboxPrimitive(
     const p2 = raw.price2 ?? raw.price1 ?? raw.price;
     if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
     const t1 = findNearestCandleTime(candles, raw.time1 ?? raw.time, raw.bar1 ?? raw.bar ?? -20, granularity);
-    const t2 = findNearestCandleTime(candles, raw.time2, raw.bar2 ?? 6, granularity);
+    const isForwardShape = resolvedKind === 'zone' || resolvedKind === 'rect';
+    const hasExplicitHistEnd =
+      (typeof raw.bar2 === 'number' && raw.bar2 < -2) ||
+      (candles.length > 0 &&
+        typeof normalizeUnixSec(raw.time2) === 'number' &&
+        normalizeUnixSec(raw.time2)! < Number(candles[candles.length - 1].time) - Math.max(60, granularity || 300) * 2);
+    const rawT2 = findNearestCandleTime(
+      candles,
+      raw.time2,
+      raw.bar2 ?? (isForwardShape ? AI_DRAWING_FORWARD_BARS : 6),
+      granularity
+    );
+    const forwardEdgeT = resolveTimeForOffset(
+      candles,
+      granularity,
+      Math.max(AI_DRAWING_FORWARD_BARS, typeof raw.bar2 === 'number' ? raw.bar2 : AI_DRAWING_FORWARD_BARS)
+    );
+    const t2 = isForwardShape && !hasExplicitHistEnd && raw.extendRight !== false
+      ? Math.max(rawT2, forwardEdgeT)
+      : rawT2;
     anchors.push({ time: t1, price: p1 });
     anchors.push({ time: t2, price: p2 });
   }
@@ -1155,6 +1176,10 @@ function convertCommandToPenStroke(
       fontSize: typeof cmd.fontSize === 'number' ? Math.max(8, Math.min(18, cmd.fontSize)) : 9.5,
       textBold: cmd.bold !== false,
       points: boundingPoints,
+      extendBarsForward:
+        typeof cmd.bar2 === 'number' && cmd.bar2 < -2
+          ? 0
+          : Math.max(AI_DRAWING_FORWARD_BARS, typeof cmd.bar2 === 'number' ? Math.round(cmd.bar2) : AI_DRAWING_FORWARD_BARS),
       sandboxShapes: normalizedShapes,
     };
   }
@@ -1182,7 +1207,9 @@ function convertCommandToPenStroke(
         : entry + fallbackSpan;
 
     const tStart = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -2, granularity);
-    const tEnd = findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? 14, granularity);
+    const rawPosEnd = findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? Math.max(AI_DRAWING_FORWARD_BARS, 14), granularity);
+    const minPosEnd = resolveTimeForOffset(candles, granularity, AI_DRAWING_FORWARD_BARS);
+    const tEnd = cmd.bar2 !== undefined && cmd.bar2 < -2 ? rawPosEnd : Math.max(rawPosEnd, minPosEnd);
 
     return {
       id: makeStrokeId(symbolId, isLong ? 'pos_long' : 'pos_short', idx),
@@ -1392,6 +1419,15 @@ function convertCommandToPenStroke(
   const isBoxLike = toolMeta.baseType === 'box';
   if (isBoxLike && Math.abs(p1 - p2) < 1e-10) return null;
 
+  const isForwardZone = toolId === 'rectangle' || toolId === 'rotated_rectangle';
+  const granSec = Math.max(60, granularity || 300);
+  const lastBarTime = candles.length > 0 ? Number(candles[candles.length - 1].time) : 0;
+  const normTime2 = normalizeUnixSec(cmd.time2);
+  const hasExplicitHistoricalEnd =
+    isForwardZone &&
+    ((typeof cmd.bar2 === 'number' && cmd.bar2 < -2) ||
+      (normTime2 !== undefined && lastBarTime > 0 && normTime2 < lastBarTime - granSec * 2));
+
   const t1 = findNearestCandleTime(
     candles,
     cmd.time1,
@@ -1400,24 +1436,36 @@ function convertCommandToPenStroke(
     p1,
     isBoxLike ? p2 : undefined
   );
-  const t2 = findNearestCandleTime(
+  const rawT2 = findNearestCandleTime(
     candles,
     cmd.time2,
     cmd.bar2 !== undefined
       ? cmd.bar2
       : cmd.time2 === undefined && (toolId === 'arrow' || isBoxLike)
-        ? 8
+        ? AI_DRAWING_FORWARD_BARS
         : Number.NaN,
     granularity,
     p2
   );
 
+  const forwardTargetBars = Math.max(
+    AI_DRAWING_FORWARD_BARS,
+    typeof cmd.bar2 === 'number' && cmd.bar2 > 0 ? Math.round(cmd.bar2) : AI_DRAWING_FORWARD_BARS
+  );
+  const forwardTargetTime = resolveTimeForOffset(candles, granularity, forwardTargetBars);
+  const t2 = isForwardZone && !hasExplicitHistoricalEnd
+    ? Math.max(rawT2, forwardTargetTime)
+    : rawT2;
+
   const ptFirst = isBoxLike
     ? makePoint(Math.min(t1, t2), Math.max(p1, p2))
     : makePoint(t1, p1);
   const ptSecond = isBoxLike
-    ? makePoint(Math.max(t1, t2) > Math.min(t1, t2) ? Math.max(t1, t2) : resolveTimeForOffset(candles, granularity, 8), Math.min(p1, p2))
-    : makePoint(t2 !== t1 ? t2 : resolveTimeForOffset(candles, granularity, 8), p2);
+    ? makePoint(
+        Math.max(t1, t2) > Math.min(t1, t2) ? Math.max(t1, t2) : forwardTargetTime,
+        Math.min(p1, p2)
+      )
+    : makePoint(t2 !== t1 ? t2 : resolveTimeForOffset(candles, granularity, AI_DRAWING_FORWARD_BARS), p2);
 
   const isBorderless2Pt = isBorderlessAiBoxTool(toolId, toolMeta.baseType);
 
@@ -1447,6 +1495,9 @@ function convertCommandToPenStroke(
     textVAlign: cmd.vAlign || 'top',
     extendLeft: typeof cmd.extendLeft === 'boolean' ? cmd.extendLeft : toolId === 'extended_line',
     extendRight: typeof cmd.extendRight === 'boolean' ? cmd.extendRight : toolId === 'ray' || toolId === 'extended_line',
+    ...(isForwardZone
+      ? { extendBarsForward: hasExplicitHistoricalEnd ? 0 : forwardTargetBars }
+      : {}),
     arrowHead: toolId === 'arrow' || toolId === 'arrow_marker',
     rightArrow: toolId === 'arrow' || toolId === 'arrow_marker',
     ...(toolMeta.baseType === 'fib'
@@ -1979,8 +2030,17 @@ function applyPatchToStroke(
   if (next.points.length > 1) {
     if (typeof cmd.bar2 === 'number') {
       next.points[next.points.length - 1].time = resolveTimeForOffset(candles, granularity, cmd.bar2);
+      if (next.toolId === 'rectangle' || next.toolId === 'rotated_rectangle') {
+        next.extendBarsForward = cmd.bar2 < -2 ? 0 : Math.max(AI_DRAWING_FORWARD_BARS, Math.round(cmd.bar2));
+      }
     } else if (typeof cmd.time2 === 'number') {
-      next.points[next.points.length - 1].time = findNearestCandleTime(candles, cmd.time2, 0, granularity);
+      const nextT2 = findNearestCandleTime(candles, cmd.time2, 0, granularity);
+      next.points[next.points.length - 1].time = nextT2;
+      if (next.toolId === 'rectangle' || next.toolId === 'rotated_rectangle') {
+        const lastT = candles.length > 0 ? Number(candles[candles.length - 1].time) : 0;
+        const g = Math.max(60, granularity || 300);
+        next.extendBarsForward = lastT > 0 && nextT2 < lastT - g * 2 ? 0 : AI_DRAWING_FORWARD_BARS;
+      }
     }
   }
 

@@ -277,6 +277,8 @@ export interface PenStroke {
   fillOpacity?: number;
   extendLeft?: boolean;
   extendRight?: boolean;
+  /** Dynamic forward bar-index offset past latest candle (used by AI zones to advance like indicators) */
+  extendBarsForward?: number;
   showLabel?: boolean;
   locked?: boolean;
   hidden?: boolean;
@@ -3130,6 +3132,63 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       [chartTimeToCoordX]
     );
 
+    const isAiForwardProjectedBox = useCallback((stroke: PenStroke): boolean => {
+      if (!stroke || typeof stroke.id !== 'string' || !stroke.id.startsWith('ai_plan_')) return false;
+      if (stroke.extendBarsForward === 0) return false;
+      const toolId = stroke.toolId || '';
+      if (toolId === 'rectangle' || toolId === 'rotated_rectangle') return true;
+      if (stroke.type === 'box' && !toolId) return true;
+      return false;
+    }, []);
+
+    const getAiForwardBarX = useCallback(
+      (stroke: PenStroke, chart: IChartApi | null): number | null => {
+        if (!stroke || typeof stroke.id !== 'string' || !stroke.id.startsWith('ai_plan_')) return null;
+        if (stroke.extendBarsForward === 0) return null;
+        const activeCandles =
+          sanitizedCandlesRef.current.length > 0
+            ? sanitizedCandlesRef.current
+            : candlesRef.current;
+        if (!chart || activeCandles.length === 0) return null;
+        const barsForward =
+          typeof stroke.extendBarsForward === 'number' && stroke.extendBarsForward > 0
+            ? stroke.extendBarsForward
+            : 10;
+        const lastIdx = activeCandles.length - 1;
+        const lastCandle = activeCandles[lastIdx];
+        const gran = granularityRef.current > 0 ? granularityRef.current : 60;
+        try {
+          const ts = chart.timeScale();
+          const xLogical = continuousLogicalToCoordinate(lastIdx + barsForward, ts);
+          if (xLogical !== null && typeof xLogical === 'number' && Number.isFinite(xLogical)) {
+            return xLogical;
+          }
+        } catch {
+          // fallback to time extrapolation
+        }
+        return chartTimeToCoordX(lastCandle.time + barsForward * gran);
+      },
+      [continuousLogicalToCoordinate, chartTimeToCoordX]
+    );
+
+    const applyAiForwardProjectionToPoints = useCallback(
+      (
+        stroke: PenStroke,
+        pts: Array<{ x: number; y: number }>,
+        chart: IChartApi | null
+      ): Array<{ x: number; y: number }> => {
+        if (pts.length < 2 || !isAiForwardProjectedBox(stroke)) return pts;
+        const forwardX = getAiForwardBarX(stroke, chart);
+        if (forwardX === null || !Number.isFinite(forwardX)) return pts;
+        const rightIdx = pts[1].x >= pts[0].x ? 1 : 0;
+        if (pts[rightIdx].x >= forwardX) return pts;
+        const next = pts.map((p) => ({ ...p }));
+        next[rightIdx].x = forwardX;
+        return next;
+      },
+      [isAiForwardProjectedBox, getAiForwardBarX]
+    );
+
     const buildImageBoxPoints = useCallback(
       (
         cx: number,
@@ -3449,7 +3508,13 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
           if ((sh.kind === 'zone' || sh.kind === 'rect') && pts.length >= 2) {
             const xMin = Math.min(pts[0].x, pts[1].x);
-            const xMax = Math.max(pts[0].x, pts[1].x);
+            let xMax = Math.max(pts[0].x, pts[1].x);
+            if (sh.extendRight !== false && stroke.extendBarsForward !== 0) {
+              const forwardX = getAiForwardBarX(stroke, chart);
+              if (forwardX !== null && Number.isFinite(forwardX) && forwardX > xMax) {
+                xMax = forwardX;
+              }
+            }
             const yMin = Math.min(pts[0].y, pts[1].y);
             const yMax = Math.max(pts[0].y, pts[1].y);
             const w = Math.max(4, xMax - xMin);
@@ -3958,6 +4023,19 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
       }
       if (screenPoints.length === 0) return;
+
+      // Dynamically advance active AI-drawn zones/rectangles +10 bar index ahead like SMC indicators
+      if (isAiForwardProjectedBox(stroke) && screenPoints.length >= 2) {
+        const forwardX = getAiForwardBarX(stroke, chart);
+        if (forwardX !== null && Number.isFinite(forwardX)) {
+          const rightIdx = screenPoints[screenPoints.length - 1].x >= screenPoints[0].x
+            ? screenPoints.length - 1
+            : 0;
+          if (screenPoints[rightIdx].x < forwardX) {
+            screenPoints[rightIdx] = { ...screenPoints[rightIdx], x: forwardX };
+          }
+        }
+      }
 
       const strokeLw = stroke.width < 1 ? snapHairlineWidth(stroke.width, activeDpr) : snapLineWidth(stroke.width, activeDpr);
       ctx.save();
@@ -9669,11 +9747,17 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const progress = getAiAnimStrokeProgress(activeAiAnim, stroke.id, aiNowMs);
           if (progress <= 0.002) return;
           if (progress < 0.998) {
-            const p0 = stroke.points[0] ? resolveStrokePointScreen(stroke.points[0], series) : null;
-            const p1 =
+            const rawP0 = stroke.points[0] ? resolveStrokePointScreen(stroke.points[0], series) : null;
+            const rawP1 =
               stroke.points.length > 1
                 ? resolveStrokePointScreen(stroke.points[stroke.points.length - 1], series)
                 : null;
+            const projPair =
+              rawP0 && rawP1
+                ? applyAiForwardProjectionToPoints(stroke, [rawP0, rawP1], chart)
+                : null;
+            const p0 = projPair ? projPair[0] : rawP0;
+            const p1 = projPair ? projPair[1] : rawP1;
             ctx.save();
             ctx.beginPath();
             if (stroke.toolId === 'horizontal') {
@@ -10902,7 +10986,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         if (cssW <= 0 || cssH <= 0) return null;
         const chartDrawWidth = Math.max(0, cssW - (priceScaleWidthRef.current || 74));
         const series = mainSeriesRef.current;
-        const screenPoints = stroke.points.map((pt) => resolveStrokePointScreen(pt, series));
+        const rawScreenPoints = stroke.points.map((pt) => resolveStrokePointScreen(pt, series));
+        const screenPoints = applyAiForwardProjectionToPoints(stroke, rawScreenPoints, chartRef.current);
         const priceToY = (px: number): number | null => {
           if (!series) return null;
           try {
@@ -10919,7 +11004,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           chartDrawHeight: cssH,
         };
       },
-      [resolveStrokePointScreen]
+      [resolveStrokePointScreen, applyAiForwardProjectionToPoints]
     );
 
     const handleTapSelectPenStroke = useCallback(
@@ -10950,7 +11035,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         for (let i = strokes.length - 1; i >= 0; i--) {
           const st = strokes[i];
           if (st.hidden || !isStrokeVisibleForGranularity(st, granularityRef.current)) continue;
-          const screenPts = st.points.map((p) => resolveStrokePointScreen(p, series));
+          const rawScreenPts = st.points.map((p) => resolveStrokePointScreen(p, series));
+          const screenPts = applyAiForwardProjectionToPoints(st, rawScreenPts, chartRef.current);
           if (hitTestPenStroke(x, y, st, screenPts, chartDrawWidth, chartDrawHeight, priceToY, 16)) {
             isNativeCrosshairActiveRef.current = false;
             try {
@@ -10982,7 +11068,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         setDrawingToolbarVisible(true);
         return false;
       },
-      [resolveStrokePointScreen, setDrawingToolbarVisible]
+      [resolveStrokePointScreen, applyAiForwardProjectionToPoints, setDrawingToolbarVisible]
     );
     handleTapSelectPenStrokeRef.current = handleTapSelectPenStroke;
 
@@ -11443,6 +11529,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               if (typeof t0 === 'number' && (typeof t1 !== 'number' || t1 <= t0 + gran)) {
                 updated.points[1] = { ...updated.points[1], time: t0 + gran * 3 };
               }
+            } else if (idx === 1 && isAiForwardProjectedBox(updated)) {
+              updated.extendBarsForward = 0;
             }
           } else if (handle.kind === 'disjoint_left') {
             if (updated.points[0]) {
@@ -11500,6 +11588,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           } else if (handle.kind === 'box_tr' && updated.points.length >= 2) {
             const p0 = updated.points[0];
             const p1 = updated.points[1];
+            updated.extendBarsForward = 0;
             updated.points[0] = {
               ...p0,
               y: relY,
@@ -11528,6 +11617,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               logical: null,
             };
           } else if (handle.kind === 'right_edge') {
+            updated.extendBarsForward = 0;
             const p0 = updated.points[0];
             const gran = granularityRef.current > 0 ? granularityRef.current : 60;
             let nextTime = mapped?.time ?? updated.points[1]?.time ?? null;
