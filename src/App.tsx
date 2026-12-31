@@ -79,6 +79,7 @@ const NewsHubView = lazy(() => import('./components/NewsHubView').then((m) => ({
 const JournalTradingView = lazy(() => import('./components/JournalTradingView').then((m) => ({ default: m.JournalTradingView })));
 const MessagesView = lazy(() => import('./components/MessagesView').then((m) => ({ default: m.MessagesView })));
 const SignalsView = lazy(() => import('./components/SignalsView').then((m) => ({ default: m.SignalsView })));
+const MappingView = lazy(() => import('./components/MappingView').then((m) => ({ default: m.MappingView })));
 const ChartSettingsPage = lazy(() => import('./components/ChartSettingsPage').then((m) => ({ default: m.ChartSettingsPage })));
 const SmcMtfModal = lazy(() => import('./components/SmcMtfModal').then((m) => ({ default: m.SmcMtfModal })));
 const ChartSnapshotModal = lazy(() => import('./components/ChartSnapshotModal').then((m) => ({ default: m.ChartSnapshotModal })));
@@ -123,6 +124,7 @@ const MasterFxAiModal = lazy(() => import('./components/MasterFxAiModal').then((
 const AiSettingsPage = lazy(() => import('./components/AiSettingsPage').then((m) => ({ default: m.AiSettingsPage })));
 import { ChatMessage } from './services/aiChatService';
 import { AI_PLAN_STROKE_ID_PREFIX } from './utils/aiChartDrawingEngine';
+import { useAutoMappingController } from './hooks/useAutoMappingController';
 const OnboardingLandingPage = lazy(() => import('./components/OnboardingLandingPage').then((m) => ({ default: m.OnboardingLandingPage })));
 import { AlertCircle, ChevronLeft, Megaphone, RefreshCw, Users, X } from 'lucide-react';
 import {
@@ -354,6 +356,7 @@ export default function App() {
       ) {
         return 'news';
       }
+      if (p.includes('/mapping')) return 'mapping';
       if (p.includes('/signals') || p.includes('/sinyal')) return 'signals';
       if (p.includes('/journal') || p.includes('/jurnal')) return 'journal';
       if (p.includes('/messages') || p.includes('/pesan')) return 'messages';
@@ -719,9 +722,16 @@ export default function App() {
   }, []);
 
   const handleApplyAiChartDrawings = useCallback(
-    (symbolId: string, strokes: PenStroke[], options?: { animate?: boolean }) => {
-      setIsAiAnalysisOpen(false);
-      setActiveTab('chart');
+    (
+      symbolId: string,
+      strokes: PenStroke[],
+      options?: { animate?: boolean; navigateToChart?: boolean }
+    ) => {
+      const shouldNavigate = options?.navigateToChart !== false;
+      if (shouldNavigate) {
+        setIsAiAnalysisOpen(false);
+        setActiveTab('chart');
+      }
       if (penHistoryActionsRef.current?.replaceAiPlanStrokes) {
         penHistoryActionsRef.current.replaceAiPlanStrokes(symbolId, strokes, {
           animate: options?.animate !== false,
@@ -747,10 +757,13 @@ export default function App() {
     (
       symbolId: string,
       nextStrokes: PenStroke[],
-      options?: { animateIds?: string[]; label?: string }
+      options?: { animateIds?: string[]; label?: string; navigateToChart?: boolean }
     ) => {
-      setIsAiAnalysisOpen(false);
-      setActiveTab('chart');
+      const shouldNavigate = options?.navigateToChart !== false;
+      if (shouldNavigate) {
+        setIsAiAnalysisOpen(false);
+        setActiveTab('chart');
+      }
       if (penHistoryActionsRef.current?.applyAllPenStrokes) {
         penHistoryActionsRef.current.applyAllPenStrokes(symbolId, nextStrokes, options);
         return;
@@ -1304,6 +1317,10 @@ export default function App() {
           setActiveTab('news');
           return;
         }
+        if (tabParam === 'mapping') {
+          setActiveTab('mapping');
+          return;
+        }
         if (tabParam === 'signals' || tabParam === 'vps') {
           setActiveTab('signals');
           setSignalsDeepLinkRequest({
@@ -1466,7 +1483,8 @@ export default function App() {
       } else if (p.includes('/tv') || p.includes('/live')) {
         setNewsSubTab('tv');
         setActiveTab('news');
-      } else if (p.includes('/signals') || p.includes('/sinyal')) setActiveTab('signals');
+      } else if (p.includes('/mapping')) setActiveTab('mapping');
+      else if (p.includes('/signals') || p.includes('/sinyal')) setActiveTab('signals');
       else if (p.includes('/journal') || p.includes('/jurnal')) setActiveTab('journal');
       else if (p.includes('/messages') || p.includes('/pesan')) setActiveTab('messages');
       else if (p.includes('/account') || p.includes('/akun')) setActiveTab('account');
@@ -6212,6 +6230,37 @@ export default function App() {
     return dayOpenPrice;
   }, [isReplayActive, visibleCandles, currentSymbol, activeLivePrice, dayOpenPrice]);
 
+  const {
+    autoMappingEnabled,
+    autoMappingRunning,
+    runAutoMappingNow,
+    cancelAutoMappingRun,
+  } = useAutoMappingController({
+    currentSymbol,
+    livePrice: activeLivePrice,
+    dayOpenPrice: activeDayOpenPrice,
+    granularity,
+    candles: visibleCandles,
+    smcData,
+    smcSettings,
+    chartSettings,
+    newsHeadlines: newsHeadlines && newsHeadlines.length > 0 ? newsHeadlines : newsPreloader.getHeadlines(currentSymbol.code),
+    upcomingEvents: economicEvents,
+    existingPenStrokes: penHistoryState.strokes,
+    isDarkTheme: isDark,
+    isHistoryReady,
+    onApplyAiChartDrawings: handleApplyAiChartDrawings,
+    onApplyAllChartDrawings: handleApplyAllChartDrawings,
+  });
+
+  const existingAiMappingCount = React.useMemo(
+    () =>
+      penHistoryState.strokes.filter(
+        (s) => typeof s.id === 'string' && s.id.startsWith(AI_PLAN_STROKE_ID_PREFIX)
+      ).length,
+    [penHistoryState.strokes]
+  );
+
   // Seed / reset liveBrokerQuote immediately when switching symbol or broker session
   useEffect(() => {
     if (!journalSession || isReplayActive) {
@@ -7906,6 +7955,27 @@ export default function App() {
           />
         </div>
 
+        {/* AI AUTO-MAPPING CHART LIVE */}
+        {activeTab === 'mapping' && (
+          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
+            <Suspense fallback={null}>
+              <MappingView
+                isActive={true}
+                currentSymbol={currentSymbol}
+                livePrice={activeLivePrice}
+                granularity={granularity}
+                existingAiDrawingCount={existingAiMappingCount}
+                onRunNow={runAutoMappingNow}
+                onCancelRun={cancelAutoMappingRun}
+                onClearAiMappings={() => handleClearAiExecutionPlan(currentSymbol.id)}
+                onNavigateToChart={() => setActiveTab('chart')}
+                onOpenAiSettings={() => setIsAiSettingsOpen(true)}
+                onOpenPairPicker={handleOpenPairPage}
+              />
+            </Suspense>
+          </div>
+        )}
+
         {/* AUTO SIGNAL & SIGNAL HISTORY (unmounted when inactive to free low-RAM mobile memory) */}
         {activeTab === 'signals' && (
           <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
@@ -8193,6 +8263,8 @@ export default function App() {
                           onSelectTab={handleSelectTab}
                           isChartTab={true}
                           communityUnreadCount={communityUnread.totalUnreadCount}
+                          autoMappingEnabled={autoMappingEnabled}
+                          autoMappingRunning={autoMappingRunning}
                         />
                       ) : undefined
                     }
@@ -8231,6 +8303,8 @@ export default function App() {
                 onSelectTab={handleSelectTab}
                 isChartTab={activeTab === 'chart'}
                 communityUnreadCount={communityUnread.totalUnreadCount}
+                autoMappingEnabled={autoMappingEnabled}
+                autoMappingRunning={autoMappingRunning}
               />
             </div>
           )}

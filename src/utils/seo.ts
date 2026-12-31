@@ -258,6 +258,27 @@ export const TAB_SEO_CONFIGS: Record<string, SEOConfig> = {
         'Pencatatan jurnal trading real-time, sinkronisasi otomatis MT4 dan MT5, kalender performa, dan evaluasi rasio trading.',
     },
   },
+  mapping: {
+    title: 'AI Auto-Mapping Chart Live – MasterFX',
+    description:
+      'Auto-mapping chart live berbasis AI dengan pilihan model, perintah khusus (Supply & Demand, SMC, Liquidity, S&R), jadwal sesi Asia/London/New York, dan interval fleksibel.',
+    canonicalPath: '/mapping',
+    keywords: [
+      'auto mapping trading ai',
+      'supply demand otomatis',
+      'smc auto mapping xauusd',
+      'ai chart mapping masterfx',
+      'sesi asia london new york mapping',
+    ],
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'WebApplication',
+      name: 'MasterFX AI Auto-Mapping',
+      url: `${PRODUCTION_ORIGIN}/mapping`,
+      description:
+        'Pemetaan otomatis chart live berbasis AI dengan kontrol perintah ketat, pemilihan model AI, serta jadwal sesi Asia, London, dan New York.',
+    },
+  },
   signals: {
     title: 'Robot Trading & Auto Signal Multi-Timeframe – MasterFX',
     description:
