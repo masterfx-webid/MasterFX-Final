@@ -41,11 +41,13 @@ import {
   XemaruxAccountInfo,
 } from './aiConfigService';
 import {
+  buildAiCanvasBoundsSummary,
   buildAiChartDrawPromptInstruction,
   buildChartLayoutContextSummary,
   buildExistingDrawingsContextSummary,
   diagnoseExistingDrawingsQuality,
   extractAndStripAiChartDrawBlocks,
+  isCustomSandboxDrawRequest,
   isExplicitChartDrawRequest,
   isExplicitChartEditRequest,
   stripAiChartDrawBlocks,
@@ -2550,6 +2552,7 @@ Anda adalah MENTOR TRADING MASTERFX senior Indonesia (BUKAN AI/bot). Gunakan pan
 ${intentRule}
 ${antiRepetitionRule}
 - Jika hanya menyapa ("Halo", "Pagi", dll.), balas hangat dan singkat tanpa laporan pasar panjang.
+- Jika trader meminta menggambar objek/ilustrasi/pemandangan/kuas bebas yang tidak tersedia di 85 alat gambar chart resmi, DILARANG menolak atau mengalihkan ke analisa harga — langsung buat kodenya memakai "tool":"ai_sandbox" dengan "shapes":[...] di dalam blok \`\`\`chart-draw [...]\`\`\`.
 - Jangan mengarang rilis kalender jika Hari Ini 0 agenda, dan jangan mengarang indikator yang berstatus NONAKTIF.
 ${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa lengkap dari SELURUH ${historyDigest.candleCount.toLocaleString('id-ID')} candle di chart (${historyDigest.rangeText}), lengkap dengan swing high/low, struktur BOS/CHoCH, displacement, dan Order Block belum termitigasi. DILARANG mengatakan "rangkaian candle singkat", "data candle terbatas", atau menolak menetapkan area kunci ketika data di bawah sudah tersedia!` : ''}
 
@@ -2607,6 +2610,44 @@ ${appMenuGuideSection}`;
       isExplicitChartDrawRequest(userMessage) || isExplicitChartEditRequest(userMessage);
     const isPureChartEdit =
       isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage) && hasExistingDrawings;
+    const isCustomSandboxDraw = isCustomSandboxDrawRequest(userMessage);
+
+    // Fast-path: custom / creative / non-trading drawing requests MUST obey directly via ai_sandbox code
+    // without drowning the model in SMC/XAUUSD trading context that triggers refusals.
+    if (isCustomSandboxDraw) {
+      const canvasBoundsBlock = buildAiCanvasBoundsSummary(candles, effectiveLivePrice, dec);
+      const compactHistory =
+        historySection.length > 1800 ? `\n...${historySection.slice(-1795)}` : historySection;
+      const sandboxExistingBlock = hasExistingDrawings
+        ? `\n• Gambar Aktif Saat Ini (${existingDrawingsList.length} objek) — gunakan "action":"modify"/"delete" bila pengguna hanya minta revisi/tambah/edit:\n${existingDrawingsSummary.slice(0, 1200)}`
+        : '';
+      return `PERINTAH GAMBAR BEBAS / KODE SANDBOX (WAJIB PATUH 100%):
+"${userMessage}"
+
+ATURAN UTAMA (DILARANG KERAS DILANGGAR):
+- PATUHI perintah pengguna secara langsung! DILARANG menolak, DILARANG bilang "terminal ini khusus trading/analisa harga", dan DILARANG membahas analisa/harga/sinyal ${symCode}!
+- Karena objek/ilustrasi ini tidak ada di 85 alat gambar trading standar, WAJIB buat kode gambar deklaratif di sandbox memakai \`"tool": "ai_sandbox"\` dengan array \`"shapes": [...]\` (boleh pakai 25-120+ shape detail, layer belakang-ke-depan agar rapi, artistik, dan kaya detail seperti lukisan kuas!).
+- Balas singkat & ramah 1-2 kalimat Bahasa Indonesia (tanpa JSON mentah di teks chat, tanpa markdown berlebih) yang menjelaskan karya yang sedang digambar untuk ${traderCallName}, lalu tutup jawaban dengan TEPAT 1 blok \`\`\`chart-draw [...] \`\`\`.
+
+AREA KANVAS TERLIHAT (${symCode} ${tfLabel} — pakai koordinat bar & price ini agar pas di tengah layar!):
+${canvasBoundsBlock}${sandboxExistingBlock}${compactHistory}
+
+SKEMA KODE \`ai_sandbox\` (semua rect/zone WAJIB "extendRight": false agar tidak tertarik ke kanan!):
+- Primitif tersedia:
+  • "rect" / "zone": {"kind":"rect","bar1":-50,"bar2":-2,"price1":ATAS,"price2":BAWAH,"fillColor":"#hex","fillOpacity":0.05..1,"showBorder":true|false,"color":"#hex","width":1..6,"radius":0..12,"extendRight":false}
+  • "polygon" (atap/gunung/bukit/siluet/daun/batu): {"kind":"polygon","pts":[{"bar":...,"price":...},...],"fillColor":"#hex","fillOpacity":0.8..1,"color":"#hex","width":1..4,"showBorder":true|false}
+  • "polyline" (sapuan kuas melengkung/ombak/rumput/cabang/ukiran/detail): {"kind":"polyline","smooth":true,"width":1..8,"color":"#hex","pts":[{"bar":...,"price":...},...]}
+  • "circle" (matahari/bulan/roda/buah): {"kind":"circle","bar1":PUSAT,"bar2":TEPI,"price1":PUSAT,"price2":PUSAT,"fillColor":"#hex","fillOpacity":0.95,"showBorder":false}
+  • "ellipse" (awan/semak/tajuk pohon/danau): {"kind":"ellipse","bar1":KIRI,"bar2":KANAN,"price1":ATAS,"price2":BAWAH,"fillColor":"#hex","fillOpacity":0.85,"showBorder":false}
+  • "line" / "arrow" (tiang soko guru/pilar/pagar/sinar/burung/jendela/kisi-kisi): {"kind":"line","bar1":...,"bar2":...,"price1":...,"price2":...,"color":"#hex","width":1..6,"style":"solid"|"dashed"|"dotted"}
+  • "text" / "badge": {"kind":"text","bar":...,"price":...,"label":"...","textColor":"#hex","fontSize":9..14,"bold":true}
+- Susun berurutan: 1) langit/gradasi & matahari/awan → 2) gunung/bukit/alam jauh → 3) tanah/halaman/sungai/jalan → 4) struktur utama objek (mis. pendopo, dinding, tiang, atap bertingkat/tumpang khas joglo) → 5) detail halus (pintu, jendela, kisi kayu, pohon, rumput, burung, sapuan kuas highlight/bayangan).
+- Pastikan JSON valid 100% (tanpa komentar //, tanpa trailing comma, semua key & string pakai kutip ganda "").
+- Keluarkan TEPAT 1 blok:
+\`\`\`chart-draw
+[{"tool":"ai_sandbox","label":"Judul Karya","extendRight":false,"shapes":[...]}]
+\`\`\``;
+    }
 
     // Fast-path: pure edit commands keep full conversation continuity + drawing defect diagnostics
     if (isPureChartEdit) {

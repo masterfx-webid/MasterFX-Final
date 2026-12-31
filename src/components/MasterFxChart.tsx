@@ -3444,8 +3444,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
           const shColor = resolveInk(sh.color || stroke.color);
           const shFill = sh.fillColor || sh.color || stroke.fillColor || stroke.color;
-          const shFillAlpha = typeof sh.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, sh.fillOpacity)) : 0;
-          const shWidth = typeof sh.width === 'number' ? Math.max(0.75, Math.min(6, sh.width)) : 1;
+          const shFillAlpha = typeof sh.fillOpacity === 'number' ? Math.max(0, Math.min(1, sh.fillOpacity)) : 0;
+          const shWidth = typeof sh.width === 'number' ? Math.max(0.75, Math.min(8, sh.width)) : 1;
           const shLw = shWidth < 1 ? snapHairlineWidth(shWidth, activeDpr) : snapLineWidth(shWidth, activeDpr);
           const shDash = lineStyleToDash(sh.style || 'SOLID', shWidth);
           const shFontPx = typeof sh.fontSize === 'number' ? Math.max(8, Math.min(18, sh.fontSize)) : 9.5;

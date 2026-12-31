@@ -208,8 +208,15 @@ export function createAiDrawingAnimationState(
       stroke.sandboxShapes.length > 0
     ) {
       const shapeCount = stroke.sandboxShapes.length;
-      const scaleFactor =
-        globalScale * (shapeCount > 8 ? 0.72 : shapeCount > 5 ? 0.85 : 1.0);
+      const denseScale =
+        shapeCount > 24
+          ? Math.min(1, 6800 / (shapeCount * 1100))
+          : shapeCount > 8
+            ? 0.72
+            : shapeCount > 5
+              ? 0.85
+              : 1.0;
+      const scaleFactor = globalScale * denseScale;
 
       for (let i = 0; i < shapeCount; i++) {
         const sh = stroke.sandboxShapes[i];
@@ -226,8 +233,10 @@ export function createAiDrawingAnimationState(
               : kind === 'polyline'
                 ? 1150
                 : 920;
-        const durationMs = Math.max(180, Math.round(baseDur * scaleFactor));
-        const pauseAfterMs = Math.max(60, Math.round((kind === 'text' || kind === 'badge' ? 240 : 340) * scaleFactor));
+        const minDur = shapeCount > 40 ? 45 : shapeCount > 18 ? 90 : 180;
+        const minPause = shapeCount > 40 ? 15 : shapeCount > 18 ? 30 : 60;
+        const durationMs = Math.max(minDur, Math.round(baseDur * scaleFactor));
+        const pauseAfterMs = Math.max(minPause, Math.round((kind === 'text' || kind === 'badge' ? 240 : 340) * scaleFactor));
 
         items.push({
           stroke,
