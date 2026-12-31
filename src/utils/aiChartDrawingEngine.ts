@@ -143,9 +143,22 @@ export interface RawAiChartDrawingCommand {
   fibShowLevels?: boolean;
   fibReverse?: boolean;
   fibOneColor?: string;
+  /** Full R:R position box controls (hide/shrink/customize pills so box can render clean) */
   posAlwaysShowStats?: boolean;
+  posCompactStats?: boolean;
+  posFontSize?: number;
+  posShowPriceOffset?: boolean;
+  posShowTickOffset?: boolean;
+  posShowPercent?: boolean;
+  posShowRr?: boolean;
+  posShowPnl?: boolean;
+  posShowQty?: boolean;
   posTargetColor?: string;
   posStopColor?: string;
+  posTargetOpacity?: number;
+  posStopOpacity?: number;
+  /** Layout placement hint for annotations/tables so they never cover live candles */
+  position?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'auto';
   /** Start/primary price (or zone top/bottom) */
   price?: number;
   price1?: number;
@@ -164,6 +177,10 @@ export interface RawAiChartDrawingCommand {
   rows?: number;
   cols?: number;
   cells?: string[];
+  tableAlign?: 'left' | 'center' | 'right';
+  tableBgColor?: string;
+  tableBgOpacity?: number;
+  tableBorderColor?: string;
   /** Optional arbitrary multi-point anchors (for channels, pitchforks, harmonic/elliott patterns, polylines, curves, etc.) */
   pts?: RawAiChartDrawingPoint[];
   /** Optional declarative custom shapes when tool === 'ai_sandbox' */
@@ -286,26 +303,31 @@ function getToneFillColor(tone: AiDrawingTone | undefined, isDark: boolean): str
  */
 export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean = false): string {
   const editHint = hasExistingDrawings
-    ? `- EDIT DULU JIKA DIMINTA REVISI: Jika trader meminta mengubah/menghapus gambar yang sudah ada (lihat "Gambar Aktif di Chart"), gunakan "action":"modify" atau "action":"delete" dengan "target":"<id|label|selected|last|all>". Jika trader meminta mapping baru/lengkap, susun secara menyeluruh dan bersih.`
+    ? [
+        `- EDIT & RAPIKAN GAMBAR YANG ADA: Lihat daftar "Gambar Aktif di Chart". Jika trader meminta mengedit, merapikan, menghapus, mengecilkan/menyembunyikan label, atau mengubah box RR/tabel/fib/zona, WAJIB pakai "action":"modify" atau "action":"delete" dengan "target":"<id|label|position|table|fib_retracement|rectangle|horizontal|selected|last|all>".`,
+        `  Contoh edit box RR agar hanya tampil box tanpa label: {"action":"modify","target":"position","showLabel":false,"posAlwaysShowStats":false}`,
+        `  Contoh kecilkan label box RR & tampilkan rasio saja: {"action":"modify","target":"position","posAlwaysShowStats":true,"posCompactStats":true,"posFontSize":8,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true}`,
+        `  Contoh geser tabel ke ruang kosong: {"action":"modify","target":"table","position":"top-left","fontSize":8.5}`,
+      ].join('\n')
     : '';
   return [
     `ALAT GAMBAR CHART (100% memakai SEMUA alat resmi menu "Alat Gambar" aplikasi — TANPA BATASAN JUMLAH):`,
-    `- Pahami maksud trader dulu. JANGAN menggambar jika trader hanya menyapa, tanya menu/setting, berita, atau tidak butuh visual di chart.`,
+    `- Pahami maksud trader & tata letak chart terlebih dahulu. JANGAN menggambar jika trader hanya menyapa, tanya menu/setting, berita, atau tidak butuh visual di chart.`,
     `- Jika trader meminta mapping/gambar/tandai/setup/pola/analisis chart (mis. "mapping lengkap", "multi-timeframe", "ICT/SMC", "IFVG", "OB", "BOS", "CHoCH", "FVG", "liquidity", "setup buy/sell", "RR", "trendline", "channel", "harmonic", "elliott", "fibo", "gann", "volume profile", dll.), keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
-    `- TANPA BATASAN JUMLAH OBJEK: Bebas menggambar sebanyak mungkin zona, garis, kotak, box R:R (long_position / short_position), level multi-timeframe (D1/H4/H1/M15/M5), trendline, channel, Fib, Gann, pola Harmonic/Elliott, panah proyeksi, anotasi, hingga tabel ringkasan — sesuaikan secara proporsional agar mapping benar-benar LENGKAP, PRESISI, RAPI, dan PROFESIONAL seperti analis institusional.`,
+    `- TANPA BATASAN JUMLAH OBJEK: Bebas menggunakan sebanyak mungkin alat yang relevan (zona, garis, kotak, box R:R, multi-timeframe, trendline, channel, Fib, Gann, Harmonic/Elliott, panah proyeksi, anotasi, tabel), NAMUN WAJIB menjaga keterbacaan visual seperti analis institusional (jangan menumpuk label, jangan menutup candle live!).`,
     `- PILIH ALAT YANG PALING TEPAT dari 6 kategori resmi menu Alat Gambar:`,
     `  1) Tren (17): trendline, ray, info_line, extended_line, trend_angle, horizontal, horizontal_ray, vertical, cross_line, parallel_channel (3 pts), regression_trend, flat_top_bottom (3 pts), disjoint_channel (3 pts), pitchfork (3 pts), schiff_pitchfork (3 pts), modified_schiff_pitchfork (3 pts), inside_pitchfork (3 pts)`,
     `  2) Gann & Fibonacci (15): fib_retracement, fib_extension (3 pts), fib_channel (3 pts), fib_timezone, fib_speed_fan, fib_trend_time (3 pts), fib_circles, fib_spiral, fib_arcs, fib_wedge (3 pts), pitchfan (3 pts), gann_box, gann_square_fixed, gann_square, gann_fan`,
     `  3) Motif (14): xabcd (5 pts: X,A,B,C,D), cypher (5 pts), head_shoulders (7 pts), abcd (4 pts), triangle_pattern (4 pts), three_drives (7 pts), elliott_impulse (6 pts: 0..5), elliott_correction (4 pts: 0,A,B,C), elliott_triangle (6 pts), elliott_double_combo (4 pts), elliott_triple_combo (6 pts), cyclic_lines, time_cycles, sine_line`,
     `  4) Proyeksi & Pengukuran (12): long_position (entry,tp,sl), short_position (entry,tp,sl), forecast, bars_pattern, ghost_feed, projection (3 pts), anchored_vwap, fixed_range_vp, anchored_vp, price_range, date_range, date_price_range`,
     `  5) Geometris & Bebas (16): brush, highlighter, arrow_marker, arrow, arrow_up, arrow_down, rectangle, rotated_rectangle (3 pts), path, circle, ellipse, polyline, triangle (3 pts), arc (3 pts), curve, double_curve (3 pts)`,
-    `  6) Anotasi (11): text, anchored_text, note, price_note, pin, table (pakai "rows","cols","cells":[...]), callout, comment, price_label, signpost, flag`,
-    `- FORMAT KOORDINAT:`,
-    `  * Multi-titik (channel/pitchfork/fib_extension/harmonic/elliott/triangle/brush/highlighter/path/polyline/curve): pakai "pts":[{"price":...,"time":...,"bar":-N},...].`,
-    `  * Setup R:R Box: "tool":"long_position" atau "short_position" dengan "entry", "tp", "sl", "bar1", "label".`,
-    `  * Tabel ringkasan MTF/Bias/Plan: "tool":"table", "price":..., "bar1":..., "rows":3, "cols":2, "cells":["TF","Bias","H4","Bullish","M15","Retrace"].`,
-    `  * ANCHOR CANDLE ASAL WAJIB AKURAT: Setiap OB/FVG/IFVG/Supply/Demand/BOS/CHoCH/Fib/Channel/Trendline WAJIB memakai "time1" (unix detik asli dari data Full-History/MTF/Indikator) dan/atau "bar1" (-N tepat pada candle asal terjadinya). Zona rectangle aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain.`,
-    `- GAYA PROFESIONAL & MULTI-TIMEFRAME: Beri label timeframe jelas pada setiap objek (mis. "D1 BSL", "H4 Supply OB", "H1 Bearish FVG", "M15 BOS", "M15 Demand", "Setup BUY 1:3"). Semua garis/trendline/ray/fib/panah WAJIB tipis "width": 1. Semua box/zona/rectangle/circle/ellipse/triangle WAJIB "showBorder": false dengan fill transparan halus ("fillOpacity": 0.10-0.18). Warna harmonis: "tone":"bull" (hijau/teal bullish), "tone":"bear" (merah/rose bearish), "tone":"gold" (kuning/emas HTF & likuiditas), "tone":"violet" (ungu Fib/Harmonic/Elliott/FVG khusus), "tone":"neutral" (oranye struktur/BOS/info).`,
+    `  6) Anotasi (11): text, anchored_text, note, price_note, pin, table (pakai "rows","cols","cells":[...],"position":"top-left"|"bottom-left"|"top-right"|"bottom-right"), callout, comment, price_label, signpost, flag`,
+    `- ATURAN TATA LETAK RAPI & ANTI-TUMPUK (WAJIB):`,
+    `  * TABEL & CATATAN: WAJIB taruh di ruang kosong (gunakan "position":"top-left" atau "bottom-left" sesuai bagian "Peta Tata Letak Chart"), JANGAN PERNAH menaruh table/callout/note di tengah candle aktif atau di atas box R:R!`,
+    `  * BOX R:R (long_position/short_position): Jika area harga padat atau terdapat >1 setup, set "posAlwaysShowStats":false (tampil box saja) atau "posFontSize":8,"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true agar rapi & tidak menutupi candle. Beri "bar1"/"bar2" berbeda jika lebih dari 1 box R:R agar tidak bertumpuk persis.`,
+    `  * HIERARKI LABEL: Label singkat padat (maks 2-4 kata, mis. "H4 Supply", "M5 BOS", "M5 FVG"). Gunakan "fontSize":8-9.5, "hAlign":"right" untuk horizontal/fib dan "hAlign":"left" untuk rectangle agar tidak saling tabrakan.`,
+    `  * ANCHOR CANDLE ASAL AKURAT: Setiap OB/FVG/IFVG/Supply/Demand/BOS/CHoCH/Fib/Channel/Trendline WAJIB memakai "time1" (unix detik asli dari data Full-History/MTF/Indikator) dan/atau "bar1" (-N tepat pada candle asal terjadinya). Zona rectangle aktif otomatis maju +${AI_DRAWING_FORWARD_BARS} bar index ke depan seperti indikator lain.`,
+    `  * GAYA VISUAL: Semua garis/trendline/ray/fib/panah WAJIB tipis "width":1. Semua box/zona/rectangle/circle/ellipse/triangle WAJIB "showBorder":false dengan fill transparan halus ("fillOpacity":0.10-0.16). Warna harmonis: "tone":"bull" (hijau/teal), "tone":"bear" (merah/rose), "tone":"gold" (emas HTF/likuiditas), "tone":"violet" (ungu Fib/Harmonic/FVG khusus), "tone":"neutral" (oranye struktur/BOS/info).`,
     `- Pastikan setiap gambar cocok 100% dengan analisa & angka harga pada jawabanmu.`,
     `- Gunakan "ai_sandbox" HANYA jika benar-benar tidak dapat diwakili oleh ke-85 alat resmi di atas.`,
     editHint,
@@ -322,18 +344,53 @@ export function isExplicitChartDrawRequest(userMessage: string): boolean {
   );
 }
 
-/** True when user asks AI to modify, restyle, move, lock, hide, or delete an existing chart drawing tool. */
+/** True when user asks AI to modify, restyle, move, lock, hide, tidy, or delete an existing chart drawing tool. */
 export function isExplicitChartEditRequest(userMessage: string): boolean {
   if (!userMessage || typeof userMessage !== 'string') return false;
   const mentionsEditVerb =
-    /\b(ubah|ganti|edit|modif\w*|sesuaikan|perbaiki|perbesar|perkecil|perlebar|perpanjang|pendek\w*|tebal\w*|tipis\w*|geser|pindah\w*|naik\w*|turun\w*|hapus|buang|bersihkan|hilangkan|sembunyi\w*|hide|tampilkan\s+lagi|munculkan|show|kunci|lock|buka\s+kunci|unlock|jadikan|warnai|putus[\s-]*putus|dashed|titik[\s-]*titik|dotted|solid|balik\s+(?:arah\s+)?fib)\b/i.test(
+    /\b(ubah|ganti|edit|modif\w*|sesuaikan|perbaiki|rapi\w*|bersih\w*|perbesar|perkecil|kecil\w*|besar\w*|perlebar|perpanjang|pendek\w*|tebal\w*|tipis\w*|geser|pindah\w*|naik\w*|turun\w*|hapus|buang|hilangkan|sembunyi\w*|hide|tampilkan\s+lagi|tampilkan\s+saja|tampil\s+saja|hanya\s+tampil\w*|munculkan|show|kunci|lock|buka\s+kunci|unlock|jadikan|warnai|putus[\s-]*putus|dashed|titik[\s-]*titik|dotted|solid|balik\s+(?:arah\s+)?fib)\b/i.test(
       userMessage
     );
   const mentionsDrawingTarget =
-    /\b(gambar|garis|trend\s*line|tren|horizontal|sinar|ray|kotak|box|persegi|zona|zone|ob\b|order\s*block|ifvg|fvg|gap|support|resistance|fib\w*|fibonacci|posisi|setup|panah|arrow|label|teks|catatan|callout|sandbox|diagram|selected|yang\s+dipilih|semua\s+gambar|tp\b|sl\b|entry\b|background|warna|fill|opacity|transparansi|border|ekstensi)\b/i.test(
+    /\b(gambar|chart|garis|trend\s*line|tren|horizontal|sinar|ray|kotak|box|persegi|zona|zone|ob\b|order\s*block|ifvg|fvg|gap|support|resistance|fib\w*|fibonacci|posisi|setup|rr\b|r\s*:\s*r|risk\s*reward|tabel|table|panah|arrow|label|teks|tulisan|angka|catatan|note|callout|sandbox|diagram|selected|yang\s+dipilih|semua\s+gambar|tp\b|sl\b|entry\b|background|warna|fill|opacity|transparansi|border|ekstensi)\b/i.test(
       userMessage
     );
   return mentionsEditVerb && mentionsDrawingTarget;
+}
+
+/** Concise layout map telling AI where active candles live and which corners are empty for tables/notes. */
+export function buildChartLayoutContextSummary(
+  candles: Candle[],
+  decimals: number
+): string {
+  if (!Array.isArray(candles) || candles.length === 0) return '';
+  const dec = Math.max(0, Math.min(8, decimals || 2));
+  const recent = candles.slice(-60);
+  const lastSlice = candles.slice(-24);
+  let minLow = Infinity;
+  let maxHigh = -Infinity;
+  let recentMin = Infinity;
+  let recentMax = -Infinity;
+  for (const c of recent) {
+    if (Number.isFinite(c.low) && c.low < minLow) minLow = c.low;
+    if (Number.isFinite(c.high) && c.high > maxHigh) maxHigh = c.high;
+  }
+  for (const c of lastSlice) {
+    if (Number.isFinite(c.low) && c.low < recentMin) recentMin = c.low;
+    if (Number.isFinite(c.high) && c.high > recentMax) recentMax = c.high;
+  }
+  if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh) || maxHigh <= minLow) return '';
+  const totalSpan = maxHigh - minLow;
+  const lastCandle = recent[recent.length - 1];
+  const lastMid = (recentMin + recentMax) / 2;
+  const chartMid = (minLow + maxHigh) / 2;
+  const bestTableCorner = lastMid >= chartMid ? 'bottom-left' : 'top-left';
+  const leftSlice = recent.slice(0, Math.max(6, Math.floor(recent.length * 0.45)));
+  const leftMax = Math.max(...leftSlice.map((c) => c.high));
+  const leftMin = Math.min(...leftSlice.map((c) => c.low));
+  const openTopHint = maxHigh - leftMax > totalSpan * 0.16 ? `atas-kiri bebas di atas ${leftMax.toFixed(dec)}` : `atas bebas di atas ${(maxHigh + totalSpan * 0.08).toFixed(dec)}`;
+  const openBotHint = leftMin - minLow > totalSpan * 0.16 ? `bawah-kiri bebas di bawah ${leftMin.toFixed(dec)}` : `bawah bebas di bawah ${(minLow - totalSpan * 0.08).toFixed(dec)}`;
+  return `Rentang 60 bar: ${minLow.toFixed(dec)}–${maxHigh.toFixed(dec)} | Candle aktif 24 bar: ${recentMin.toFixed(dec)}–${recentMax.toFixed(dec)} (bar=0,t=${lastCandle.time}) | Ruang kosong: ${openTopHint}; ${openBotHint} | Rekomendasi posisi table/catatan: "${bestTableCorner}"`;
 }
 
 /** Compact summary of drawings currently on the chart so AI can accurately modify/delete them. */
@@ -371,11 +428,19 @@ export function buildExistingDrawingsContextSummary(
     if (isSel) flags.push('DIPILIH');
     if (s.hidden) flags.push('HIDDEN');
     if (s.locked) flags.push('LOCKED');
+    if (s.showLabel === false) flags.push('LABEL_OFF');
+    if (s.toolId === 'long_position' || s.toolId === 'short_position') {
+      const statsOn = s.showLabel !== false && s.positionConfig?.alwaysShowStats !== false;
+      flags.push(statsOn ? `STATS_ON(fs=${s.positionConfig?.fontSize ?? s.fontSize ?? 9})` : 'BOX_ONLY');
+    }
+    if (s.toolId === 'table' && s.annotationConfig) {
+      flags.push(`${s.annotationConfig.tableRows || 2}x${s.annotationConfig.tableCols || 2}`);
+    }
     const lbl = s.labelText ? `"${s.labelText}"` : '(tanpa label)';
-    return `- id=${s.id} | tool=${s.toolId || s.type || 'line'} | label=${lbl} | ${posStr}${t0Str ? ` @ ${t0Str}` : ''} | warna=${s.color} | style=${s.lineStyle || 'SOLID'} | w=${s.width}${flags.length ? ` [${flags.join(',')}]` : ''}`;
+    return `- id=${s.id} | tool=${s.toolId || s.type || 'line'} | label=${lbl} | ${posStr}${t0Str ? ` @ ${t0Str}` : ''} | fs=${s.fontSize ?? 9} | warna=${s.color} | style=${s.lineStyle || 'SOLID'} | w=${s.width}${flags.length ? ` [${flags.join(',')}]` : ''}`;
   });
   const text = items.join('\n');
-  return text.length > 4000 ? text.slice(0, 4000) : text;
+  return text.length > 4800 ? text.slice(0, 4800) : text;
 }
 
 /** Remove any ```chart-draw ... ``` (or mangled -draw / raw tool JSON) blocks from text so chat UI and TTS stay clean. */
@@ -1039,17 +1104,17 @@ function buildDefaultAiPositionConfig(isDark: boolean): PositionToolConfig {
     leverage: 100,
     qtyPrecision: '0.01',
     targetFillColor: isDark ? '#10b981' : '#089981',
-    targetFillOpacity: isDark ? 0.17 : 0.14,
+    targetFillOpacity: isDark ? 0.15 : 0.12,
     stopFillColor: isDark ? '#f43f5e' : '#f23645',
-    stopFillOpacity: isDark ? 0.17 : 0.14,
-    textColor: isDark ? '#e5e5e5' : '#131722',
-    fontSize: 9.5,
+    stopFillOpacity: isDark ? 0.15 : 0.12,
+    textColor: '#ffffff',
+    fontSize: 8.5,
     alwaysShowStats: true,
     compactStats: true,
     statsItems: {
       tpPriceOffset: true,
       tpPercentOffset: false,
-      tpTickOffset: true,
+      tpTickOffset: false,
       tpAmount: false,
       tpPl: false,
       openClosePl: false,
@@ -1057,11 +1122,163 @@ function buildDefaultAiPositionConfig(isDark: boolean): PositionToolConfig {
       riskRewardRatio: true,
       slPriceOffset: true,
       slPercentOffset: false,
-      slTickOffset: true,
+      slTickOffset: false,
       slAmount: false,
       slPl: false,
     },
   };
+}
+
+function resolveCornerAnchor(
+  corner: RawAiChartDrawingCommand['position'],
+  candles: Candle[],
+  granularity: number,
+  referencePrice: number
+): { time: number; price: number } {
+  const recent = candles.slice(-60);
+  const lastSlice = candles.slice(-24);
+  const minLow = recent.length > 0 ? Math.min(...recent.map((c) => c.low)) : referencePrice * 0.995;
+  const maxHigh = recent.length > 0 ? Math.max(...recent.map((c) => c.high)) : referencePrice * 1.005;
+  const recentMin = lastSlice.length > 0 ? Math.min(...lastSlice.map((c) => c.low)) : minLow;
+  const recentMax = lastSlice.length > 0 ? Math.max(...lastSlice.map((c) => c.high)) : maxHigh;
+  const span = Math.max(maxHigh - minLow, referencePrice * 0.004, 1e-5);
+  const resolvedCorner =
+    corner && corner !== 'auto'
+      ? corner
+      : (recentMin + recentMax) / 2 >= (minLow + maxHigh) / 2
+        ? 'bottom-left'
+        : 'top-left';
+
+  const leftBarOff = -Math.min(44, Math.max(18, Math.floor(recent.length * 0.72)));
+  const rightBarOff = 4;
+  const barOff = resolvedCorner.endsWith('right') ? rightBarOff : leftBarOff;
+  const price = resolvedCorner.startsWith('top')
+    ? maxHigh + span * 0.14
+    : minLow - span * 0.04;
+
+  return {
+    time: resolveTimeForOffset(candles, granularity, barOff),
+    price,
+  };
+}
+
+/**
+ * Automatically tidies AI-generated chart drawings so tables/notes stay in open whitespace,
+ * overlapping RR boxes stagger horizontally, colliding text annotations nudge vertically,
+ * and horizontal/zone labels don't pile on top of the exact same edge pixel.
+ * Never mutates entry, SL, TP, OB, or FVG price levels.
+ */
+function organizeAiChartDrawingsLayout(
+  strokes: PenStroke[],
+  candles: Candle[],
+  granularity: number,
+  referencePrice: number
+): PenStroke[] {
+  if (strokes.length === 0) return strokes;
+  const recent = candles.slice(-60);
+  const lastSlice = candles.slice(-24);
+  const minLow = recent.length > 0 ? Math.min(...recent.map((c) => c.low)) : referencePrice * 0.995;
+  const maxHigh = recent.length > 0 ? Math.max(...recent.map((c) => c.high)) : referencePrice * 1.005;
+  const recentMin = lastSlice.length > 0 ? Math.min(...lastSlice.map((c) => c.low)) : minLow;
+  const recentMax = lastSlice.length > 0 ? Math.max(...lastSlice.map((c) => c.high)) : maxHigh;
+  const span = Math.max(maxHigh - minLow, referencePrice * 0.004, 1e-5);
+  const granSec = Math.max(60, granularity || 300);
+
+  // Count RR position boxes to auto-compact when multiple setups share the screen
+  const posIndices = strokes
+    .map((s, i) => (s.toolId === 'long_position' || s.toolId === 'short_position' ? i : -1))
+    .filter((i) => i >= 0);
+
+  // Keep track of used label anchors for text/note/callout vertical de-collision
+  const usedNoteAnchors: Array<{ time: number; price: number }> = [];
+  let horizIdx = 0;
+
+  return strokes.map((raw, idx) => {
+    const s: PenStroke = {
+      ...raw,
+      points: raw.points.map((p) => ({ ...p })),
+      ...(raw.positionConfig ? { positionConfig: { ...raw.positionConfig, statsItems: { ...raw.positionConfig.statsItems } } } : {}),
+    };
+
+    // 1. Keep table strictly outside the active candle zone (prefer open whitespace corner)
+    if (s.toolId === 'table' && s.points[0]) {
+      const p0 = s.points[0];
+      const lastT = candles.length > 0 ? Number(candles[candles.length - 1].time) : 0;
+      const nearActiveCandles =
+        lastT > 0 && typeof p0.time === 'number' && Math.abs(lastT - p0.time) < granSec * 22;
+      const insidePriceBody =
+        typeof p0.price === 'number' &&
+        p0.price >= recentMin - span * 0.08 &&
+        p0.price <= recentMax + span * 0.08;
+      if (nearActiveCandles || insidePriceBody) {
+        const anchor = resolveCornerAnchor('auto', candles, granularity, referencePrice);
+        s.points[0].time = anchor.time;
+        s.points[0].price = anchor.price;
+      }
+      if (!s.fontSize || s.fontSize > 9.5) s.fontSize = 8.5;
+      return s;
+    }
+
+    // 2. Stagger & compact overlapping RR boxes so they never stack identical pills
+    if (s.toolId === 'long_position' || s.toolId === 'short_position') {
+      const posRank = posIndices.indexOf(idx);
+      if (posIndices.length > 1) {
+        if (s.positionConfig) {
+          s.positionConfig.fontSize = Math.min(s.positionConfig.fontSize || 8.5, 8);
+          s.positionConfig.statsItems.tpPriceOffset = false;
+          s.positionConfig.statsItems.slPriceOffset = false;
+          s.positionConfig.statsItems.tpTickOffset = false;
+          s.positionConfig.statsItems.slTickOffset = false;
+          s.positionConfig.statsItems.riskRewardRatio = true;
+        }
+        if (s.points[1] && typeof s.points[1].time === 'number' && posRank > 0) {
+          s.points[1].time = s.points[1].time + posRank * granSec * 6;
+        }
+      }
+      return s;
+    }
+
+    // 3. De-collide overlapping text/note/callout labels vertically
+    if ((s.toolId === 'text' || s.toolId === 'anchored_text' || s.toolId === 'note' || s.toolId === 'callout') && s.points[0]) {
+      const pt = s.points[0];
+      const tVal = typeof pt.time === 'number' ? pt.time : 0;
+      let pVal = typeof pt.price === 'number' ? pt.price : referencePrice;
+      const collideThresholdP = span * 0.055;
+      const collideThresholdT = granSec * 12;
+      let attempts = 0;
+      while (
+        attempts < 6 &&
+        usedNoteAnchors.some(
+          (a) => Math.abs(a.time - tVal) < collideThresholdT && Math.abs(a.price - pVal) < collideThresholdP
+        )
+      ) {
+        pVal += (attempts % 2 === 0 ? 1 : -1) * collideThresholdP * Math.ceil((attempts + 1) / 2);
+        attempts += 1;
+      }
+      pt.price = pVal;
+      usedNoteAnchors.push({ time: tVal, price: pVal });
+      if (!s.fontSize || s.fontSize > 9.5) s.fontSize = 8.5;
+      return s;
+    }
+
+    // 4. Separate horizontal & horizontal_ray labels cleanly from left-aligned zone labels
+    if (s.toolId === 'horizontal' || s.toolId === 'horizontal_ray') {
+      if (!s.textHAlign) s.textHAlign = 'right';
+      s.textVAlign = horizIdx % 2 === 0 ? 'top' : 'bottom';
+      if (!s.fontSize || s.fontSize > 9.5) s.fontSize = 8.5;
+      horizIdx += 1;
+      return s;
+    }
+
+    // 5. Keep active rectangle/zone labels compact & non-bloated
+    if (s.toolId === 'rectangle' || s.toolId === 'rotated_rectangle') {
+      if (!s.textHAlign) s.textHAlign = 'left';
+      if (!s.fontSize || s.fontSize > 9.5) s.fontSize = 8.5;
+      return s;
+    }
+
+    return s;
+  });
 }
 
 function makeStrokeId(symbolId: string, key: string, idx: number): string {
@@ -1289,6 +1506,17 @@ function convertCommandToPenStroke(
     const minPosEnd = resolveTimeForOffset(candles, granularity, AI_DRAWING_FORWARD_BARS);
     const tEnd = cmd.bar2 !== undefined && cmd.bar2 < -2 ? rawPosEnd : Math.max(rawPosEnd, minPosEnd);
 
+    const basePosCfg = buildDefaultAiPositionConfig(isDark);
+    const hidePosStats = cmd.showLabel === false || cmd.posAlwaysShowStats === false;
+    const posFontSize =
+      typeof cmd.posFontSize === 'number'
+        ? Math.max(7, Math.min(18, cmd.posFontSize))
+        : typeof cmd.fontSize === 'number'
+          ? Math.max(7, Math.min(18, cmd.fontSize))
+          : basePosCfg.fontSize;
+    const posOpacity =
+      typeof cmd.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, cmd.fillOpacity)) : 0.14;
+
     return {
       id: makeStrokeId(symbolId, isLong ? 'pos_long' : 'pos_short', idx),
       type: 'box',
@@ -1299,20 +1527,48 @@ function convertCommandToPenStroke(
       lineOpacity: 0.9,
       fillEnabled: cmd.fillEnabled !== false,
       fillColor,
-      fillOpacity: typeof cmd.fillOpacity === 'number' ? Math.max(0, Math.min(0.85, cmd.fillOpacity)) : 0.16,
+      fillOpacity: posOpacity,
       showBorder: false,
-      showLabel: Boolean(labelText),
+      showLabel: !hidePosStats,
       labelText: labelText || (isLong ? 'Setup BUY' : 'Setup SELL'),
       textColor: cmd.textColor || color,
-      fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 9.5,
+      fontSize: posFontSize,
       textBold: true,
-      alwaysShowStats: cmd.posAlwaysShowStats !== false,
-      statsMode: 'show',
+      alwaysShowStats: !hidePosStats,
+      statsMode: hidePosStats ? 'hidden' : 'show',
       statsItems: { ...DEFAULT_STATS_ITEMS_OFF },
       positionConfig: {
-        ...buildDefaultAiPositionConfig(isDark),
+        ...basePosCfg,
+        fontSize: posFontSize,
+        alwaysShowStats: !hidePosStats,
+        compactStats: cmd.posCompactStats !== false,
+        targetFillOpacity:
+          typeof cmd.posTargetOpacity === 'number'
+            ? Math.max(0, Math.min(0.85, cmd.posTargetOpacity))
+            : posOpacity,
+        stopFillOpacity:
+          typeof cmd.posStopOpacity === 'number'
+            ? Math.max(0, Math.min(0.85, cmd.posStopOpacity))
+            : posOpacity,
         ...(cmd.posTargetColor ? { targetFillColor: cmd.posTargetColor } : {}),
         ...(cmd.posStopColor ? { stopFillColor: cmd.posStopColor } : {}),
+        statsItems: {
+          ...basePosCfg.statsItems,
+          ...(cmd.posShowPriceOffset !== undefined
+            ? { tpPriceOffset: cmd.posShowPriceOffset, slPriceOffset: cmd.posShowPriceOffset }
+            : {}),
+          ...(cmd.posShowTickOffset !== undefined
+            ? { tpTickOffset: cmd.posShowTickOffset, slTickOffset: cmd.posShowTickOffset }
+            : {}),
+          ...(cmd.posShowPercent !== undefined
+            ? { tpPercentOffset: cmd.posShowPercent, slPercentOffset: cmd.posShowPercent }
+            : {}),
+          ...(cmd.posShowRr !== undefined ? { riskRewardRatio: cmd.posShowRr } : {}),
+          ...(cmd.posShowPnl !== undefined
+            ? { tpPl: cmd.posShowPnl, slPl: cmd.posShowPnl, openClosePl: cmd.posShowPnl }
+            : {}),
+          ...(cmd.posShowQty !== undefined ? { quantity: cmd.posShowQty } : {}),
+        },
       },
       tpPrice: tp,
       slPrice: sl,
@@ -1399,11 +1655,19 @@ function convertCommandToPenStroke(
     'anchored_vp',
   ]);
   if (singleAnnotationTools.has(toolId)) {
-    const px = isValidPrice(cmd.price ?? cmd.price1, referencePrice)
-      ? (cmd.price ?? cmd.price1)!
-      : referencePrice;
+    const isTableCornerHint = toolId === 'table' && (cmd.position || (cmd.price === undefined && cmd.price1 === undefined && cmd.bar1 === undefined && cmd.time1 === undefined));
+    const tableAutoAnchor = isTableCornerHint
+      ? resolveCornerAnchor(cmd.position || 'auto', candles, granularity, referencePrice)
+      : null;
+    const px = tableAutoAnchor
+      ? tableAutoAnchor.price
+      : isValidPrice(cmd.price ?? cmd.price1, referencePrice)
+        ? (cmd.price ?? cmd.price1)!
+        : referencePrice;
     if (!isValidPrice(px, referencePrice)) return null;
-    const t1 = findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -4, granularity);
+    const t1 = tableAutoAnchor
+      ? tableAutoAnchor.time
+      : findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -4, granularity);
     const isTwoPointAnnotation = toolId === 'price_note' || toolId === 'callout';
 
     // Build table annotation config from explicit rows/cols/cells or pipe/newline-delimited label
@@ -1439,10 +1703,11 @@ function convertCommandToPenStroke(
           tableRows,
           tableCols,
           tableCells,
+          ...(cmd.tableAlign ? { tableAlign: cmd.tableAlign } : {}),
           textBgEnabled: true,
-          textBgColor: isDark ? '#1e222d' : '#ffffff',
-          textBgOpacity: 0.94,
-          textBorderColor: isDark ? '#363a45' : '#e5e5e5',
+          textBgColor: cmd.tableBgColor || (isDark ? '#161b26' : '#ffffff'),
+          textBgOpacity: typeof cmd.tableBgOpacity === 'number' ? Math.max(0.25, Math.min(1, cmd.tableBgOpacity)) : 0.94,
+          textBorderColor: cmd.tableBorderColor || (isDark ? '#363a45' : '#e2e8f0'),
         },
         'table'
       );
@@ -1732,9 +1997,16 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
     }
   }
 
-  return {
+  const organizedStrokes = organizeAiChartDrawingsLayout(
     strokes,
-    source: strokes.length > 0 ? 'ai' : 'none',
+    candles,
+    granularity,
+    referencePrice
+  );
+
+  return {
+    strokes: organizedStrokes,
+    source: organizedStrokes.length > 0 ? 'ai' : 'none',
     summaryLabels: summaryLabels.slice(0, 24),
   };
 }
@@ -1815,8 +2087,14 @@ export function parseDirectDrawingEditFromUserMessage(
   } else if (/\b(posisi\s+sell|short\s+position|setup\s+sell)\b/.test(lower)) {
     target = 'short_position';
     toolFilter = 'short_position';
-  } else if (/\b(posisi|setup|entry)\b/.test(lower)) {
+  } else if (/\b(box\s*rr|rr\s*box|kotak\s*rr|rr\b|r\s*:\s*r|risk\s*reward|posisi|setup|entry)\b/.test(lower)) {
     target = 'position';
+  } else if (/\b(tabel|table)\b/.test(lower)) {
+    target = 'table';
+    toolFilter = 'table';
+  } else if (/\b(catatan|note|callout)\b/.test(lower)) {
+    target = 'callout';
+    toolFilter = 'callout';
   } else if (/\b(panah|arrow|proyeksi)\b/.test(lower)) {
     target = 'arrow';
     toolFilter = 'arrow';
@@ -1824,17 +2102,77 @@ export function parseDirectDrawingEditFromUserMessage(
     target = 'last';
   }
 
-  if (/\b(hapus|buang|delete|remove)\b/.test(lower) && !/\b(background|bg|fill|warna|label|teks|border)\b/.test(lower)) {
+  const mentionsLabelOrText = /\b(label|teks|tulisan|angka|stats|statistik|info)\b/.test(lower);
+  const mentionsBgOrBorder = /\b(background|bg|fill|warna|border|isi|arsiran)\b/.test(lower);
+  if (/\b(hapus|buang|delete|remove)\b/.test(lower) && !mentionsBgOrBorder && !mentionsLabelOrText) {
     return [{ action: 'delete', target, tool: toolFilter }];
   }
 
   const cmd: RawAiChartDrawingCommand = { action: 'modify', target, tool: toolFilter };
   let hasAnyChange = false;
 
-  if (/\b(sembunyi\w*|hide)\b/.test(lower)) {
+  // Hide / show label or stats ("hilangkan label box rr", "tampilkan box rr saja")
+  if (
+    (/\b(hilangkan|hapus|sembunyi\w*|hide|tanpa|mati\w*|off)\b/.test(lower) && mentionsLabelOrText) ||
+    /\b(hanya\s+tampil\w*|tampil\w*\s+saja)\s+(?:box|kotak)\w*/.test(lower) ||
+    /\b(box\s*nya\s+saja|box\s+saja|kotaknya\s+saja|kotak\s+saja)\b/.test(lower)
+  ) {
+    cmd.showLabel = false;
+    if (target === 'position' || target === 'long_position' || target === 'short_position') {
+      cmd.posAlwaysShowStats = false;
+    }
+    if (target === 'fib_retracement') {
+      cmd.fibShowPrices = false;
+      cmd.fibShowLevels = false;
+    }
+    hasAnyChange = true;
+  } else if (/\b(tampilkan|munculkan|nyalakan|show|aktif\w*)\b/.test(lower) && mentionsLabelOrText) {
+    cmd.showLabel = true;
+    if (target === 'position' || target === 'long_position' || target === 'short_position') {
+      cmd.posAlwaysShowStats = true;
+    }
+    if (target === 'fib_retracement') {
+      cmd.fibShowPrices = true;
+      cmd.fibShowLevels = true;
+    }
+    hasAnyChange = true;
+  }
+
+  // Only show RR ratio on position box
+  if (/\b(hanya|cuma)\b/.test(lower) && /\b(rr|rasio|r\s*:\s*r)\b/.test(lower)) {
+    cmd.showLabel = true;
+    cmd.posAlwaysShowStats = true;
+    cmd.posCompactStats = true;
+    cmd.posShowPriceOffset = false;
+    cmd.posShowTickOffset = false;
+    cmd.posShowPercent = false;
+    cmd.posShowPnl = false;
+    cmd.posShowQty = false;
+    cmd.posShowRr = true;
+    hasAnyChange = true;
+  }
+
+  // Corner placement for table / callout ("geser tabel ke atas kiri")
+  if (target === 'table' || target === 'callout') {
+    if (/\b(atas\s+kiri|kiri\s+atas|top[\s-]*left)\b/.test(lower)) {
+      cmd.position = 'top-left';
+      hasAnyChange = true;
+    } else if (/\b(atas\s+kanan|kanan\s+atas|top[\s-]*right)\b/.test(lower)) {
+      cmd.position = 'top-right';
+      hasAnyChange = true;
+    } else if (/\b(bawah\s+kiri|kiri\s+bawah|bottom[\s-]*left)\b/.test(lower)) {
+      cmd.position = 'bottom-left';
+      hasAnyChange = true;
+    } else if (/\b(bawah\s+kanan|kanan\s+bawah|bottom[\s-]*right)\b/.test(lower)) {
+      cmd.position = 'bottom-right';
+      hasAnyChange = true;
+    }
+  }
+
+  if (/\b(sembunyi\w*|hide)\b/.test(lower) && !mentionsLabelOrText) {
     cmd.hidden = true;
     hasAnyChange = true;
-  } else if (/\b(tampilkan\s+lagi|munculkan|show|unhide)\b/.test(lower)) {
+  } else if (/\b(tampilkan\s+lagi|munculkan|show|unhide)\b/.test(lower) && !mentionsLabelOrText) {
     cmd.hidden = false;
     hasAnyChange = true;
   }
@@ -1866,7 +2204,16 @@ export function parseDirectDrawingEditFromUserMessage(
     hasAnyChange = true;
   }
 
-  if (/\b(tebal\w*|bold|besar)\b/.test(lower)) {
+  if (/\b(perkecil|kecil\w*)\b/.test(lower) && (mentionsLabelOrText || target === 'position' || target === 'table')) {
+    cmd.fontSize = 7.5;
+    cmd.posFontSize = 7.5;
+    cmd.posCompactStats = true;
+    hasAnyChange = true;
+  } else if (/\b(perbesar|besar\w*)\b/.test(lower) && (mentionsLabelOrText || target === 'position' || target === 'table')) {
+    cmd.fontSize = 11.5;
+    cmd.posFontSize = 11.5;
+    hasAnyChange = true;
+  } else if (/\b(tebal\w*|bold|besar)\b/.test(lower)) {
     cmd.width = 2.8;
     hasAnyChange = true;
   } else if (/\b(tipis\w*|halus|kecil)\b/.test(lower)) {
@@ -1993,12 +2340,24 @@ function matchTargetStrokeIndices(
     return [strokes.length - 1];
   }
 
-  if (rawTarget === 'position') {
-    const posIdx = [...strokes]
-      .map((s, i) => ({ s, i }))
-      .reverse()
-      .find(({ s }) => s.toolId === 'long_position' || s.toolId === 'short_position')?.i;
-    if (posIdx !== undefined) return [posIdx];
+  if (
+    rawTarget === 'position' ||
+    rawTarget === 'rr' ||
+    rawTarget === 'box_rr' ||
+    rawTarget === 'rr_box' ||
+    rawTarget === 'risk_reward'
+  ) {
+    const posIndices = strokes
+      .map((s, i) => (s.toolId === 'long_position' || s.toolId === 'short_position' ? i : -1))
+      .filter((i) => i >= 0);
+    if (posIndices.length > 0) return posIndices;
+  }
+
+  if (rawTarget === 'table' || rawTarget === 'tabel') {
+    const tblIndices = strokes
+      .map((s, i) => (s.toolId === 'table' ? i : -1))
+      .filter((i) => i >= 0);
+    if (tblIndices.length > 0) return tblIndices;
   }
 
   if (rawTarget && rawTarget !== 'selected') {
@@ -2168,13 +2527,86 @@ function applyPatchToStroke(
     if (isValidPrice(cmd.sl, referencePrice)) {
       next.slPrice = cmd.sl;
     }
-    if (cmd.posAlwaysShowStats !== undefined || cmd.posTargetColor || cmd.posStopColor) {
-      next.positionConfig = {
-        ...(next.positionConfig || buildDefaultAiPositionConfig(isDark)),
-        ...(cmd.posAlwaysShowStats !== undefined ? { alwaysShowStats: cmd.posAlwaysShowStats } : {}),
-        ...(cmd.posTargetColor ? { targetFillColor: cmd.posTargetColor } : {}),
-        ...(cmd.posStopColor ? { stopFillColor: cmd.posStopColor } : {}),
-      };
+    const basePos = next.positionConfig
+      ? {
+          ...next.positionConfig,
+          statsItems: { ...next.positionConfig.statsItems },
+        }
+      : buildDefaultAiPositionConfig(isDark);
+    const hasPosPatch =
+      cmd.showLabel !== undefined ||
+      cmd.fontSize !== undefined ||
+      cmd.fillOpacity !== undefined ||
+      cmd.posAlwaysShowStats !== undefined ||
+      cmd.posCompactStats !== undefined ||
+      cmd.posFontSize !== undefined ||
+      cmd.posShowPriceOffset !== undefined ||
+      cmd.posShowTickOffset !== undefined ||
+      cmd.posShowPercent !== undefined ||
+      cmd.posShowRr !== undefined ||
+      cmd.posShowPnl !== undefined ||
+      cmd.posShowQty !== undefined ||
+      cmd.posTargetColor !== undefined ||
+      cmd.posStopColor !== undefined ||
+      cmd.posTargetOpacity !== undefined ||
+      cmd.posStopOpacity !== undefined;
+
+    if (hasPosPatch) {
+      if (cmd.showLabel === false) {
+        basePos.alwaysShowStats = false;
+        next.alwaysShowStats = false;
+        next.statsMode = 'hidden';
+      } else if (cmd.showLabel === true) {
+        basePos.alwaysShowStats = cmd.posAlwaysShowStats ?? true;
+        next.alwaysShowStats = basePos.alwaysShowStats;
+        next.statsMode = basePos.alwaysShowStats ? 'show' : 'hidden';
+      }
+      if (cmd.posAlwaysShowStats !== undefined) {
+        basePos.alwaysShowStats = cmd.posAlwaysShowStats;
+        next.alwaysShowStats = cmd.posAlwaysShowStats;
+        next.showLabel = cmd.posAlwaysShowStats;
+        next.statsMode = cmd.posAlwaysShowStats ? 'show' : 'hidden';
+      }
+      if (cmd.posCompactStats !== undefined) basePos.compactStats = cmd.posCompactStats;
+      if (typeof cmd.posFontSize === 'number') {
+        basePos.fontSize = Math.max(7, Math.min(18, cmd.posFontSize));
+        next.fontSize = basePos.fontSize;
+      } else if (typeof cmd.fontSize === 'number') {
+        basePos.fontSize = Math.max(7, Math.min(18, cmd.fontSize));
+      }
+      if (typeof cmd.fillOpacity === 'number') {
+        const op = Math.max(0, Math.min(0.85, cmd.fillOpacity));
+        basePos.targetFillOpacity = op;
+        basePos.stopFillOpacity = op;
+      }
+      if (typeof cmd.posTargetOpacity === 'number') {
+        basePos.targetFillOpacity = Math.max(0, Math.min(0.85, cmd.posTargetOpacity));
+      }
+      if (typeof cmd.posStopOpacity === 'number') {
+        basePos.stopFillOpacity = Math.max(0, Math.min(0.85, cmd.posStopOpacity));
+      }
+      if (cmd.posTargetColor) basePos.targetFillColor = cmd.posTargetColor;
+      if (cmd.posStopColor) basePos.stopFillColor = cmd.posStopColor;
+      if (cmd.posShowPriceOffset !== undefined) {
+        basePos.statsItems.tpPriceOffset = cmd.posShowPriceOffset;
+        basePos.statsItems.slPriceOffset = cmd.posShowPriceOffset;
+      }
+      if (cmd.posShowTickOffset !== undefined) {
+        basePos.statsItems.tpTickOffset = cmd.posShowTickOffset;
+        basePos.statsItems.slTickOffset = cmd.posShowTickOffset;
+      }
+      if (cmd.posShowPercent !== undefined) {
+        basePos.statsItems.tpPercentOffset = cmd.posShowPercent;
+        basePos.statsItems.slPercentOffset = cmd.posShowPercent;
+      }
+      if (cmd.posShowRr !== undefined) basePos.statsItems.riskRewardRatio = cmd.posShowRr;
+      if (cmd.posShowPnl !== undefined) {
+        basePos.statsItems.tpPl = cmd.posShowPnl;
+        basePos.statsItems.slPl = cmd.posShowPnl;
+        basePos.statsItems.openClosePl = cmd.posShowPnl;
+      }
+      if (cmd.posShowQty !== undefined) basePos.statsItems.quantity = cmd.posShowQty;
+      next.positionConfig = basePos;
     }
   } else {
     if (isValidPrice(cmd.price, referencePrice) && next.points[0]) {
@@ -2229,6 +2661,27 @@ function applyPatchToStroke(
       ...(cmd.style ? { lineStyle: cmd.style === 'dotted' ? 'DOTTED' : cmd.style === 'dashed' ? 'DASHED' : 'SOLID' } : {}),
       ...(typeof cmd.width === 'number' ? { lineWidth: Math.max(0.5, Math.min(6, cmd.width)) } : {}),
     };
+  }
+
+  if (next.toolId === 'table' || cmd.position) {
+    if (cmd.position && next.points[0]) {
+      const anchor = resolveCornerAnchor(cmd.position, candles, granularity, referencePrice);
+      next.points[0].time = anchor.time;
+      next.points[0].price = anchor.price;
+    }
+    if (next.toolId === 'table') {
+      const baseAnn = normalizeAnnotationConfig(next.annotationConfig, 'table');
+      next.annotationConfig = {
+        ...baseAnn,
+        ...(typeof cmd.rows === 'number' && cmd.rows >= 1 ? { tableRows: Math.min(8, Math.round(cmd.rows)) } : {}),
+        ...(typeof cmd.cols === 'number' && cmd.cols >= 1 ? { tableCols: Math.min(6, Math.round(cmd.cols)) } : {}),
+        ...(Array.isArray(cmd.cells) ? { tableCells: cmd.cells.slice(0, 48) } : {}),
+        ...(cmd.tableAlign ? { tableAlign: cmd.tableAlign } : {}),
+        ...(cmd.tableBgColor ? { textBgColor: cmd.tableBgColor } : {}),
+        ...(typeof cmd.tableBgOpacity === 'number' ? { textBgOpacity: Math.max(0.25, Math.min(1, cmd.tableBgOpacity)) } : {}),
+        ...(cmd.tableBorderColor ? { textBorderColor: cmd.tableBorderColor } : {}),
+      };
+    }
   }
 
   return next;

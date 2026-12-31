@@ -42,6 +42,7 @@ import {
 } from './aiConfigService';
 import {
   buildAiChartDrawPromptInstruction,
+  buildChartLayoutContextSummary,
   buildExistingDrawingsContextSummary,
   extractAndStripAiChartDrawBlocks,
   isExplicitChartDrawRequest,
@@ -2503,6 +2504,10 @@ ${statsStr}`;
 
     const existingDrawingsList = Array.isArray(context.existingDrawings) ? context.existingDrawings : [];
     const hasExistingDrawings = existingDrawingsList.length > 0;
+    const chartLayoutSummary = buildChartLayoutContextSummary(candles, dec);
+    const chartLayoutBlock = chartLayoutSummary
+      ? `\n• Peta Tata Letak Chart: ${chartLayoutSummary}`
+      : '';
     const existingDrawingsSummary = hasExistingDrawings
       ? buildExistingDrawingsContextSummary(existingDrawingsList, context.selectedDrawingId ?? null, dec, candles)
       : '';
@@ -2541,7 +2546,7 @@ ${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa l
 • Day Open: ${refOpen.toFixed(dec)} | ${sessionExtremes} | 1 ${pipUnit} = ${pipInfo.pipSize}
 ${historyDigest.fullHistoryReport}
 • 8 Candlestick Terbaru (DISP = Displacement Kuat; untuk anchor gambar gunakan bar/t full-history di atas!):
-${candleSummary}${existingDrawingsBlock}
+${candleSummary}${chartLayoutBlock}${existingDrawingsBlock}
 
 ==================================================
 1B. ANALISA MULTI-TIMEFRAME INSTAN (MTF)
@@ -2590,8 +2595,7 @@ ${appMenuGuideSection}`;
     // Fast-path: pure edit commands only need existing drawings + compact candle anchor context (super fast!)
     if (isPureChartEdit) {
       return `TUGAS EDIT GAMBAR CHART (${symCode} ${tfLabel}, Live=${effectiveLivePrice.toFixed(dec)}):
-Permintaan trader: "${userMessage}"
-${existingDrawingsBlock}
+Permintaan trader: "${userMessage}"${chartLayoutBlock}${existingDrawingsBlock}
 Balas singkat 1 kalimat Bahasa Indonesia lalu sertakan tepat 1 blok \`\`\`chart-draw [...]\`\`\` memakai "action":"modify"|"delete"|"clear_all" sesuai permintaan.
 ${buildAiChartDrawPromptInstruction(true)}`;
     }

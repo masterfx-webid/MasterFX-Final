@@ -4094,7 +4094,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         ctx.lineTo(geo.xRight, geo.slY);
         ctx.stroke();
 
-        const shouldShowPosStats = posCfg.alwaysShowStats || isSelected;
+        const shouldShowPosStats =
+          stroke.showLabel !== false && (posCfg.alwaysShowStats || isSelected);
         if (shouldShowPosStats) {
           const sItems = posCfg.statsItems;
           const risk = Math.abs(geo.entryPrice - geo.slPrice);
@@ -4135,8 +4136,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ? `-${formatPrice(Math.abs(openPnlRaw), dec)}`
               : formatPrice(openPnlRaw, dec);
 
-          const fs = Math.max(9, Math.min(20, posCfg.fontSize || 12));
-          const lineH = Math.round(fs * 1.32);
+          const fs = Math.max(7, Math.min(20, posCfg.fontSize || stroke.fontSize || 9));
+          const lineH = Math.max(10, Math.round(fs * 1.28));
+          const pillPadX = fs <= 9 ? 6 : 8;
+          const pillPadY = fs <= 9 ? 2.5 : 4;
+          const pillGap = fs <= 9 ? 4 : 6;
           ctx.font = `600 ${fs}px "Plus Jakarta Sans", sans-serif`;
 
           const drawRoundedPill = (
@@ -4145,18 +4149,16 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             anchorY: number
           ) => {
             if (lines.length === 0) return;
-            const padX = 9;
-            const padY = 5;
             const maxTw = Math.max(...lines.map((l) => ctx.measureText(l).width));
-            const bw = Math.min(Math.max(40, chartDrawWidth - 12), maxTw + padX * 2);
-            const bh = lines.length * lineH + padY * 2;
+            const bw = Math.min(Math.max(34, chartDrawWidth - 12), maxTw + pillPadX * 2);
+            const bh = lines.length * lineH + pillPadY * 2;
             const midX = (geo.xLeft + geo.xRight) / 2;
             const bx = Math.max(6, Math.min(chartDrawWidth - bw - 6, midX - bw / 2));
             const by = Math.max(6, Math.min(chartDrawHeight - bh - 32, anchorY - bh / 2));
-            const r = Math.min(6, bw / 2, bh / 2);
+            const r = Math.min(5, bw / 2, bh / 2);
 
             ctx.save();
-            ctx.globalAlpha = 0.94;
+            ctx.globalAlpha = 0.86;
             ctx.fillStyle = bgCol;
             ctx.beginPath();
             ctx.moveTo(bx + r, by);
@@ -4176,18 +4178,18 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             lines.forEach((ln, idx) => {
-              const ly = by + padY + lineH * idx + lineH / 2;
-              ctx.fillText(ln, bx + bw / 2, ly, bw - 8);
+              const ly = by + pillPadY + lineH * idx + lineH / 2;
+              ctx.fillText(ln, bx + bw / 2, ly, bw - 6);
             });
             ctx.restore();
           };
 
-          // 1. Target Pill
+          // 1. Target Pill (never duplicate price offset and raw tick integer side by side)
           const tpParts: string[] = [];
           const tpLead: string[] = [];
           if (sItems.tpPriceOffset) tpLead.push(formatPrice(reward, dec));
           if (sItems.tpPercentOffset) tpLead.push(`(${tpPctStr})`);
-          if (sItems.tpTickOffset) tpLead.push(String(tpTicks));
+          if (sItems.tpTickOffset && !sItems.tpPriceOffset) tpLead.push(`${tpTicks}pt`);
           if (tpLead.length > 0) {
             tpParts.push(posCfg.compactStats ? tpLead.join(' ') : `Target: ${tpLead.join(' ')}`);
           }
@@ -4199,10 +4201,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             tpParts.push(posCfg.compactStats ? `+${plVal}` : `PL: +${plVal}`);
           }
           if (tpParts.length > 0) {
-            const tpPillH = lineH + 10;
+            const tpPillH = lineH + pillPadY * 2;
             const tpAnchorY = geo.isLong
-              ? tpTop - tpPillH / 2 - 6
-              : tpBottom + tpPillH / 2 + 6;
+              ? tpTop - tpPillH / 2 - pillGap
+              : tpBottom + tpPillH / 2 + pillGap;
             drawRoundedPill([tpParts.join(', ')], posCfg.targetFillColor, tpAnchorY);
           }
 
@@ -4222,24 +4224,24 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           if (centerLine1Parts.length > 0) centerLines.push(centerLine1Parts.join(', '));
           if (sItems.riskRewardRatio) {
             centerLines.push(
-              posCfg.compactStats ? `R/R: ${rrStr}` : `Rasio risk/reward: ${rrStr}`
+              posCfg.compactStats ? `R/R ${rrStr}` : `Rasio risk/reward: ${rrStr}`
             );
           }
           if (centerLines.length > 0) {
             const centerBg = openPnlRaw < 0 ? posCfg.stopFillColor : posCfg.targetFillColor;
-            const centerPillH = centerLines.length * lineH + 10;
+            const centerPillH = centerLines.length * lineH + pillPadY * 2;
             const centerAnchorY = geo.isLong
-              ? geo.entryY + centerPillH / 2 + 12
-              : geo.entryY - centerPillH / 2 - 12;
+              ? geo.entryY + centerPillH / 2 + pillGap
+              : geo.entryY - centerPillH / 2 - pillGap;
             drawRoundedPill(centerLines, centerBg, centerAnchorY);
           }
 
-          // 3. Stop Pill
+          // 3. Stop Pill (never duplicate price offset and raw tick integer side by side)
           const slParts: string[] = [];
           const slLead: string[] = [];
           if (sItems.slPriceOffset) slLead.push(formatPrice(risk, dec));
           if (sItems.slPercentOffset) slLead.push(`(${slPctStr})`);
-          if (sItems.slTickOffset) slLead.push(String(slTicks));
+          if (sItems.slTickOffset && !sItems.slPriceOffset) slLead.push(`${slTicks}pt`);
           if (slLead.length > 0) {
             slParts.push(posCfg.compactStats ? slLead.join(' ') : `Stop: ${slLead.join(' ')}`);
           }
@@ -4251,10 +4253,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             slParts.push(posCfg.compactStats ? `-${slPlVal}` : `PL: -${slPlVal}`);
           }
           if (slParts.length > 0) {
-            const slPillH = lineH + 10;
+            const slPillH = lineH + pillPadY * 2;
             const slAnchorY = geo.isLong
-              ? slBottom + slPillH / 2 + 6
-              : slTop - slPillH / 2 - 6;
+              ? slBottom + slPillH / 2 + pillGap
+              : slTop - slPillH / 2 - pillGap;
             drawRoundedPill([slParts.join(', ')], posCfg.stopFillColor, slAnchorY);
           }
         }
@@ -5073,59 +5075,120 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         if (toolId === 'table') {
           const rows = Math.max(1, annCfg.tableRows || 2);
           const cols = Math.max(1, annCfg.tableCols || 2);
-          const cellW = 68;
-          const cellH = 20;
-          const totalW = cols * cellW;
-          const totalH = rows * cellH;
-          const fz = stroke.fontSize ?? 9.5;
+          const fz = Math.max(7.5, Math.min(16, stroke.fontSize ?? 9));
+          const cellH = Math.max(16, Math.round(fz * 1.95));
+          const padH = 8;
 
           ctx.save();
-          ctx.fillStyle = annCfg.textBgColor || (isDarkChart ? '#1e222d' : '#ffffff');
-          ctx.globalAlpha = Math.max(0.15, annCfg.textBgOpacity || 0.94);
-          ctx.fillRect(cx, cy, totalW, totalH);
-          ctx.globalAlpha = 1;
+          const colWidths: number[] = new Array(cols).fill(40);
+          for (let c = 0; c < cols; c++) {
+            let maxW = 36;
+            for (let r = 0; r < rows; r++) {
+              const cellTxt = (annCfg.tableCells[r * cols + c] || '').trim();
+              if (!cellTxt) continue;
+              ctx.font = `${r === 0 ? '700' : stroke.textBold ? '600' : '500'} ${fz}px "Plus Jakarta Sans", sans-serif`;
+              maxW = Math.max(maxW, Math.ceil(ctx.measureText(cellTxt).width) + padH * 2);
+            }
+            colWidths[c] = Math.min(126, maxW);
+          }
 
-          ctx.strokeStyle = annCfg.textBorderColor || (isDarkChart ? '#363a45' : '#e5e5e5');
+          let totalW = colWidths.reduce((a, b) => a + b, 0);
+          const maxTableW = Math.max(96, chartDrawWidth - 16);
+          if (totalW > maxTableW) {
+            const scale = maxTableW / totalW;
+            for (let c = 0; c < cols; c++) colWidths[c] = Math.max(28, Math.floor(colWidths[c] * scale));
+            totalW = colWidths.reduce((a, b) => a + b, 0);
+          }
+          const totalH = rows * cellH;
+          const tblX = Math.max(6, Math.min(chartDrawWidth - totalW - 8, cx));
+          const tblY = Math.max(6, Math.min(chartDrawHeight - totalH - 36, cy));
+          const radius = 6;
+
+          const drawRoundedTablePath = () => {
+            ctx.beginPath();
+            ctx.moveTo(tblX + radius, tblY);
+            ctx.lineTo(tblX + totalW - radius, tblY);
+            ctx.quadraticCurveTo(tblX + totalW, tblY, tblX + totalW, tblY + radius);
+            ctx.lineTo(tblX + totalW, tblY + totalH - radius);
+            ctx.quadraticCurveTo(tblX + totalW, tblY + totalH, tblX + totalW - radius, tblY + totalH);
+            ctx.lineTo(tblX + radius, tblY + totalH);
+            ctx.quadraticCurveTo(tblX, tblY + totalH, tblX, tblY + totalH - radius);
+            ctx.lineTo(tblX, tblY + radius);
+            ctx.quadraticCurveTo(tblX, tblY, tblX + radius, tblY);
+            ctx.closePath();
+          };
+
+          // Clean card surface with subtle elevation
+          ctx.fillStyle = annCfg.textBgColor || (isDarkChart ? '#161b26' : '#ffffff');
+          ctx.globalAlpha = Math.max(0.25, Math.min(1, annCfg.textBgOpacity ?? 0.94));
+          drawRoundedTablePath();
+          ctx.fill();
+
+          // Tinted header strip
+          if (rows > 1) {
+            ctx.save();
+            drawRoundedTablePath();
+            ctx.clip();
+            ctx.fillStyle = isDarkChart ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.05)';
+            ctx.globalAlpha = 1;
+            ctx.fillRect(tblX, tblY, totalW, cellH);
+            ctx.restore();
+          }
+
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = annCfg.textBorderColor || (isDarkChart ? '#363a45' : '#e2e8f0');
           ctx.lineWidth = snapLineWidth(1, activeDpr).width;
           ctx.setLineDash([]);
-          ctx.strokeRect(cx, cy, totalW, totalH);
+          drawRoundedTablePath();
+          ctx.stroke();
+
           for (let r = 1; r < rows; r++) {
-            const ry = snapStrokeCoord(cy + r * cellH, activeDpr, 1);
+            const ry = snapStrokeCoord(tblY + r * cellH, activeDpr, 1);
             ctx.beginPath();
-            ctx.moveTo(cx, ry);
-            ctx.lineTo(cx + totalW, ry);
+            ctx.moveTo(tblX, ry);
+            ctx.lineTo(tblX + totalW, ry);
             ctx.stroke();
           }
+          let curColX = tblX;
           for (let c = 1; c < cols; c++) {
-            const rx = snapStrokeCoord(cx + c * cellW, activeDpr, 1);
+            curColX += colWidths[c - 1];
+            const rx = snapStrokeCoord(curColX, activeDpr, 1);
             ctx.beginPath();
-            ctx.moveTo(rx, cy);
-            ctx.lineTo(rx, cy + totalH);
+            ctx.moveTo(rx, tblY);
+            ctx.lineTo(rx, tblY + totalH);
             ctx.stroke();
           }
 
           if (isSelected) {
             ctx.strokeStyle = '#ea580c';
             ctx.lineWidth = 1.4;
-            ctx.strokeRect(cx + 0.5, cy + 0.5, cellW - 1, cellH - 1);
+            drawRoundedTablePath();
+            ctx.stroke();
           }
 
-          ctx.font = `${stroke.textItalic ? 'italic ' : ''}${stroke.textBold ? '700' : '500'} ${fz}px "Plus Jakarta Sans", sans-serif`;
-          ctx.fillStyle = resolveInk(stroke.textColor || (isDarkChart ? '#f0f0f0' : '#131722'));
           ctx.textBaseline = 'middle';
           for (let r = 0; r < rows; r++) {
+            const isHeader = r === 0 && rows > 1;
+            ctx.font = `${stroke.textItalic ? 'italic ' : ''}${isHeader || stroke.textBold ? '700' : '500'} ${fz}px "Plus Jakarta Sans", sans-serif`;
+            ctx.fillStyle = isHeader
+              ? resolveInk(stroke.textColor || (isDarkChart ? '#f8fafc' : '#0f172a'))
+              : resolveInk(stroke.textColor || (isDarkChart ? '#cbd5e1' : '#334155'));
+            let colStart = tblX;
             for (let c = 0; c < cols; c++) {
+              const cw = colWidths[c];
               const cellTxt = (annCfg.tableCells[r * cols + c] || '').trim();
-              if (!cellTxt) continue;
-              const align = annCfg.tableAlign || 'center';
-              ctx.textAlign = align;
-              const tx =
-                align === 'left'
-                  ? cx + c * cellW + 6
-                  : align === 'right'
-                    ? cx + (c + 1) * cellW - 6
-                    : cx + c * cellW + cellW / 2;
-              ctx.fillText(cellTxt, tx, cy + r * cellH + cellH / 2);
+              if (cellTxt) {
+                const align = annCfg.tableAlign || (c === 0 ? 'left' : 'center');
+                ctx.textAlign = align;
+                const tx =
+                  align === 'left'
+                    ? colStart + 6
+                    : align === 'right'
+                      ? colStart + cw - 6
+                      : colStart + cw / 2;
+                ctx.fillText(cellTxt, tx, tblY + r * cellH + cellH / 2, cw - 8);
+              }
+              colStart += cw;
             }
           }
           ctx.restore();
@@ -7953,14 +8016,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             let tx: number;
             if (labelsH === 'center') {
               textAlign = 'center';
-              tx = (xLeft + xRight) / 2;
+              tx = Math.max(textWidth / 2 + 6, Math.min(chartDrawWidth - textWidth / 2 - 6, (xLeft + xRight) / 2));
             } else if (labelsH === 'right') {
               if (!stroke.extendRight && labelsV === 'middle' && xRight + 6 + textWidth <= chartDrawWidth) {
                 textAlign = 'left';
                 tx = xRight + 4;
               } else {
                 textAlign = 'right';
-                tx = xRight - 4;
+                tx = Math.min(chartDrawWidth - 6, Math.max(textWidth + 6, xRight - 4));
               }
             } else {
               if (!stroke.extendLeft && labelsV === 'middle' && xLeft - textWidth - 6 >= 4) {
@@ -7968,7 +8031,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 tx = xLeft - 4;
               } else {
                 textAlign = 'left';
-                tx = xLeft + 4;
+                tx = Math.max(6, Math.min(chartDrawWidth - textWidth - 6, xLeft + 4));
               }
             }
 
