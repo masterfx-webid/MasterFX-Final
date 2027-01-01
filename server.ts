@@ -9,6 +9,7 @@ if (typeof (global as any).__dirname === 'string' && (global as any).__dirname =
 import 'dotenv/config';
 import express from 'express';
 import path from 'path';
+import { once } from 'events';
 import type { ViteDevServer } from 'vite';
 import { WebSocketServer, WebSocket as WsClient } from 'ws';
 import type { Env } from './src/backend/types';
@@ -72,6 +73,7 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
   const contentType = webRes.headers.get('content-type') || '';
   if (contentType.includes('text/event-stream') && webRes.body) {
     expressRes.setHeader('Cache-Control', 'no-cache, no-transform');
+    expressRes.setHeader('Connection', 'keep-alive');
     expressRes.setHeader('X-Accel-Buffering', 'no');
     if (typeof expressRes.flushHeaders === 'function') {
       expressRes.flushHeaders();
@@ -85,15 +87,27 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (value && value.byteLength > 0 && !expressRes.writableEnded) {
-          expressRes.write(Buffer.from(value));
+        if (value && value.byteLength > 0 && !expressRes.writableEnded && !expressRes.destroyed) {
+          const ok = expressRes.write(Buffer.from(value));
+          if (typeof (expressRes as any).flush === 'function') {
+            try {
+              (expressRes as any).flush();
+            } catch {
+              // ignore flush errors
+            }
+          }
+          if (!ok && !expressRes.writableEnded && !expressRes.destroyed) {
+            await once(expressRes, 'drain').catch(() => {});
+          }
         }
       }
-    } catch {
-      // client closed or stream aborted
+    } catch (err: any) {
+      if (!expressRes.destroyed && !expressRes.writableEnded && err?.name !== 'AbortError') {
+        console.error('[SSE Proxy Error]', err?.message || err);
+      }
     } finally {
       expressRes.off('close', onClose);
-      if (!expressRes.writableEnded) {
+      if (!expressRes.writableEnded && !expressRes.destroyed) {
         expressRes.end();
       }
     }
@@ -331,7 +345,7 @@ Sitemap: ${baseUrl}/sitemap.xml
   app.all('/api/*', async (req, res) => {
     const controller = new AbortController();
     const onResClose = () => {
-      if (!res.writableEnded) {
+      if (!res.writableEnded && !res.writableFinished) {
         controller.abort();
       }
     };
@@ -412,6 +426,11 @@ Sitemap: ${baseUrl}/sitemap.xml
       void bootWarmup();
     });
   });
+
+  // Prevent Node.js default 5s keep-alive / timeouts from prematurely cutting off SSE AI streams
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 0;
 
   server.on('upgrade', (req, socket, head) => {
     const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');

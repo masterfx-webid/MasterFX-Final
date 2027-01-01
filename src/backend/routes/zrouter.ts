@@ -1650,7 +1650,16 @@ function buildZrouterCandidateModels(
   const byId = new Map<string, ZrouterModelMeta>();
   for (const m of pool) byId.set(m.id, m);
 
-  const primary: ZrouterModelMeta = byId.get(requestedModelId) ||
+  const reqLower = requestedModelId.toLowerCase();
+  const matchedPrimary =
+    byId.get(requestedModelId) ||
+    pool.find((m) => m.id.toLowerCase() === reqLower) ||
+    pool.find((m) => {
+      const mLower = m.id.toLowerCase();
+      return mLower.endsWith(`/${reqLower}`) || reqLower.endsWith(`/${mLower}`);
+    });
+
+  const primary: ZrouterModelMeta = matchedPrimary ||
     pool[0] || {
       id: requestedModelId,
       name: formatModelDisplayName(requestedModelId),
@@ -1917,6 +1926,7 @@ async function readStreamingCompletionResponse(
   promptTokens: number;
   completionTokens: number;
   ttfbMs?: number;
+  streamError?: string;
 }> {
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const isSse = contentType.includes('text/event-stream');
@@ -1924,18 +1934,30 @@ async function readStreamingCompletionResponse(
   if (!isSse || !res.body) {
     const rawBody = await res.text().catch(() => '');
     const parsed = parseSseOrJsonCompletion(rawBody, contentType);
+    let streamError: string | undefined;
+    if (!parsed.text.trim() && rawBody.trim().startsWith('{')) {
+      try {
+        const j = JSON.parse(rawBody);
+        const errMsg = j?.error?.message || j?.message || (typeof j?.error === 'string' ? j.error : '');
+        if (errMsg && typeof errMsg === 'string') streamError = errMsg.slice(0, 220);
+      } catch {
+        // ignore
+      }
+    }
     return {
       text: parsed.text.trim(),
       resolvedModel: parsed.resolvedModel || modelId,
       promptTokens: parsed.promptTokens,
       completionTokens: parsed.completionTokens,
       ttfbMs: Date.now() - startedAt,
+      ...(streamError ? { streamError } : {}),
     };
   }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let rawAccumulator = '';
   let content = '';
   let reasoning = '';
   let resolvedModel = modelId;
@@ -1943,6 +1965,8 @@ async function readStreamingCompletionResponse(
   let completionTokens = 0;
   let ttfbMs: number | undefined;
   let lastEmitAt = 0;
+  let streamError: string | undefined;
+  let sawSseDataLine = false;
 
   const maybeEmitStream = (force = false) => {
     if (!onProgress) return;
@@ -1979,11 +2003,22 @@ async function readStreamingCompletionResponse(
 
   const processLine = (rawLine: string) => {
     const line = rawLine.trim();
-    if (!line || !line.startsWith('data:')) return;
+    if (!line || line.startsWith(':') || !line.startsWith('data:')) return;
+    sawSseDataLine = true;
     const dataStr = line.slice(5).trim();
     if (!dataStr || dataStr === '[DONE]') return;
     try {
       const payload = JSON.parse(dataStr);
+      if (payload?.error) {
+        const msg =
+          payload.error?.message ||
+          (typeof payload.error === 'string' ? payload.error : '') ||
+          payload?.message ||
+          '';
+        if (msg && typeof msg === 'string') {
+          streamError = msg.replace(/\s+/g, ' ').replace(/Bearer\s+\S+/gi, 'Bearer [hidden]').trim().slice(0, 220);
+        }
+      }
       if (typeof payload?.model === 'string' && payload.model.trim()) {
         resolvedModel = payload.model.trim();
       }
@@ -1998,7 +2033,9 @@ async function readStreamingCompletionResponse(
           ? delta.content
           : Array.isArray(delta?.content)
             ? delta.content.map((p: any) => (typeof p === 'string' ? p : p?.text || '')).join('')
-            : '';
+            : typeof choice?.text === 'string'
+              ? choice.text
+              : '';
       const chunkReasoning =
         typeof delta?.reasoning_content === 'string'
           ? delta.reasoning_content
@@ -2029,14 +2066,24 @@ async function readStreamingCompletionResponse(
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      const decoded = decoder.decode(value, { stream: true });
+      if (!sawSseDataLine && rawAccumulator.length < 512_000) {
+        rawAccumulator += decoded;
+      }
+      buffer += decoded;
       const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() || '';
       for (const line of lines) {
         processLine(line);
       }
     }
-    buffer += decoder.decode();
+    const tail = decoder.decode();
+    if (tail) {
+      if (!sawSseDataLine && rawAccumulator.length < 512_000) {
+        rawAccumulator += tail;
+      }
+      buffer += tail;
+    }
     if (buffer.trim()) {
       for (const line of buffer.split(/\r?\n/)) {
         processLine(line);
@@ -2050,13 +2097,23 @@ async function readStreamingCompletionResponse(
     }
   }
 
-  // Fallback if upstream sent plain JSON inside an event-stream header
-  if (!content.trim() && buffer.trim().startsWith('{')) {
-    const fallback = parseSseOrJsonCompletion(buffer, 'application/json');
+  // Fallback if upstream sent plain (possibly multi-line) JSON inside an event-stream header
+  const candidateJson = rawAccumulator.trim() || buffer.trim();
+  if (!content.trim() && !sawSseDataLine && candidateJson.startsWith('{')) {
+    const fallback = parseSseOrJsonCompletion(candidateJson, 'application/json');
     content = fallback.text;
     resolvedModel = fallback.resolvedModel || resolvedModel;
     promptTokens = fallback.promptTokens || promptTokens;
     completionTokens = fallback.completionTokens || completionTokens;
+    if (!content.trim()) {
+      try {
+        const j = JSON.parse(candidateJson);
+        const errMsg = j?.error?.message || j?.message || (typeof j?.error === 'string' ? j.error : '');
+        if (errMsg && typeof errMsg === 'string') streamError = errMsg.slice(0, 220);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   if (content.trim() || reasoning.trim()) {
@@ -2069,6 +2126,7 @@ async function readStreamingCompletionResponse(
     promptTokens,
     completionTokens,
     ttfbMs,
+    ...(streamError ? { streamError } : {}),
   };
 }
 
@@ -2248,6 +2306,7 @@ async function callZrouterCompletionOnce(params: {
     promptTokens: number;
     completionTokens: number;
     ttfbMs?: number;
+    streamError?: string;
   };
   try {
     parsed = await readStreamingCompletionResponse(res, startedAt, model.id, onProgress);
@@ -2264,13 +2323,46 @@ async function callZrouterCompletionOnce(params: {
     };
   }
 
-  const text = parsed.text.trim();
+  let text = parsed.text.trim();
+
+  // If streaming returned empty/degenerate output or an inline stream error, retry once in standard JSON mode on the same model
+  if ((!text || isDegenerateZrouterResponse(text)) && !parentSignal?.aborted) {
+    onProgress?.({
+      stage: 'RETRY',
+      level: 'warn',
+      message: `Mencoba mode non-stream untuk ${model.id}`,
+      detail: parsed.streamError || 'Respons streaming kosong, beralih ke mode JSON',
+      meta: { model: model.id },
+    });
+    const jsonAttempt = await attempt(false, false, false);
+    if ('res' in jsonAttempt && jsonAttempt.res.ok) {
+      try {
+        const jsonParsed = await readStreamingCompletionResponse(
+          jsonAttempt.res,
+          startedAt,
+          model.id,
+          onProgress
+        );
+        if (jsonParsed.text.trim() && !isDegenerateZrouterResponse(jsonParsed.text.trim())) {
+          parsed = jsonParsed;
+          text = jsonParsed.text.trim();
+        } else if (jsonParsed.streamError) {
+          parsed = jsonParsed;
+        }
+      } catch {
+        // fall through to error return
+      }
+    }
+  }
+
   if (!text || isDegenerateZrouterResponse(text)) {
     recordZrouterModelFailure(model.id, 45_000);
     return {
       ok: false,
       status: 502,
-      error: 'Respons dari zrouter.dev kosong atau terlalu singkat. Coba model lain.',
+      error: parsed.streamError
+        ? `${parsed.streamError}`
+        : 'Respons dari zrouter.dev kosong atau terlalu singkat. Coba model lain.',
       retryable: true,
     };
   }

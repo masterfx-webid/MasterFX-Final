@@ -280,14 +280,37 @@ export async function generateWithActiveAi(
     ok: false,
     provider: 'zrouter',
     status: fail.status,
-    error: fail.error,
+    error: (fail.error || '').trim() || 'Gagal mendapatkan respons dari zrouter.dev.',
     setCookieHeader: fail.setCookieHeader,
   };
 }
 
+const sseEncoder = new TextEncoder();
+
 function formatSseFrame(event: string, data: unknown): Uint8Array {
-  const encoder = new TextEncoder();
-  return encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  return sseEncoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+function formatSseHeartbeat(): Uint8Array {
+  return sseEncoder.encode(`: ping\n\n`);
+}
+
+async function fetchLiveStrategyReferencesBounded(
+  researchTarget: string,
+  symbol: string | undefined,
+  onProgress?: (prog: { phase: string; message: string; detail?: string }) => void,
+  maxWaitMs = 4500
+): Promise<LiveStrategyResearchResult | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const task = fetchLiveStrategyReferences(researchTarget, symbol, onProgress).catch(() => null);
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), maxWaitMs);
+    });
+    return await Promise.race([task, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function buildLiveResearchMeta(liveResearch: LiveStrategyResearchResult | null) {
@@ -349,22 +372,41 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     if (wantStream) {
       const abortCtrl = new AbortController();
       const onReqAbort = () => abortCtrl.abort();
-      req.signal?.addEventListener('abort', onReqAbort, { once: true });
+      if (req.signal?.aborted) {
+        abortCtrl.abort();
+      } else {
+        req.signal?.addEventListener('abort', onReqAbort, { once: true });
+      }
 
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           let closed = false;
-          const sendEvent = (eventName: string, data: unknown) => {
+          let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+          const sendRaw = (chunk: Uint8Array) => {
             if (closed) return;
             try {
-              controller.enqueue(formatSseFrame(eventName, data));
+              controller.enqueue(chunk);
             } catch {
               closed = true;
+              if (heartbeatTimer) {
+                clearInterval(heartbeatTimer);
+                heartbeatTimer = null;
+              }
             }
           };
+
+          const sendEvent = (eventName: string, data: unknown) => {
+            sendRaw(formatSseFrame(eventName, data));
+          };
+
           const closeStream = () => {
             if (closed) return;
             closed = true;
+            if (heartbeatTimer) {
+              clearInterval(heartbeatTimer);
+              heartbeatTimer = null;
+            }
             req.signal?.removeEventListener('abort', onReqAbort);
             try {
               controller.close();
@@ -372,6 +414,18 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               // ignore
             }
           };
+
+          // Keep reverse proxies (nginx / Cloud Run) from dropping idle SSE streams during web scan or reasoning TTFB
+          heartbeatTimer = setInterval(() => {
+            if (closed || abortCtrl.signal.aborted) {
+              if (heartbeatTimer) {
+                clearInterval(heartbeatTimer);
+                heartbeatTimer = null;
+              }
+              return;
+            }
+            sendRaw(formatSseHeartbeat());
+          }, 3000);
 
           (async () => {
             try {
@@ -384,24 +438,21 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   message: 'Mencari sumber web baru secara live...',
                   detail: 'Memindai halaman publik, ide chart, blog independen & repositori strategi',
                 });
-                try {
-                  liveResearch = await fetchLiveStrategyReferences(
-                    researchTarget,
-                    symbol || undefined,
-                    (prog) => {
-                      if (prog.phase === 'done') return;
-                      sendEvent('trace', {
-                        stage: 'WEB',
-                        level: 'info',
-                        replaceKey: 'live-web-research',
-                        message: prog.message,
-                        detail: prog.detail,
-                      });
-                    }
-                  );
-                } catch {
-                  liveResearch = null;
-                }
+                liveResearch = await fetchLiveStrategyReferencesBounded(
+                  researchTarget,
+                  symbol || undefined,
+                  (prog) => {
+                    if (prog.phase === 'done' || closed) return;
+                    sendEvent('trace', {
+                      stage: 'WEB',
+                      level: 'info',
+                      replaceKey: 'live-web-research',
+                      message: prog.message,
+                      detail: prog.detail,
+                    });
+                  },
+                  4500
+                );
                 if (liveResearch && liveResearch.sources.length > 0) {
                   const domainsText = liveResearch.domains.join(', ');
                   const fullCount = liveResearch.sources.filter((s) => s.scrapedFullPage).length;
@@ -434,6 +485,12 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               }
 
               if (abortCtrl.signal.aborted) {
+                sendEvent('error', {
+                  status: 'error',
+                  httpStatus: 499,
+                  provider: 'zrouter',
+                  message: 'Permintaan dibatalkan sebelum diproses oleh ZRouter.',
+                });
                 closeStream();
                 return;
               }
@@ -457,7 +514,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   status: 'error',
                   httpStatus: fail.status,
                   provider: fail.provider,
-                  message: fail.error,
+                  message: (fail.error || '').trim() || 'Gagal mendapatkan respons dari zrouter.dev.',
                 });
                 closeStream();
                 return;
@@ -500,6 +557,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               });
               closeStream();
             } catch (err: any) {
+              console.error('[AI Chat SSE Error]', err?.message || err);
               sendEvent('error', {
                 status: 'error',
                 httpStatus: 500,
@@ -521,6 +579,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         headers: {
           ...corsHeadersForRequest(req, 'text/event-stream; charset=utf-8'),
           'Cache-Control': 'no-cache, no-transform',
+          'Connection': 'keep-alive',
           'X-Accel-Buffering': 'no',
         },
       });
@@ -529,11 +588,12 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     // Standard JSON mode (backward compatible)
     let liveResearch: LiveStrategyResearchResult | null = null;
     if (shouldRunLiveStrategyResearch(researchTarget)) {
-      try {
-        liveResearch = await fetchLiveStrategyReferences(researchTarget, symbol || undefined);
-      } catch {
-        liveResearch = null;
-      }
+      liveResearch = await fetchLiveStrategyReferencesBounded(
+        researchTarget,
+        symbol || undefined,
+        undefined,
+        4500
+      );
     }
 
     const effectivePrompt =

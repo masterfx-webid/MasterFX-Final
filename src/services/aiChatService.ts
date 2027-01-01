@@ -3129,6 +3129,9 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       const contentType = (resp.headers.get('content-type') || '').toLowerCase();
       let data: any = {};
       let streamedTraceSeen = false;
+      let shouldFallbackToJson = false;
+      let finalRespStatus = resp.status;
+      let finalRespOk = resp.ok;
 
       if (resp.ok && contentType.includes('text/event-stream') && resp.body) {
         const reader = resp.body.getReader();
@@ -3136,12 +3139,16 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         let buffer = '';
         let streamErrMessage = '';
         let streamErrStatus = 502;
+        let receivedFinal = false;
+        let receivedError = false;
 
         const handleFrame = (rawFrame: string) => {
           const lines = rawFrame.split(/\r?\n/);
           let eventName = 'message';
           const dataLines: string[] = [];
-          for (const line of lines) {
+          for (const rawLine of lines) {
+            const line = rawLine.trimStart();
+            if (!line || line.startsWith(':')) continue;
             if (line.startsWith('event:')) {
               eventName = line.slice(6).trim();
             } else if (line.startsWith('data:')) {
@@ -3170,10 +3177,12 @@ ${buildAiChartDrawPromptInstruction(true)}`;
               });
             }
           } else if (eventName === 'final') {
+            receivedFinal = true;
             data = parsed;
           } else if (eventName === 'error') {
+            receivedError = true;
             streamErrStatus = Number(parsed?.httpStatus) || 502;
-            streamErrMessage = String(parsed?.message || parsed?.error || '');
+            streamErrMessage = String(parsed?.message || parsed?.error || '').trim();
           }
         };
 
@@ -3194,6 +3203,11 @@ ${buildAiChartDrawPromptInstruction(true)}`;
               if (part.trim()) handleFrame(part);
             }
           }
+        } catch (readErr: any) {
+          if (controller.signal.aborted) throw readErr;
+          if (!receivedFinal && !receivedError) {
+            shouldFallbackToJson = true;
+          }
         } finally {
           try {
             reader.releaseLock();
@@ -3202,28 +3216,70 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           }
         }
 
-        if (streamErrMessage && data?.status !== true) {
+        if (receivedError && data?.status !== true) {
           if (streamErrStatus === 401) {
             void aiConfigService.refreshZrouterStatus();
           }
-          throw new Error(streamErrMessage);
+          throw new Error(
+            streamErrMessage || `ZRouter AI gagal merespons (HTTP ${streamErrStatus}).`
+          );
+        }
+
+        if (!receivedFinal && !receivedError && !controller.signal.aborted) {
+          shouldFallbackToJson = true;
         }
       } else {
         data = await resp.json().catch(() => ({}));
       }
 
-      if (!resp.ok || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
-        if (resp.status === 401) {
+      if (shouldFallbackToJson && !controller.signal.aborted) {
+        emit({
+          stage: 'RETRY',
+          level: 'warn',
+          message: `Stream ${providerLabel} terputus, beralih ke mode JSON`,
+          detail: 'Mengulangi permintaan secara sinkron tanpa streaming',
+          meta: {
+            provider: activeProvider,
+            model: selectedModel,
+          },
+        });
+        const fallbackResp = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders({
+            'X-MasterFX-AI-Provider': activeProvider,
+            Accept: 'application/json',
+          }),
+          credentials: 'include',
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: activeProvider,
+            aiProvider: activeProvider,
+            zrouterModel: selectedModel,
+            stream: false,
+          }),
+          signal: controller.signal,
+        });
+        finalRespStatus = fallbackResp.status;
+        finalRespOk = fallbackResp.ok;
+        data = await fallbackResp.json().catch(() => ({}));
+      }
+
+      if (!finalRespOk || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
+        if (finalRespStatus === 401) {
           void aiConfigService.refreshZrouterStatus();
         }
         throw new Error(
           data?.error ||
             data?.message ||
-            (resp.status === 402
+            (finalRespStatus === 402
               ? 'Saldo / kuota zrouter.dev habis. Silakan top up di zrouter.dev.'
-              : resp.status === 401
+              : finalRespStatus === 401
                 ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
-                : `${providerLabel} AI gagal merespons (HTTP ${resp.status}).`)
+                : shouldFallbackToJson && finalRespStatus === 200
+                  ? `Koneksi ${providerLabel} terputus sebelum jawaban selesai (HTTP 200). Silakan coba kirim ulang.`
+                  : `${providerLabel} AI gagal merespons (HTTP ${finalRespStatus}).`)
         );
       }
 
