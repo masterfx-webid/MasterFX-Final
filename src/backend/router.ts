@@ -409,7 +409,7 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
 
   // Unified Active AI Chat Endpoint (XemaruX & ZRouter)
   if (pathname === '/api/ai/chat') {
-    return handleAiChat(req, url, env);
+    return handleAiChat(req, url, env, ctx);
   }
 
   // News & Articles

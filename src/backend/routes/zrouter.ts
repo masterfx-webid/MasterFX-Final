@@ -1,4 +1,4 @@
-import { Env } from '../types';
+import { Env, ExecutionContext } from '../types';
 import {
   corsHeadersForRequest,
   isSameOriginRequest,
@@ -720,6 +720,7 @@ export async function fetchZrouterModelsWithKey(
     clearTimeout(timer);
 
     if (res.status === 401) {
+      void res.body?.cancel().catch(() => {});
       return {
         ok: false,
         status: 401,
@@ -727,6 +728,7 @@ export async function fetchZrouterModelsWithKey(
       };
     }
     if (res.status === 403) {
+      void res.body?.cancel().catch(() => {});
       return {
         ok: false,
         status: 403,
@@ -820,6 +822,7 @@ export async function fetchZrouterAccount(
     clearTimeout(timer);
 
     if (res.status === 401) {
+      void res.body?.cancel().catch(() => {});
       return {
         ok: false,
         status: 401,
@@ -1462,7 +1465,7 @@ export async function handleZrouterCheckModel(req: Request, env?: Env): Promise<
         stream: false,
       };
       if (tokenParam === 'max_tokens') payload.max_tokens = 1;
-      else if (tokenParam === 'max_completion_tokens') payload.max_completion_tokens = 1;
+      else if (tokenParam === 'max_completion_tokens') payload.max_completion_tokens = isReasoning ? 16 : 1;
       if (!isReasoning) payload.temperature = 0;
 
       const probeRes = await fetch(`${baseUrl}/v1/chat/completions`, {
@@ -1773,11 +1776,35 @@ function buildStreamPreview(content: string, reasoning: string): string {
   return flat.length > 92 ? `…${flat.slice(-90)}` : flat;
 }
 
+async function readWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutLabel: string
+): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(timeoutLabel);
+          err.name = 'StreamIdleTimeoutError';
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function readStreamingCompletionResponse(
   res: Response,
   startedAt: number,
   modelId: string,
-  onProgress?: (event: ZrouterProgressEvent) => void
+  onProgress?: (event: ZrouterProgressEvent) => void,
+  options?: { idleTimeoutMs?: number; parentSignal?: AbortSignal }
 ): Promise<{
   text: string;
   resolvedModel: string;
@@ -1786,11 +1813,17 @@ async function readStreamingCompletionResponse(
   ttfbMs?: number;
   errorMessage?: string;
 }> {
+  const idleTimeoutMs = options?.idleTimeoutMs ?? 25_000;
+  const parentSignal = options?.parentSignal;
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const isSse = contentType.includes('text/event-stream');
 
   if (!isSse || !res.body) {
-    const rawBody = await res.text().catch(() => '');
+    const rawBody = await readWithTimeout(
+      res.text().catch(() => ''),
+      idleTimeoutMs,
+      `Respons ${modelId} tidak selesai tepat waktu.`
+    );
     const parsed = parseSseOrJsonCompletion(rawBody, contentType);
     return {
       text: parsed.text.trim(),
@@ -1813,6 +1846,7 @@ async function readStreamingCompletionResponse(
   let ttfbMs: number | undefined;
   let lastEmitAt = 0;
   let streamErrorMessage = '';
+  let lastEventType = '';
 
   const maybeEmitStream = (force = false) => {
     if (!onProgress) return;
@@ -1849,38 +1883,90 @@ async function readStreamingCompletionResponse(
 
   const processLine = (rawLine: string) => {
     const line = rawLine.trim();
-    if (!line || line.startsWith(':') || !line.startsWith('data:')) return;
+    if (!line || line.startsWith(':')) return;
+    if (line.startsWith('event:')) {
+      lastEventType = line.slice(6).trim();
+      return;
+    }
+    if (!line.startsWith('data:')) return;
     const dataStr = line.slice(5).trim();
     if (!dataStr || dataStr === '[DONE]') return;
     try {
       const payload = JSON.parse(dataStr);
-      if (payload?.error) {
-        const rawErr = payload?.error?.message || (typeof payload?.error === 'string' ? payload.error : '') || payload?.message || '';
+      const evType = typeof payload?.type === 'string' ? payload.type : lastEventType;
+      if (payload?.error || evType === 'response.failed' || evType === 'error') {
+        const rawErr =
+          payload?.error?.message ||
+          payload?.response?.error?.message ||
+          (typeof payload?.error === 'string' ? payload.error : '') ||
+          payload?.message ||
+          '';
         const cleanErr = String(rawErr).replace(/\s+/g, ' ').replace(/Bearer\s+\S+/gi, 'Bearer [hidden]').replace(/zr_\S+/gi, 'zr_[hidden]').trim();
         if (cleanErr) streamErrorMessage = cleanErr.slice(0, 180);
         return;
       }
       if (typeof payload?.model === 'string' && payload.model.trim()) resolvedModel = payload.model.trim();
-      if (payload?.usage) {
-        promptTokens = Number(payload.usage.prompt_tokens ?? payload.usage.input_tokens) || promptTokens;
-        completionTokens = Number(payload.usage.completion_tokens ?? payload.usage.output_tokens) || completionTokens;
+      if (typeof payload?.response?.model === 'string' && payload.response.model.trim()) {
+        resolvedModel = payload.response.model.trim();
       }
+      const usageObj = payload?.usage || payload?.response?.usage;
+      if (usageObj) {
+        promptTokens = Number(usageObj.prompt_tokens ?? usageObj.input_tokens) || promptTokens;
+        completionTokens = Number(usageObj.completion_tokens ?? usageObj.output_tokens) || completionTokens;
+      }
+
+      let chunkText = '';
+      let chunkReasoning = '';
+
+      // 1) OpenAI Chat Completions chunk
       const choice = payload?.choices?.[0];
       const delta = choice?.delta || choice?.message;
-      const chunkText =
-        typeof delta?.content === 'string'
-          ? delta.content
-          : Array.isArray(delta?.content)
-            ? delta.content.map((p: any) => (typeof p === 'string' ? p : p?.text || '')).join('')
-            : '';
-      const chunkReasoning =
-        typeof delta?.reasoning_content === 'string'
-          ? delta.reasoning_content
-          : typeof delta?.reasoning === 'string'
-            ? delta.reasoning
-            : typeof delta?.thinking === 'string'
-              ? delta.thinking
-              : '';
+      if (delta) {
+        chunkText =
+          typeof delta?.content === 'string'
+            ? delta.content
+            : Array.isArray(delta?.content)
+              ? delta.content.map((p: any) => (typeof p === 'string' ? p : p?.text || '')).join('')
+              : typeof delta?.text === 'string'
+                ? delta.text
+                : '';
+        chunkReasoning =
+          typeof delta?.reasoning_content === 'string'
+            ? delta.reasoning_content
+            : typeof delta?.reasoning === 'string'
+              ? delta.reasoning
+              : typeof delta?.thinking === 'string'
+                ? delta.thinking
+                : '';
+      } else if (typeof choice?.text === 'string') {
+        chunkText = choice.text;
+      }
+
+      // 2) OpenAI Responses API raw SSE events
+      if (!chunkText && evType === 'response.output_text.delta' && typeof payload?.delta === 'string') {
+        chunkText = payload.delta;
+      }
+      if (!content && evType === 'response.completed' && Array.isArray(payload?.response?.output)) {
+        const outText = payload.response.output
+          .flatMap((item: any) => (Array.isArray(item?.content) ? item.content : []))
+          .map((c: any) => (c?.type === 'output_text' && typeof c?.text === 'string' ? c.text : ''))
+          .join('');
+        if (outText) chunkText = outText;
+      }
+
+      // 3) Anthropic Messages raw SSE events
+      if (!chunkText && evType === 'content_block_delta') {
+        if (payload?.delta?.type === 'text_delta' && typeof payload?.delta?.text === 'string') {
+          chunkText = payload.delta.text;
+        } else if (payload?.delta?.type === 'thinking_delta' && typeof payload?.delta?.thinking === 'string') {
+          chunkReasoning = payload.delta.thinking;
+        }
+      }
+
+      if (choice?.finish_reason === 'error' && !streamErrorMessage) {
+        streamErrorMessage = 'Stream model terputus di tengah respons.';
+      }
+
       if (chunkText || chunkReasoning) {
         if (ttfbMs === undefined) {
           ttfbMs = Math.max(1, Date.now() - startedAt);
@@ -1900,7 +1986,16 @@ async function readStreamingCompletionResponse(
 
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      if (parentSignal?.aborted) {
+        const err = new Error('Permintaan dibatalkan oleh klien.');
+        err.name = 'AbortError';
+        throw err;
+      }
+      const { done, value } = await readWithTimeout(
+        reader.read(),
+        idleTimeoutMs,
+        `Stream ZRouter tidak mengirim data selama ${Math.round(idleTimeoutMs / 1000)} detik.`
+      );
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split(/\r?\n/);
@@ -1910,6 +2005,18 @@ async function readStreamingCompletionResponse(
     buffer += decoder.decode();
     if (buffer.trim()) {
       for (const line of buffer.split(/\r?\n/)) processLine(line);
+    }
+  } catch (err) {
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore
+    }
+    if (!content.trim()) {
+      throw err;
+    }
+    if (!streamErrorMessage) {
+      streamErrorMessage = (err as Error)?.message || 'Stream ZRouter terhenti.';
     }
   } finally {
     try {
@@ -2020,13 +2127,88 @@ async function callZrouterCompletionOnce(params: {
   const { baseUrl, apiKey, model, prompt, systemPrompt, parentSignal, onProgress } = params;
   const startedAt = Date.now();
   const isReasoningModel = /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:thinking|reasoner|deepseek-r1)/i.test(model.id);
+  const fetchTimeoutMs = isReasoningModel ? 45_000 : 30_000;
+  const streamIdleTimeoutMs = isReasoningModel ? 30_000 : 25_000;
 
-  const attempt = async (useSystemRole: boolean, includeTemperature: boolean, useStream: boolean) => {
+  const parseResponsesJson = (rawText: string) => {
+    try {
+      const data = JSON.parse(rawText);
+      if (data?.error) {
+        const rawErr = data?.error?.message || (typeof data?.error === 'string' ? data.error : '') || data?.message || '';
+        const cleanErr = String(rawErr).replace(/\s+/g, ' ').replace(/Bearer\s+\S+/gi, 'Bearer [hidden]').replace(/zr_\S+/gi, 'zr_[hidden]').trim();
+        return { text: '', resolvedModel: '', promptTokens: 0, completionTokens: 0, errorMessage: cleanErr.slice(0, 180) };
+      }
+      const outText = Array.isArray(data?.output)
+        ? data.output
+            .flatMap((item: any) => (Array.isArray(item?.content) ? item.content : []))
+            .map((c: any) => (c?.type === 'output_text' && typeof c?.text === 'string' ? c.text : ''))
+            .join('')
+        : typeof data?.output_text === 'string'
+          ? data.output_text
+          : '';
+      return {
+        text: outText.replace(/<(?:think|thinking|reasoning)>[\s\S]*?<\/(?:think|thinking|reasoning)>/gi, '').trim(),
+        resolvedModel: typeof data?.model === 'string' ? data.model.trim() : model.id,
+        promptTokens: Number(data?.usage?.input_tokens ?? data?.usage?.prompt_tokens) || 0,
+        completionTokens: Number(data?.usage?.output_tokens ?? data?.usage?.completion_tokens) || 0,
+      };
+    } catch {
+      return { text: '', resolvedModel: model.id, promptTokens: 0, completionTokens: 0 };
+    }
+  };
+
+  const attemptResponsesApi = async () => {
     if (parentSignal?.aborted) {
       const abortErr = new Error('Permintaan dibatalkan oleh klien.');
       abortErr.name = 'AbortError';
       return { err: abortErr };
     }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), fetchTimeoutMs);
+    const onAbort = () => ctrl.abort();
+    parentSignal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      const res = await fetch(`${baseUrl}/v1/responses`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        },
+        body: JSON.stringify({
+          model: model.id,
+          input: `${systemPrompt}\n\n${prompt}`,
+          stream: false,
+        }),
+        signal: ctrl.signal,
+      });
+      return { res };
+    } catch (err: any) {
+      return { err };
+    } finally {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', onAbort);
+    }
+  };
+
+  const attempt = async (
+    useSystemRole: boolean,
+    includeTemperature: boolean,
+    useStream: boolean,
+    includeStreamOptions = true,
+    overrideTimeoutMs?: number
+  ) => {
+    if (parentSignal?.aborted) {
+      const abortErr = new Error('Permintaan dibatalkan oleh klien.');
+      abortErr.name = 'AbortError';
+      return { err: abortErr };
+    }
+    const ctrl = new AbortController();
+    const activeTimeoutMs = overrideTimeoutMs ?? (useStream ? fetchTimeoutMs : Math.min(fetchTimeoutMs, 35_000));
+    const timer = setTimeout(() => ctrl.abort(), activeTimeoutMs);
+    const onAbort = () => ctrl.abort();
+    parentSignal?.addEventListener('abort', onAbort, { once: true });
+
     const messages = useSystemRole
       ? [
           { role: 'system', content: systemPrompt },
@@ -2039,6 +2221,9 @@ async function callZrouterCompletionOnce(params: {
       messages,
       stream: useStream,
     };
+    if (useStream && includeStreamOptions) {
+      body.stream_options = { include_usage: true };
+    }
     if (includeTemperature && !isReasoningModel) {
       body.temperature = 0.45;
     }
@@ -2052,23 +2237,42 @@ async function callZrouterCompletionOnce(params: {
           Accept: useStream ? 'text/event-stream, application/json' : 'application/json',
         },
         body: JSON.stringify(body),
-        signal: parentSignal,
+        signal: ctrl.signal,
       });
       return { res };
     } catch (err: any) {
       return { err };
+    } finally {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', onAbort);
     }
   };
 
-  let out = await attempt(!isReasoningModel, !isReasoningModel, true);
+  let out = await attempt(!isReasoningModel, !isReasoningModel, true, true);
   let usedStream = true;
+  let usedResponsesApi = false;
 
   if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
     const firstErrText = await out.res.text().catch(() => '');
     const firstErrMsg = extractZrouterErrorMessage(firstErrText, out.res.status);
-    const mentionsStream = /\bstream\b/i.test(firstErrMsg);
-    const mentionsParam = /\b(temperature|system|role|thinking|reasoning|max_tokens|unsupported|invalid)\b/i.test(firstErrMsg);
-    if (mentionsStream || mentionsParam) {
+    const mentionsResponses = /\/v1\/responses|responses\s+(?:api|endpoint)/i.test(firstErrMsg);
+    const mentionsStreamOptions = /stream_options|include_usage/i.test(firstErrMsg);
+    const mentionsStream = !mentionsStreamOptions && /\bstream\b/i.test(firstErrMsg);
+    const mentionsRole = /\b(system|role|developer)\b/i.test(firstErrMsg);
+    const mentionsParam = /\b(temperature|thinking|reasoning|max_tokens|unsupported|invalid)\b/i.test(firstErrMsg);
+
+    if (mentionsResponses) {
+      onProgress?.({
+        stage: 'RETRY',
+        level: 'warn',
+        message: `Beralih ke Responses API untuk ${model.id}`,
+        detail: firstErrMsg,
+        meta: { model: model.id },
+      });
+      usedResponsesApi = true;
+      usedStream = false;
+      out = await attemptResponsesApi();
+    } else if (mentionsStreamOptions || mentionsStream || mentionsRole || mentionsParam) {
       onProgress?.({
         stage: 'RETRY',
         level: 'warn',
@@ -2077,15 +2281,29 @@ async function callZrouterCompletionOnce(params: {
         meta: { model: model.id },
       });
       usedStream = !mentionsStream;
+      const nextUseSystemRole = mentionsRole ? isReasoningModel : !isReasoningModel;
       out = await attempt(
-        mentionsParam && /\b(system|role)\b/i.test(firstErrMsg) ? false : !isReasoningModel,
+        nextUseSystemRole,
         false,
-        usedStream
+        usedStream,
+        !mentionsStreamOptions
       );
     } else {
       recordZrouterModelFailure(model.id, 60_000);
       return { ok: false, status: out.res.status, error: firstErrMsg, retryable: true };
     }
+  }
+
+  // If streaming TTFB timed out, do one quick non-streaming retry before failing over
+  if ('err' in out && out.err?.name === 'AbortError' && !parentSignal?.aborted && usedStream) {
+    onProgress?.({
+      stage: 'RETRY',
+      level: 'warn',
+      message: `${model.id} lambat merespons stream, mencoba mode JSON...`,
+      meta: { model: model.id },
+    });
+    usedStream = false;
+    out = await attempt(!isReasoningModel, !isReasoningModel, false, false, 30_000);
   }
 
   if ('err' in out) {
@@ -2097,13 +2315,16 @@ async function callZrouterCompletionOnce(params: {
     return {
       ok: false,
       status: isAbort ? 504 : 502,
-      error: isAbort ? 'Koneksi ke server ZRouter terputus.' : 'Koneksi ke server ZRouter gagal.',
+      error: isAbort
+        ? `Model ZRouter ${model.id} timeout (${Math.round(fetchTimeoutMs / 1000)} dtk). Silakan coba model lain.`
+        : 'Koneksi ke server ZRouter gagal.',
       retryable: true,
     };
   }
 
   const { res } = out;
   if (res.status === 401) {
+    void res.body?.cancel().catch(() => {});
     return {
       ok: false,
       status: 401,
@@ -2132,16 +2353,45 @@ async function callZrouterCompletionOnce(params: {
     };
   }
 
-  let parsed = await readStreamingCompletionResponse(res, startedAt, model.id, onProgress).catch((err: any) => {
-    return {
-      text: '',
-      resolvedModel: model.id,
-      promptTokens: 0,
-      completionTokens: 0,
-      ttfbMs: undefined as number | undefined,
-      errorMessage: `Stream ZRouter terputus: ${err?.message || 'koneksi gagal'}.`,
+  let parsed: {
+    text: string;
+    resolvedModel: string;
+    promptTokens: number;
+    completionTokens: number;
+    ttfbMs?: number;
+    errorMessage?: string;
+  };
+
+  if (usedResponsesApi) {
+    const rawResp = await readWithTimeout(
+      res.text().catch(() => ''),
+      streamIdleTimeoutMs,
+      `Respons ${model.id} tidak selesai tepat waktu.`
+    ).catch((err: any) => '');
+    const rp = parseResponsesJson(rawResp);
+    parsed = {
+      text: rp.text,
+      resolvedModel: rp.resolvedModel || model.id,
+      promptTokens: rp.promptTokens,
+      completionTokens: rp.completionTokens,
+      ttfbMs: Math.max(1, Date.now() - startedAt),
+      ...(rp.errorMessage ? { errorMessage: rp.errorMessage } : {}),
     };
-  });
+  } else {
+    parsed = await readStreamingCompletionResponse(res, startedAt, model.id, onProgress, {
+      idleTimeoutMs: streamIdleTimeoutMs,
+      parentSignal,
+    }).catch((err: any) => {
+      return {
+        text: '',
+        resolvedModel: model.id,
+        promptTokens: 0,
+        completionTokens: 0,
+        ttfbMs: undefined as number | undefined,
+        errorMessage: `Stream ZRouter terputus: ${err?.message || 'koneksi gagal'}.`,
+      };
+    });
+  }
 
   if (parsed.errorMessage && !parsed.text.trim()) {
     recordZrouterModelFailure(model.id, 45_000);
@@ -2156,13 +2406,22 @@ async function callZrouterCompletionOnce(params: {
       message: `Stream ${model.id} kosong, mencoba ulang mode JSON...`,
       meta: { model: model.id },
     });
-    const retryOut = await attempt(!isReasoningModel, !isReasoningModel, false);
+    const retryOut = await attempt(!isReasoningModel, !isReasoningModel, false, false, 30_000);
     if ('res' in retryOut && retryOut.res.ok) {
-      const retryParsed = await readStreamingCompletionResponse(retryOut.res, startedAt, model.id, onProgress).catch(() => null);
-      if (retryParsed && !retryParsed.errorMessage && retryParsed.text.trim()) {
+      const retryParsed = await readStreamingCompletionResponse(retryOut.res, startedAt, model.id, onProgress, {
+        idleTimeoutMs: streamIdleTimeoutMs,
+        parentSignal,
+      }).catch(() => null);
+      if (retryParsed) {
+        if (retryParsed.errorMessage && !retryParsed.text.trim()) {
+          recordZrouterModelFailure(model.id, 45_000);
+          return { ok: false, status: 502, error: retryParsed.errorMessage, retryable: true };
+        }
         parsed = retryParsed;
         text = retryParsed.text.trim();
       }
+    } else if ('res' in retryOut) {
+      void retryOut.res.body?.cancel().catch(() => {});
     }
   }
 
@@ -2171,7 +2430,7 @@ async function callZrouterCompletionOnce(params: {
     return {
       ok: false,
       status: 502,
-      error: 'Respons dari ZRouter kosong atau terlalu singkat. Coba model lain.',
+      error: parsed.errorMessage || 'Respons dari ZRouter kosong atau terlalu singkat. Coba model lain.',
       retryable: true,
     };
   }
@@ -2195,6 +2454,7 @@ export async function generateWithZrouter(
   requestedModel?: string,
   options: {
     env?: Env;
+    ctx?: ExecutionContext;
     systemPrompt?: string;
     onProgress?: (event: ZrouterProgressEvent) => void;
     signal?: AbortSignal;
@@ -2324,12 +2584,22 @@ export async function generateWithZrouter(
         costUsd: 0,
       });
 
-      void saveUsageLogs(session.record.sessionId, session.record.usageLogs, options.env).catch(() => {});
-      void fetchZrouterAccount(session.record.apiKey, 4000)
+      const saveTask = saveUsageLogs(
+        session.record.sessionId,
+        session.record.usageLogs,
+        options.env
+      ).catch(() => {});
+      const accountTask = fetchZrouterAccount(session.record.apiKey, 4000)
         .then((accRes) => {
           if (accRes.ok) session.record.lastAccount = accRes.account;
         })
         .catch(() => {});
+      if (typeof options.ctx?.waitUntil === 'function') {
+        options.ctx.waitUntil(Promise.allSettled([saveTask, accountTask]));
+      } else {
+        void saveTask;
+        void accountTask;
+      }
 
       const refreshed = await reSealSessionResponseHeaders(req, session.record, options.env);
       return {

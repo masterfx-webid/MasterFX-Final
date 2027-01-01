@@ -851,9 +851,12 @@ async function ensureVpsWorkerBundleMeta(req: Request, env?: Env): Promise<VpsWo
     return meta;
   }
 
-  const fs = await import(/* @vite-ignore */ 'node:fs/promises');
-  const path = await import(/* @vite-ignore */ 'node:path');
-  const zlib = await import(/* @vite-ignore */ 'node:zlib');
+  const fsMod = 'node:fs/promises';
+  const pathMod = 'node:path';
+  const zlibMod = 'node:zlib';
+  const fs = await import(/* @vite-ignore */ fsMod);
+  const path = await import(/* @vite-ignore */ pathMod);
+  const zlib = await import(/* @vite-ignore */ zlibMod);
   const distPath = path.join(process.cwd(), 'dist', 'vps-worker.cjs');
   const gzPath = `${distPath}.gz`;
   const entryPath = path.join(process.cwd(), 'src', 'backend', 'vpsWorkerEntry.ts');

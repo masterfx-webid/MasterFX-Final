@@ -1,5 +1,5 @@
 import { errorResponse, corsHeadersForRequest } from '../utils';
-import { Env } from '../types';
+import { Env, ExecutionContext } from '../types';
 import { generateWithXemarux } from './xemarux';
 import { generateWithZrouter, type ZrouterProgressEvent } from './zrouter';
 import {
@@ -242,6 +242,7 @@ export async function generateWithActiveAi(
   prompt: string,
   options: {
     env?: Env;
+    ctx?: ExecutionContext;
     preferredProvider?: string;
     xemaruxModel?: string;
     zrouterModel?: string;
@@ -275,6 +276,7 @@ export async function generateWithActiveAi(
       (options.zrouterModel || req.headers.get('x-zrouter-model') || '').trim();
     const zrtRes = await generateWithZrouter(req, trimmedPrompt, zrtModel, {
       env: options.env,
+      ctx: options.ctx,
       onProgress: options.onProgress,
       signal: options.signal,
     });
@@ -318,6 +320,7 @@ export async function generateWithActiveAi(
     (options.xemaruxModel || req.headers.get('x-xemarux-model') || '').trim();
   const xrxRes = await generateWithXemarux(req, trimmedPrompt, xrxModel, {
     env: options.env,
+    ctx: options.ctx,
     onProgress: options.onProgress,
     signal: options.signal,
   });
@@ -382,7 +385,12 @@ function buildLiveResearchMeta(liveResearch: LiveStrategyResearchResult | null) 
   };
 }
 
-export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<Response> {
+export async function handleAiChat(
+  req: Request,
+  url: URL,
+  env?: Env,
+  ctx?: ExecutionContext
+): Promise<Response> {
   try {
     let prompt = '';
     let userMessage = '';
@@ -437,10 +445,17 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       const onReqAbort = () => abortCtrl.abort();
       req.signal?.addEventListener('abort', onReqAbort, { once: true });
       let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+      let safetyTimer: ReturnType<typeof setTimeout> | null = null;
       const clearKeepAlive = () => {
         if (keepAliveTimer) {
           clearInterval(keepAliveTimer);
           keepAliveTimer = null;
+        }
+      };
+      const clearSafetyTimer = () => {
+        if (safetyTimer) {
+          clearTimeout(safetyTimer);
+          safetyTimer = null;
         }
       };
 
@@ -458,12 +473,14 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
             } catch {
               closed = true;
               clearKeepAlive();
+              clearSafetyTimer();
             }
           };
           const closeStream = () => {
             if (closed) return;
             closed = true;
             clearKeepAlive();
+            clearSafetyTimer();
             req.signal?.removeEventListener('abort', onReqAbort);
             try {
               controller.close();
@@ -482,11 +499,33 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
             } catch {
               closed = true;
               clearKeepAlive();
+              clearSafetyTimer();
             }
-          }, 10_000);
+          }, 5_000);
+
+          safetyTimer = setTimeout(() => {
+            if (closed || terminalSent) return;
+            sendEvent('error', {
+              status: 'error',
+              httpStatus: 504,
+              provider: activeProvider,
+              message: `Permintaan ke ${activeProviderLabel} melebihi batas waktu (105 dtk). Silakan coba lagi atau ganti model.`,
+            });
+            abortCtrl.abort();
+            closeStream();
+          }, 105_000);
 
           (async () => {
             try {
+              // Flush immediate initial trace frame so proxies & mobile clients start reading right away
+              sendEvent('trace', {
+                stage: 'DISPATCH',
+                level: 'info',
+                replaceKey: 'server-dispatch',
+                message: `Menghubungi gateway ${activeProviderLabel}...`,
+                detail: 'Menyiapkan koneksi streaming real-time',
+              });
+
               let liveResearch: LiveStrategyResearchResult | null = null;
               if (shouldRunLiveStrategyResearch(researchTarget)) {
                 sendEvent('trace', {
@@ -550,6 +589,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               }
 
               if (abortCtrl.signal.aborted) {
+                clearSafetyTimer();
                 closeStream();
                 return;
               }
@@ -561,6 +601,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
               const aiRes = await generateWithActiveAi(req, effectivePrompt, {
                 env,
+                ctx,
                 preferredProvider: activeProvider,
                 xemaruxModel: requestedXemaruxModelParam,
                 zrouterModel: requestedZrouterModelParam,
@@ -573,6 +614,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   }
                 },
               });
+              clearSafetyTimer();
 
               if (!aiRes.ok) {
                 const fail = aiRes as ActiveAiFailure;
@@ -631,6 +673,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               });
               closeStream();
             } catch (err: any) {
+              clearSafetyTimer();
               sendEvent('error', {
                 status: 'error',
                 httpStatus: 500,
@@ -639,6 +682,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               });
               closeStream();
             } finally {
+              clearSafetyTimer();
               if (!closed && !terminalSent && !abortCtrl.signal.aborted) {
                 sendEvent('error', {
                   status: 'error',
@@ -653,6 +697,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         },
         cancel() {
           clearKeepAlive();
+          clearSafetyTimer();
           abortCtrl.abort();
           req.signal?.removeEventListener('abort', onReqAbort);
         },
@@ -686,6 +731,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     const aiRes = await generateWithActiveAi(req, effectivePrompt, {
       env,
+      ctx,
       preferredProvider: activeProvider,
       xemaruxModel: requestedXemaruxModelParam,
       zrouterModel: requestedZrouterModelParam,
