@@ -3106,34 +3106,51 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       },
     });
 
-    try {
-      const resp = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: aiConfigService.getRequestHeaders({
-          'X-MasterFX-AI-Provider': activeProvider,
-          Accept: 'text/event-stream, application/json',
-        }),
-        credentials: 'include',
-        body: JSON.stringify({
-          prompt,
-          symbol: symCode,
-          userMessage: userMessage.trim(),
-          analysisType: activeProvider,
-          aiProvider: activeProvider,
-          xemaruxModel: selectedModel,
-          stream: true,
-        }),
-        signal: controller.signal,
-      });
+    const skipInitialWebResearch =
+      isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage);
 
-      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+    try {
       let data: any = {};
       let streamedTraceSeen = false;
-      let effectiveStatus = resp.status;
-      let effectiveOk = resp.ok;
+      let effectiveStatus = 0;
+      let effectiveOk = false;
       let sseClosedPrematurely = false;
+      let resp: Response | null = null;
 
-      if (resp.ok && contentType.includes('text/event-stream') && resp.body) {
+      try {
+        resp = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders({
+            'X-MasterFX-AI-Provider': activeProvider,
+            Accept: 'text/event-stream, application/json',
+          }),
+          credentials: 'include',
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: activeProvider,
+            aiProvider: activeProvider,
+            xemaruxModel: selectedModel,
+            stream: true,
+            ...(skipInitialWebResearch ? { skipWebResearch: true } : {}),
+          }),
+          signal: controller.signal,
+        });
+        effectiveStatus = resp.status;
+        effectiveOk = resp.ok;
+      } catch (initialErr: any) {
+        if (controller.signal.aborted || initialErr?.name === 'AbortError') {
+          throw createAbortError();
+        }
+        sseClosedPrematurely = true;
+        effectiveStatus = 503;
+        effectiveOk = false;
+      }
+
+      const contentType = resp ? (resp.headers.get('content-type') || '').toLowerCase() : '';
+
+      if (resp && resp.ok && contentType.includes('text/event-stream') && resp.body) {
         const reader = resp.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
@@ -3220,52 +3237,104 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           if (streamErrStatus === 401) {
             void aiConfigService.refreshXemaruxStatus();
           }
-          throw new Error(
-            streamErrMessage ||
-              `Permintaan ke ${providerLabel} gagal (HTTP ${streamErrStatus}).`
-          );
+          const transientSseErr =
+            streamErrStatus === 502 ||
+            streamErrStatus === 503 ||
+            streamErrStatus === 504 ||
+            streamErrStatus === 520 ||
+            streamErrStatus === 521 ||
+            streamErrStatus === 522 ||
+            streamErrStatus === 524;
+          if (transientSseErr && !controller.signal.aborted) {
+            sseClosedPrematurely = true;
+            effectiveOk = false;
+            effectiveStatus = streamErrStatus;
+          } else {
+            throw new Error(
+              streamErrMessage ||
+                `Permintaan ke ${providerLabel} gagal (HTTP ${streamErrStatus}).`
+            );
+          }
         }
 
         if (!seenFinal && !seenError) {
           sseClosedPrematurely = true;
         }
-      } else {
+      } else if (resp) {
         data = await resp.json().catch(() => ({}));
       }
 
-      // Auto-recover seamlessly if a reverse proxy/browser dropped the SSE stream with HTTP 200 before final payload
-      if (sseClosedPrematurely && !controller.signal.aborted) {
-        emit({
-          stage: 'RETRY',
-          level: 'warn',
-          message: 'Stream terputus sebelum selesai, beralih ke mode JSON...',
-          detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel})`,
-          meta: {
-            provider: activeProvider,
-            model: selectedModel,
-          },
-        });
-        const jsonResp = await fetch('/api/ai/chat', {
-          method: 'POST',
-          headers: aiConfigService.getRequestHeaders({
-            'X-MasterFX-AI-Provider': activeProvider,
-            Accept: 'application/json',
-          }),
-          credentials: 'include',
-          body: JSON.stringify({
-            prompt,
-            symbol: symCode,
-            userMessage: userMessage.trim(),
-            analysisType: activeProvider,
-            aiProvider: activeProvider,
-            xemaruxModel: selectedModel,
-            stream: false,
-          }),
-          signal: controller.signal,
-        });
-        effectiveStatus = jsonResp.status;
-        effectiveOk = jsonResp.ok;
-        data = await jsonResp.json().catch(() => ({}));
+      const isTransientStatus = (st: number) => st === 502 || st === 503 || st === 504 || st === 520 || st === 521 || st === 522 || st === 524;
+
+      // Auto-recover seamlessly if a reverse proxy/browser dropped the SSE stream or returned transient 5xx
+      const needInitialJsonRecovery =
+        sseClosedPrematurely || (!effectiveOk && isTransientStatus(effectiveStatus));
+
+      if (needInitialJsonRecovery && !controller.signal.aborted) {
+        const jsonRetryDelays = [0, 600, 1400];
+        const maxJsonRetries = jsonRetryDelays.length;
+        for (let attemptIdx = 0; attemptIdx < maxJsonRetries; attemptIdx++) {
+          if (controller.signal.aborted) break;
+          emit({
+            stage: 'RETRY',
+            level: 'warn',
+            message:
+              attemptIdx === 0 && sseClosedPrematurely
+                ? 'Stream terputus sebelum selesai, beralih ke mode JSON...'
+                : `Server sibuk (HTTP ${effectiveStatus}), mencoba ulang (${attemptIdx + 1}/${maxJsonRetries})...`,
+            detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel}) tanpa riset web ulang`,
+            meta: {
+              provider: activeProvider,
+              model: selectedModel,
+            },
+          });
+
+          const delayMs =
+            attemptIdx === 0 && !sseClosedPrematurely ? 450 : jsonRetryDelays[attemptIdx];
+          if (delayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+            if (controller.signal.aborted) break;
+          }
+
+          try {
+            const jsonResp = await fetch('/api/ai/chat', {
+              method: 'POST',
+              headers: aiConfigService.getRequestHeaders({
+                'X-MasterFX-AI-Provider': activeProvider,
+                Accept: 'application/json',
+              }),
+              credentials: 'include',
+              body: JSON.stringify({
+                prompt,
+                symbol: symCode,
+                userMessage: userMessage.trim(),
+                analysisType: activeProvider,
+                aiProvider: activeProvider,
+                xemaruxModel: selectedModel,
+                stream: false,
+                skipWebResearch: true,
+              }),
+              signal: controller.signal,
+            });
+            effectiveStatus = jsonResp.status;
+            effectiveOk = jsonResp.ok;
+            data = await jsonResp.json().catch(() => ({}));
+            if (effectiveOk && data?.status === true && typeof data?.response === 'string' && data.response.trim()) {
+              sseClosedPrematurely = false;
+              break;
+            }
+            if (!isTransientStatus(effectiveStatus)) {
+              break;
+            }
+          } catch (retryErr: any) {
+            if (controller.signal.aborted || retryErr?.name === 'AbortError') {
+              throw createAbortError();
+            }
+            effectiveOk = false;
+            effectiveStatus = 503;
+            data = {};
+          }
+        }
       }
 
       if (!effectiveOk || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {

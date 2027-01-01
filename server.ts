@@ -19,8 +19,30 @@ async function expressToWebRequest(req: express.Request, signal?: AbortSignal): 
   const host = req.get('host') || '127.0.0.1:3000';
   const fullUrl = `${protocol}://${host}${req.originalUrl || req.url}`;
 
+  const HOP_BY_HOP = new Set([
+    'content-length',
+    'transfer-encoding',
+    'connection',
+    'keep-alive',
+    'expect',
+    'proxy-authenticate',
+    'proxy-authorization',
+    'te',
+    'trailer',
+    'upgrade',
+  ]);
+  const connectionTokens = String(req.headers.connection || '')
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  for (const tok of connectionTokens) HOP_BY_HOP.add(tok);
+
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {
+    const lower = key.toLowerCase();
+    if (HOP_BY_HOP.has(lower)) {
+      continue;
+    }
     if (value) {
       if (Array.isArray(value)) {
         value.forEach((v) => headers.append(key, v));
@@ -51,14 +73,22 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
   const setCookies = typeof (webRes.headers as any).getSetCookie === 'function'
     ? (webRes.headers as any).getSetCookie() as string[]
     : [];
+  const RESP_HOP_BY_HOP = new Set([
+    'transfer-encoding',
+    'connection',
+    'keep-alive',
+    'content-encoding',
+    'content-length',
+    'proxy-authenticate',
+    'proxy-authorization',
+    'te',
+    'trailer',
+    'upgrade',
+  ]);
   webRes.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
     if (
-      lower === 'transfer-encoding' ||
-      lower === 'connection' ||
-      lower === 'keep-alive' ||
-      lower === 'content-encoding' ||
-      lower === 'content-length' ||
+      RESP_HOP_BY_HOP.has(lower) ||
       (lower === 'set-cookie' && setCookies.length > 0)
     ) {
       return;
@@ -76,6 +106,17 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
     expressRes.setHeader('X-Accel-Buffering', 'no');
     if (typeof expressRes.flushHeaders === 'function') {
       expressRes.flushHeaders();
+    }
+    // Send immediate SSE comment to open the proxy tunnel right away
+    if (!expressRes.writableEnded) {
+      try {
+        expressRes.write(': connected\n\n');
+        if (typeof (expressRes as any).flush === 'function') {
+          (expressRes as any).flush();
+        }
+      } catch {
+        // ignore flush errors
+      }
     }
     const reader = webRes.body.getReader();
     let streamFinished = false;
@@ -159,7 +200,7 @@ async function startServer() {
     HOST = hostArgEq.split('=')[1] || HOST;
   }
 
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '5mb' }));
 
   // Health check endpoint
   app.get(['/healthz', '/health'], (_req, res) => {

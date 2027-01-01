@@ -2101,27 +2101,46 @@ function buildXemaruxCandidateModels(
   const byId = new Map<string, XemaruxModelMeta>();
   for (const m of pool) byId.set(m.id, m);
 
-  const primary: XemaruxModelMeta = byId.get(requestedModelId) ||
-    pool[0] || {
-      id: requestedModelId,
-      name: formatModelDisplayName(requestedModelId),
-      vendor: inferVendorFromModel(requestedModelId),
-      apiType: 'chat-completions',
-      tier: inferTierFromModel(requestedModelId),
-      priceInput: 0,
-      priceOutput: 0,
-      maxInput: 0,
-      maxOutput: 0,
-      free: false,
-      blurb: '',
-    };
+  const catalogById = new Map<string, XemaruxModelMeta>();
+  for (const m of catalog.models) catalogById.set(m.id, toPublicModelMeta(m));
 
+  const trimmedReq = (requestedModelId || '').trim();
+  const primary: XemaruxModelMeta = trimmedReq
+    ? byId.get(trimmedReq) ||
+      catalogById.get(trimmedReq) || {
+        id: trimmedReq,
+        name: formatModelDisplayName(trimmedReq),
+        vendor: inferVendorFromModel(trimmedReq),
+        apiType: 'chat-completions',
+        tier: inferTierFromModel(trimmedReq),
+        priceInput: 0,
+        priceOutput: 0,
+        maxInput: 0,
+        maxOutput: 0,
+        free: false,
+        blurb: '',
+      }
+    : pool[0] || {
+        id: XEMARUX_DEFAULT_MODEL,
+        name: formatModelDisplayName(XEMARUX_DEFAULT_MODEL),
+        vendor: inferVendorFromModel(XEMARUX_DEFAULT_MODEL),
+        apiType: 'chat-completions',
+        tier: inferTierFromModel(XEMARUX_DEFAULT_MODEL),
+        priceInput: 0,
+        priceOutput: 0,
+        maxInput: 0,
+        maxOutput: 0,
+        free: false,
+        blurb: '',
+      };
+
+  const MAX_BACKUPS = 4;
   const backups: XemaruxModelMeta[] = [];
   const seen = new Set<string>([primary.id]);
   const nowMs = Date.now();
 
   const addBackup = (m?: XemaruxModelMeta) => {
-    if (!m || seen.has(m.id)) return;
+    if (!m || seen.has(m.id) || backups.length >= MAX_BACKUPS) return;
     if (isXemaruxModelCoolingDown(m.id, nowMs)) return;
     seen.add(m.id);
     backups.push(m);
@@ -2148,11 +2167,11 @@ function buildXemaruxCandidateModels(
     });
 
   for (const m of healthyCatalog) {
-    if (backups.length >= 2) break;
+    if (backups.length >= MAX_BACKUPS) break;
     addBackup(m);
   }
 
-  return [primary, ...backups.slice(0, 2)];
+  return [primary, ...backups.slice(0, MAX_BACKUPS)];
 }
 
 function stripThinkingTags(raw: string): string {
@@ -2682,6 +2701,44 @@ async function callXemaruxCompletionOnce(params: {
         retryable: true,
       };
     }
+  } else if (
+    (('res' in out &&
+      (out.res.status === 502 ||
+        out.res.status === 503 ||
+        out.res.status === 504 ||
+        out.res.status === 520 ||
+        out.res.status === 521 ||
+        out.res.status === 522 ||
+        out.res.status === 524)) ||
+      'err' in out) &&
+    !parentSignal?.aborted
+  ) {
+    const retryDelays = [350, 900];
+    usedStream = false;
+    for (let r = 0; r < retryDelays.length; r++) {
+      if (parentSignal?.aborted) break;
+      const reasonText = 'res' in out ? `HTTP ${out.res.status}` : 'koneksi terputus';
+      onProgress?.({
+        stage: 'RETRY',
+        level: 'warn',
+        message: `${model.id} ${reasonText}, mencoba ulang mode JSON (${r + 1}/${retryDelays.length})...`,
+        meta: { model: model.id },
+      });
+      await new Promise((resolve) => setTimeout(resolve, retryDelays[r]));
+      if (parentSignal?.aborted) break;
+      out = await attempt(!isReasoningModel, !isReasoningModel, false);
+      const stillTransient =
+        'err' in out ||
+        ('res' in out &&
+          (out.res.status === 502 ||
+            out.res.status === 503 ||
+            out.res.status === 504 ||
+            out.res.status === 520 ||
+            out.res.status === 521 ||
+            out.res.status === 522 ||
+            out.res.status === 524));
+      if (!stillTransient) break;
+    }
   }
 
   if ('err' in out) {
@@ -2758,13 +2815,51 @@ async function callXemaruxCompletionOnce(params: {
     if (parentSignal?.aborted) {
       return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
     }
-    recordXemaruxModelFailure(model.id, 30_000);
-    return {
-      ok: false,
-      status: 502,
-      error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
-      retryable: true,
-    };
+    if (usedStream) {
+      onProgress?.({
+        stage: 'RETRY',
+        level: 'warn',
+        message: `Stream ${model.id} terputus, beralih ke mode JSON...`,
+        meta: { model: model.id },
+      });
+      usedStream = false;
+      const recoveryOut = await attempt(!isReasoningModel, !isReasoningModel, false);
+      if ('res' in recoveryOut && recoveryOut.res.ok) {
+        const recovered = await readStreamingCompletionResponse(
+          recoveryOut.res,
+          startedAt,
+          model.id,
+          onProgress
+        ).catch(() => null);
+        if (recovered && recovered.text.trim() && !recovered.errorMessage) {
+          parsed = recovered;
+        } else {
+          recordXemaruxModelFailure(model.id, 30_000);
+          return {
+            ok: false,
+            status: 502,
+            error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
+            retryable: true,
+          };
+        }
+      } else {
+        recordXemaruxModelFailure(model.id, 30_000);
+        return {
+          ok: false,
+          status: 502,
+          error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
+          retryable: true,
+        };
+      }
+    } else {
+      recordXemaruxModelFailure(model.id, 30_000);
+      return {
+        ok: false,
+        status: 502,
+        error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
+        retryable: true,
+      };
+    }
   }
 
   // Surface upstream error JSON embedded inside HTTP 200 responses
@@ -2778,35 +2873,51 @@ async function callXemaruxCompletionOnce(params: {
     };
   }
 
-  // If streaming returned HTTP 200 with empty text (common gateway quirk), retry once in non-streaming mode
+  // If streaming returned HTTP 200 with empty text (common gateway quirk), retry in non-streaming mode with backoff
   let text = parsed.text.trim();
   if ((!text || isDegenerateXemaruxResponse(text)) && usedStream && !parentSignal?.aborted) {
-    onProgress?.({
-      stage: 'RETRY',
-      level: 'warn',
-      message: `Stream ${model.id} kosong, mencoba ulang mode JSON...`,
-      meta: { model: model.id },
-    });
-    const retryOut = await attempt(!isReasoningModel, !isReasoningModel, false);
-    if ('res' in retryOut && retryOut.res.ok) {
-      const retryParsed = await readStreamingCompletionResponse(
-        retryOut.res,
-        startedAt,
-        model.id,
-        onProgress
-      ).catch(() => null);
-      if (retryParsed) {
-        if (retryParsed.errorMessage && !retryParsed.text.trim()) {
-          recordXemaruxModelFailure(model.id, 45_000);
-          return {
-            ok: false,
-            status: 502,
-            error: `${retryParsed.errorMessage} (HTTP 200)`,
-            retryable: true,
-          };
+    const emptyRetryDelays = [0, 650];
+    for (let r = 0; r < emptyRetryDelays.length; r++) {
+      if (parentSignal?.aborted) break;
+      onProgress?.({
+        stage: 'RETRY',
+        level: 'warn',
+        message: `Stream ${model.id} kosong, mencoba ulang mode JSON (${r + 1}/${emptyRetryDelays.length})...`,
+        meta: { model: model.id },
+      });
+      if (emptyRetryDelays[r] > 0) {
+        await new Promise((resolve) => setTimeout(resolve, emptyRetryDelays[r]));
+        if (parentSignal?.aborted) break;
+      }
+      const retryOut = await attempt(!isReasoningModel, !isReasoningModel, false);
+      if ('res' in retryOut && retryOut.res.ok) {
+        const retryParsed = await readStreamingCompletionResponse(
+          retryOut.res,
+          startedAt,
+          model.id,
+          onProgress
+        ).catch(() => null);
+        if (retryParsed) {
+          if (retryParsed.errorMessage && !retryParsed.text.trim()) {
+            recordXemaruxModelFailure(model.id, 45_000);
+            return {
+              ok: false,
+              status: 502,
+              error: `${retryParsed.errorMessage} (HTTP 200)`,
+              retryable: true,
+            };
+          }
+          parsed = retryParsed;
+          text = retryParsed.text.trim();
+          if (text && !isDegenerateXemaruxResponse(text)) break;
         }
-        parsed = retryParsed;
-        text = retryParsed.text.trim();
+      } else if (
+        'res' in retryOut &&
+        retryOut.res.status !== 502 &&
+        retryOut.res.status !== 503 &&
+        retryOut.res.status !== 504
+      ) {
+        break;
       }
     }
   }
