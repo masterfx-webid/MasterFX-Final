@@ -399,6 +399,7 @@ export async function handleAiChat(
     let requestedXemaruxModelParam = '';
     let requestedZrouterModelParam = '';
     let requestedProviderParam = '';
+    let skipLiveResearch = false;
     let wantStream = (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream');
 
     if (req.method === 'POST') {
@@ -414,6 +415,7 @@ export async function handleAiChat(
           typeof body?.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
         requestedZrouterModelParam =
           typeof body?.zrouterModel === 'string' ? body.zrouterModel.trim() : '';
+        if (body?.skipLiveResearch === true) skipLiveResearch = true;
         if (body?.stream === true) wantStream = true;
       } catch {
         // Fallback to query params
@@ -501,7 +503,7 @@ export async function handleAiChat(
               clearKeepAlive();
               clearSafetyTimer();
             }
-          }, 5_000);
+          }, 2_500);
 
           safetyTimer = setTimeout(() => {
             if (closed || terminalSent) return;
@@ -517,7 +519,12 @@ export async function handleAiChat(
 
           (async () => {
             try {
-              // Flush immediate initial trace frame so proxies & mobile clients start reading right away
+              // Flush immediate comment + trace frame so edge proxies & mobile networks keep SSE open
+              try {
+                controller.enqueue(sseEncoder.encode(': connected\n\n'));
+              } catch {
+                // ignore
+              }
               sendEvent('trace', {
                 stage: 'DISPATCH',
                 level: 'info',
@@ -527,7 +534,7 @@ export async function handleAiChat(
               });
 
               let liveResearch: LiveStrategyResearchResult | null = null;
-              if (shouldRunLiveStrategyResearch(researchTarget)) {
+              if (!skipLiveResearch && shouldRunLiveStrategyResearch(researchTarget)) {
                 sendEvent('trace', {
                   stage: 'WEB',
                   level: 'info',
@@ -716,7 +723,7 @@ export async function handleAiChat(
 
     // Standard JSON mode (backward compatible)
     let liveResearch: LiveStrategyResearchResult | null = null;
-    if (shouldRunLiveStrategyResearch(researchTarget)) {
+    if (!skipLiveResearch && shouldRunLiveStrategyResearch(researchTarget)) {
       try {
         liveResearch = await fetchLiveStrategyReferences(researchTarget, symbol || undefined);
       } catch {

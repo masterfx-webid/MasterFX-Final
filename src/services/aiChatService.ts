@@ -3305,27 +3305,29 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       }
 
       // Auto-recover seamlessly if a reverse proxy/browser dropped or stalled the SSE stream before final payload
+      // Retry via SSE first (keeps keepalive bytes flowing on slow reasoning models) and skip repeating web research
       if (sseClosedPrematurely && !controller.signal.aborted) {
         emit({
           stage: 'RETRY',
           level: 'warn',
-          message: 'Stream terputus sebelum selesai, beralih ke mode JSON...',
-          detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel})`,
+          message: 'Stream terputus sebelum selesai, menghubungkan ulang...',
+          detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel}) tanpa ganti model`,
           meta: {
             provider: activeProvider,
             model: selectedModel,
           },
         });
-        const retryCtrl = new AbortController();
-        const retryTimer = setTimeout(() => retryCtrl.abort(), 50_000);
-        const onRetryParentAbort = () => retryCtrl.abort();
-        controller.signal.addEventListener('abort', onRetryParentAbort, { once: true });
+        const sseRetryCtrl = new AbortController();
+        const sseRetryDeadlineAt = Date.now() + 75_000;
+        const onSseRetryParentAbort = () => sseRetryCtrl.abort();
+        controller.signal.addEventListener('abort', onSseRetryParentAbort, { once: true });
+        let sseRetrySucceeded = false;
         try {
-          const jsonResp = await fetch('/api/ai/chat', {
+          const retrySseResp = await fetch('/api/ai/chat', {
             method: 'POST',
             headers: aiConfigService.getRequestHeaders({
               'X-MasterFX-AI-Provider': activeProvider,
-              Accept: 'application/json',
+              Accept: 'text/event-stream, application/json',
             }),
             credentials: 'include',
             body: JSON.stringify({
@@ -3336,37 +3338,193 @@ ${buildAiChartDrawPromptInstruction(true)}`;
               aiProvider: activeProvider,
               xemaruxModel: isZrouter ? currentCfg.xemaruxModel : selectedModel,
               zrouterModel: isZrouter ? selectedModel : currentCfg.zrouterModel,
-              stream: false,
+              stream: true,
+              skipLiveResearch: true,
             }),
-            signal: retryCtrl.signal,
+            signal: sseRetryCtrl.signal,
           });
-          effectiveStatus = jsonResp.status;
-          effectiveOk = jsonResp.ok;
-          const retryRawText = await jsonResp.text().catch(() => '');
-          try {
-            data = retryRawText ? JSON.parse(retryRawText) : {};
-          } catch {
-            const isHtml = /<html|<body|<!doctype/i.test(retryRawText);
-            data =
-              !jsonResp.ok && !isHtml && retryRawText.trim()
-                ? { error: retryRawText.trim().slice(0, 180) }
-                : !jsonResp.ok && jsonResp.status === 503
+          const retryCt = (retrySseResp.headers.get('content-type') || '').toLowerCase();
+          if (retrySseResp.ok && retryCt.includes('text/event-stream') && retrySseResp.body) {
+            const retryReader = retrySseResp.body.getReader();
+            const retryDecoder = new TextDecoder('utf-8');
+            let retryBuf = '';
+            let rFinal = false;
+            let rError = false;
+            let rErrMsg = '';
+            let rErrStatus = 502;
+            const handleRetryFrame = (rawFrame: string) => {
+              const lines = rawFrame.split(/\r?\n/);
+              let evName = 'message';
+              const dLines: string[] = [];
+              for (const ln of lines) {
+                if (!ln || ln.startsWith(':')) continue;
+                if (ln.startsWith('event:')) evName = ln.slice(6).trim();
+                else if (ln.startsWith('data:')) dLines.push(ln.slice(5).trim());
+              }
+              if (dLines.length === 0) return;
+              const pStr = dLines.join('\n');
+              if (!pStr || pStr === '[DONE]') return;
+              let pObj: any;
+              try {
+                pObj = JSON.parse(pStr);
+              } catch {
+                return;
+              }
+              if (evName === 'trace') {
+                streamedTraceSeen = true;
+                if (pObj?.stage && pObj?.message) {
+                  emit({
+                    stage: pObj.stage,
+                    level: pObj.level || 'info',
+                    message: String(pObj.message),
+                    detail: typeof pObj.detail === 'string' ? pObj.detail : undefined,
+                    ...(typeof pObj.replaceKey === 'string' ? { replaceKey: pObj.replaceKey } : {}),
+                    ...(pObj.meta ? { meta: pObj.meta } : {}),
+                  });
+                }
+              } else if (evName === 'final' || (evName === 'message' && pObj?.status === true && typeof pObj?.response === 'string')) {
+                rFinal = true;
+                data = pObj;
+              } else if (evName === 'error' || (evName === 'message' && pObj?.status === 'error')) {
+                rError = true;
+                rErrStatus = Number(pObj?.httpStatus) || 502;
+                rErrMsg = String(pObj?.message || pObj?.error || '');
+              }
+            };
+            try {
+              while (true) {
+                const rem = sseRetryDeadlineAt - Date.now();
+                if (rem <= 0) break;
+                let idleT: ReturnType<typeof setTimeout> | null = null;
+                let readRes: ReadableStreamReadResult<Uint8Array>;
+                try {
+                  readRes = await Promise.race([
+                    retryReader.read(),
+                    new Promise<ReadableStreamReadResult<Uint8Array>>((_res, rej) => {
+                      idleT = setTimeout(() => rej(new Error('retry-idle-timeout')), Math.min(35_000, rem));
+                    }),
+                  ]);
+                } finally {
+                  if (idleT) clearTimeout(idleT);
+                }
+                if (readRes.done) break;
+                retryBuf += retryDecoder.decode(readRes.value, { stream: true });
+                const parts = retryBuf.split(/\r?\n\r?\n/);
+                retryBuf = parts.pop() || '';
+                for (const part of parts) {
+                  if (part.trim()) handleRetryFrame(part);
+                  if (rFinal || rError) break;
+                }
+                if (rFinal || rError) {
+                  await retryReader.cancel().catch(() => {});
+                  break;
+                }
+              }
+            } finally {
+              try {
+                retryReader.releaseLock();
+              } catch {
+                // ignore
+              }
+            }
+            if (rFinal && data?.status === true) {
+              effectiveOk = true;
+              effectiveStatus = 200;
+              sseRetrySucceeded = true;
+            } else if (rError) {
+              effectiveOk = false;
+              effectiveStatus = rErrStatus;
+              data = { error: rErrMsg || `${providerLabel} AI gagal merespons (HTTP ${rErrStatus}).` };
+              sseRetrySucceeded = true;
+            }
+          } else if (!retrySseResp.ok) {
+            effectiveStatus = retrySseResp.status;
+            effectiveOk = false;
+            const rRaw = await retrySseResp.text().catch(() => '');
+            try {
+              data = rRaw ? JSON.parse(rRaw) : {};
+            } catch {
+              const isHtml = /<html|<body|<!doctype/i.test(rRaw);
+              data = !isHtml && rRaw.trim()
+                ? { error: rRaw.trim().slice(0, 180) }
+                : retrySseResp.status === 503
                   ? { error: `Server gateway sedang sibuk atau membatasi koneksi sementara (HTTP 503). Silakan coba lagi.` }
                   : {};
+            }
+            if (retrySseResp.status === 401 || retrySseResp.status === 402) {
+              sseRetrySucceeded = true;
+            }
           }
-        } catch (retryErr: any) {
+        } catch {
           if (signal?.aborted) throw createAbortError();
-          effectiveOk = false;
-          effectiveStatus = retryErr?.name === 'AbortError' ? 504 : 502;
-          data = {
-            error:
-              retryErr?.name === 'AbortError'
-                ? `Permintaan ke ${providerLabel} timeout (50 dtk). Silakan coba lagi atau ganti model.`
-                : `Koneksi ke ${providerLabel} gagal.`,
-          };
         } finally {
-          clearTimeout(retryTimer);
-          controller.signal.removeEventListener('abort', onRetryParentAbort);
+          controller.signal.removeEventListener('abort', onSseRetryParentAbort);
+        }
+
+        if (!sseRetrySucceeded && !controller.signal.aborted) {
+          emit({
+            stage: 'RETRY',
+            level: 'warn',
+            message: 'Stream terputus sebelum selesai, beralih ke mode JSON...',
+            detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel})`,
+            meta: {
+              provider: activeProvider,
+              model: selectedModel,
+            },
+          });
+          const retryCtrl = new AbortController();
+          const retryTimer = setTimeout(() => retryCtrl.abort(), 50_000);
+          const onRetryParentAbort = () => retryCtrl.abort();
+          controller.signal.addEventListener('abort', onRetryParentAbort, { once: true });
+          try {
+            const jsonResp = await fetch('/api/ai/chat', {
+              method: 'POST',
+              headers: aiConfigService.getRequestHeaders({
+                'X-MasterFX-AI-Provider': activeProvider,
+                Accept: 'application/json',
+              }),
+              credentials: 'include',
+              body: JSON.stringify({
+                prompt,
+                symbol: symCode,
+                userMessage: userMessage.trim(),
+                analysisType: activeProvider,
+                aiProvider: activeProvider,
+                xemaruxModel: isZrouter ? currentCfg.xemaruxModel : selectedModel,
+                zrouterModel: isZrouter ? selectedModel : currentCfg.zrouterModel,
+                stream: false,
+                skipLiveResearch: true,
+              }),
+              signal: retryCtrl.signal,
+            });
+            effectiveStatus = jsonResp.status;
+            effectiveOk = jsonResp.ok;
+            const retryRawText = await jsonResp.text().catch(() => '');
+            try {
+              data = retryRawText ? JSON.parse(retryRawText) : {};
+            } catch {
+              const isHtml = /<html|<body|<!doctype/i.test(retryRawText);
+              data =
+                !jsonResp.ok && !isHtml && retryRawText.trim()
+                  ? { error: retryRawText.trim().slice(0, 180) }
+                  : !jsonResp.ok && jsonResp.status === 503
+                    ? { error: `Server gateway sedang sibuk atau membatasi koneksi sementara (HTTP 503). Silakan coba lagi.` }
+                    : {};
+            }
+          } catch (retryErr: any) {
+            if (signal?.aborted) throw createAbortError();
+            effectiveOk = false;
+            effectiveStatus = retryErr?.name === 'AbortError' ? 504 : 502;
+            data = {
+              error:
+                retryErr?.name === 'AbortError'
+                  ? `Permintaan ke ${providerLabel} timeout (50 dtk). Silakan coba lagi atau ganti model.`
+                  : `Koneksi ke ${providerLabel} gagal.`,
+            };
+          } finally {
+            clearTimeout(retryTimer);
+            controller.signal.removeEventListener('abort', onRetryParentAbort);
+          }
         }
       }
 

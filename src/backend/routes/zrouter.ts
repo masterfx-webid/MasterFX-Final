@@ -2053,7 +2053,8 @@ function buildZrouterCandidateModels(
   catalog: ZrouterCatalogSnapshot,
   requestedModelId: string,
   account: ZrouterAccountInfo | null,
-  sessionId?: string
+  sessionId?: string,
+  strictRequestedModel = false
 ): ZrouterModelMeta[] {
   const eligible = filterAndAnnotateModelsForAccount(
     catalog.models,
@@ -2063,45 +2064,35 @@ function buildZrouterCandidateModels(
   const pool = eligible.length > 0 ? eligible : catalog.models;
   const byId = new Map<string, ZrouterModelMeta>();
   for (const m of pool) byId.set(m.id, m);
+  const allById = new Map<string, ZrouterModelMeta>();
+  for (const m of catalog.models) allById.set(m.id, m);
 
-  const primary: ZrouterModelMeta = byId.get(requestedModelId) ||
-    pool[0] || {
-      id: requestedModelId,
-      name: formatModelDisplayName(requestedModelId),
-      vendor: inferVendorFromModel(requestedModelId),
-      apiType: 'chat-completions',
-      tier: inferTierFromModel(requestedModelId),
-      priceInput: 0,
-      priceOutput: 0,
-      maxInput: 0,
-      maxOutput: 0,
-      free: false,
-      blurb: '',
-    };
+  const syntheticRequested = (): ZrouterModelMeta => ({
+    id: requestedModelId,
+    name: formatModelDisplayName(requestedModelId),
+    vendor: inferVendorFromModel(requestedModelId),
+    apiType: 'chat-completions',
+    tier: inferTierFromModel(requestedModelId),
+    priceInput: 0,
+    priceOutput: 0,
+    maxInput: 0,
+    maxOutput: 0,
+    free: false,
+    blurb: '',
+  });
 
-  const backups: ZrouterModelMeta[] = [];
-  const seen = new Set<string>([primary.id]);
-  const nowMs = Date.now();
-
-  const healthy = pool
-    .filter((m) => !seen.has(m.id) && !isZrouterModelCoolingDown(m.id, nowMs))
-    .sort((a, b) => {
-      const aPlan = a.inActivePlan ? 1 : 0;
-      const bPlan = b.inActivePlan ? 1 : 0;
-      if (aPlan !== bPlan) return bPlan - aPlan;
-      const latA = zrouterModelHealth.get(a.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
-      const latB = zrouterModelHealth.get(b.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
-      if (Number.isFinite(latA) !== Number.isFinite(latB)) return Number.isFinite(latA) ? -1 : 1;
-      return 0;
-    });
-
-  for (const m of healthy) {
-    if (backups.length >= 2) break;
-    seen.add(m.id);
-    backups.push(m);
+  // Never silently replace the user's explicitly selected model with pool[0] or backups
+  if (strictRequestedModel && requestedModelId) {
+    const exact = byId.get(requestedModelId) || allById.get(requestedModelId) || syntheticRequested();
+    return [exact];
   }
 
-  return [primary, ...backups];
+  const primary: ZrouterModelMeta =
+    byId.get(requestedModelId) ||
+    allById.get(requestedModelId) ||
+    (requestedModelId ? syntheticRequested() : pool[0] || syntheticRequested());
+
+  return [primary];
 }
 
 async function callZrouterCompletionOnce(params: {
@@ -2294,7 +2285,27 @@ async function callZrouterCompletionOnce(params: {
     }
   }
 
-  // If streaming TTFB timed out, do one quick non-streaming retry before failing over
+  // Retry once on the SAME model if upstream returned transient 502/503/504
+  if (
+    'res' in out &&
+    (out.res.status === 502 || out.res.status === 503 || out.res.status === 504) &&
+    !parentSignal?.aborted
+  ) {
+    const transientStatus = out.res.status;
+    void out.res.body?.cancel().catch(() => {});
+    onProgress?.({
+      stage: 'RETRY',
+      level: 'warn',
+      message: `Gateway sibuk (HTTP ${transientStatus}), mengulang ${model.id}...`,
+      meta: { model: model.id },
+    });
+    await new Promise((r) => setTimeout(r, 900));
+    if (!parentSignal?.aborted) {
+      out = await attempt(!isReasoningModel, !isReasoningModel, usedStream, false, fetchTimeoutMs);
+    }
+  }
+
+  // If streaming TTFB timed out, do one quick non-streaming retry on the SAME model
   if ('err' in out && out.err?.name === 'AbortError' && !parentSignal?.aborted && usedStream) {
     onProgress?.({
       stage: 'RETRY',
@@ -2531,7 +2542,8 @@ export async function generateWithZrouter(
     catalog,
     primaryModelId,
     session.record.lastAccount,
-    session.record.sessionId
+    session.record.sessionId,
+    Boolean(safeRequested)
   );
   const systemPrompt = (options.systemPrompt || MASTERFX_MENTOR_SYSTEM_PROMPT).trim();
 

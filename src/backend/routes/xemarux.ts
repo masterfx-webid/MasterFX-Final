@@ -2089,7 +2089,8 @@ function buildXemaruxCandidateModels(
   requestedModelId: string,
   account: XemaruxAccountInfo | null,
   apiKey: string,
-  sessionId?: string
+  sessionId?: string,
+  strictRequestedModel = false
 ): XemaruxModelMeta[] {
   const eligible = filterModelsForAccount(
     catalog.models,
@@ -2100,59 +2101,34 @@ function buildXemaruxCandidateModels(
   const pool = eligible.length > 0 ? eligible : catalog.models.map(toPublicModelMeta);
   const byId = new Map<string, XemaruxModelMeta>();
   for (const m of pool) byId.set(m.id, m);
+  const allById = new Map<string, XemaruxModelMeta>();
+  for (const m of catalog.models) allById.set(m.id, toPublicModelMeta(m));
 
-  const primary: XemaruxModelMeta = byId.get(requestedModelId) ||
-    pool[0] || {
-      id: requestedModelId,
-      name: formatModelDisplayName(requestedModelId),
-      vendor: inferVendorFromModel(requestedModelId),
-      apiType: 'chat-completions',
-      tier: inferTierFromModel(requestedModelId),
-      priceInput: 0,
-      priceOutput: 0,
-      maxInput: 0,
-      maxOutput: 0,
-      free: false,
-      blurb: '',
-    };
+  const syntheticRequested = (): XemaruxModelMeta => ({
+    id: requestedModelId,
+    name: formatModelDisplayName(requestedModelId),
+    vendor: inferVendorFromModel(requestedModelId),
+    apiType: 'chat-completions',
+    tier: inferTierFromModel(requestedModelId),
+    priceInput: 0,
+    priceOutput: 0,
+    maxInput: 0,
+    maxOutput: 0,
+    free: false,
+    blurb: '',
+  });
 
-  const backups: XemaruxModelMeta[] = [];
-  const seen = new Set<string>([primary.id]);
-  const nowMs = Date.now();
-
-  const addBackup = (m?: XemaruxModelMeta) => {
-    if (!m || seen.has(m.id)) return;
-    if (isXemaruxModelCoolingDown(m.id, nowMs)) return;
-    seen.add(m.id);
-    backups.push(m);
-  };
-
-  for (const id of XEMARUX_BACKUP_PREFERRED_IDS) {
-    addBackup(byId.get(id));
+  if (strictRequestedModel && requestedModelId) {
+    const exact = byId.get(requestedModelId) || allById.get(requestedModelId) || syntheticRequested();
+    return [exact];
   }
 
-  const healthyCatalog = pool
-    .filter((m) => !seen.has(m.id) && !isXemaruxModelCoolingDown(m.id, nowMs))
-    .sort((a, b) => {
-      const latA = xemaruxModelHealth.get(a.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
-      const latB = xemaruxModelHealth.get(b.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
-      if (Number.isFinite(latA) !== Number.isFinite(latB)) {
-        return Number.isFinite(latA) ? -1 : 1;
-      }
-      if (Number.isFinite(latA) && Number.isFinite(latB) && Math.abs(latA - latB) > 250) {
-        return latA - latB;
-      }
-      const tierScore = (t: string) =>
-        t === 'fast' ? 0 : t === 'balanced' ? 1 : 2;
-      return tierScore(a.tier.toLowerCase()) - tierScore(b.tier.toLowerCase());
-    });
+  const primary: XemaruxModelMeta =
+    byId.get(requestedModelId) ||
+    allById.get(requestedModelId) ||
+    (requestedModelId ? syntheticRequested() : pool[0] || syntheticRequested());
 
-  for (const m of healthyCatalog) {
-    if (backups.length >= 2) break;
-    addBackup(m);
-  }
-
-  return [primary, ...backups.slice(0, 2)];
+  return [primary];
 }
 
 function stripThinkingTags(raw: string): string {
@@ -2776,7 +2752,27 @@ async function callXemaruxCompletionOnce(params: {
     }
   }
 
-  // If streaming TTFB timed out, do one quick non-streaming JSON retry before failing over
+  // Retry once on the SAME model if upstream returned transient 502/503/504
+  if (
+    'res' in out &&
+    (out.res.status === 502 || out.res.status === 503 || out.res.status === 504) &&
+    !parentSignal?.aborted
+  ) {
+    const transientStatus = out.res.status;
+    void out.res.body?.cancel().catch(() => {});
+    onProgress?.({
+      stage: 'RETRY',
+      level: 'warn',
+      message: `Gateway sibuk (HTTP ${transientStatus}), mengulang ${model.id}...`,
+      meta: { model: model.id },
+    });
+    await new Promise((r) => setTimeout(r, 900));
+    if (!parentSignal?.aborted) {
+      out = await attempt(!isReasoningModel, !isReasoningModel, usedStream);
+    }
+  }
+
+  // If streaming TTFB timed out, do one quick non-streaming JSON retry on the SAME model
   if ('err' in out && out.err?.name === 'AbortError' && !parentSignal?.aborted && usedStream) {
     onProgress?.({
       stage: 'RETRY',
@@ -3034,7 +3030,8 @@ export async function generateWithXemarux(
     primaryModelId,
     session.record.lastAccount,
     session.record.apiKey,
-    session.record.sessionId
+    session.record.sessionId,
+    Boolean(safeRequested)
   );
   const systemPrompt = (options.systemPrompt || MASTERFX_MENTOR_SYSTEM_PROMPT).trim();
 
