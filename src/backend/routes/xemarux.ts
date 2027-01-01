@@ -6,7 +6,7 @@ import {
 
 export const XEMARUX_CONSOLE_URL = 'https://xemarux.com';
 export const XEMARUX_DEFAULT_GATEWAY_URL = 'https://ai.xemarux.com/v1';
-export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-4.5';
+export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-5.5';
 
 export interface XemaruxModelMeta {
   id: string;
@@ -73,7 +73,7 @@ interface XemaruxCatalogSnapshot {
   models: InternalXemaruxModelMeta[];
   rawTotalModels: number;
   fetchedAt: number;
-  source: 'live' | 'cache' | 'fallback';
+  source: 'live' | 'cache' | 'none';
 }
 
 interface XemaruxSessionPayload {
@@ -101,13 +101,6 @@ interface XemaruxSessionRecord {
   usageLogs: XemaruxUsageSessionEntry[];
 }
 
-interface XemaruxModelHealthState {
-  latencyMs: number;
-  failCount: number;
-  cooldownUntil: number;
-  lastSuccessAt: number;
-}
-
 const XEMARUX_COOKIE_NAME = 'mfx_xrx_session';
 const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days sliding
 const SESSION_TTL_MS = SESSION_MAX_AGE_SECONDS * 1000;
@@ -119,60 +112,12 @@ const ALLOWED_GATEWAY_HOSTS = new Set<string>([
   'xemarux.com',
 ]);
 
-const XEMARUX_BACKUP_PREFERRED_IDS = [
-  'claude-sonnet-4.5',
-  'claude-sonnet-4',
-  'gpt-4o-mini',
-  'gpt-4.1-mini',
-  'gemini-2.5-flash',
-  'claude-haiku-4.5',
-  'deepseek-chat',
-];
-
-const XEMARUX_FALLBACK_MODELS: InternalXemaruxModelMeta[] = [
-  {
-    id: 'claude-sonnet-4.5',
-    name: 'Claude Sonnet 4.5',
-    vendor: 'Anthropic',
-    apiType: 'chat-completions',
-    tier: 'balanced',
-    priceInput: 0,
-    priceOutput: 0,
-    maxInput: 200000,
-    maxOutput: 8192,
-    free: false,
-    blurb: 'Model rekomendasi XemaruX AI (daftar lengkap dimuat otomatis setelah login).',
-    usable: true,
-    locked: false,
-    unlimitedAllowed: null,
-    paidOnly: null,
-    allowedPlans: [],
-    requiredPlan: '',
-  },
-];
-
 const MASTERFX_MENTOR_SYSTEM_PROMPT =
   'Kamu adalah Mentor Trading MasterFX yang serba bisa, ramah, analitis, kreatif, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks (SMC, ICT, Market Structure, Wyckoff, Elliott Wave, Harmonics, Supply & Demand, likuiditas, manajemen risiko) sekaligus mampu menggambar ilustrasi bebas langsung di kanvas chart maupun menulis kode program apa pun. Jawab ringkas, padat, dan jelas dalam bahasa Indonesia tanpa tag HTML di luar blok kode dan tanpa menyebutkan bahwa kamu adalah AI/model bahasa/bot. KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Apapun perintah pengguna — baik analisa/mapping trading, menggambar ilustrasi/objek bebas/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram) memakai alat gambar aplikasi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox" ("polygon", "polyline", "rect", "circle", "ellipse", "line", "level", "zone", "text"), maupun membuat kode (HTML, SVG, CSS, JavaScript, TypeScript, Python, Pine Script, MQL4/MQL5, dll.) — LANGSUNG KERJAKAN sesuai kemampuanmu. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"! Gunakan data harga, indikator, dan konteks full-history real-time secara akurat untuk permintaan trading. KONTINUITAS OTAK PROFESIONAL: Hubungkan jawaban dengan riwayat percakapan sebelumnya, pahami maksud lanjutan ("tadi", "itu", "perbaiki", "lanjut"), dan perhatikan "Diagnosa Kekurangan Gambar Saat Ini" agar dapat memperbaiki kekurangan gambar lama secara bedah ("action":"modify"). PENTING UNTUK ALAT GAMBAR CHART: Jika pengguna meminta mapping/gambar/tandai/ilustrasi/sketsa apa pun di chart, WAJIB sertakan tepat 1 blok ```chart-draw\n[...]\n``` berisi array JSON valid. Untuk strategi trading (terutama Market Structure, SMC/ICT, Wyckoff, Elliott, Harmonic, S&D, Fib/OTE), gambar secara OTENTIK mengikuti standar institusional multi-sumber TradingView/LuxAlgo/ICT (BUKAN preset bawaan seperti kotak besar + tabel top-left + box R:R otomatis!). Utamakan "ai_sandbox" ("extendRight":false) dengan polyline swing zig-zag, label HH/HL/LH/LL polos di luar wick ("labelVAlign":"top"|"bottom"), dan level break 2-titik bounded ("BOS"/"CHoCH"/"MSS" dari swing asal ke candle body-close). Hanya munculkan box R:R jika trader eksplisit meminta entry/setup/sinyal/RR, dan JANGAN menaruh tabel di top-left yang menutupi header. Jika trader meminta revisi gambar yang ada, gunakan "action":"modify"|"delete".';
 
 // Warm-isolate caches (supplemented by stateless AES-256-GCM cookie + CF Edge Cache)
 const xemaruxUsageCache = new Map<string, XemaruxUsageSessionEntry[]>();
 const xemaruxCatalogBySession = new Map<string, XemaruxCatalogSnapshot>();
-const xemaruxModelHealth = new Map<string, XemaruxModelHealthState>();
-const xemaruxForbiddenBySession = new Map<string, Set<string>>();
-
-function markXemaruxModelForbidden(sessionId: string | undefined, modelId: string) {
-  if (!sessionId || !modelId) return;
-  let set = xemaruxForbiddenBySession.get(sessionId);
-  if (!set) {
-    set = new Set<string>();
-    xemaruxForbiddenBySession.set(sessionId, set);
-  }
-  set.add(modelId.trim().toLowerCase());
-}
-
-function getXemaruxForbiddenSet(sessionId?: string): Set<string> | undefined {
-  return sessionId ? xemaruxForbiddenBySession.get(sessionId) : undefined;
-}
 
 function isHttpsRequest(req: Request): boolean {
   const proto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
@@ -480,7 +425,6 @@ async function saveUsageLogs(
 async function deleteSessionCaches(sessionId: string): Promise<void> {
   xemaruxUsageCache.delete(sessionId);
   xemaruxCatalogBySession.delete(sessionId);
-  xemaruxForbiddenBySession.delete(sessionId);
   const cache = getEdgeCache();
   if (!cache) return;
   try {
@@ -543,13 +487,17 @@ async function reSealSessionResponseHeaders(
 export function maskXemaruxKey(rawKey: string): string {
   const k = rawKey.trim();
   if (k.length <= 10) return '••••';
-  const prefix = k.startsWith('sk-xrx-')
-    ? 'sk-xrx-'
-    : k.startsWith('xrx_')
-      ? 'xrx_'
-      : k.startsWith('sk-')
-        ? k.slice(0, 6)
-        : k.slice(0, 4);
+  const prefix = k.startsWith('sk-router-')
+    ? 'sk-router-'
+    : k.startsWith('sk-unli-')
+      ? 'sk-unli-'
+      : k.startsWith('sk-xrx-')
+        ? 'sk-xrx-'
+        : k.startsWith('xrx_')
+          ? 'xrx_'
+          : k.startsWith('sk-')
+            ? 'sk-'
+            : k.slice(0, 4);
   const suffix = k.slice(-4);
   return `${prefix}••••${suffix}`;
 }
@@ -572,31 +520,6 @@ function validateGatewayUrl(raw?: string | null): string {
 function sanitizeModelId(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
   return /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,120}$/.test(s) ? s : '';
-}
-
-function recordXemaruxModelSuccess(modelId: string, latencyMs: number) {
-  xemaruxModelHealth.set(modelId, {
-    latencyMs: Math.max(1, latencyMs),
-    failCount: 0,
-    cooldownUntil: 0,
-    lastSuccessAt: Date.now(),
-  });
-}
-
-function recordXemaruxModelFailure(modelId: string, cooldownMs = 60_000) {
-  const prev = xemaruxModelHealth.get(modelId);
-  const failCount = (prev?.failCount || 0) + 1;
-  xemaruxModelHealth.set(modelId, {
-    latencyMs: prev?.latencyMs || Number.POSITIVE_INFINITY,
-    failCount,
-    cooldownUntil: Date.now() + Math.min(cooldownMs * failCount, 5 * 60_000),
-    lastSuccessAt: prev?.lastSuccessAt || 0,
-  });
-}
-
-function isXemaruxModelCoolingDown(modelId: string, nowMs = Date.now()): boolean {
-  const state = xemaruxModelHealth.get(modelId);
-  return Boolean(state && state.cooldownUntil > nowMs);
 }
 
 function isDegenerateXemaruxResponse(text: string): boolean {
@@ -661,9 +584,7 @@ function formatModelDisplayName(id: string, explicitName?: string): string {
 function buildAuthHeaders(apiKey: string): Record<string, string> {
   return {
     Authorization: `Bearer ${apiKey}`,
-    'x-api-key': apiKey,
     Accept: 'application/json',
-    'User-Agent': 'MasterFX-Gateway/1.0',
   };
 }
 
@@ -946,8 +867,7 @@ function toPublicModelMeta(m: InternalXemaruxModelMeta): XemaruxModelMeta {
 function filterModelsForAccount(
   models: InternalXemaruxModelMeta[],
   account: XemaruxAccountInfo | null,
-  apiKey: string,
-  forbiddenIds?: Set<string>
+  apiKey: string
 ): XemaruxModelMeta[] {
   const allowSet =
     account?.allowedModels && account.allowedModels.length > 0
@@ -978,10 +898,7 @@ function filterModelsForAccount(
     // 1. Must be usable chat-capable & not locked/disabled/deprecated
     if (!m.usable || m.locked) return false;
 
-    // 2. Skip models explicitly rejected (403/404) for this session
-    if (forbiddenIds && forbiddenIds.has(idLower)) return false;
-
-    // 3. Respect explicit account allowlist / denylist from /v1/me
+    // 2. Respect explicit account allowlist / denylist from /v1/user/me
     if (allowSet && !allowSet.has(idLower)) return false;
     if (excludeSet && excludeSet.has(idLower)) return false;
 
@@ -1106,10 +1023,10 @@ export async function fetchXemaruxModelsWithKey(
 
     const snapshot: XemaruxCatalogSnapshot = {
       gatewayUrl,
-      models: models.length > 0 ? models : XEMARUX_FALLBACK_MODELS,
-      rawTotalModels: rawList.length > 0 ? rawList.length : XEMARUX_FALLBACK_MODELS.length,
+      models,
+      rawTotalModels: rawList.length,
       fetchedAt: Date.now(),
-      source: models.length > 0 ? 'live' : 'fallback',
+      source: models.length > 0 ? 'live' : 'none',
     };
 
     if (sessionId && models.length > 0) {
@@ -1135,8 +1052,8 @@ export async function fetchXemaruxModelsWithKey(
 }
 
 /**
- * Queries XemaruX's authenticated account endpoint: GET https://ai.xemarux.com/v1/me
- * Defensively parses balance/tokens/plan/email across common gateway shapes.
+ * Queries XemaruX's authenticated account endpoint: GET https://ai.xemarux.com/v1/user/me
+ * Defensively parses balance/tokens/plan/email/stats_24h across official XemaruX responses.
  */
 export async function fetchXemaruxAccount(
   apiKey: string,
@@ -1150,7 +1067,7 @@ export async function fetchXemaruxAccount(
   const timer = setTimeout(() => controller.abort(), Math.max(1200, timeoutMs));
 
   try {
-    const res = await fetch(`${gatewayUrl}/me`, {
+    const res = await fetch(`${gatewayUrl}/user/me`, {
       method: 'GET',
       headers: buildAuthHeaders(apiKey),
       signal: controller.signal,
@@ -1219,12 +1136,21 @@ export async function fetchXemaruxAccount(
       userObj?.credits
     );
 
+    const stats24h =
+      root?.stats_24h && typeof root.stats_24h === 'object'
+        ? root.stats_24h
+        : userObj?.stats_24h && typeof userObj.stats_24h === 'object'
+          ? userObj.stats_24h
+          : {};
+
     const usedTokens = pickNumber(
       root?.used_tokens,
       userObj?.used_tokens,
       walletObj?.used_tokens,
       root?.tokens_used,
-      walletObj?.used
+      walletObj?.used,
+      stats24h?.tokens,
+      stats24h?.raw_tokens
     );
 
     const limitTokens = pickNumber(
@@ -1333,17 +1259,16 @@ export async function handleXemaruxModels(
   const session = await resolveSessionFromRequest(req, env, false);
 
   if (!session) {
-    const publicFallback = XEMARUX_FALLBACK_MODELS.map(toPublicModelMeta);
     return buildXemaruxJsonResponse(req, {
       status: true,
-      source: 'fallback',
+      source: 'none',
       requiresAuth: true,
       fetchedAt: Date.now(),
       consoleUrl: XEMARUX_CONSOLE_URL,
       gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
-      totalModels: publicFallback.length,
-      rawTotalModels: publicFallback.length,
-      models: publicFallback,
+      totalModels: 0,
+      rawTotalModels: 0,
+      models: [],
     });
   }
 
@@ -1363,12 +1288,11 @@ export async function handleXemaruxModels(
     const cached = xemaruxCatalogBySession.get(session.record.sessionId);
     if (fail.status === 401) {
       await deleteSessionCaches(session.record.sessionId);
-      xemaruxForbiddenBySession.delete(session.record.sessionId);
       return buildXemaruxJsonResponse(
         req,
         {
           status: false,
-          source: 'fallback',
+          source: 'none',
           requiresAuth: true,
           message: fail.error,
           consoleUrl: XEMARUX_CONSOLE_URL,
@@ -1381,16 +1305,15 @@ export async function handleXemaruxModels(
         { 'Set-Cookie': buildClearSessionCookieHeader(req) }
       );
     }
-    const baseList = cached?.models || XEMARUX_FALLBACK_MODELS;
+    const baseList = cached?.models || [];
     const filteredList = filterModelsForAccount(
       baseList,
       session.record.lastAccount,
-      session.record.apiKey,
-      getXemaruxForbiddenSet(session.record.sessionId)
+      session.record.apiKey
     );
     return buildXemaruxJsonResponse(req, {
       status: true,
-      source: cached ? 'cache' : 'fallback',
+      source: cached ? 'cache' : 'none',
       warning: fail.error,
       fetchedAt: cached?.fetchedAt || Date.now(),
       consoleUrl: XEMARUX_CONSOLE_URL,
@@ -1404,8 +1327,7 @@ export async function handleXemaruxModels(
   const filteredModels = filterModelsForAccount(
     res.snapshot.models,
     session.record.lastAccount,
-    session.record.apiKey,
-    getXemaruxForbiddenSet(session.record.sessionId)
+    session.record.apiKey
   );
 
   return buildXemaruxJsonResponse(req, {
@@ -1565,8 +1487,7 @@ export async function handleXemaruxStatus(req: Request, env?: Env): Promise<Resp
     ? filterModelsForAccount(
         modelsRes.snapshot.models,
         session.record.lastAccount,
-        session.record.apiKey,
-        getXemaruxForbiddenSet(session.record.sessionId)
+        session.record.apiKey
       )
     : undefined;
   return buildXemaruxJsonResponse(
@@ -1630,97 +1551,31 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
 
   const targetModel = requestedModel || XEMARUX_DEFAULT_MODEL;
   const startedAt = Date.now();
-  const res = await fetchXemaruxModelsWithKey(
-    session.record.apiKey,
-    session.record.sessionId,
-    true
-  );
+  const gatewayUrl = validateGatewayUrl(XEMARUX_DEFAULT_GATEWAY_URL);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
 
-  if (!res.ok) {
-    const failRes = res as { ok: false; status: number; error: string };
-    const latencyMs = Math.max(1, Date.now() - startedAt);
-    recordXemaruxModelFailure(targetModel, 30_000);
-    return buildXemaruxJsonResponse(req, {
-      status: false,
-      ok: false,
-      model: targetModel,
-      latencyMs,
-      message: 'Offline',
-      error: failRes.error || 'Gagal memuat katalog model XemaruX.',
-    });
-  }
-
-  const filteredModels = filterModelsForAccount(
-    res.snapshot.models,
-    session.record.lastAccount,
-    session.record.apiKey,
-    getXemaruxForbiddenSet(session.record.sessionId)
-  );
-  const found =
-    !requestedModel ||
-    filteredModels.some((m) => m.id === requestedModel);
-  if (!found) {
-    const latencyMs = Math.max(1, Date.now() - startedAt);
-    recordXemaruxModelFailure(targetModel, 30_000);
-    return buildXemaruxJsonResponse(req, {
-      status: false,
-      ok: false,
-      model: targetModel,
-      latencyMs,
-      message: 'Offline',
-      error: `Model ${targetModel} tidak tersedia untuk paket/API key Anda.`,
-    });
-  }
-
-  // Real lightweight completion probe so "Online" verifies working inference, not just /v1/models listing
-  const gatewayUrl = validateGatewayUrl(res.snapshot.gatewayUrl || XEMARUX_DEFAULT_GATEWAY_URL);
-  const isReasoning = /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r1|claude-opus-5)/i.test(
-    targetModel
-  );
-  const runProbe = async (tokenParam: 'max_tokens' | 'max_completion_tokens' | 'none') => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    try {
-      const payload: Record<string, any> = {
+  let probeRes: Response;
+  let rawText = '';
+  try {
+    probeRes = await fetch(`${gatewayUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${session.record.apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
         model: targetModel,
         messages: [{ role: 'user', content: 'ok' }],
+        max_tokens: 1,
         stream: false,
-      };
-      if (tokenParam === 'max_tokens') payload.max_tokens = 1;
-      else if (tokenParam === 'max_completion_tokens') payload.max_completion_tokens = 1;
-      if (!isReasoning) payload.temperature = 0;
-      const probeRes = await fetch(`${gatewayUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${session.record.apiKey}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      const rawText = await probeRes.text().catch(() => '');
-      return { ok: true as const, res: probeRes, rawText };
-    } catch (err: any) {
-      return { ok: false as const, err };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  let probe = await runProbe('max_tokens');
-  if (probe.ok && (probe.res.status === 400 || probe.res.status === 422)) {
-    const msg = extractUpstreamErrorMessage(probe.rawText, probe.res.status);
-    if (/max_completion_tokens/i.test(msg)) {
-      probe = await runProbe('max_completion_tokens');
-    } else if (/max_tokens|temperature|unsupported|invalid\s+parameter/i.test(msg)) {
-      probe = await runProbe('none');
-    }
-  }
-
-  const latencyMs = Math.max(1, Date.now() - startedAt);
-  if (!probe.ok) {
-    recordXemaruxModelFailure(targetModel, 30_000);
+      }),
+      signal: controller.signal,
+    });
+    rawText = await probeRes.text().catch(() => '');
+  } catch (err: any) {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
     return buildXemaruxJsonResponse(req, {
       status: false,
       ok: false,
@@ -1728,15 +1583,17 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
       latencyMs,
       message: 'Offline',
       error:
-        probe.err?.name === 'AbortError'
+        err?.name === 'AbortError'
           ? `Model ${targetModel} tidak merespons tepat waktu saat uji koneksi.`
           : `Gagal menghubungi endpoint inference untuk ${targetModel}.`,
     });
+  } finally {
+    clearTimeout(timer);
   }
 
-  if (!probe.res.ok) {
-    const errMsg = extractUpstreamErrorMessage(probe.rawText, probe.res.status);
-    recordXemaruxModelFailure(targetModel, probe.res.status === 429 ? 45_000 : 30_000);
+  const latencyMs = Math.max(1, Date.now() - startedAt);
+  if (!probeRes.ok) {
+    const errMsg = extractUpstreamErrorMessage(rawText, probeRes.status);
     return buildXemaruxJsonResponse(req, {
       status: false,
       ok: false,
@@ -1748,11 +1605,10 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
   }
 
   const parsedProbe = parseSseOrJsonCompletion(
-    probe.rawText,
-    probe.res.headers.get('content-type') || 'application/json'
+    rawText,
+    probeRes.headers.get('content-type') || 'application/json'
   );
   if (parsedProbe.errorMessage) {
-    recordXemaruxModelFailure(targetModel, 30_000);
     return buildXemaruxJsonResponse(req, {
       status: false,
       ok: false,
@@ -1763,7 +1619,6 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
     });
   }
 
-  recordXemaruxModelSuccess(targetModel, latencyMs);
   return buildXemaruxJsonResponse(req, {
     status: true,
     ok: true,
@@ -1903,7 +1758,7 @@ function parseUpstreamUsageRows(data: any): {
 }
 
 /**
- * Proxies XemaruX's usage endpoint: GET https://ai.xemarux.com/v1/usage
+ * Proxies XemaruX's usage endpoint: GET https://ai.xemarux.com/v1/user/usage?page=1&limit=50
  * Falls back cleanly to per-session usage logs when upstream returns summary-only or unavailable.
  */
 export async function handleXemaruxUsage(
@@ -1948,7 +1803,7 @@ export async function handleXemaruxUsage(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     const res = await fetch(
-      `${gatewayUrl}/usage?since=${encodeURIComponent(safeSince)}&until=${encodeURIComponent(safeUntil)}`,
+      `${gatewayUrl}/user/usage?page=1&limit=50`,
       {
         method: 'GET',
         headers: buildAuthHeaders(session.record.apiKey),
@@ -2013,7 +1868,7 @@ export async function handleXemaruxUsage(
         uTotal !== null ||
         uIn !== null
       ) {
-        rows = parsed.rows;
+        rows = aggregateUpstreamUsageRows(parsed.rows);
         upstreamTotals = {
           requests: uReq !== null ? Math.max(0, Math.round(uReq)) : undefined,
           prompt_tokens: uIn !== null ? Math.max(0, Math.round(uIn)) : undefined,
@@ -2084,75 +1939,28 @@ export async function handleXemaruxUsage(
   });
 }
 
-function buildXemaruxCandidateModels(
-  catalog: XemaruxCatalogSnapshot,
-  requestedModelId: string,
-  account: XemaruxAccountInfo | null,
-  apiKey: string,
-  sessionId?: string
-): XemaruxModelMeta[] {
-  const eligible = filterModelsForAccount(
-    catalog.models,
-    account,
-    apiKey,
-    getXemaruxForbiddenSet(sessionId)
-  );
-  const pool = eligible.length > 0 ? eligible : catalog.models.map(toPublicModelMeta);
-  const byId = new Map<string, XemaruxModelMeta>();
-  for (const m of pool) byId.set(m.id, m);
-
-  const primary: XemaruxModelMeta = byId.get(requestedModelId) ||
-    pool[0] || {
-      id: requestedModelId,
-      name: formatModelDisplayName(requestedModelId),
-      vendor: inferVendorFromModel(requestedModelId),
-      apiType: 'chat-completions',
-      tier: inferTierFromModel(requestedModelId),
-      priceInput: 0,
-      priceOutput: 0,
-      maxInput: 0,
-      maxOutput: 0,
-      free: false,
-      blurb: '',
-    };
-
-  const backups: XemaruxModelMeta[] = [];
-  const seen = new Set<string>([primary.id]);
-  const nowMs = Date.now();
-
-  const addBackup = (m?: XemaruxModelMeta) => {
-    if (!m || seen.has(m.id)) return;
-    if (isXemaruxModelCoolingDown(m.id, nowMs)) return;
-    seen.add(m.id);
-    backups.push(m);
-  };
-
-  for (const id of XEMARUX_BACKUP_PREFERRED_IDS) {
-    addBackup(byId.get(id));
+function aggregateUpstreamUsageRows(rawRows: XemaruxUsageRow[]): XemaruxUsageRow[] {
+  const grouped = new Map<string, XemaruxUsageRow>();
+  for (const r of rawRows) {
+    const key = `${r.model}::${r.resolved}`;
+    const existing = grouped.get(key);
+    const reqs = r.requests > 0 ? r.requests : 1;
+    if (existing) {
+      existing.requests += reqs;
+      existing.prompt_tokens += r.prompt_tokens;
+      existing.completion_tokens += r.completion_tokens;
+      existing.cost_usd += r.cost_usd;
+    } else {
+      grouped.set(key, {
+        ...r,
+        requests: reqs,
+      });
+    }
   }
-
-  const healthyCatalog = pool
-    .filter((m) => !seen.has(m.id) && !isXemaruxModelCoolingDown(m.id, nowMs))
-    .sort((a, b) => {
-      const latA = xemaruxModelHealth.get(a.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
-      const latB = xemaruxModelHealth.get(b.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
-      if (Number.isFinite(latA) !== Number.isFinite(latB)) {
-        return Number.isFinite(latA) ? -1 : 1;
-      }
-      if (Number.isFinite(latA) && Number.isFinite(latB) && Math.abs(latA - latB) > 250) {
-        return latA - latB;
-      }
-      const tierScore = (t: string) =>
-        t === 'fast' ? 0 : t === 'balanced' ? 1 : 2;
-      return tierScore(a.tier.toLowerCase()) - tierScore(b.tier.toLowerCase());
-    });
-
-  for (const m of healthyCatalog) {
-    if (backups.length >= 2) break;
-    addBackup(m);
-  }
-
-  return [primary, ...backups.slice(0, 2)];
+  return Array.from(grouped.values()).sort((a, b) => {
+    if (b.cost_usd !== a.cost_usd) return b.cost_usd - a.cost_usd;
+    return b.prompt_tokens + b.completion_tokens - (a.prompt_tokens + a.completion_tokens);
+  });
 }
 
 function stripThinkingTags(raw: string): string {
@@ -2316,14 +2124,13 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
 }
 
 export interface XemaruxProgressEvent {
-  stage: 'SESSION' | 'DISPATCH' | 'STREAM' | 'RETRY' | 'FALLBACK';
+  stage: 'SESSION' | 'DISPATCH' | 'STREAM';
   level: 'info' | 'warn' | 'error' | 'success';
   message: string;
   detail?: string;
   replaceKey?: string;
   meta?: {
     model?: string;
-    fallbackFrom?: string;
     latencyMs?: number;
     promptTokens?: number;
     completionTokens?: number;
@@ -2589,118 +2396,59 @@ async function callXemaruxCompletionOnce(params: {
       elapsedMs: number;
       ttfbMs?: number;
     }
-  | { ok: false; status: number; error: string; fatalAuthOrBilling?: boolean; retryable?: boolean }
+  | { ok: false; status: number; error: string; fatalAuthOrBilling?: boolean }
 > {
   const { gatewayUrl, apiKey, model, prompt, systemPrompt, parentSignal, timeoutMs, onProgress } = params;
   const startedAt = Date.now();
-  const isReasoningModel = /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r1|claude-opus-5)/i.test(
-    model.id
-  );
 
-  const attempt = async (useSystemRole: boolean, includeTemperature: boolean, useStream: boolean) => {
-    if (parentSignal?.aborted) {
-      const abortErr = new Error('Permintaan dibatalkan oleh klien.');
-      abortErr.name = 'AbortError';
-      return { err: abortErr };
-    }
-    const controller = new AbortController();
-    const timer =
-      typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
-        ? setTimeout(() => controller.abort(), timeoutMs)
-        : null;
-    const onAbort = () => controller.abort();
-    parentSignal?.addEventListener('abort', onAbort, { once: true });
-
-    const messages = useSystemRole
-      ? [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: prompt },
-        ]
-      : [{ role: 'user', content: `${systemPrompt}\n\n${prompt}` }];
-
-    const body: Record<string, any> = {
-      model: model.id,
-      messages,
-      stream: useStream,
-    };
-    if (includeTemperature && !isReasoningModel) {
-      body.temperature = 0.45;
-    }
-
-    try {
-      const res = await fetch(`${gatewayUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'x-api-key': apiKey,
-          'Content-Type': 'application/json',
-          Accept: useStream ? 'text/event-stream, application/json' : 'application/json',
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-      if (timer) clearTimeout(timer);
-      parentSignal?.removeEventListener('abort', onAbort);
-      return { res };
-    } catch (err: any) {
-      if (timer) clearTimeout(timer);
-      parentSignal?.removeEventListener('abort', onAbort);
-      return { err };
-    }
-  };
-
-  let out = await attempt(!isReasoningModel, !isReasoningModel, true);
-
-  // Single fast parameter-compatibility retry on HTTP 400/422 (reads actual error first!)
-  let usedStream = true;
-  if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
-    const firstErrText = await out.res.text().catch(() => '');
-    const firstErrMsg = extractUpstreamErrorMessage(firstErrText, out.res.status);
-    const mentionsStream = /\bstream\b/i.test(firstErrMsg);
-    const mentionsParam = /\b(temperature|system|role|thinking|reasoning|max_tokens|unsupported|invalid\s+parameter|not\s+supported)\b/i.test(firstErrMsg);
-
-    if (mentionsStream || mentionsParam) {
-      onProgress?.({
-        stage: 'RETRY',
-        level: 'warn',
-        message: `Menyesuaikan parameter untuk ${model.id}`,
-        detail: firstErrMsg,
-        meta: { model: model.id },
-      });
-      usedStream = !mentionsStream;
-      out = await attempt(
-        mentionsParam && /\b(system|role)\b/i.test(firstErrMsg) ? false : !isReasoningModel,
-        false,
-        usedStream
-      );
-    } else {
-      recordXemaruxModelFailure(model.id, 60_000);
-      return {
-        ok: false,
-        status: out.res.status,
-        error: firstErrMsg,
-        retryable: true,
-      };
-    }
+  if (parentSignal?.aborted) {
+    return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
   }
 
-  if ('err' in out) {
-    const isAbort = out.err?.name === 'AbortError';
+  const controller = new AbortController();
+  const timer =
+    typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+  const onAbort = () => controller.abort();
+  parentSignal?.addEventListener('abort', onAbort, { once: true });
+
+  let res: Response;
+  try {
+    res = await fetch(`${gatewayUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
+      },
+      body: JSON.stringify({
+        model: model.id,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: prompt },
+        ],
+        stream: true,
+      }),
+      signal: controller.signal,
+    });
+  } catch (err: any) {
     if (parentSignal?.aborted) {
       return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
     }
-    recordXemaruxModelFailure(model.id, 30_000);
+    const isAbort = err?.name === 'AbortError';
     return {
       ok: false,
       status: isAbort ? 504 : 502,
       error: isAbort
-        ? 'Koneksi ke server XemaruX terputus.'
+        ? 'Koneksi ke server XemaruX timeout.'
         : 'Koneksi ke server XemaruX gagal.',
-      retryable: true,
     };
+  } finally {
+    if (timer) clearTimeout(timer);
+    parentSignal?.removeEventListener('abort', onAbort);
   }
 
-  const { res } = out;
   if (res.status === 401) {
     return {
       ok: false,
@@ -2717,20 +2465,9 @@ async function callXemaruxCompletionOnce(params: {
       fatalAuthOrBilling: true,
     };
   }
-  if (res.status === 403) {
-    recordXemaruxModelFailure(model.id, 120_000);
-    const errText = await res.text().catch(() => '');
-    return {
-      ok: false,
-      status: 403,
-      error: extractUpstreamErrorMessage(errText, 403),
-      retryable: true,
-    };
-  }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     const errMsg = extractUpstreamErrorMessage(errText, res.status);
-    recordXemaruxModelFailure(model.id, res.status === 429 ? 45_000 : 60_000);
     return {
       ok: false,
       status: res.status >= 500 ? 502 : res.status,
@@ -2738,9 +2475,8 @@ async function callXemaruxCompletionOnce(params: {
         res.status === 404
           ? `Model XemaruX "${model.id}" tidak tersedia.`
           : res.status === 429
-            ? 'Batas permintaan XemaruX tercapai sementara. Coba model cadangan...'
+            ? `Batas permintaan XemaruX tercapai untuk ${model.id}. Silakan coba lagi sebentar lagi.`
             : errMsg,
-      retryable: true,
     };
   }
 
@@ -2758,74 +2494,33 @@ async function callXemaruxCompletionOnce(params: {
     if (parentSignal?.aborted) {
       return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
     }
-    recordXemaruxModelFailure(model.id, 30_000);
     return {
       ok: false,
       status: 502,
       error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
-      retryable: true,
     };
   }
 
-  // Surface upstream error JSON embedded inside HTTP 200 responses
   if (parsed.errorMessage && !parsed.text.trim()) {
-    recordXemaruxModelFailure(model.id, 45_000);
     return {
       ok: false,
       status: 502,
       error: `${parsed.errorMessage} (HTTP 200)`,
-      retryable: true,
     };
   }
 
-  // If streaming returned HTTP 200 with empty text (common gateway quirk), retry once in non-streaming mode
-  let text = parsed.text.trim();
-  if ((!text || isDegenerateXemaruxResponse(text)) && usedStream && !parentSignal?.aborted) {
-    onProgress?.({
-      stage: 'RETRY',
-      level: 'warn',
-      message: `Stream ${model.id} kosong, mencoba ulang mode JSON...`,
-      meta: { model: model.id },
-    });
-    const retryOut = await attempt(!isReasoningModel, !isReasoningModel, false);
-    if ('res' in retryOut && retryOut.res.ok) {
-      const retryParsed = await readStreamingCompletionResponse(
-        retryOut.res,
-        startedAt,
-        model.id,
-        onProgress
-      ).catch(() => null);
-      if (retryParsed) {
-        if (retryParsed.errorMessage && !retryParsed.text.trim()) {
-          recordXemaruxModelFailure(model.id, 45_000);
-          return {
-            ok: false,
-            status: 502,
-            error: `${retryParsed.errorMessage} (HTTP 200)`,
-            retryable: true,
-          };
-        }
-        parsed = retryParsed;
-        text = retryParsed.text.trim();
-      }
-    }
-  }
-
+  const text = parsed.text.trim();
   if (!text || isDegenerateXemaruxResponse(text)) {
-    recordXemaruxModelFailure(model.id, 45_000);
     return {
       ok: false,
       status: 502,
       error: parsed.errorMessage
         ? `${parsed.errorMessage} (HTTP 200)`
-        : 'Respons dari XemaruX kosong atau terlalu singkat. Coba model lain.',
-      retryable: true,
+        : `Respons dari XemaruX (${model.id}) kosong atau terlalu singkat. Silakan coba lagi.`,
     };
   }
 
   const elapsedMs = Math.max(1, Date.now() - startedAt);
-  recordXemaruxModelSuccess(model.id, elapsedMs);
-
   return {
     ok: true,
     text,
@@ -2853,7 +2548,6 @@ export async function generateWithXemarux(
       text: string;
       model: string;
       modelName: string;
-      fallbackFrom?: string;
       elapsedMs: number;
       ttfbMs?: number;
       account: XemaruxAccountInfo | null;
@@ -2881,10 +2575,13 @@ export async function generateWithXemarux(
   }
 
   const cachedCatalog = xemaruxCatalogBySession.get(session.record.sessionId);
-  let catalog: XemaruxCatalogSnapshot;
-  if (cachedCatalog && Date.now() - cachedCatalog.fetchedAt < CATALOG_TTL_MS && cachedCatalog.models.length > 0) {
-    catalog = cachedCatalog;
-  } else {
+  let catalog: XemaruxCatalogSnapshot | null =
+    cachedCatalog && Date.now() - cachedCatalog.fetchedAt < CATALOG_TTL_MS && cachedCatalog.models.length > 0
+      ? cachedCatalog
+      : null;
+
+  const safeRequested = sanitizeModelId(requestedModel);
+  if (!catalog && !safeRequested) {
     onProgress?.({
       stage: 'SESSION',
       level: 'info',
@@ -2895,158 +2592,118 @@ export async function generateWithXemarux(
       session.record.sessionId,
       false
     );
-    catalog = fetched.ok
-      ? fetched.snapshot
-      : cachedCatalog || {
-          gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
-          models: XEMARUX_FALLBACK_MODELS,
-          rawTotalModels: XEMARUX_FALLBACK_MODELS.length,
-          fetchedAt: Date.now(),
-          source: 'fallback',
-        };
+    if (fetched.ok) {
+      catalog = fetched.snapshot;
+    }
   }
 
-  const safeRequested = sanitizeModelId(requestedModel);
-  const eligible = filterModelsForAccount(
-    catalog.models,
-    session.record.lastAccount,
-    session.record.apiKey,
-    getXemaruxForbiddenSet(session.record.sessionId)
-  );
-  const defaultPool = eligible.length > 0 ? eligible : catalog.models;
-  const defaultModelId =
-    defaultPool.find((m) => m.tier === 'balanced')?.id ||
-    defaultPool[0]?.id ||
-    XEMARUX_DEFAULT_MODEL;
-  const primaryModelId = safeRequested || defaultModelId;
-  const candidateModels = buildXemaruxCandidateModels(
-    catalog,
-    primaryModelId,
-    session.record.lastAccount,
-    session.record.apiKey,
-    session.record.sessionId
-  );
+  const catalogModels = catalog?.models || [];
+  const selectedId = safeRequested || catalogModels[0]?.id || XEMARUX_DEFAULT_MODEL;
+  const matchedMeta = catalogModels.find((m) => m.id === selectedId);
+  const selectedModel: XemaruxModelMeta = matchedMeta
+    ? toPublicModelMeta(matchedMeta)
+    : {
+        id: selectedId,
+        name: formatModelDisplayName(selectedId),
+        vendor: inferVendorFromModel(selectedId),
+        apiType: 'chat-completions',
+        tier: inferTierFromModel(selectedId),
+        priceInput: 0,
+        priceOutput: 0,
+        maxInput: 0,
+        maxOutput: 0,
+        free: false,
+        blurb: '',
+      };
+
+  const gatewayUrl = validateGatewayUrl(catalog?.gatewayUrl || XEMARUX_DEFAULT_GATEWAY_URL);
   const systemPrompt = (options.systemPrompt || MASTERFX_MENTOR_SYSTEM_PROMPT).trim();
 
-  let lastError: { status: number; error: string } = {
-    status: 502,
-    error: 'Server XemaruX gagal merespons. Silakan coba lagi.',
-  };
+  if (activeSignal?.aborted) {
+    return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
+  }
 
-  for (let i = 0; i < candidateModels.length; i++) {
-    if (activeSignal?.aborted) {
-      return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
-    }
-    const candidate = candidateModels[i];
+  onProgress?.({
+    stage: 'DISPATCH',
+    level: 'info',
+    replaceKey: 'server-dispatch',
+    message: `Streaming langsung ke ${selectedModel.name || selectedModel.id}`,
+    detail: `POST /v1/chat/completions • Model: ${selectedModel.id}`,
+    meta: { model: selectedModel.id },
+  });
 
-    if (i > 0) {
-      onProgress?.({
-        stage: 'FALLBACK',
-        level: 'warn',
-        message: `Fallback otomatis: ${candidateModels[i - 1].id} → ${candidate.id}`,
-        detail: lastError.error,
-        meta: {
-          model: candidate.id,
-          fallbackFrom: primaryModelId,
-        },
-      });
-    } else {
-      onProgress?.({
-        stage: 'DISPATCH',
-        level: 'info',
-        replaceKey: 'server-dispatch',
-        message: `Streaming langsung ke ${candidate.name || candidate.id}`,
-        detail: `Model ID: ${candidate.id} • Tanpa batas waktu`,
-        meta: { model: candidate.id },
-      });
-    }
+  const result = await callXemaruxCompletionOnce({
+    gatewayUrl,
+    apiKey: session.record.apiKey,
+    model: selectedModel,
+    prompt,
+    systemPrompt,
+    parentSignal: activeSignal,
+    timeoutMs: null,
+    onProgress,
+  });
 
-    const result = await callXemaruxCompletionOnce({
-      gatewayUrl: catalog.gatewayUrl,
-      apiKey: session.record.apiKey,
-      model: candidate,
-      prompt,
-      systemPrompt,
-      parentSignal: activeSignal,
-      timeoutMs: null,
-      onProgress,
-    });
-
-    if (result.ok) {
-      const priceIn = candidate.priceInput || 0;
-      const priceOut = candidate.priceOutput || 0;
-      const costUsd =
-        (result.promptTokens / 1_000_000) * priceIn +
-        (result.completionTokens / 1_000_000) * priceOut;
-
-      session.record.usageLogs.push({
-        dateKey: toDateKeyUtc(new Date()),
-        model: candidate.id,
-        resolved: result.resolvedModel,
-        promptTokens: result.promptTokens,
-        completionTokens: result.completionTokens,
-        costUsd,
-      });
-
-      // Fire-and-forget usage persistence & account balance refresh so AI reply returns instantly!
-      void saveUsageLogs(
-        session.record.sessionId,
-        session.record.usageLogs,
-        options.env
-      ).catch(() => {});
-      void fetchXemaruxAccount(session.record.apiKey, 4000)
-        .then((accRes) => {
-          if (accRes.ok) {
-            session.record.lastAccount = accRes.account;
-          }
-        })
-        .catch(() => {});
-
-      const refreshed = await reSealSessionResponseHeaders(req, session.record, options.env);
-
-      return {
-        ok: true,
-        text: result.text,
-        model: candidate.id,
-        modelName: candidate.name || candidate.id,
-        ...(candidate.id !== primaryModelId ? { fallbackFrom: primaryModelId } : {}),
-        elapsedMs: result.elapsedMs,
-        ttfbMs: result.ttfbMs,
-        account: session.record.lastAccount,
-        promptTokens: result.promptTokens || undefined,
-        completionTokens: result.completionTokens || undefined,
-        setCookieHeader: refreshed.setCookieHeader,
-        sessionToken: refreshed.sessionToken,
-      };
-    }
-
+  if (!result.ok) {
     const fail = result as {
       ok: false;
       status: number;
       error: string;
       fatalAuthOrBilling?: boolean;
-      retryable?: boolean;
     };
-    lastError = { status: fail.status, error: fail.error };
-    if (fail.fatalAuthOrBilling) {
-      if (fail.status === 401) {
-        await deleteSessionCaches(session.record.sessionId);
-        return {
-          ok: false,
-          status: 401,
-          error: fail.error,
-          setCookieHeader: buildClearSessionCookieHeader(req),
-        };
-      }
-      return { ok: false, status: fail.status, error: fail.error };
+    if (fail.fatalAuthOrBilling && fail.status === 401) {
+      await deleteSessionCaches(session.record.sessionId);
+      return {
+        ok: false,
+        status: 401,
+        error: fail.error,
+        setCookieHeader: buildClearSessionCookieHeader(req),
+      };
     }
-    if (fail.status === 403 || fail.status === 404) {
-      markXemaruxModelForbidden(session.record.sessionId, candidate.id);
-    }
-    if (!fail.retryable || activeSignal?.aborted) {
-      return { ok: false, status: fail.status, error: fail.error };
-    }
+    return { ok: false, status: fail.status, error: fail.error };
   }
 
-  return { ok: false, status: lastError.status, error: lastError.error };
+  const priceIn = selectedModel.priceInput || 0;
+  const priceOut = selectedModel.priceOutput || 0;
+  const costUsd =
+    (result.promptTokens / 1_000_000) * priceIn +
+    (result.completionTokens / 1_000_000) * priceOut;
+
+  session.record.usageLogs.push({
+    dateKey: toDateKeyUtc(new Date()),
+    model: selectedModel.id,
+    resolved: result.resolvedModel,
+    promptTokens: result.promptTokens,
+    completionTokens: result.completionTokens,
+    costUsd,
+  });
+
+  // Fire-and-forget usage persistence & account refresh so AI reply returns immediately
+  void saveUsageLogs(
+    session.record.sessionId,
+    session.record.usageLogs,
+    options.env
+  ).catch(() => {});
+  void fetchXemaruxAccount(session.record.apiKey, 4000)
+    .then((accRes) => {
+      if (accRes.ok) {
+        session.record.lastAccount = accRes.account;
+      }
+    })
+    .catch(() => {});
+
+  const refreshed = await reSealSessionResponseHeaders(req, session.record, options.env);
+
+  return {
+    ok: true,
+    text: result.text,
+    model: selectedModel.id,
+    modelName: selectedModel.name || selectedModel.id,
+    elapsedMs: result.elapsedMs,
+    ttfbMs: result.ttfbMs,
+    account: session.record.lastAccount,
+    promptTokens: result.promptTokens || undefined,
+    completionTokens: result.completionTokens || undefined,
+    setCookieHeader: refreshed.setCookieHeader,
+    sessionToken: refreshed.sessionToken,
+  };
 }

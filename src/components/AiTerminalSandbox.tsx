@@ -26,8 +26,6 @@ const STAGE_TEXT_COLOR: Record<AiTraceStage, string> = {
   CACHE: 'text-[#059669] dark:text-[#34d399]',
   DISPATCH: 'text-[#ea580c] dark:text-[#fb923c]',
   STREAM: 'text-[#0d9488] dark:text-[#2dd4bf]',
-  RETRY: 'text-[#d97706] dark:text-[#fbbf24]',
-  FALLBACK: 'text-[#d97706] dark:text-[#fbbf24]',
   PARSE: 'text-[#0f766e] dark:text-[#5eead4]',
   DRAW: 'text-[#ea580c] dark:text-[#fb923c]',
   TTS: 'text-[#525252] dark:text-[#9ca3af]',
@@ -234,10 +232,8 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
                         ? 'AI sedang menulis respons'
                         : lastEv?.stage === 'WEB'
                           ? 'Mengumpulkan referensi web live'
-                          : lastEv?.stage === 'RETRY' || lastEv?.stage === 'FALLBACK'
-                            ? 'Beralih ke model cadangan'
-                            : lastEv?.stage === 'PARSE'
-                              ? 'Memvalidasi output & perintah chart'
+                          : lastEv?.stage === 'PARSE'
+                            ? 'Memvalidasi output & perintah chart'
                               : lastEv?.stage === 'DRAW'
                                 ? 'Menggambar objek ke chart'
                                 : 'Menjalankan inferensi model';

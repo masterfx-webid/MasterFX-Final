@@ -160,7 +160,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     setSuccessMsg(null);
     const key = xemaruxKeyInput.trim();
     if (!key) {
-      setErrorMsg('Masukkan API key XemaruX (contoh: sk-xrx-... atau sk-...) terlebih dahulu.');
+      setErrorMsg('Masukkan API key XemaruX (sk-router-... atau sk-unli-...) terlebih dahulu.');
       return;
     }
     setIsXemaruxLoggingIn(true);
@@ -497,7 +497,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     Hubungkan Akun XemaruX AI
                   </h2>
                   <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-1 leading-relaxed">
-                    Masukkan API key <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">sk-...</span> untuk mengakses model yang tersedia pada paket XemaruX Anda dan memantau pemakaian secara real-time.
+                    Masukkan API key <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">sk-router-...</span> atau <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">sk-unli-...</span> untuk mengakses model sesuai paket XemaruX Anda dan memantau pemakaian secara real-time.
                   </p>
                 </div>
               </div>
@@ -511,7 +511,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     onChange={(e) => setXemaruxKeyInput(e.target.value)}
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="sk-xrx-... / sk-xxxxxxxxxxxxxxxx"
+                    placeholder="sk-router-... / sk-unli-..."
                     className="w-full h-11 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-3.5 pr-11 rounded-xl text-[13px] font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
                   />
                   <button
@@ -616,7 +616,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       API Key
                     </span>
                     <span className="block text-xs font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] break-all">
-                      {aiState.xemaruxMaskedKey || 'sk-xrx-••••'}
+                      {aiState.xemaruxMaskedKey || 'sk-••••'}
                     </span>
                   </div>
 

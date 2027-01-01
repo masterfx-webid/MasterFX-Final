@@ -1,5 +1,5 @@
 export const XEMARUX_CONSOLE_URL = 'https://xemarux.com';
-export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-4.5';
+export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-5.5';
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
@@ -95,7 +95,7 @@ export interface AiConfigState {
   xemaruxModel: string;
   xemaruxModels: XemaruxModelMeta[];
   xemaruxRawTotalModels: number;
-  xemaruxCatalogSource: 'live' | 'cache' | 'fallback';
+  xemaruxCatalogSource: 'live' | 'cache' | 'none';
   xemaruxCatalogFetchedAt: number | null;
   xemaruxConnected: boolean;
   xemaruxMaskedKey: string | null;
@@ -171,7 +171,7 @@ class AiConfigService {
       xemaruxModel: prefs.xemaruxModel,
       xemaruxModels: [],
       xemaruxRawTotalModels: 0,
-      xemaruxCatalogSource: 'fallback',
+      xemaruxCatalogSource: 'none',
       xemaruxCatalogFetchedAt: null,
       xemaruxConnected: false,
       xemaruxMaskedKey: null,
@@ -290,7 +290,6 @@ class AiConfigService {
   public recordXemaruxCompletionMetadata(params: {
     model: string;
     latencyMs?: number;
-    switchToModel?: boolean;
   }) {
     const modelId = (params.model || '').trim();
     if (!modelId) return;
@@ -304,20 +303,14 @@ class AiConfigService {
     this.state = {
       ...this.state,
       modelHealth: nextHealth,
-      ...(params.switchToModel ? { xemaruxModel: modelId } : {}),
     };
-    if (params.switchToModel) {
-      persistAiPrefs({
-        provider: 'xemarux',
-        xemaruxModel: modelId,
-      });
-    }
     this.emit();
   }
 
   private pickNextXemaruxModel(models: XemaruxModelMeta[], current: string): string {
-    if (models.length === 0) return current || XEMARUX_DEFAULT_MODEL;
-    if (current && models.some((m) => m.id === current)) return current;
+    const trimmed = (current || '').trim();
+    if (trimmed) return trimmed;
+    if (models.length === 0) return XEMARUX_DEFAULT_MODEL;
     const balanced = models.find((m) => m.tier === 'balanced');
     return (balanced || models[0]).id;
   }
@@ -361,7 +354,7 @@ class AiConfigService {
           xemaruxModels: models,
           xemaruxRawTotalModels: rawTotal,
           xemaruxCatalogSource:
-            data?.source === 'live' ? 'live' : data?.source === 'cache' ? 'cache' : 'fallback',
+            data?.source === 'live' ? 'live' : data?.source === 'cache' ? 'cache' : 'none',
           xemaruxCatalogFetchedAt: Number(data?.fetchedAt) || Date.now(),
         };
         this.emit();
@@ -440,7 +433,7 @@ class AiConfigService {
                       ? 'live'
                       : data.catalogSource === 'cache'
                         ? 'cache'
-                        : 'fallback',
+                        : 'none',
                 }
               : {}),
             ...(data?.catalogFetchedAt ? { xemaruxCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
@@ -507,7 +500,7 @@ class AiConfigService {
         xemaruxModels: models,
         xemaruxRawTotalModels: Number(data?.rawTotalModels) || models.length,
         xemaruxCatalogSource:
-          data?.catalogSource === 'live' ? 'live' : data?.catalogSource === 'cache' ? 'cache' : 'fallback',
+          data?.catalogSource === 'live' ? 'live' : data?.catalogSource === 'cache' ? 'cache' : 'none',
         xemaruxCatalogFetchedAt: Number(data?.catalogFetchedAt) || Date.now(),
       };
       this.emit();

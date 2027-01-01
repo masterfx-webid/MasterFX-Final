@@ -7,8 +7,6 @@ export type AiTraceStage =
   | 'CACHE'
   | 'DISPATCH'
   | 'STREAM'
-  | 'RETRY'
-  | 'FALLBACK'
   | 'PARSE'
   | 'DRAW'
   | 'TTS'
@@ -55,7 +53,6 @@ export interface AiTraceCallbackPayload {
     latencyMs?: number;
     promptTokens?: number;
     completionTokens?: number;
-    fallbackFrom?: string;
     fromCache?: boolean;
   };
 }
@@ -78,7 +75,6 @@ export interface AiTraceRun {
   indicatorCount?: number;
   promptTokens?: number;
   completionTokens?: number;
-  fallbackFrom?: string;
   fromCache?: boolean;
   drawCount?: number;
   errorMessage?: string;

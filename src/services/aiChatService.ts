@@ -38,6 +38,7 @@ import { getSymbolPipInfo } from '../utils/formatters';
 import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
+  XEMARUX_DEFAULT_MODEL,
   XemaruxAccountInfo,
 } from './aiConfigService';
 import {
@@ -214,7 +215,6 @@ export interface AiChatResponse {
     promptTokens?: number;
     completionTokens?: number;
   };
-  fallbackFrom?: string;
   fromCache?: boolean;
   xemaruxAccount?: XemaruxAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
@@ -3041,7 +3041,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       );
     }
 
-    const selectedModel = (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-4.5';
+    const selectedModel = (currentCfg.xemaruxModel || '').trim() || XEMARUX_DEFAULT_MODEL;
     const existingCount = Array.isArray(context.existingDrawings) ? context.existingDrawings.length : 0;
     const isFollowUpChartAction =
       isExplicitChartEditRequest(userMessage) ||
@@ -3233,41 +3233,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         data = await resp.json().catch(() => ({}));
       }
 
-      // Auto-recover seamlessly if a reverse proxy/browser dropped the SSE stream with HTTP 200 before final payload
-      if (sseClosedPrematurely && !controller.signal.aborted) {
-        emit({
-          stage: 'RETRY',
-          level: 'warn',
-          message: 'Stream terputus sebelum selesai, beralih ke mode JSON...',
-          detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel})`,
-          meta: {
-            provider: activeProvider,
-            model: selectedModel,
-          },
-        });
-        const jsonResp = await fetch('/api/ai/chat', {
-          method: 'POST',
-          headers: aiConfigService.getRequestHeaders({
-            'X-MasterFX-AI-Provider': activeProvider,
-            Accept: 'application/json',
-          }),
-          credentials: 'include',
-          body: JSON.stringify({
-            prompt,
-            symbol: symCode,
-            userMessage: userMessage.trim(),
-            analysisType: activeProvider,
-            aiProvider: activeProvider,
-            xemaruxModel: selectedModel,
-            stream: false,
-          }),
-          signal: controller.signal,
-        });
-        effectiveStatus = jsonResp.status;
-        effectiveOk = jsonResp.ok;
-        data = await jsonResp.json().catch(() => ({}));
-      }
-
       if (!effectiveOk || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
         if (effectiveStatus === 401) {
           void aiConfigService.refreshXemaruxStatus();
@@ -3302,20 +3267,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         typeof data?.usage?.completionTokens === 'number' && Number.isFinite(data.usage.completionTokens)
           ? data.usage.completionTokens
           : undefined;
-
-      if (!streamedTraceSeen && data.fallbackFrom && resolvedModel !== selectedModel) {
-        emit({
-          stage: 'FALLBACK',
-          level: 'warn',
-          message: `Fallback model: ${String(data.fallbackFrom)} → ${resolvedModel}`,
-          detail: `Latensi ${latencyMs.toLocaleString('id-ID')} ms`,
-          meta: {
-            model: resolvedModel,
-            fallbackFrom: String(data.fallbackFrom),
-            latencyMs,
-          },
-        });
-      }
 
       if (!streamedTraceSeen && Array.isArray(data?.liveResearch?.sources) && data.liveResearch.sources.length > 0) {
         const srcs = data.liveResearch.sources as Array<{
@@ -3385,7 +3336,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       aiConfigService.recordXemaruxCompletionMetadata({
         model: resolvedModel,
         latencyMs,
-        switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
       });
       const account: XemaruxAccountInfo | null = data?.xemaruxAccount || null;
       if (account) {
@@ -3406,7 +3356,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         latencyMs,
         promptChars: prompt.length,
         usage: { promptTokens, completionTokens },
-        fallbackFrom: data.fallbackFrom ? String(data.fallbackFrom) : undefined,
         fromCache: false,
         xemaruxAccount: account,
         chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,

@@ -201,7 +201,6 @@ export type ActiveAiSuccess = {
   modelName: string;
   elapsedMs: number;
   ttfbMs?: number;
-  fallbackFrom?: string;
   promptTokens?: number;
   completionTokens?: number;
   sessionToken?: string;
@@ -226,7 +225,6 @@ export async function generateWithActiveAi(
     env?: Env;
     preferredProvider?: string;
     xemaruxModel?: string;
-    allowProviderFallback?: boolean;
     onProgress?: (event: import('./xemarux').XemaruxProgressEvent) => void;
     signal?: AbortSignal;
   } = {}
@@ -266,7 +264,6 @@ export async function generateWithActiveAi(
       modelName: xrxRes.modelName,
       elapsedMs: xrxRes.elapsedMs,
       ttfbMs: xrxRes.ttfbMs,
-      fallbackFrom: xrxRes.fallbackFrom,
       promptTokens: xrxRes.promptTokens,
       completionTokens: xrxRes.completionTokens,
       sessionToken: xrxRes.sessionToken,
@@ -355,7 +352,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     const researchTarget = userMessage || prompt.slice(0, 400);
 
-    // Real-time SSE mode: streams live web scraping, model dispatch, tokens, retries & fallbacks
+    // Real-time SSE mode: streams live web scraping, model dispatch, and tokens
     if (wantStream) {
       const abortCtrl = new AbortController();
       const onReqAbort = () => abortCtrl.abort();
@@ -529,7 +526,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                 service: `Mentor Trading MasterFX (${aiRes.modelName})`,
                 model: aiRes.model,
                 modelName: aiRes.modelName,
-                ...(aiRes.fallbackFrom ? { fallbackFrom: aiRes.fallbackFrom } : {}),
                 latencyMs: aiRes.elapsedMs,
                 ...(aiRes.ttfbMs !== undefined ? { ttfbMs: aiRes.ttfbMs } : {}),
                 response: cleaned,
@@ -639,7 +635,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       service: `Mentor Trading MasterFX (${aiRes.modelName})`,
       model: aiRes.model,
       modelName: aiRes.modelName,
-      ...(aiRes.fallbackFrom ? { fallbackFrom: aiRes.fallbackFrom } : {}),
       latencyMs: aiRes.elapsedMs,
       ...(aiRes.ttfbMs !== undefined ? { ttfbMs: aiRes.ttfbMs } : {}),
       response: cleaned,
