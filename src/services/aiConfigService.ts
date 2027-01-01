@@ -1,5 +1,6 @@
 export const ZROUTER_CONSOLE_URL = 'https://zrouter.dev';
 export const ZROUTER_WORKSPACE_URL = 'https://zrouter.dev/id/workspace';
+export const ZROUTER_BILLING_URL = 'https://zrouter.dev/id/dashboard/billing';
 export const ZROUTER_DEFAULT_MODEL = 'deepseek-v4.1-flash';
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';

@@ -31,6 +31,7 @@ import {
   formatZrouterTokens,
   getSwitchablePlanTokens,
   isZrouterModelLocked,
+  ZROUTER_BILLING_URL,
   ZROUTER_CONSOLE_URL,
   ZROUTER_DEFAULT_MODEL,
   ZROUTER_WORKSPACE_URL,
@@ -92,7 +93,6 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const [swapAmountInput, setSwapAmountInput] = useState<string>('');
   const [catalogModels, setCatalogModels] = useState<ZrouterCatalogEntry[]>([]);
   const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
-  const [catalogWorkspaceUrl, setCatalogWorkspaceUrl] = useState<string>(ZROUTER_WORKSPACE_URL);
   const [modelHealth, setModelHealth] = useState<
     Record<string, { status: 'checking' | 'ok' | 'error'; latencyMs?: number }>
   >({});
@@ -187,9 +187,6 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     setCatalogLoading(true);
     try {
       const res = await aiConfigService.fetchZrouterCatalog(false);
-      if (res.workspaceUrl) {
-        setCatalogWorkspaceUrl(res.workspaceUrl);
-      }
       if (res.ok && res.models.length > 0) {
         setCatalogModels(res.models);
         const candidates = res.models.filter(
@@ -1713,7 +1710,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
 
                 {/* Read-only API Notice */}
                 <div className="rounded-xl px-3 py-2.5 bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 text-[11px] text-[#7c3710] dark:text-[#fdba74] leading-relaxed">
-                  Sesuai dokumentasi resmi zrouter.dev, API key <span className="font-mono-num font-semibold">zr_...</span> hanya memiliki akses baca untuk saldo &amp; riwayat. Konfirmasi eksekusi tukar model dilakukan langsung di Workspace zrouter.dev.
+                  Sesuai dokumentasi resmi zrouter.dev, API key <span className="font-mono-num font-semibold">zr_...</span> hanya memiliki akses baca untuk saldo &amp; riwayat. Konfirmasi eksekusi tukar model dilakukan langsung di halaman Billing zrouter.dev.
                 </div>
               </div>
 
@@ -1730,7 +1727,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   Tutup
                 </button>
                 <a
-                  href={catalogWorkspaceUrl || ZROUTER_WORKSPACE_URL}
+                  href={ZROUTER_BILLING_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="h-11 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-[0.98]"
