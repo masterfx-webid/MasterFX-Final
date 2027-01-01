@@ -20,9 +20,10 @@ public/assets/aistudio/
 public/article-images/*
 !public/article-images/.gitkeep
 
-# Environment variables
+# Environment variables & local server secrets
 .env*
 !.env.example
+data/.zrouter-session.key
 
 # Logs & Debug
 *.log

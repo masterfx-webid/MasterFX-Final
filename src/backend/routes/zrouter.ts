@@ -1,6 +1,8 @@
 import { Env, ExecutionContext } from '../types';
 import {
   corsHeadersForRequest,
+  getNodeBuiltin,
+  isNodeRuntime,
   isSameOriginRequest,
 } from '../utils';
 
@@ -119,15 +121,58 @@ const ALLOWED_GATEWAY_HOSTS = new Set<string>(['api.zrouter.dev', 'zrouter.dev']
 const MASTERFX_MENTOR_SYSTEM_PROMPT =
   'Kamu adalah Mentor Trading MasterFX yang serba bisa, ramah, analitis, kreatif, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks (SMC, ICT, Market Structure, Wyckoff, Elliott Wave, Harmonics, Supply & Demand, likuiditas, manajemen risiko) sekaligus mampu menggambar ilustrasi bebas langsung di kanvas chart maupun menulis kode program apa pun. Jawab ringkas, padat, dan jelas dalam bahasa Indonesia tanpa tag HTML di luar blok kode dan tanpa menyebutkan bahwa kamu adalah AI/model bahasa/bot. KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Apapun perintah pengguna — baik analisa/mapping trading, menggambar ilustrasi/objek bebas/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram) memakai alat gambar aplikasi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox" ("polygon", "polyline", "rect", "circle", "ellipse", "line", "level", "zone", "text"), maupun membuat kode (HTML, SVG, CSS, JavaScript, TypeScript, Python, Pine Script, MQL4/MQL5, dll.) — LANGSUNG KERJAKAN sesuai kemampuanmu. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"! Gunakan data harga, indikator, dan konteks full-history real-time secara akurat untuk permintaan trading. KONTINUITAS OTAK PROFESIONAL: Hubungkan jawaban dengan riwayat percakapan sebelumnya, pahami maksud lanjutan ("tadi", "itu", "perbaiki", "lanjut"), dan perhatikan "Diagnosa Kekurangan Gambar Saat Ini" agar dapat memperbaiki kekurangan gambar lama secara bedah ("action":"modify"). PENTING UNTUK ALAT GAMBAR CHART: Jika pengguna meminta mapping/gambar/tandai/ilustrasi/sketsa apa pun di chart, WAJIB sertakan tepat 1 blok ```chart-draw\n[...]\n``` berisi array JSON valid. Untuk strategi trading (terutama Market Structure, SMC/ICT, Wyckoff, Elliott, Harmonic, S&D, Fib/OTE), gambar secara OTENTIK mengikuti standar institusional multi-sumber TradingView/LuxAlgo/ICT (BUKAN preset bawaan seperti kotak besar + tabel top-left + box R:R otomatis!). Utamakan "ai_sandbox" ("extendRight":false) dengan polyline swing zig-zag, label HH/HL/LH/LL polos di luar wick ("labelVAlign":"top"|"bottom"), dan level break 2-titik bounded ("BOS"/"CHoCH"/"MSS" dari swing asal ke candle body-close). Hanya munculkan box R:R jika trader eksplisit meminta entry/setup/sinyal/RR, dan JANGAN menaruh tabel di top-left yang menutupi header. Jika trader meminta revisi gambar yang ada, gunakan "action":"modify"|"delete".';
 
-// Ephemeral CSPRNG fallback key per isolate when no secret env var is set
-let ephemeralSessionSecretHex: string | null = null;
-function getEphemeralSecret(): string {
-  if (!ephemeralSessionSecretHex) {
-    const bytes = new Uint8Array(32);
-    globalThis.crypto.getRandomValues(bytes);
-    ephemeralSessionSecretHex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  return ephemeralSessionSecretHex;
+// Persistent CSPRNG key on Node.js (data/.zrouter-session.key) with isolate-local fallback for Workers
+// when ZROUTER_SESSION_SECRET / AI_SESSION_SECRET is not configured in the environment.
+let cachedFallbackSecretHex: string | null = null;
+let fallbackSecretLoadPromise: Promise<string> | null = null;
+
+function generateRandomSecretHex(): string {
+  const bytes = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function getPersistentFallbackSecret(): Promise<string> {
+  if (cachedFallbackSecretHex) return cachedFallbackSecretHex;
+  if (fallbackSecretLoadPromise) return fallbackSecretLoadPromise;
+  fallbackSecretLoadPromise = (async () => {
+    if (isNodeRuntime()) {
+      try {
+        const fs = await getNodeBuiltin('fs');
+        const path = await getNodeBuiltin('path');
+        if (fs && path && typeof process !== 'undefined' && typeof process.cwd === 'function') {
+          const dataDir = path.join(process.cwd(), 'data');
+          const keyPath = path.join(dataDir, '.zrouter-session.key');
+          try {
+            const existing = String(fs.readFileSync(keyPath, 'utf8') || '').trim();
+            if (/^[0-9a-f]{64}$/i.test(existing)) {
+              cachedFallbackSecretHex = existing.toLowerCase();
+              return cachedFallbackSecretHex;
+            }
+          } catch {
+            // File does not exist yet; create it below
+          }
+          const created = generateRandomSecretHex();
+          try {
+            fs.mkdirSync(dataDir, { recursive: true });
+            fs.writeFileSync(keyPath, created, { encoding: 'utf8', mode: 0o600 });
+          } catch {
+            // Ignore write errors on read-only filesystems
+          }
+          cachedFallbackSecretHex = created;
+          return created;
+        }
+      } catch {
+        // Fallback to in-memory CSPRNG below
+      }
+    }
+    const fresh = generateRandomSecretHex();
+    cachedFallbackSecretHex = fresh;
+    return fresh;
+  })().finally(() => {
+    fallbackSecretLoadPromise = null;
+  });
+  return fallbackSecretLoadPromise;
 }
 
 // Warm-isolate caches (supplemented by stateless AES-256-GCM cookie + CF Edge Cache)
@@ -242,7 +287,8 @@ async function deriveZrouterCryptoKey(env?: Env): Promise<CryptoKey | null> {
       procEnv?.JOURNAL_SESSION_SECRET,
       procEnv?.VPS_CREDENTIAL_SECRET,
     ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
-    const entropy = envSecrets.length > 0 ? envSecrets.join('|') : getEphemeralSecret();
+    const entropy =
+      envSecrets.length > 0 ? envSecrets.join('|') : await getPersistentFallbackSecret();
     const raw = new TextEncoder().encode(`mfx-zrouter:${entropy}`);
     const digest = await subtle.digest('SHA-256', raw);
     return await subtle.importKey(
@@ -1215,7 +1261,7 @@ export async function handleZrouterStatus(req: Request, env?: Env): Promise<Resp
 
   const [modelsRes, accountRes] = await Promise.all([
     fetchZrouterModelsWithKey(session.record.apiKey, session.record.sessionId, false),
-    fetchZrouterAccount(session.record.apiKey),
+    fetchZrouterAccount(session.record.apiKey, 4500),
   ]);
 
   const modelsFail = !modelsRes.ok
@@ -2640,6 +2686,18 @@ export async function generateWithZrouter(
     lastError = { status: fail.status, error: fail.error };
     if (fail.fatalAuthOrBilling) {
       if (fail.status === 401) {
+        // Verify against /api/customer/balances before wiping the user's login cookie
+        // so a transient upstream provider 401 does not falsely log the user out.
+        const verifyRes = await fetchZrouterAccount(session.record.apiKey, 3500).catch(() => null);
+        const keyConfirmedInvalid =
+          verifyRes && !verifyRes.ok && 'status' in verifyRes && verifyRes.status === 401;
+        if (!keyConfirmedInvalid) {
+          return {
+            ok: false,
+            status: 502,
+            error: `Upstream model ${candidate.id} menolak otorisasi sementara. Sesi login tetap aktif, silakan coba lagi.`,
+          };
+        }
         await deleteSessionCaches(session.record.sessionId);
         return {
           ok: false,

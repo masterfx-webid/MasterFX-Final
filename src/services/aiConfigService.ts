@@ -967,79 +967,87 @@ class AiConfigService {
       return this.zrouterRestorePromise;
     }
     const run = (async () => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
-      try {
-        const res = await fetch('/api/ai/zrouter/status', {
-          method: 'GET',
-          headers: this.getRequestHeaders(),
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        clearTimeout(timer);
-        const data = await res.json().catch(() => ({}));
-        if (res.status === 401 || data?.reason === 'invalid_key') {
-          this.zrouterSessionToken = null;
-          if (this.state.zrouterConnected) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12_000);
+        try {
+          const res = await fetch('/api/ai/zrouter/status', {
+            method: 'GET',
+            headers: this.getRequestHeaders(),
+            credentials: 'include',
+            signal: controller.signal,
+          });
+          clearTimeout(timer);
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 401 || data?.reason === 'invalid_key') {
+            this.zrouterSessionToken = null;
+            if (this.state.zrouterConnected) {
+              this.state = {
+                ...this.state,
+                zrouterConnected: false,
+                zrouterMaskedKey: null,
+                zrouterAccount: null,
+                zrouterModels: [],
+                zrouterRawTotalModels: 0,
+              };
+              this.emit();
+            }
+            return false;
+          }
+          if (data?.connected === true) {
+            this.applyZrouterSessionToken(data?.sessionToken);
+            const hasModelList = Array.isArray(data?.models);
+            const models: ZrouterModelMeta[] = hasModelList
+              ? data.models
+              : this.state.zrouterModels;
+            const nextModel = this.pickNextZrouterModel(models, this.state.zrouterModel);
+            if (models.length > 0 && nextModel !== this.state.zrouterModel) {
+              persistAiPrefs({
+                provider: this.state.provider,
+                xemaruxModel: this.state.xemaruxModel,
+                zrouterModel: nextModel,
+              });
+            }
             this.state = {
               ...this.state,
-              zrouterConnected: false,
-              zrouterMaskedKey: null,
-              zrouterAccount: null,
-              zrouterModels: [],
-              zrouterRawTotalModels: 0,
+              zrouterConnected: true,
+              zrouterMaskedKey: data?.maskedKey || this.state.zrouterMaskedKey || 'zr_••••',
+              zrouterAccount: data?.account || this.state.zrouterAccount,
+              zrouterModel: nextModel,
+              zrouterModels: models,
+              zrouterRawTotalModels:
+                Number(data?.rawTotalModels) ||
+                (hasModelList ? models.length : this.state.zrouterRawTotalModels),
+              ...(data?.catalogSource
+                ? {
+                    zrouterCatalogSource:
+                      data.catalogSource === 'live'
+                        ? 'live'
+                        : data.catalogSource === 'cache'
+                          ? 'cache'
+                          : 'fallback',
+                  }
+                : {}),
+              ...(data?.catalogFetchedAt ? { zrouterCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
             };
             this.emit();
+            if (!hasModelList) {
+              void this.fetchZrouterModels(false);
+            }
+            return true;
           }
-          return false;
+          // Server explicitly responded with no session cookie/token
+          if (res.ok && data?.connected === false) {
+            return this.state.zrouterConnected;
+          }
+        } catch {
+          clearTimeout(timer);
         }
-        if (data?.connected === true) {
-          this.applyZrouterSessionToken(data?.sessionToken);
-          const hasModelList = Array.isArray(data?.models);
-          const models: ZrouterModelMeta[] = hasModelList
-            ? data.models
-            : this.state.zrouterModels;
-          const nextModel = this.pickNextZrouterModel(models, this.state.zrouterModel);
-          if (models.length > 0 && nextModel !== this.state.zrouterModel) {
-            persistAiPrefs({
-              provider: this.state.provider,
-              xemaruxModel: this.state.xemaruxModel,
-              zrouterModel: nextModel,
-            });
-          }
-          this.state = {
-            ...this.state,
-            zrouterConnected: true,
-            zrouterMaskedKey: data?.maskedKey || this.state.zrouterMaskedKey || 'zr_••••',
-            zrouterAccount: data?.account || this.state.zrouterAccount,
-            zrouterModel: nextModel,
-            zrouterModels: models,
-            zrouterRawTotalModels:
-              Number(data?.rawTotalModels) ||
-              (hasModelList ? models.length : this.state.zrouterRawTotalModels),
-            ...(data?.catalogSource
-              ? {
-                  zrouterCatalogSource:
-                    data.catalogSource === 'live'
-                      ? 'live'
-                      : data.catalogSource === 'cache'
-                        ? 'cache'
-                        : 'fallback',
-                }
-              : {}),
-            ...(data?.catalogFetchedAt ? { zrouterCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
-          };
-          this.emit();
-          if (!hasModelList) {
-            void this.fetchZrouterModels(false);
-          }
-          return true;
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 600));
         }
-        return this.state.zrouterConnected;
-      } catch {
-        clearTimeout(timer);
-        return this.state.zrouterConnected;
       }
+      return this.state.zrouterConnected;
     })().finally(() => {
       if (this.zrouterRestorePromise === run) {
         this.zrouterRestorePromise = null;
