@@ -30,7 +30,8 @@ export interface FeedMappingSettings {
   customPrompt: string;
   symbolCode: string;
   granularity: number;
-  maxBarsWindow: number;
+  granularities: number[];
+  maxBarsWindow?: number;
   interval: FeedScheduleInterval;
   customIntervalValue: number;
   customIntervalUnit: FeedCustomIntervalUnit;
@@ -92,7 +93,7 @@ export interface FeedMappingItem {
   latestPrice: number;
   priceRangeStartTime: number;
   priceRangeEndTime: number;
-  maxBarsWindow: number;
+  maxBarsWindow?: number;
   rawCommands: RawAiChartDrawingCommand[];
   setup: FeedExtractedSetup | null;
   keyLevels: FeedKeyLevel[];

@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  ChevronRight,
   Compass,
   LineChart,
   Lock,
@@ -28,18 +29,20 @@ import {
 } from '../services/aiConfigService';
 import {
   FEED_INTERVAL_OPTIONS,
-  FEED_PAIR_QUICK_LIST,
   FEED_PROMPT_PRESETS,
   FEED_TIMEFRAME_OPTIONS,
   clampCustomIntervalValue,
   formatHourMin,
   formatScheduleIntervalLabel,
+  formatTimeframesSummary,
   generateAiMappingPrompt,
   generateFeedMappingItem,
   getActiveSessionLabel,
   isScheduleDue,
   loadFeedItems,
   loadFeedSettings,
+  normalizeGranularities,
+  resolveFeedSymbolInfo,
   saveFeedItems,
   saveFeedSettings,
 } from '../services/feedMappingService';
@@ -50,15 +53,20 @@ import {
   FeedScheduleInterval,
   FeedSessionKey,
 } from '../types/feedMapping';
+import { SymbolInfo } from '../types';
+import { BIQUOTE_SYMBOLS } from '../constants/symbols';
 import { AiBrandIcon } from './AiBrandIcon';
 import { FeedMappingLiveChart } from './FeedMappingLiveChart';
 import { FeedMappingDetailPage } from './FeedMappingDetailPage';
+import { InstrumentPickerModal } from './InstrumentPickerModal';
+import { PairIcon } from './PairIcon';
 import { formatPrice } from '../utils/formatters';
 
 interface FeedMappingViewProps {
   isActive: boolean;
   isDarkTheme: boolean;
   activeSymbolCode: string;
+  availableSymbols?: SymbolInfo[];
   onAddToChart: (item: FeedMappingItem) => void;
   onOpenAiSettings: () => void;
 }
@@ -87,6 +95,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
   isActive,
   isDarkTheme,
   activeSymbolCode,
+  availableSymbols,
   onAddToChart,
   onOpenAiSettings,
 }) => {
@@ -96,18 +105,36 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [selectedItem, setSelectedItem] = useState<FeedMappingItem | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [generatingProgress, setGeneratingProgress] = useState<string | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [isGeneratingPrompt, setIsGeneratingPrompt] = useState<boolean>(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusInfo, setStatusInfo] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [draftSettings, setDraftSettings] = useState<FeedMappingSettings>(() => loadFeedSettings());
-  const [customPairInput, setCustomPairInput] = useState<string>('');
+  const [isPairPickerOpen, setIsPairPickerOpen] = useState<boolean>(false);
   const [promptSeedInput, setPromptSeedInput] = useState<string>('');
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState<boolean>(false);
   const [modelSearchQuery, setModelSearchQuery] = useState<string>('');
   const modelDropdownRef = useRef<HTMLDivElement | null>(null);
   const autoRunningRef = useRef<boolean>(false);
+
+  const symbolOptions: SymbolInfo[] = useMemo(() => {
+    return availableSymbols && availableSymbols.length > 0 ? availableSymbols : BIQUOTE_SYMBOLS;
+  }, [availableSymbols]);
+
+  const selectedDraftSymbol: SymbolInfo = useMemo(() => {
+    const code = (draftSettings.symbolCode || activeSymbolCode || 'XAUUSD').toUpperCase();
+    const match = symbolOptions.find(
+      (s) => s.code.toUpperCase() === code || s.id.toUpperCase() === code
+    );
+    return match || resolveFeedSymbolInfo(code);
+  }, [activeSymbolCode, draftSettings.symbolCode, symbolOptions]);
+
+  const draftGranularities = useMemo(
+    () => normalizeGranularities(draftSettings.granularities, draftSettings.granularity),
+    [draftSettings.granularities, draftSettings.granularity]
+  );
 
   // Subscribe to AI config updates (models & connection status from Pengaturan AI)
   useEffect(() => {
@@ -219,8 +246,11 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
   const handleGenerateNow = useCallback(
     async (overrideSettings?: FeedMappingSettings, trigger: 'manual' | 'scheduled' = 'manual') => {
       const rawCfg = overrideSettings || settings;
+      const targetGranularities = normalizeGranularities(rawCfg.granularities, rawCfg.granularity);
       const cfg: FeedMappingSettings = {
         ...rawCfg,
+        granularity: targetGranularities[0],
+        granularities: targetGranularities,
         selectedModelId: resolveValidModelId(rawCfg.selectedModelId),
       };
       setStatusError(null);
@@ -230,19 +260,48 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
         return;
       }
       setIsGenerating(true);
+      setGeneratingProgress(targetGranularities.length > 1 ? `0/${targetGranularities.length}` : null);
+      const createdLabels: string[] = [];
+      let lastError: string | null = null;
       try {
-        const item = await generateFeedMappingItem({ settings: cfg, trigger });
-        setItems((prev) => [item, ...prev].slice(0, 40));
-        setSettings((prev) => ({
-          ...prev,
-          selectedModelId: cfg.selectedModelId,
-          lastAutoRunAt: Date.now(),
-        }));
-        setStatusInfo(`Mapping baru ${item.symbolCode} (${item.timeframeLabel}) berhasil ditambahkan.`);
-      } catch (err: any) {
-        setStatusError(err?.message || 'Gagal membuat mapping AI.');
+        for (let i = 0; i < targetGranularities.length; i++) {
+          const tf = targetGranularities[i];
+          if (targetGranularities.length > 1) {
+            setGeneratingProgress(`${i + 1}/${targetGranularities.length}`);
+          }
+          try {
+            const item = await generateFeedMappingItem({
+              settings: cfg,
+              granularity: tf,
+              trigger,
+            });
+            createdLabels.push(item.timeframeLabel);
+            setItems((prev) => [item, ...prev].slice(0, 40));
+          } catch (innerErr: any) {
+            lastError = innerErr?.message || 'Gagal membuat mapping AI.';
+          }
+        }
+
+        if (createdLabels.length > 0) {
+          setSettings((prev) => ({
+            ...prev,
+            selectedModelId: cfg.selectedModelId,
+            lastAutoRunAt: Date.now(),
+          }));
+          setStatusInfo(
+            createdLabels.length === 1
+              ? `Mapping baru ${cfg.symbolCode} (${createdLabels[0]}) berhasil ditambahkan.`
+              : `${createdLabels.length} mapping baru ${cfg.symbolCode} (${createdLabels.join(', ')}) berhasil ditambahkan.`
+          );
+          if (lastError) {
+            setStatusError(`Sebagian timeframe gagal: ${lastError}`);
+          }
+        } else if (lastError) {
+          setStatusError(lastError);
+        }
       } finally {
         setIsGenerating(false);
+        setGeneratingProgress(null);
       }
     },
     [aiState.zrouterConnected, resolveValidModelId, settings]
@@ -296,8 +355,11 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
   }, [aiState.zrouterConnected, handleGenerateNow, isActive, isGenerating, settings]);
 
   const handleOpenSettings = () => {
+    const normalizedTfs = normalizeGranularities(settings.granularities, settings.granularity);
     setDraftSettings({
       ...settings,
+      granularity: normalizedTfs[0],
+      granularities: normalizedTfs,
       selectedModelId: resolveValidModelId(settings.selectedModelId),
       sessions: {
         asia: { ...settings.sessions.asia },
@@ -305,10 +367,29 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
         newyork: { ...settings.sessions.newyork },
       },
     });
-    setCustomPairInput('');
+    setIsPairPickerOpen(false);
     setIsModelDropdownOpen(false);
     setModelSearchQuery('');
     setIsSettingsOpen(true);
+  };
+
+  const handleToggleDraftTimeframe = (tfValue: number) => {
+    setDraftSettings((prev) => {
+      const current = normalizeGranularities(prev.granularities, prev.granularity);
+      const exists = current.includes(tfValue);
+      let next: number[];
+      if (exists) {
+        if (current.length <= 1) return prev; // Keep at least 1 timeframe selected
+        next = current.filter((v) => v !== tfValue);
+      } else {
+        next = [...current, tfValue].sort((a, b) => a - b);
+      }
+      return {
+        ...prev,
+        granularity: next[0],
+        granularities: next,
+      };
+    });
   };
 
   const handleAiGeneratePrompt = async () => {
@@ -319,9 +400,13 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
     }
     setIsGeneratingPrompt(true);
     try {
+      const primaryTf = normalizeGranularities(
+        draftSettings.granularities,
+        draftSettings.granularity
+      )[0];
       const generated = await generateAiMappingPrompt(
         draftSettings.symbolCode,
-        draftSettings.granularity,
+        primaryTf,
         promptSeedInput.trim(),
         draftSettings.selectedModelId || undefined
       );
@@ -336,9 +421,13 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
   };
 
   const handleSaveSettings = (runNow: boolean) => {
-    const cleanPair = (customPairInput.trim() || draftSettings.symbolCode || activeSymbolCode || 'XAUUSD')
+    const cleanPair = (draftSettings.symbolCode || activeSymbolCode || 'XAUUSD')
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
+    const normalizedTfs = normalizeGranularities(
+      draftSettings.granularities,
+      draftSettings.granularity
+    );
     const unit: FeedCustomIntervalUnit =
       draftSettings.customIntervalUnit === 'hours' ? 'hours' : 'minutes';
     const safeVal = clampCustomIntervalValue(draftSettings.customIntervalValue, unit);
@@ -346,6 +435,8 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
       ...draftSettings,
       selectedModelId: resolveValidModelId(draftSettings.selectedModelId),
       symbolCode: cleanPair || 'XAUUSD',
+      granularity: normalizedTfs[0],
+      granularities: normalizedTfs,
       customIntervalUnit: unit,
       customIntervalValue: safeVal,
       // Auto-enable scheduler when user picks a timed/session interval
@@ -355,9 +446,10 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
     setSettings(next);
     saveFeedSettings(next);
     setIsModelDropdownOpen(false);
+    setIsPairPickerOpen(false);
     setIsSettingsOpen(false);
     setStatusInfo(
-      `Pengaturan disimpan · ${next.symbolCode} · ${formatScheduleIntervalLabel(next)}`
+      `Pengaturan disimpan · ${next.symbolCode} (${formatTimeframesSummary(normalizedTfs)}) · ${formatScheduleIntervalLabel(next)}`
     );
     if (runNow) {
       void handleGenerateNow(next, 'manual');
@@ -391,13 +483,13 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
       translate="no"
       className="w-full h-full flex flex-col bg-[#f4f5f7] dark:bg-[#0d111a] text-[#131722] dark:text-[#e5e5e5] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] notranslate relative"
     >
-      {/* Floating Split-Capsule Header matching MasterFX menus with clean top fade scrim */}
-      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-[max(10px,env(safe-area-inset-top,10px))] pb-4 bg-gradient-to-b from-[#f4f5f7] via-[#f4f5f7]/85 to-transparent dark:from-[#0d111a] dark:via-[#0d111a]/85 dark:to-transparent select-none">
+      {/* Floating Split-Capsule Header — fully transparent matching other MasterFX menus */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-4xl lg:max-w-6xl mx-auto w-full flex items-center justify-between gap-2">
           {/* Left Floating Capsule */}
-          <div className="pointer-events-auto h-[50px] pl-2 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 min-w-0">
-            <div className="w-[34px] h-[34px] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
-              <Compass className="w-[18px] h-[18px]" />
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0">
+            <div className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
+              <Compass className="w-4 h-4" />
             </div>
             <div className="min-w-0 text-left">
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
@@ -415,7 +507,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
               type="button"
               id="btn_feed_open_settings"
               onClick={handleOpenSettings}
-              className="h-[50px] w-[50px] rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-all"
+              className="relative h-[50px] w-[50px] rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-all"
               title="Pengaturan Model, Perintah & Jadwal Sesi"
               aria-label="Pengaturan Model, Perintah & Jadwal Sesi"
             >
@@ -426,20 +518,26 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
               id="btn_feed_generate_now"
               disabled={isGenerating}
               onClick={() => void handleGenerateNow(settings, 'manual')}
-              className="h-[50px] px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] border border-[#ea580c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap disabled:opacity-60"
+              className="relative h-[50px] px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] border border-[#ea580c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap disabled:opacity-60"
             >
               {isGenerating ? (
                 <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
               ) : (
                 <Plus className="w-4 h-4 shrink-0" />
               )}
-              <span>{isGenerating ? 'Memetakan...' : 'Mapping'}</span>
+              <span>
+                {isGenerating
+                  ? generatingProgress
+                    ? `Proses ${generatingProgress}`
+                    : 'Memetakan...'
+                  : 'Mapping'}
+              </span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* Scrollable Feed Body — clean feed cards directly beneath floating header */}
+      {/* Scrollable Feed Body — glides cleanly beneath transparent floating capsules */}
       <div className="flex-1 overflow-y-auto px-3 sm:px-6 pt-[calc(max(10px,env(safe-area-inset-top,10px))+64px)] pb-28">
         <div className="max-w-4xl lg:max-w-6xl mx-auto w-full space-y-4">
           {/* Empty State */}
@@ -491,7 +589,11 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
           {isGenerating && (
             <div className="rounded-2xl bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] p-4 flex items-center gap-3 text-xs font-semibold text-[#737373] dark:text-[#9ca3af]">
               <RefreshCw className="w-4 h-4 animate-spin text-[#ea580c] shrink-0" />
-              <span>AI sedang menganalisa candle live {settings.symbolCode} &amp; menyusun gambar mapping terbaru...</span>
+              <span>
+                AI sedang menganalisa candle live {settings.symbolCode} (
+                {formatTimeframesSummary(normalizeGranularities(settings.granularities, settings.granularity))}
+                ){generatingProgress ? ` · ${generatingProgress}` : ''} &amp; menyusun gambar mapping terbaru...
+              </span>
             </div>
           )}
 
@@ -558,7 +660,6 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                         decimals={item.decimals}
                         granularity={item.granularity}
                         timeframeLabel={item.timeframeLabel}
-                        maxBarsWindow={item.maxBarsWindow}
                         bias={item.bias}
                         rawCommands={item.rawCommands}
                         setup={item.setup}
@@ -573,7 +674,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedItem(item)}
-                      className="text-left space-y-1 cursor-pointer group"
+                      className="w-full min-w-0 text-left space-y-1 cursor-pointer group"
                     >
                       <h2 className="text-[15px] sm:text-base font-extrabold leading-snug text-[#131722] dark:text-[#e5e5e5] group-hover:text-[#ea580c] transition-colors line-clamp-2">
                         {item.title}
@@ -724,35 +825,43 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={{ type: 'spring', damping: 28, stiffness: 320, mass: 0.9 }}
-              className="relative z-10 w-full max-w-2xl max-h-[88vh] flex flex-col rounded-t-3xl bg-[#ffffff] dark:bg-[#131722] border-t border-x border-[#e5e7eb] dark:border-[#2a2e39] shadow-2xl overflow-hidden"
+              className="relative z-10 w-full max-w-2xl max-h-[88vh] flex flex-col rounded-t-3xl fintech-sheet border-t border-x border-[#e5e7eb] dark:border-[#2a2e39] shadow-2xl overflow-hidden"
             >
-              {/* Grab handle */}
-              <div className="pt-2.5 pb-1 flex justify-center shrink-0">
-                <div className="w-10 h-1 rounded-full bg-[#d4d4d8] dark:bg-[#3f3f46]" />
-              </div>
-
-              {/* Sheet Header */}
-              <div className="px-4 pb-3 pt-1 flex items-center justify-between gap-2 border-b border-[#f0f0f0] dark:border-[#2a2e39] shrink-0">
-                <div>
-                  <h2 className="text-base font-extrabold text-[#131722] dark:text-[#e5e5e5]">
-                    Perintah &amp; Jadwal Sesi AI
-                  </h2>
-                  <p className="text-[11px] text-[#737373] dark:text-[#9ca3af]">
-                    Atur model, prompt mapping, pair, sesi Asia/London/NY, dan interval otomatis
-                  </p>
+              {/* Floating Split-Capsule Header — fully transparent matching other MasterFX sheets */}
+              <header className="pointer-events-none absolute top-0 inset-x-0 z-20 px-3 sm:px-4 pt-2 fintech-floating-header select-none">
+                <div className="flex justify-center pb-2">
+                  <div className="w-10 h-1 rounded-full bg-[#131722]/20 dark:bg-white/25" />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsSettingsOpen(false)}
-                  className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[#f4f5f7] dark:hover:bg-[#1e222d] text-[#737373] cursor-pointer"
-                  aria-label="Tutup pengaturan"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+                <div className="flex items-center justify-between gap-2">
+                  {/* Left Capsule */}
+                  <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0 text-left">
+                    <div className="w-[38px] h-[38px] rounded-full fintech-pill-inactive flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
+                      <SlidersHorizontal className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 text-left">
+                      <span className="text-[9px] font-mono-num font-bold tracking-wider uppercase text-[#ea580c] dark:text-[#fb923c] block leading-none mb-0.5 truncate tabular-nums">
+                        FEED MAPPING AI · {symbolOptions.length} PAIR
+                      </span>
+                      <h2 className="text-[13px] sm:text-sm font-black font-sans tracking-tight uppercase text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
+                        PERINTAH &amp; JADWAL
+                      </h2>
+                    </div>
+                  </div>
 
-              {/* Scrollable Sheet Body */}
-              <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+                  {/* Right Floating Close Button */}
+                  <button
+                    type="button"
+                    aria-label="Tutup pengaturan"
+                    onClick={() => setIsSettingsOpen(false)}
+                    className="pointer-events-auto relative w-[50px] h-[50px] flex items-center justify-center fintech-capsule hover:bg-[#ea580c] dark:hover:bg-[#ea580c] text-[#131722] dark:text-[#e5e5e5] hover:text-[#ffffff] dark:hover:text-[#ffffff] hover:border-[#ea580c] dark:hover:border-[#ea580c] rounded-full transition-colors cursor-pointer active:scale-95 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </header>
+
+              {/* Scrollable Sheet Body — glides beneath transparent floating header & footer */}
+              <div className="flex-1 overflow-y-auto px-4 pt-[86px] pb-[88px] space-y-4">
                 {/* Connection notice if disconnected */}
                 {!aiState.zrouterConnected && (
                   <div className="rounded-xl px-3 py-2.5 bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-between gap-2 text-[11px] text-[#7c3710] dark:text-[#fdba74]">
@@ -981,85 +1090,145 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                   </div>
                 </div>
 
-                {/* Pair & Timeframe */}
-                <div className="space-y-2">
-                  <label className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
-                    Pair &amp; Timeframe
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {FEED_PAIR_QUICK_LIST.map((code) => {
-                      const active = draftSettings.symbolCode.toUpperCase() === code;
-                      return (
-                        <button
-                          key={code}
-                          type="button"
-                          onClick={() => {
-                            setCustomPairInput('');
-                            setDraftSettings((prev) => ({ ...prev, symbolCode: code }));
-                          }}
-                          className={`h-8 px-2.5 rounded-lg text-[11px] font-mono-num font-bold border cursor-pointer transition-colors ${
-                            active
-                              ? 'bg-[#ea580c] border-[#ea580c] text-white'
-                              : 'bg-[#f8f9fb] dark:bg-[#1e222d] border-[#e5e7eb] dark:border-[#2e3446] text-[#374151] dark:text-[#d1d5db]'
-                          }`}
-                        >
-                          {code}
-                        </button>
-                      );
-                    })}
+                {/* Pair (Robot-style full picker) & Multi-Timeframe */}
+                <div className="space-y-3">
+                  {/* Pair Picker Button — opens InstrumentPickerModal with all pairs */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
+                      Pair / Instrumen
+                    </label>
+                    <button
+                      type="button"
+                      id="btn_feed_pair_picker"
+                      onClick={() => setIsPairPickerOpen(true)}
+                      className="w-full min-h-[52px] px-3 py-2 rounded-xl bg-[#f8f9fb] dark:bg-[#1a1f2c] border border-[#e5e7eb] dark:border-[#2e3446] hover:border-[#ea580c]/60 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer active:scale-[0.99]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <div className="shrink-0 flex items-center justify-center">
+                          <PairIcon symbol={selectedDraftSymbol} size="md" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-black font-mono-num text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
+                            {selectedDraftSymbol.code}
+                          </div>
+                          <div className="text-[11px] text-[#737373] dark:text-[#9ca3af] leading-tight truncate mt-0.5">
+                            {selectedDraftSymbol.name}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10.5px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap">
+                          {symbolOptions.length} Pair
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-[#737373] dark:text-[#9ca3af]" />
+                      </div>
+                    </button>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      value={customPairInput}
-                      onChange={(e) => setCustomPairInput(e.target.value.toUpperCase())}
-                      placeholder={`Atau ketik pair lain (aktif: ${draftSettings.symbolCode})`}
-                      className="h-10 px-3 rounded-xl bg-[#f8f9fb] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none focus:border-[#ea580c]"
-                    />
-                    <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#f4f5f7] dark:bg-[#1e222d]">
-                      {FEED_TIMEFRAME_OPTIONS.map((tf) => {
-                        const active = draftSettings.granularity === tf.value;
+
+                  {/* Multi-Timeframe Selector — All 9 Official App Timeframes (5 Minutes + 4 Hours/Days/Week) */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
+                        Timeframe ({FEED_TIMEFRAME_OPTIONS.length} tersedia)
+                      </label>
+                      <span className="text-[10.5px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c] truncate max-w-[52%] text-right">
+                        {draftGranularities.length === FEED_TIMEFRAME_OPTIONS.length
+                          ? `Semua ${FEED_TIMEFRAME_OPTIONS.length} TF`
+                          : formatTimeframesSummary(draftGranularities)}
+                      </span>
+                    </div>
+
+                    {/* Quick Presets */}
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          {
+                            key: 'intraday',
+                            label: 'Intraday (5)',
+                            values: FEED_TIMEFRAME_OPTIONS.filter((t) => t.category === 'minutes').map((t) => t.value),
+                          },
+                          {
+                            key: 'swing',
+                            label: 'Swing (4)',
+                            values: FEED_TIMEFRAME_OPTIONS.filter((t) => t.category === 'hours_days').map((t) => t.value),
+                          },
+                          {
+                            key: 'all',
+                            label: `Semua (${FEED_TIMEFRAME_OPTIONS.length})`,
+                            values: FEED_TIMEFRAME_OPTIONS.map((t) => t.value),
+                          },
+                        ] as const
+                      ).map((preset) => {
+                        const isPresetActive =
+                          draftGranularities.length === preset.values.length &&
+                          preset.values.every((v) => draftGranularities.includes(v));
                         return (
                           <button
-                            key={tf.value}
+                            key={preset.key}
                             type="button"
                             onClick={() =>
-                              setDraftSettings((prev) => ({ ...prev, granularity: tf.value }))
+                              setDraftSettings((prev) => ({
+                                ...prev,
+                                granularity: preset.values[0],
+                                granularities: [...preset.values].sort((a, b) => a - b),
+                              }))
                             }
-                            className={`h-8 rounded-lg text-[11px] font-mono-num font-bold cursor-pointer transition-colors ${
-                              active
-                                ? 'bg-[#ffffff] dark:bg-[#131722] text-[#ea580c] shadow-sm'
-                                : 'text-[#737373] dark:text-[#9ca3af]'
+                            className={`h-8 px-2 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-colors whitespace-nowrap truncate ${
+                              isPresetActive
+                                ? 'bg-[#fff7ed] dark:bg-[#2a2018] border-[#ea580c] text-[#ea580c] dark:text-[#fb923c]'
+                                : 'bg-[#f4f5f7] dark:bg-[#1e222d] border-[#e5e7eb] dark:border-[#2e3446] text-[#525252] dark:text-[#9ca3af] hover:border-[#ea580c]/50'
                             }`}
                           >
-                            {tf.label}
+                            {preset.label}
                           </button>
                         );
                       })}
                     </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 pt-1">
-                    <span className="text-[11px] font-semibold text-[#737373] dark:text-[#9ca3af]">
-                      Batas histori candle area mapping:
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="range"
-                        min={35}
-                        max={100}
-                        step={5}
-                        value={draftSettings.maxBarsWindow}
-                        onChange={(e) =>
-                          setDraftSettings((prev) => ({
-                            ...prev,
-                            maxBarsWindow: Number(e.target.value),
-                          }))
-                        }
-                        className="accent-[#ea580c] w-28"
-                      />
-                      <span className="text-xs font-mono-num font-bold w-14 text-right">
-                        {draftSettings.maxBarsWindow} bar
-                      </span>
+
+                    {/* Minutes Row (M1, M3, M5, M15, M30) */}
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {FEED_TIMEFRAME_OPTIONS.filter((tf) => tf.category === 'minutes').map((tf) => {
+                        const active = draftGranularities.includes(tf.value);
+                        return (
+                          <button
+                            key={tf.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => handleToggleDraftTimeframe(tf.value)}
+                            className={`h-10 rounded-xl border text-[11px] font-mono-num font-bold cursor-pointer transition-colors inline-flex items-center justify-center gap-0.5 active:scale-95 ${
+                              active
+                                ? 'bg-[#ea580c] border-[#ea580c] text-white shadow-sm'
+                                : 'bg-[#f8f9fb] dark:bg-[#1e222d] border-[#e5e7eb] dark:border-[#2e3446] text-[#525252] dark:text-[#9ca3af] hover:border-[#ea580c]/50'
+                            }`}
+                          >
+                            {active && <Check className="w-3 h-3 shrink-0" />}
+                            <span>{tf.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Hours / Days / Week Row (H1, H4, D1, W1) */}
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {FEED_TIMEFRAME_OPTIONS.filter((tf) => tf.category === 'hours_days').map((tf) => {
+                        const active = draftGranularities.includes(tf.value);
+                        return (
+                          <button
+                            key={tf.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => handleToggleDraftTimeframe(tf.value)}
+                            className={`h-10 rounded-xl border text-[11px] font-mono-num font-bold cursor-pointer transition-colors inline-flex items-center justify-center gap-1 active:scale-95 ${
+                              active
+                                ? 'bg-[#ea580c] border-[#ea580c] text-white shadow-sm'
+                                : 'bg-[#f8f9fb] dark:bg-[#1e222d] border-[#e5e7eb] dark:border-[#2e3446] text-[#525252] dark:text-[#9ca3af] hover:border-[#ea580c]/50'
+                            }`}
+                          >
+                            {active && <Check className="w-3 h-3 shrink-0" />}
+                            <span>{tf.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -1333,26 +1502,28 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                 </div>
               </div>
 
-              {/* Sticky 2-Column Action Bar */}
-              <div
-                className="shrink-0 px-4 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] grid grid-cols-2 gap-2.5"
+              {/* Transparent Floating 2-Column Action Bar */}
+              <footer
+                className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-4 fintech-floating-footer"
                 style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom, 14px))' }}
               >
-                <button
-                  type="button"
-                  onClick={() => handleSaveSettings(false)}
-                  className="h-11 rounded-xl bg-[#f4f5f7] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] text-xs font-bold cursor-pointer active:scale-[0.98]"
-                >
-                  Simpan
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSaveSettings(true)}
-                  className="h-11 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold cursor-pointer active:scale-[0.98]"
-                >
-                  Simpan &amp; Mapping
-                </button>
-              </div>
+                <div className="pointer-events-auto grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSaveSettings(false)}
+                    className="h-12 rounded-full fintech-capsule hover:border-[#ea580c]/50 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-[0.98] transition-all"
+                  >
+                    Simpan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveSettings(true)}
+                    className="h-12 rounded-full bg-[#ea580c] hover:bg-[#c2410c] border border-[#ea580c] text-white text-xs font-bold cursor-pointer active:scale-[0.98] transition-colors"
+                  >
+                    Simpan &amp; Mapping
+                  </button>
+                </div>
+              </footer>
             </motion.div>
           </div>
         )}
@@ -1374,6 +1545,22 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
           />
         )}
       </AnimatePresence>
+
+      {/* Robot-Style Full Pair Picker Modal */}
+      <InstrumentPickerModal
+        isOpen={isPairPickerOpen}
+        mode="single"
+        title="PILIH PAIR / INSTRUMEN"
+        subtitle="FEED MAPPING AI"
+        zIndexClassName="z-[160]"
+        symbols={symbolOptions}
+        selectedIds={[selectedDraftSymbol.id]}
+        onSelectSingle={(sym) => {
+          setDraftSettings((prev) => ({ ...prev, symbolCode: sym.code }));
+          setIsPairPickerOpen(false);
+        }}
+        onClose={() => setIsPairPickerOpen(false)}
+      />
     </div>
   );
 };

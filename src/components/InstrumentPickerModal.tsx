@@ -24,6 +24,7 @@ export interface InstrumentPickerModalProps {
   onChangeMulti?: (nextIds: string[]) => void;
   onResetMulti?: () => void;
   onClose: () => void;
+  zIndexClassName?: string;
 }
 
 type CategoryFilter = AssetCategory | 'Semua' | 'Komoditas' | 'Indeks' | 'Kripto' | 'Saham';
@@ -42,6 +43,7 @@ export const InstrumentPickerModal: React.FC<InstrumentPickerModalProps> = ({
   onChangeMulti,
   onResetMulti,
   onClose,
+  zIndexClassName = 'z-[80]',
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('Semua');
@@ -291,7 +293,7 @@ export const InstrumentPickerModal: React.FC<InstrumentPickerModalProps> = ({
       aria-modal="true"
       aria-label={title}
       onClick={onClose}
-      className="fixed inset-0 z-[80] bg-[#131722]/65 flex items-end sm:items-center justify-center p-0 sm:p-4 select-none"
+      className={`fixed inset-0 ${zIndexClassName} bg-[#131722]/65 flex items-end sm:items-center justify-center p-0 sm:p-4 select-none`}
     >
       <div
         onClick={(e) => e.stopPropagation()}

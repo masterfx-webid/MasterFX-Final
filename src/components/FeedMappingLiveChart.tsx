@@ -153,7 +153,6 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
   decimals,
   granularity,
   timeframeLabel,
-  maxBarsWindow = 65,
   bias,
   rawCommands = [],
   setup = null,
@@ -181,7 +180,81 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 0, h: height });
 
   const symbolInfo = useMemo(() => resolveFeedSymbolInfo(symbolCode), [symbolCode]);
-  const boundedCount = Math.max(30, Math.min(120, maxBarsWindow || 65));
+
+  // Compute earliest anchor from rawCommands so charts auto-fetch & display the entire mapping span (zero artificial cap)
+  const mappingHistoryHint = useMemo(() => {
+    let earliestTimeSec: number | null = null;
+    let earliestNegBar = -65;
+
+    const inspectPoint = (t?: number, b?: number) => {
+      const sec = normalizeEpochSec(t);
+      if (sec !== undefined) {
+        earliestTimeSec = earliestTimeSec === null ? sec : Math.min(earliestTimeSec, sec);
+      }
+      if (typeof b === 'number' && Number.isFinite(b) && b < 0) {
+        earliestNegBar = Math.min(earliestNegBar, Math.floor(b));
+      }
+    };
+
+    if (Array.isArray(rawCommands)) {
+      for (const cmd of rawCommands) {
+        inspectPoint(cmd.time1, cmd.bar1);
+        inspectPoint(cmd.time2, cmd.bar2);
+        if (Array.isArray(cmd.pts)) {
+          for (const pt of cmd.pts) inspectPoint(pt?.time, pt?.bar);
+        }
+        if (Array.isArray(cmd.shapes)) {
+          for (const sh of cmd.shapes) {
+            inspectPoint(sh.time, sh.bar);
+            inspectPoint(sh.time1, sh.bar1);
+            inspectPoint(sh.time2, sh.bar2);
+            if (Array.isArray(sh.pts)) {
+              for (const pt of sh.pts) inspectPoint(pt?.time, pt?.bar);
+            }
+          }
+        }
+      }
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const barsFromTime =
+      earliestTimeSec !== null
+        ? Math.ceil(Math.max(0, nowSec - earliestTimeSec) / Math.max(60, granularity)) + 15
+        : 0;
+    const barsFromOffset = Math.abs(earliestNegBar) + 18;
+    const fetchLimit = Math.max(120, Math.min(1000, Math.max(barsFromTime, barsFromOffset, 180)));
+
+    return { earliestTimeSec, earliestNegBar, fetchLimit };
+  }, [granularity, rawCommands]);
+
+  const applyAutoVisibleRange = useCallback(
+    (chart: IChartApi, loadedBars: FeedWindowBar[]) => {
+      if (loadedBars.length === 0) return;
+      let startIdx = Math.max(0, loadedBars.length - 75);
+
+      if (mappingHistoryHint.earliestTimeSec !== null) {
+        const idxByTime = loadedBars.findIndex((b) => b.time >= mappingHistoryHint.earliestTimeSec!);
+        if (idxByTime >= 0) {
+          startIdx = Math.min(startIdx, Math.max(0, idxByTime - 6));
+        }
+      }
+      if (mappingHistoryHint.earliestNegBar < 0) {
+        const idxByBar = loadedBars.length - 1 + mappingHistoryHint.earliestNegBar - 6;
+        startIdx = Math.min(startIdx, Math.max(0, idxByBar));
+      }
+
+      if (startIdx <= 2) {
+        chart.timeScale().fitContent();
+      } else {
+        chart.timeScale().setVisibleLogicalRange({
+          from: startIdx,
+          to: loadedBars.length - 1 + 6,
+        });
+      }
+    },
+    [mappingHistoryHint]
+  );
+
   const safeMarkerId = useMemo(
     () => `mfx-arr-${symbolCode.replace(/[^a-zA-Z0-9]/g, '')}-${height}`,
     [height, symbolCode]
@@ -960,25 +1033,28 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
     };
   }, [decimals, height, interactive, isDarkTheme]);
 
-  // Fetch bounded live candle window directly (isolated from main Chart tab)
+  // Fetch full candle history needed to display the entire AI mapping strategy (no artificial limit)
   const loadWindowBars = useCallback(async () => {
     setErrorMsg(null);
     try {
-      const fetched = await fetchIsolatedLiveBars(symbolCode, granularity, boundedCount + 12);
-      const sliced = fetched.slice(-boundedCount);
-      if (sliced.length === 0) {
+      const fetched = await fetchIsolatedLiveBars(
+        symbolCode,
+        granularity,
+        mappingHistoryHint.fetchLimit
+      );
+      if (fetched.length === 0) {
         setErrorMsg('Data candle belum tersedia');
         setLoading(false);
         return;
       }
-      barsRef.current = sliced;
-      setBars(sliced);
-      const last = sliced[sliced.length - 1];
+      barsRef.current = fetched;
+      setBars(fetched);
+      const last = fetched[fetched.length - 1];
       setLivePrice(last.close);
       onLivePriceUpdateRef.current?.(last.close);
       if (seriesRef.current && chartRef.current) {
         seriesRef.current.setData(
-          sliced.map((b) => ({
+          fetched.map((b) => ({
             time: b.time as UTCTimestamp,
             open: b.open,
             high: b.high,
@@ -986,7 +1062,7 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
             close: b.close,
           }))
         );
-        chartRef.current.timeScale().fitContent();
+        applyAutoVisibleRange(chartRef.current, fetched);
         syncPriceLines();
         window.requestAnimationFrame(() => recomputeRef.current());
       }
@@ -995,7 +1071,7 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
     } finally {
       setLoading(false);
     }
-  }, [boundedCount, granularity, symbolCode, syncPriceLines]);
+  }, [applyAutoVisibleRange, granularity, mappingHistoryHint.fetchLimit, symbolCode, syncPriceLines]);
 
   useEffect(() => {
     setLoading(true);
@@ -1029,7 +1105,7 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
           low: nextClose,
           close: nextClose,
         };
-        const updated = [...cur.slice(-(boundedCount - 1)), newBar];
+        const updated = [...cur, newBar];
         barsRef.current = updated;
         seriesRef.current.update({
           time: newBar.time as UTCTimestamp,
@@ -1063,7 +1139,7 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
       active = false;
       window.clearInterval(timer);
     };
-  }, [boundedCount, granularity, interactive, symbolCode]);
+  }, [granularity, interactive, symbolCode]);
 
   // Re-draw overlay whenever commands/setup/bars update
   useEffect(() => {

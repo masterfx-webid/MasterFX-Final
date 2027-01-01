@@ -16,7 +16,7 @@ import {
   FeedSessionWindow,
   FeedWindowBar,
 } from '../types/feedMapping';
-import { BIQUOTE_SYMBOLS, findAnySymbol, resolveCanonicalSymbolCode } from '../constants/symbols';
+import { BIQUOTE_SYMBOLS, TIMEFRAMES, findAnySymbol, resolveCanonicalSymbolCode } from '../constants/symbols';
 import { mapGranularityToBiquoteInterval } from './biquoteService';
 import { aiChatService, humanTf } from './aiChatService';
 import { aiConfigService } from './aiConfigService';
@@ -66,13 +66,21 @@ export const FEED_INTERVAL_OPTIONS: Array<{ value: FeedScheduleInterval; label: 
   { value: 'session', label: 'Per sesi baru', ms: 60 * 60 * 1000 },
 ];
 
-export const FEED_TIMEFRAME_OPTIONS: Array<{ label: string; value: number }> = [
-  { label: 'M15', value: 900 },
-  { label: 'M30', value: 1800 },
-  { label: 'H1', value: 3600 },
-  { label: 'H4', value: 14400 },
-  { label: 'D1', value: 86400 },
-];
+function toFeedTfLabel(rawLabel: string): string {
+  const m = /^(\d+)([mhdw])$/i.exec(rawLabel.trim());
+  if (!m) return rawLabel.toUpperCase();
+  return `${m[2].toUpperCase()}${m[1]}`;
+}
+
+export const FEED_TIMEFRAME_OPTIONS: Array<{
+  label: string;
+  value: number;
+  category: 'minutes' | 'hours_days';
+}> = TIMEFRAMES.map((tf) => ({
+  label: toFeedTfLabel(tf.label),
+  value: tf.value,
+  category: tf.category === 'minutes' ? 'minutes' : 'hours_days',
+}));
 
 export const FEED_PAIR_QUICK_LIST = [
   'XAUUSD',
@@ -122,7 +130,7 @@ export function getDefaultFeedSettings(): FeedMappingSettings {
     customPrompt: DEFAULT_FEED_PROMPT,
     symbolCode: 'XAUUSD',
     granularity: 3600,
-    maxBarsWindow: 65,
+    granularities: [3600],
     interval: '4h',
     customIntervalValue: 5,
     customIntervalUnit: 'minutes',
@@ -134,6 +142,30 @@ export function getDefaultFeedSettings(): FeedMappingSettings {
     autoUpdateEnabled: true,
     lastAutoRunAt: null,
   };
+}
+
+export function normalizeGranularities(list?: unknown, fallback?: unknown): number[] {
+  const validValues = new Set(FEED_TIMEFRAME_OPTIONS.map((t) => t.value));
+  const picked: number[] = [];
+  if (Array.isArray(list)) {
+    for (const raw of list) {
+      const n = Number(raw);
+      if (validValues.has(n) && !picked.includes(n)) picked.push(n);
+    }
+  }
+  if (picked.length === 0) {
+    const fb = Number(fallback);
+    if (validValues.has(fb)) picked.push(fb);
+    else picked.push(3600);
+  }
+  return picked.sort((a, b) => a - b);
+}
+
+export function formatTimeframesSummary(granularities: number[]): string {
+  const norm = normalizeGranularities(granularities);
+  return norm
+    .map((g) => FEED_TIMEFRAME_OPTIONS.find((t) => t.value === g)?.label || humanTf(undefined, g))
+    .join(', ');
 }
 
 export function clampCustomIntervalValue(value: number, unit: 'minutes' | 'hours'): number {
@@ -151,9 +183,12 @@ export function loadFeedSettings(): FeedMappingSettings {
     if (!parsed || typeof parsed !== 'object') return defaults;
     const unit: 'minutes' | 'hours' =
       parsed.customIntervalUnit === 'hours' ? 'hours' : 'minutes';
+    const granularities = normalizeGranularities(parsed.granularities, parsed.granularity);
     return {
       ...defaults,
       ...parsed,
+      granularity: granularities[0],
+      granularities,
       customIntervalUnit: unit,
       customIntervalValue: clampCustomIntervalValue(parsed.customIntervalValue, unit),
       sessions: {
@@ -161,7 +196,6 @@ export function loadFeedSettings(): FeedMappingSettings {
         london: { ...defaults.sessions.london, ...(parsed.sessions?.london || {}) },
         newyork: { ...defaults.sessions.newyork, ...(parsed.sessions?.newyork || {}) },
       },
-      maxBarsWindow: Math.max(30, Math.min(120, Number(parsed.maxBarsWindow) || 65)),
     };
   } catch {
     return defaults;
@@ -318,11 +352,11 @@ export function isScheduleDue(settings: FeedMappingSettings, nowMs: number = Dat
 export async function fetchIsolatedLiveBars(
   symbolCode: string,
   granularity: number,
-  limit: number = 90
+  limit: number = 300
 ): Promise<FeedWindowBar[]> {
   const canonical = resolveCanonicalSymbolCode(symbolCode);
   const { fetchInterval } = mapGranularityToBiquoteInterval(granularity);
-  const safeLimit = Math.max(30, Math.min(200, Math.round(limit)));
+  const safeLimit = Math.max(50, Math.min(1000, Math.round(limit)));
   const url = `/api/tradingview/history?symbol=${encodeURIComponent(canonical)}&interval=${encodeURIComponent(fetchInterval)}&limit=${safeLimit}&granularity=${granularity}`;
   const res = await fetch(url, { cache: 'no-store' });
   if (!res.ok) {
@@ -771,10 +805,10 @@ export async function generateFeedMappingItem(params: {
   const symbolInfo = resolveFeedSymbolInfo(params.symbolCode || existingItem?.symbolCode || settings.symbolCode);
   const granularity = params.granularity || existingItem?.granularity || settings.granularity || 3600;
   const tfLabel = humanTf(undefined, granularity);
-  const maxBars = Math.max(30, Math.min(120, settings.maxBarsWindow || 65));
+  const fetchLimit = 300;
 
   const [bars, liveQuote] = await Promise.all([
-    fetchIsolatedLiveBars(symbolInfo.code, granularity, Math.max(maxBars + 20, 90)),
+    fetchIsolatedLiveBars(symbolInfo.code, granularity, fetchLimit),
     fetchIsolatedLiveQuote(symbolInfo.code),
   ]);
 
@@ -782,7 +816,7 @@ export async function generateFeedMappingItem(params: {
     throw new Error(`Data candle live untuk ${symbolInfo.code} (${tfLabel}) belum mencukupi.`);
   }
 
-  const windowBars = bars.slice(-maxBars);
+  const windowBars = bars;
   const latestBar = windowBars[windowBars.length - 1];
   const refPrice = liveQuote?.price ?? latestBar.close;
   const sessionInfo = getActiveSessionLabel(settings.sessions);
@@ -883,7 +917,7 @@ export async function generateFeedMappingItem(params: {
       latestPrice: refPrice,
       priceRangeStartTime: windowBars[0].time,
       priceRangeEndTime: latestBar.time,
-      maxBarsWindow: maxBars,
+      maxBarsWindow: windowBars.length,
       rawCommands: commands.length > 0 ? commands : existingItem.rawCommands,
       setup: setup || existingItem.setup,
       keyLevels: keyLevels.length > 0 ? keyLevels : existingItem.keyLevels,
@@ -915,7 +949,7 @@ export async function generateFeedMappingItem(params: {
     latestPrice: refPrice,
     priceRangeStartTime: windowBars[0].time,
     priceRangeEndTime: latestBar.time,
-    maxBarsWindow: maxBars,
+    maxBarsWindow: windowBars.length,
     rawCommands: commands,
     setup,
     keyLevels,

@@ -103,8 +103,8 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
   const BiasIcon = biasMeta.Icon;
 
   const tabs: Array<{ id: DetailTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'analysis', label: 'Analisa Lengkap', icon: FileText },
-    { id: 'correlation', label: 'Korelasi Pasar', icon: GitCompare },
+    { id: 'analysis', label: 'Analisa', icon: FileText },
+    { id: 'correlation', label: 'Korelasi', icon: GitCompare },
     { id: 'history', label: `Riwayat (${item.revisions.length})`, icon: History },
   ];
 
@@ -122,10 +122,10 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       className="fixed inset-0 z-[120] flex flex-col bg-[#f4f5f7] dark:bg-[#0d111a] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif] overflow-hidden"
     >
-      {/* Floating Split-Capsule Header matching FeedMappingView */}
-      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-[max(10px,env(safe-area-inset-top,10px))] pb-4 bg-gradient-to-b from-[#f4f5f7] via-[#f4f5f7]/85 to-transparent dark:from-[#0d111a] dark:via-[#0d111a]/85 dark:to-transparent select-none">
+      {/* Floating Split-Capsule Header — fully transparent matching other MasterFX menus */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-4xl lg:max-w-6xl mx-auto w-full flex items-center justify-between gap-2">
-          <div className="pointer-events-auto h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 min-w-0">
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               id="btn_feed_detail_back"
@@ -137,7 +137,7 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
             </button>
             <div className="min-w-0">
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
-                {item.sessionLabel} · {item.timeframeLabel}
+                {item.timeframeLabel} · {item.sessionLabel}
               </span>
               <h1 className="text-[13px] sm:text-sm font-black tracking-tight uppercase truncate leading-tight">
                 {item.symbolCode}
@@ -151,7 +151,7 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
               id="btn_feed_detail_refresh"
               disabled={isRefreshing}
               onClick={() => onRefreshItem(item)}
-              className="h-[50px] w-[50px] rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-all disabled:opacity-60"
+              className="relative h-[50px] w-[50px] rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-all disabled:opacity-60"
               title="Perbarui Analisa Live"
               aria-label="Perbarui Analisa Live"
             >
@@ -161,7 +161,7 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
               type="button"
               id="btn_feed_detail_add_chart"
               onClick={() => onAddToChart(item)}
-              className="h-[50px] px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] border border-[#ea580c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
+              className="relative h-[50px] px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] border border-[#ea580c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
             >
               <LineChart className="w-4 h-4 shrink-0" />
               <span>Add Chart</span>
@@ -170,13 +170,13 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
         </div>
       </header>
 
-      {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-6 pt-[calc(max(10px,env(safe-area-inset-top,10px))+64px)] pb-[max(24px,env(safe-area-inset-bottom,24px))]">
+      {/* Scrollable Body — glides cleanly beneath transparent floating header */}
+      <div className="flex-1 overflow-y-auto px-3 sm:px-6 pt-[calc(max(10px,env(safe-area-inset-top,10px))+64px)] pb-[max(28px,env(safe-area-inset-bottom,28px))]">
         <div className="max-w-4xl lg:max-w-6xl mx-auto w-full space-y-4">
           {/* Primary Analysis Card */}
-          <div className="rounded-2xl bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] p-4 space-y-3">
+          <div className="rounded-2xl bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] p-4 space-y-3.5">
             {/* Author & Metadata */}
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-9 h-9 rounded-full bg-[#f4f5f7] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] flex items-center justify-center shrink-0">
                   <AiBrandIcon brand={item.modelId || item.modelName} className="w-5 h-5" />
@@ -211,7 +211,6 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
               decimals={item.decimals}
               granularity={item.granularity}
               timeframeLabel={item.timeframeLabel}
-              maxBarsWindow={item.maxBarsWindow}
               bias={item.bias}
               rawCommands={item.rawCommands}
               setup={item.setup}
@@ -259,46 +258,46 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
               <div className="space-y-4 pt-1">
                 {item.setup && (
                   <div className="rounded-xl bg-[#f8f9fb] dark:bg-[#1a1f2c] border border-[#e5e7eb] dark:border-[#2e3446] p-3.5 space-y-3">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div>
-                        <div className="text-[10.5px] font-semibold text-[#737373] dark:text-[#9ca3af]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[10.5px] font-semibold text-[#737373] dark:text-[#9ca3af] truncate">
                           Skenario Setup Trading
                         </div>
-                        <div className={`text-sm font-extrabold font-mono-num ${item.setup.side === 'BUY' ? 'text-[#089981]' : 'text-[#f23645]'}`}>
+                        <div className={`text-sm font-extrabold font-mono-num truncate ${item.setup.side === 'BUY' ? 'text-[#089981]' : 'text-[#f23645]'}`}>
                           {item.setup.orderType.replace('_', ' ')} · {item.symbolCode}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => onAddToChart(item)}
-                        className="h-9 px-3.5 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
+                        className="h-9 px-3 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap shrink-0"
                       >
-                        <Plus className="w-3.5 h-3.5" />
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
                         <span>Gambar &amp; Order</span>
                       </button>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 border-t border-[#e5e7eb] dark:border-[#2e3446]">
-                      <div>
-                        <span className="block text-[10px] text-[#737373] dark:text-[#9ca3af]">Entry</span>
-                        <span className="block text-sm font-bold font-mono-num text-[#ea580c] dark:text-[#fb923c]">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] px-3 py-2 text-center">
+                        <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">Entry</span>
+                        <span className="block text-sm font-bold font-mono-num text-[#ea580c] dark:text-[#fb923c] mt-0.5 truncate">
                           {formatPrice(item.setup.entryPrice, item.decimals)}
                         </span>
                       </div>
-                      <div>
-                        <span className="block text-[10px] text-[#737373] dark:text-[#9ca3af]">Stop Loss</span>
-                        <span className="block text-sm font-bold font-mono-num text-[#f23645]">
+                      <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] px-3 py-2 text-center">
+                        <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">Stop Loss</span>
+                        <span className="block text-sm font-bold font-mono-num text-[#f23645] mt-0.5 truncate">
                           {item.setup.stopLoss ? formatPrice(item.setup.stopLoss, item.decimals) : '—'}
                         </span>
                       </div>
-                      <div>
-                        <span className="block text-[10px] text-[#737373] dark:text-[#9ca3af]">Take Profit 1</span>
-                        <span className="block text-sm font-bold font-mono-num text-[#089981]">
+                      <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] px-3 py-2 text-center">
+                        <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">Take Profit 1</span>
+                        <span className="block text-sm font-bold font-mono-num text-[#089981] mt-0.5 truncate">
                           {item.setup.takeProfit ? formatPrice(item.setup.takeProfit, item.decimals) : '—'}
                         </span>
                       </div>
-                      <div>
-                        <span className="block text-[10px] text-[#737373] dark:text-[#9ca3af]">Risk : Reward</span>
-                        <span className="block text-sm font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5]">
+                      <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] px-3 py-2 text-center">
+                        <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">Risk : Reward</span>
+                        <span className="block text-sm font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5 truncate">
                           {item.setup.riskReward || '—'}
                         </span>
                       </div>

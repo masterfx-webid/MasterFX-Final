@@ -7607,7 +7607,15 @@ export default function App() {
         }
       }
 
-      const liveBars = await fetchIsolatedLiveBars(matched.code, item.granularity || granularity, Math.max(60, item.maxBarsWindow || 65)).catch(() => []);
+      const tfSec = Math.max(60, item.granularity || granularity || 3600);
+      const startSec = Number(item.priceRangeStartTime || 0);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const estimatedBarsFromStart =
+        startSec > 1_000_000_000 && startSec < nowSec
+          ? Math.ceil((nowSec - startSec) / tfSec) + 80
+          : 0;
+      const targetHistoryLimit = Math.min(1000, Math.max(300, estimatedBarsFromStart));
+      const liveBars = await fetchIsolatedLiveBars(matched.code, tfSec, targetHistoryLimit).catch(() => []);
       const drawCandles = liveBars.length > 0
         ? liveBars.map((b) => ({
             time: b.time,
@@ -8082,6 +8090,7 @@ export default function App() {
                 isActive={true}
                 isDarkTheme={isDark}
                 activeSymbolCode={currentSymbol.code}
+                availableSymbols={activeAvailableSymbols}
                 onAddToChart={(item) => void handleAddFeedMappingToChart(item)}
                 onOpenAiSettings={() => setIsAiSettingsOpen(true)}
               />
