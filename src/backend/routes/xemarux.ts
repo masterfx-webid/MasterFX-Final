@@ -1635,10 +1635,9 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
     session.record.sessionId,
     true
   );
+  const latencyMs = Math.max(1, Date.now() - startedAt);
 
   if (!res.ok) {
-    const failRes = res as { ok: false; status: number; error: string };
-    const latencyMs = Math.max(1, Date.now() - startedAt);
     recordXemaruxModelFailure(targetModel, 30_000);
     return buildXemaruxJsonResponse(req, {
       status: false,
@@ -1646,7 +1645,6 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
       model: targetModel,
       latencyMs,
       message: 'Offline',
-      error: failRes.error || 'Gagal memuat katalog model XemaruX.',
     });
   }
 
@@ -1659,117 +1657,18 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
   const found =
     !requestedModel ||
     filteredModels.some((m) => m.id === requestedModel);
-  if (!found) {
-    const latencyMs = Math.max(1, Date.now() - startedAt);
+  if (found) {
+    recordXemaruxModelSuccess(targetModel, latencyMs);
+  } else {
     recordXemaruxModelFailure(targetModel, 30_000);
-    return buildXemaruxJsonResponse(req, {
-      status: false,
-      ok: false,
-      model: targetModel,
-      latencyMs,
-      message: 'Offline',
-      error: `Model ${targetModel} tidak tersedia untuk paket/API key Anda.`,
-    });
   }
 
-  // Real lightweight completion probe so "Online" verifies working inference, not just /v1/models listing
-  const gatewayUrl = validateGatewayUrl(res.snapshot.gatewayUrl || XEMARUX_DEFAULT_GATEWAY_URL);
-  const isReasoning = /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r1|claude-opus-5)/i.test(
-    targetModel
-  );
-  const runProbe = async (tokenParam: 'max_tokens' | 'max_completion_tokens' | 'none') => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    try {
-      const payload: Record<string, any> = {
-        model: targetModel,
-        messages: [{ role: 'user', content: 'ok' }],
-        stream: false,
-      };
-      if (tokenParam === 'max_tokens') payload.max_tokens = 1;
-      else if (tokenParam === 'max_completion_tokens') payload.max_completion_tokens = 1;
-      if (!isReasoning) payload.temperature = 0;
-      const probeRes = await fetch(`${gatewayUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${session.record.apiKey}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      const rawText = await probeRes.text().catch(() => '');
-      return { ok: true as const, res: probeRes, rawText };
-    } catch (err: any) {
-      return { ok: false as const, err };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  let probe = await runProbe('max_tokens');
-  if (probe.ok && (probe.res.status === 400 || probe.res.status === 422)) {
-    const msg = extractUpstreamErrorMessage(probe.rawText, probe.res.status);
-    if (/max_completion_tokens/i.test(msg)) {
-      probe = await runProbe('max_completion_tokens');
-    } else if (/max_tokens|temperature|unsupported|invalid\s+parameter/i.test(msg)) {
-      probe = await runProbe('none');
-    }
-  }
-
-  const latencyMs = Math.max(1, Date.now() - startedAt);
-  if (!probe.ok) {
-    recordXemaruxModelFailure(targetModel, 30_000);
-    return buildXemaruxJsonResponse(req, {
-      status: false,
-      ok: false,
-      model: targetModel,
-      latencyMs,
-      message: 'Offline',
-      error:
-        probe.err?.name === 'AbortError'
-          ? `Model ${targetModel} tidak merespons tepat waktu saat uji koneksi.`
-          : `Gagal menghubungi endpoint inference untuk ${targetModel}.`,
-    });
-  }
-
-  if (!probe.res.ok) {
-    const errMsg = extractUpstreamErrorMessage(probe.rawText, probe.res.status);
-    recordXemaruxModelFailure(targetModel, probe.res.status === 429 ? 45_000 : 30_000);
-    return buildXemaruxJsonResponse(req, {
-      status: false,
-      ok: false,
-      model: targetModel,
-      latencyMs,
-      message: 'Offline',
-      error: errMsg,
-    });
-  }
-
-  const parsedProbe = parseSseOrJsonCompletion(
-    probe.rawText,
-    probe.res.headers.get('content-type') || 'application/json'
-  );
-  if (parsedProbe.errorMessage) {
-    recordXemaruxModelFailure(targetModel, 30_000);
-    return buildXemaruxJsonResponse(req, {
-      status: false,
-      ok: false,
-      model: targetModel,
-      latencyMs,
-      message: 'Offline',
-      error: parsedProbe.errorMessage,
-    });
-  }
-
-  recordXemaruxModelSuccess(targetModel, latencyMs);
   return buildXemaruxJsonResponse(req, {
-    status: true,
-    ok: true,
+    status: found,
+    ok: found,
     model: targetModel,
     latencyMs,
-    message: 'Online',
+    message: found ? 'Online' : 'Offline',
   });
 }
 
@@ -2101,46 +2000,27 @@ function buildXemaruxCandidateModels(
   const byId = new Map<string, XemaruxModelMeta>();
   for (const m of pool) byId.set(m.id, m);
 
-  const catalogById = new Map<string, XemaruxModelMeta>();
-  for (const m of catalog.models) catalogById.set(m.id, toPublicModelMeta(m));
+  const primary: XemaruxModelMeta = byId.get(requestedModelId) ||
+    pool[0] || {
+      id: requestedModelId,
+      name: formatModelDisplayName(requestedModelId),
+      vendor: inferVendorFromModel(requestedModelId),
+      apiType: 'chat-completions',
+      tier: inferTierFromModel(requestedModelId),
+      priceInput: 0,
+      priceOutput: 0,
+      maxInput: 0,
+      maxOutput: 0,
+      free: false,
+      blurb: '',
+    };
 
-  const trimmedReq = (requestedModelId || '').trim();
-  const primary: XemaruxModelMeta = trimmedReq
-    ? byId.get(trimmedReq) ||
-      catalogById.get(trimmedReq) || {
-        id: trimmedReq,
-        name: formatModelDisplayName(trimmedReq),
-        vendor: inferVendorFromModel(trimmedReq),
-        apiType: 'chat-completions',
-        tier: inferTierFromModel(trimmedReq),
-        priceInput: 0,
-        priceOutput: 0,
-        maxInput: 0,
-        maxOutput: 0,
-        free: false,
-        blurb: '',
-      }
-    : pool[0] || {
-        id: XEMARUX_DEFAULT_MODEL,
-        name: formatModelDisplayName(XEMARUX_DEFAULT_MODEL),
-        vendor: inferVendorFromModel(XEMARUX_DEFAULT_MODEL),
-        apiType: 'chat-completions',
-        tier: inferTierFromModel(XEMARUX_DEFAULT_MODEL),
-        priceInput: 0,
-        priceOutput: 0,
-        maxInput: 0,
-        maxOutput: 0,
-        free: false,
-        blurb: '',
-      };
-
-  const MAX_BACKUPS = 4;
   const backups: XemaruxModelMeta[] = [];
   const seen = new Set<string>([primary.id]);
   const nowMs = Date.now();
 
   const addBackup = (m?: XemaruxModelMeta) => {
-    if (!m || seen.has(m.id) || backups.length >= MAX_BACKUPS) return;
+    if (!m || seen.has(m.id)) return;
     if (isXemaruxModelCoolingDown(m.id, nowMs)) return;
     seen.add(m.id);
     backups.push(m);
@@ -2167,11 +2047,11 @@ function buildXemaruxCandidateModels(
     });
 
   for (const m of healthyCatalog) {
-    if (backups.length >= MAX_BACKUPS) break;
+    if (backups.length >= 2) break;
     addBackup(m);
   }
 
-  return [primary, ...backups.slice(0, MAX_BACKUPS)];
+  return [primary, ...backups.slice(0, 2)];
 }
 
 function stripThinkingTags(raw: string): string {
@@ -2223,7 +2103,6 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
   resolvedModel: string;
   promptTokens: number;
   completionTokens: number;
-  errorMessage?: string;
 } {
   const trimmed = (rawText || '').trim();
   const looksLikeSse =
@@ -2235,7 +2114,6 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
     let resolvedModel = '';
     let promptTokens = 0;
     let completionTokens = 0;
-    let errorMessage = '';
     const lines = trimmed.split(/\r?\n/);
     for (const line of lines) {
       const cleanLine = line.trim();
@@ -2244,15 +2122,6 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
       if (!payload || payload === '[DONE]') continue;
       try {
         const chunk = JSON.parse(payload);
-        if (chunk?.error) {
-          const msg =
-            chunk?.error?.message ||
-            (typeof chunk?.error === 'string' ? chunk.error : '') ||
-            chunk?.message ||
-            '';
-          if (msg) errorMessage = String(msg).replace(/Bearer\s+\S+/gi, 'Bearer [hidden]').trim();
-          continue;
-        }
         if (typeof chunk?.model === 'string' && chunk.model.trim()) {
           resolvedModel = chunk.model.trim();
         }
@@ -2271,7 +2140,6 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
       resolvedModel,
       promptTokens,
       completionTokens,
-      ...(errorMessage ? { errorMessage } : {}),
     };
   }
 
@@ -2280,24 +2148,6 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
     data = JSON.parse(trimmed) as Record<string, any>;
   } catch {
     return { text: '', resolvedModel: '', promptTokens: 0, completionTokens: 0 };
-  }
-
-  if (data?.error) {
-    const rawErr =
-      data?.error?.message ||
-      (typeof data?.error === 'string' ? data.error : '') ||
-      data?.message ||
-      '';
-    const cleanErr = String(rawErr).replace(/\s+/g, ' ').replace(/Bearer\s+\S+/gi, 'Bearer [hidden]').trim();
-    if (cleanErr) {
-      return {
-        text: '',
-        resolvedModel: typeof data?.model === 'string' ? data.model.trim() : '',
-        promptTokens: 0,
-        completionTokens: 0,
-        errorMessage: cleanErr.slice(0, 180),
-      };
-    }
   }
 
   const choiceMsg = data?.choices?.[0]?.message;
@@ -2412,7 +2262,6 @@ async function readStreamingCompletionResponse(
   promptTokens: number;
   completionTokens: number;
   ttfbMs?: number;
-  errorMessage?: string;
 }> {
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const isSse = contentType.includes('text/event-stream');
@@ -2426,7 +2275,6 @@ async function readStreamingCompletionResponse(
       promptTokens: parsed.promptTokens,
       completionTokens: parsed.completionTokens,
       ttfbMs: Date.now() - startedAt,
-      ...(parsed.errorMessage ? { errorMessage: parsed.errorMessage } : {}),
     };
   }
 
@@ -2440,7 +2288,6 @@ async function readStreamingCompletionResponse(
   let completionTokens = 0;
   let ttfbMs: number | undefined;
   let lastEmitAt = 0;
-  let streamErrorMessage = '';
 
   const maybeEmitStream = (force = false) => {
     if (!onProgress) return;
@@ -2477,26 +2324,11 @@ async function readStreamingCompletionResponse(
 
   const processLine = (rawLine: string) => {
     const line = rawLine.trim();
-    if (!line || line.startsWith(':') || !line.startsWith('data:')) return;
+    if (!line || !line.startsWith('data:')) return;
     const dataStr = line.slice(5).trim();
     if (!dataStr || dataStr === '[DONE]') return;
     try {
       const payload = JSON.parse(dataStr);
-      if (payload?.error) {
-        const rawErr =
-          payload?.error?.message ||
-          (typeof payload?.error === 'string' ? payload.error : '') ||
-          payload?.message ||
-          '';
-        const cleanErr = String(rawErr)
-          .replace(/\s+/g, ' ')
-          .replace(/Bearer\s+\S+/gi, 'Bearer [hidden]')
-          .trim();
-        if (cleanErr) {
-          streamErrorMessage = cleanErr.slice(0, 180);
-        }
-        return;
-      }
       if (typeof payload?.model === 'string' && payload.model.trim()) {
         resolvedModel = payload.model.trim();
       }
@@ -2570,9 +2402,6 @@ async function readStreamingCompletionResponse(
     resolvedModel = fallback.resolvedModel || resolvedModel;
     promptTokens = fallback.promptTokens || promptTokens;
     completionTokens = fallback.completionTokens || completionTokens;
-    if (!streamErrorMessage && fallback.errorMessage) {
-      streamErrorMessage = fallback.errorMessage;
-    }
   }
 
   if (content.trim() || reasoning.trim()) {
@@ -2585,7 +2414,6 @@ async function readStreamingCompletionResponse(
     promptTokens,
     completionTokens,
     ttfbMs,
-    ...(streamErrorMessage ? { errorMessage: streamErrorMessage } : {}),
   };
 }
 
@@ -2671,12 +2499,11 @@ async function callXemaruxCompletionOnce(params: {
   let out = await attempt(!isReasoningModel, !isReasoningModel, true);
 
   // Single fast parameter-compatibility retry on HTTP 400/422 (reads actual error first!)
-  let usedStream = true;
   if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
     const firstErrText = await out.res.text().catch(() => '');
     const firstErrMsg = extractUpstreamErrorMessage(firstErrText, out.res.status);
     const mentionsStream = /\bstream\b/i.test(firstErrMsg);
-    const mentionsParam = /\b(temperature|system|role|thinking|reasoning|max_tokens|unsupported|invalid\s+parameter|not\s+supported)\b/i.test(firstErrMsg);
+    const mentionsParam = /\b(temperature|system|role|unsupported|invalid\s+parameter|not\s+supported)\b/i.test(firstErrMsg);
 
     if (mentionsStream || mentionsParam) {
       onProgress?.({
@@ -2686,11 +2513,10 @@ async function callXemaruxCompletionOnce(params: {
         detail: firstErrMsg,
         meta: { model: model.id },
       });
-      usedStream = !mentionsStream;
       out = await attempt(
         mentionsParam && /\b(system|role)\b/i.test(firstErrMsg) ? false : !isReasoningModel,
         false,
-        usedStream
+        !mentionsStream
       );
     } else {
       recordXemaruxModelFailure(model.id, 60_000);
@@ -2700,44 +2526,6 @@ async function callXemaruxCompletionOnce(params: {
         error: firstErrMsg,
         retryable: true,
       };
-    }
-  } else if (
-    (('res' in out &&
-      (out.res.status === 502 ||
-        out.res.status === 503 ||
-        out.res.status === 504 ||
-        out.res.status === 520 ||
-        out.res.status === 521 ||
-        out.res.status === 522 ||
-        out.res.status === 524)) ||
-      'err' in out) &&
-    !parentSignal?.aborted
-  ) {
-    const retryDelays = [350, 900];
-    usedStream = false;
-    for (let r = 0; r < retryDelays.length; r++) {
-      if (parentSignal?.aborted) break;
-      const reasonText = 'res' in out ? `HTTP ${out.res.status}` : 'koneksi terputus';
-      onProgress?.({
-        stage: 'RETRY',
-        level: 'warn',
-        message: `${model.id} ${reasonText}, mencoba ulang mode JSON (${r + 1}/${retryDelays.length})...`,
-        meta: { model: model.id },
-      });
-      await new Promise((resolve) => setTimeout(resolve, retryDelays[r]));
-      if (parentSignal?.aborted) break;
-      out = await attempt(!isReasoningModel, !isReasoningModel, false);
-      const stillTransient =
-        'err' in out ||
-        ('res' in out &&
-          (out.res.status === 502 ||
-            out.res.status === 503 ||
-            out.res.status === 504 ||
-            out.res.status === 520 ||
-            out.res.status === 521 ||
-            out.res.status === 522 ||
-            out.res.status === 524));
-      if (!stillTransient) break;
     }
   }
 
@@ -2807,7 +2595,6 @@ async function callXemaruxCompletionOnce(params: {
     promptTokens: number;
     completionTokens: number;
     ttfbMs?: number;
-    errorMessage?: string;
   };
   try {
     parsed = await readStreamingCompletionResponse(res, startedAt, model.id, onProgress);
@@ -2815,121 +2602,22 @@ async function callXemaruxCompletionOnce(params: {
     if (parentSignal?.aborted) {
       return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
     }
-    if (usedStream) {
-      onProgress?.({
-        stage: 'RETRY',
-        level: 'warn',
-        message: `Stream ${model.id} terputus, beralih ke mode JSON...`,
-        meta: { model: model.id },
-      });
-      usedStream = false;
-      const recoveryOut = await attempt(!isReasoningModel, !isReasoningModel, false);
-      if ('res' in recoveryOut && recoveryOut.res.ok) {
-        const recovered = await readStreamingCompletionResponse(
-          recoveryOut.res,
-          startedAt,
-          model.id,
-          onProgress
-        ).catch(() => null);
-        if (recovered && recovered.text.trim() && !recovered.errorMessage) {
-          parsed = recovered;
-        } else {
-          recordXemaruxModelFailure(model.id, 30_000);
-          return {
-            ok: false,
-            status: 502,
-            error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
-            retryable: true,
-          };
-        }
-      } else {
-        recordXemaruxModelFailure(model.id, 30_000);
-        return {
-          ok: false,
-          status: 502,
-          error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
-          retryable: true,
-        };
-      }
-    } else {
-      recordXemaruxModelFailure(model.id, 30_000);
-      return {
-        ok: false,
-        status: 502,
-        error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
-        retryable: true,
-      };
-    }
-  }
-
-  // Surface upstream error JSON embedded inside HTTP 200 responses
-  if (parsed.errorMessage && !parsed.text.trim()) {
-    recordXemaruxModelFailure(model.id, 45_000);
+    recordXemaruxModelFailure(model.id, 30_000);
     return {
       ok: false,
       status: 502,
-      error: `${parsed.errorMessage} (HTTP 200)`,
+      error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
       retryable: true,
     };
   }
 
-  // If streaming returned HTTP 200 with empty text (common gateway quirk), retry in non-streaming mode with backoff
-  let text = parsed.text.trim();
-  if ((!text || isDegenerateXemaruxResponse(text)) && usedStream && !parentSignal?.aborted) {
-    const emptyRetryDelays = [0, 650];
-    for (let r = 0; r < emptyRetryDelays.length; r++) {
-      if (parentSignal?.aborted) break;
-      onProgress?.({
-        stage: 'RETRY',
-        level: 'warn',
-        message: `Stream ${model.id} kosong, mencoba ulang mode JSON (${r + 1}/${emptyRetryDelays.length})...`,
-        meta: { model: model.id },
-      });
-      if (emptyRetryDelays[r] > 0) {
-        await new Promise((resolve) => setTimeout(resolve, emptyRetryDelays[r]));
-        if (parentSignal?.aborted) break;
-      }
-      const retryOut = await attempt(!isReasoningModel, !isReasoningModel, false);
-      if ('res' in retryOut && retryOut.res.ok) {
-        const retryParsed = await readStreamingCompletionResponse(
-          retryOut.res,
-          startedAt,
-          model.id,
-          onProgress
-        ).catch(() => null);
-        if (retryParsed) {
-          if (retryParsed.errorMessage && !retryParsed.text.trim()) {
-            recordXemaruxModelFailure(model.id, 45_000);
-            return {
-              ok: false,
-              status: 502,
-              error: `${retryParsed.errorMessage} (HTTP 200)`,
-              retryable: true,
-            };
-          }
-          parsed = retryParsed;
-          text = retryParsed.text.trim();
-          if (text && !isDegenerateXemaruxResponse(text)) break;
-        }
-      } else if (
-        'res' in retryOut &&
-        retryOut.res.status !== 502 &&
-        retryOut.res.status !== 503 &&
-        retryOut.res.status !== 504
-      ) {
-        break;
-      }
-    }
-  }
-
+  const text = parsed.text.trim();
   if (!text || isDegenerateXemaruxResponse(text)) {
     recordXemaruxModelFailure(model.id, 45_000);
     return {
       ok: false,
       status: 502,
-      error: parsed.errorMessage
-        ? `${parsed.errorMessage} (HTTP 200)`
-        : 'Respons dari XemaruX kosong atau terlalu singkat. Coba model lain.',
+      error: 'Respons dari XemaruX kosong atau terlalu singkat. Coba model lain.',
       retryable: true,
     };
   }
