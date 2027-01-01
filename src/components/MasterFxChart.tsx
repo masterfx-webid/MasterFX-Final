@@ -2689,6 +2689,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     const aiCameraActionLabelRef = useRef<AiCameraActionLabel | null>(null);
     const aiSparkParticlesRef = useRef<AiSparkParticle[]>([]);
     const aiDrawingRafRef = useRef<number | null>(null);
+    const isSameSymbolId = (a?: string | null, b?: string | null): boolean =>
+      String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
     useEffect(() => {
       if (!isDraggingStrokeRef.current) {
         penStrokesRef.current = penStrokes;
@@ -2803,9 +2805,18 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       if (penCanvasRafRef.current !== null) return;
       penCanvasRafRef.current = requestAnimationFrame(() => {
         penCanvasRafRef.current = null;
-        renderPenCanvasRef.current?.();
+        try {
+          renderPenCanvasRef.current?.();
+        } catch (err) {
+          console.error('[MasterFxChart] renderPenCanvas error:', err);
+        }
       });
     }, []);
+
+    // Guarantee pen canvas always repaints after any penStrokes update (including when market is TUTUP)
+    useEffect(() => {
+      schedulePenCanvasRender();
+    }, [penStrokes, schedulePenCanvasRender]);
 
     useEffect(() => {
       return () => {
@@ -3176,21 +3187,21 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             return { x: coord.x, y: coord.y };
           }
         }
-        let px = pt.x;
-        let py = pt.y;
-        if (typeof pt.time === 'number') {
+        let px = Number.isFinite(pt.x) ? pt.x : 0;
+        let py = Number.isFinite(pt.y) ? pt.y : 0;
+        if (typeof pt.time === 'number' && Number.isFinite(pt.time)) {
           const cx = chartTimeToCoordX(pt.time);
-          if (cx !== null && typeof cx === 'number' && !isNaN(cx)) {
+          if (cx !== null && typeof cx === 'number' && Number.isFinite(cx)) {
             px = cx;
-          } else if (overridePointToCoord) {
-            const coord = overridePointToCoord(pt.time, pt.price ?? 0);
-            if (coord) px = coord.x;
+          } else if (overridePointToCoord && typeof pt.price === 'number' && Number.isFinite(pt.price)) {
+            const coord = overridePointToCoord(pt.time, pt.price);
+            if (coord && Number.isFinite(coord.x)) px = coord.x;
           }
         }
-        if (series && typeof pt.price === 'number') {
+        if (series && typeof pt.price === 'number' && Number.isFinite(pt.price)) {
           try {
             const cy = series.priceToCoordinate(pt.price);
-            if (typeof cy === 'number' && !isNaN(cy)) py = cy;
+            if (typeof cy === 'number' && Number.isFinite(cy)) py = cy;
           } catch {}
         }
         return { x: px, y: py };
@@ -9742,7 +9753,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const hasCrosshairOrSnap = activeCrosshairRef.current !== null || snapIndicatorRef.current !== null;
       const hasAiAnim =
         Boolean(aiDrawingAnimRef.current?.active) &&
-        aiDrawingAnimRef.current?.symbolId === symbolInfoRef.current.id;
+        isSameSymbolId(aiDrawingAnimRef.current?.symbolId, symbolInfoRef.current.id);
       const hasOverlayContent = hasStrokes || hasCrosshairOrSnap || hasAiAnim;
       const prevMetrics = penSurfaceMetricsRef.current;
 
@@ -10024,7 +10035,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       const activeAiAnim =
         aiDrawingAnimRef.current &&
         aiDrawingAnimRef.current.active &&
-        aiDrawingAnimRef.current.symbolId === symbolInfoRef.current.id
+        isSameSymbolId(aiDrawingAnimRef.current.symbolId, symbolInfoRef.current.id)
           ? aiDrawingAnimRef.current
           : null;
       const aiNowMs = activeAiAnim ? performance.now() : 0;
@@ -10033,66 +10044,94 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         ? new Set(activeAiAnim.items.map((it) => it.stroke.id))
         : null;
 
+      const singlePointAnnotationIds = new Set([
+        'text',
+        'anchored_text',
+        'note',
+        'callout',
+        'comment',
+        'price_label',
+        'table',
+        'pin',
+        'flag',
+        'signpost',
+        'arrow_up',
+        'arrow_down',
+      ]);
+
       penCanvasStrokeIds.forEach((strokeId) => {
         const stroke = strokeById.get(strokeId);
         if (!stroke) return;
-        if (activeAiAnim && activeAiAnimIdSet?.has(stroke.id)) {
-          // For ai_sandbox diagrams, animate each individual primitive sequentially step-by-step
-          if (stroke.toolId === 'ai_sandbox' && Array.isArray(stroke.sandboxShapes) && stroke.sandboxShapes.length > 0) {
-            drawPenStroke(
-              ctx,
-              stroke,
-              chart,
-              series,
-              affine,
-              metrics.dpr,
-              undefined,
-              undefined,
-              (shIdx) => getAiAnimSandboxShapeProgress(activeAiAnim, stroke.id, shIdx, aiNowMs)
-            );
-            return;
-          }
-          const progress = getAiAnimStrokeProgress(activeAiAnim, stroke.id, aiNowMs);
-          if (progress <= 0.002) return;
-          if (progress < 0.998) {
-            const rawP0 = stroke.points[0] ? resolveStrokePointScreen(stroke.points[0], series) : null;
-            const rawP1 =
-              stroke.points.length > 1
-                ? resolveStrokePointScreen(stroke.points[stroke.points.length - 1], series)
-                : null;
-            const projPair =
-              rawP0 && rawP1
-                ? applyAiForwardProjectionToPoints(stroke, [rawP0, rawP1], chart)
-                : null;
-            const p0 = projPair ? projPair[0] : rawP0;
-            const p1 = projPair ? projPair[1] : rawP1;
-            ctx.save();
-            ctx.beginPath();
-            if (stroke.toolId === 'horizontal') {
-              ctx.rect(0, 0, Math.max(24, chartDrawWidth * progress), height);
-            } else if (stroke.toolId === 'horizontal_ray' && p0) {
-              const startX = Math.max(0, p0.x);
-              const revealW = Math.max(2, (chartDrawWidth - startX) * progress);
-              ctx.rect(startX - 4, 0, revealW + 8, height);
-            } else if (p0 && p1) {
-              const minX = Math.min(p0.x, p1.x);
-              const maxX = Math.max(p0.x, p1.x);
-              const spanW = Math.max(40, maxX - minX);
-              const revealRight = p0.x <= p1.x ? minX + spanW * progress : maxX;
-              const revealLeft = p0.x <= p1.x ? minX - 18 : maxX - spanW * progress - 18;
-              ctx.rect(revealLeft, 0, Math.max(6, revealRight - revealLeft + 24), height);
-            } else {
-              ctx.rect(0, 0, chartDrawWidth, height);
-              ctx.globalAlpha = Math.max(0.15, progress);
+        ctx.save();
+        try {
+          if (activeAiAnim && activeAiAnimIdSet?.has(stroke.id)) {
+            // For ai_sandbox diagrams, animate each individual primitive sequentially step-by-step
+            if (stroke.toolId === 'ai_sandbox' && Array.isArray(stroke.sandboxShapes) && stroke.sandboxShapes.length > 0) {
+              drawPenStroke(
+                ctx,
+                stroke,
+                chart,
+                series,
+                affine,
+                metrics.dpr,
+                undefined,
+                undefined,
+                (shIdx) => getAiAnimSandboxShapeProgress(activeAiAnim, stroke.id, shIdx, aiNowMs)
+              );
+              return;
             }
-            ctx.clip();
-            ctx.globalAlpha = Math.max(0.28, Math.min(1, 0.35 + progress * 0.65));
-            drawPenStroke(ctx, stroke, chart, series, affine, metrics.dpr);
-            ctx.restore();
-            return;
+            const progress = getAiAnimStrokeProgress(activeAiAnim, stroke.id, aiNowMs);
+            if (progress <= 0.002) return;
+            if (progress < 0.998) {
+              const rawP0 = stroke.points[0] ? resolveStrokePointScreen(stroke.points[0], series) : null;
+              const rawP1 =
+                stroke.points.length > 1
+                  ? resolveStrokePointScreen(stroke.points[stroke.points.length - 1], series)
+                  : null;
+              const projPair =
+                rawP0 && rawP1
+                  ? applyAiForwardProjectionToPoints(stroke, [rawP0, rawP1], chart)
+                  : null;
+              const p0 = projPair ? projPair[0] : rawP0;
+              const p1 = projPair ? projPair[1] : rawP1;
+              ctx.beginPath();
+              if (stroke.toolId === 'horizontal') {
+                ctx.rect(0, 0, Math.max(24, chartDrawWidth * progress), height);
+              } else if (stroke.toolId === 'horizontal_ray' && p0 && Number.isFinite(p0.x)) {
+                const startX = Math.max(0, p0.x);
+                const revealW = Math.max(2, (chartDrawWidth - startX) * progress);
+                ctx.rect(startX - 4, 0, revealW + 8, height);
+              } else if (
+                stroke.toolId &&
+                singlePointAnnotationIds.has(stroke.toolId)
+              ) {
+                ctx.rect(0, 0, chartDrawWidth, height);
+                ctx.globalAlpha = Math.max(0.15, progress);
+              } else if (p0 && p1 && Number.isFinite(p0.x) && Number.isFinite(p1.x)) {
+                let minX = Math.min(p0.x, p1.x);
+                let maxX = Math.max(p0.x, p1.x);
+                if (stroke.extendLeft) minX = Math.min(minX, 0);
+                if (stroke.extendRight) maxX = Math.max(maxX, chartDrawWidth);
+                const spanW = Math.max(40, maxX - minX);
+                const revealRight = p0.x <= p1.x ? minX + spanW * progress : maxX;
+                const revealLeft = p0.x <= p1.x ? minX - 18 : maxX - spanW * progress - 18;
+                ctx.rect(revealLeft, 0, Math.max(6, revealRight - revealLeft + 24), height);
+              } else {
+                ctx.rect(0, 0, chartDrawWidth, height);
+                ctx.globalAlpha = Math.max(0.15, progress);
+              }
+              ctx.clip();
+              ctx.globalAlpha = Math.max(0.28, Math.min(1, 0.35 + progress * 0.65));
+              drawPenStroke(ctx, stroke, chart, series, affine, metrics.dpr);
+              return;
+            }
           }
+          drawPenStroke(ctx, stroke, chart, series, affine, metrics.dpr);
+        } catch (err) {
+          console.error('[MasterFxChart] drawPenStroke failed:', stroke.id, stroke.toolId, err);
+        } finally {
+          ctx.restore();
         }
-        drawPenStroke(ctx, stroke, chart, series, affine, metrics.dpr);
       });
 
       if (smcCanvasTokens.some((t) => t.startsWith('stroke:')) && isDraggingStrokeRef.current) {
@@ -10169,81 +10208,90 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       if (activeAiAnim) {
         const isDarkAi =
           chartSettingsRef.current.theme === 'dark' || chartSettingsRef.current.theme === 'black';
-        const stillRunning = renderAiDrawingAnimationOverlay({
-          ctx,
-          anim: activeAiAnim,
-          nowMs: aiNowMs,
-          chartDrawWidth,
-          chartDrawHeight: height,
-          isDark: isDarkAi,
-          particles: aiSparkParticlesRef.current,
-          cameraActionLabel: aiCameraActionLabelRef.current,
-          resolvePointScreen: (stroke, ptIndex) => {
-            const pt = stroke.points[ptIndex];
-            if (!pt) return null;
-            return resolveStrokePointScreen(pt, series);
-          },
-          resolvePriceY: (price) => {
-            if (!series) return null;
-            try {
-              const y = series.priceToCoordinate(price);
-              return typeof y === 'number' && Number.isFinite(y) ? y : null;
-            } catch {
-              return null;
-            }
-          },
-          resolveSandboxShapeAnchor: (stroke, shapeIndex) => {
-            const sh = stroke.sandboxShapes?.[shapeIndex];
-            if (!sh || !sh.points || sh.points.length === 0) return null;
-            const resolveAnchorPt = (a: { time?: number | null; price: number }) =>
-              resolveStrokePointScreen(
-                { x: 0, y: 0, time: a.time ?? null, price: a.price, logical: null },
-                series
-              );
-            const a0 = sh.points[0];
-            const p0 = resolveAnchorPt(a0);
-            if (!p0) return null;
-            if (sh.kind === 'level') {
-              const hasStartTime = typeof a0.time === 'number' && a0.time > 0;
-              const p1 = sh.points.length >= 2 ? resolveAnchorPt(sh.points[1]) : null;
-              const rawX0 = p1 ? Math.min(p0.x, p1.x) : p0.x;
-              const rawX1 = p1 ? Math.max(p0.x, p1.x) : p0.x + 120;
-              const xStart = sh.extendLeft || !hasStartTime ? 12 : rawX0;
-              const xEnd =
-                sh.extendRight === false
-                  ? Math.max(xStart + 8, Math.min(chartDrawWidth - 12, rawX1))
-                  : chartDrawWidth - 18;
-              return { x0: xStart, y0: p0.y, x1: xEnd, y1: p0.y, isBox: false };
-            }
-            if (sh.kind === 'text' || sh.kind === 'badge' || sh.kind === 'callout' || sh.points.length < 2) {
-              return { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y, isBox: false, isPoint: true };
-            }
-            const pLast = resolveAnchorPt(sh.points[sh.points.length - 1]);
-            if (!pLast) {
-              return { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y, isBox: false, isPoint: true };
-            }
-            if (sh.kind === 'zone' || sh.kind === 'rect') {
-              const xMin = Math.min(p0.x, pLast.x);
-              const xMax = Math.max(p0.x, pLast.x);
-              return { x0: xMin, y0: p0.y, x1: xMax, y1: pLast.y, isBox: true };
-            }
-            if (sh.kind === 'ray' || sh.extendRight) {
-              const dx = pLast.x - p0.x;
-              const dy = pLast.y - p0.y;
-              let ex = pLast.x;
-              let ey = pLast.y;
-              if (Math.abs(dx) > 0.5) {
-                const t = dx > 0 ? (chartDrawWidth - p0.x) / dx : (0 - p0.x) / dx;
-                if (t > 1) {
-                  ex = p0.x + dx * t;
-                  ey = p0.y + dy * t;
-                }
+        let stillRunning = false;
+        ctx.save();
+        try {
+          stillRunning = renderAiDrawingAnimationOverlay({
+            ctx,
+            anim: activeAiAnim,
+            nowMs: aiNowMs,
+            chartDrawWidth,
+            chartDrawHeight: height,
+            isDark: isDarkAi,
+            particles: aiSparkParticlesRef.current,
+            cameraActionLabel: aiCameraActionLabelRef.current,
+            resolvePointScreen: (stroke, ptIndex) => {
+              const pt = stroke.points[ptIndex];
+              if (!pt) return null;
+              return resolveStrokePointScreen(pt, series);
+            },
+            resolvePriceY: (price) => {
+              if (!series) return null;
+              try {
+                const y = series.priceToCoordinate(price);
+                return typeof y === 'number' && Number.isFinite(y) ? y : null;
+              } catch {
+                return null;
               }
-              return { x0: p0.x, y0: p0.y, x1: ex, y1: ey, isBox: false };
-            }
-            return { x0: p0.x, y0: p0.y, x1: pLast.x, y1: pLast.y, isBox: false };
-          },
-        });
+            },
+            resolveSandboxShapeAnchor: (stroke, shapeIndex) => {
+              const sh = stroke.sandboxShapes?.[shapeIndex];
+              if (!sh || !sh.points || sh.points.length === 0) return null;
+              const resolveAnchorPt = (a: { time?: number | null; price: number }) =>
+                resolveStrokePointScreen(
+                  { x: 0, y: 0, time: a.time ?? null, price: a.price, logical: null },
+                  series
+                );
+              const a0 = sh.points[0];
+              const p0 = resolveAnchorPt(a0);
+              if (!p0) return null;
+              if (sh.kind === 'level') {
+                const hasStartTime = typeof a0.time === 'number' && a0.time > 0;
+                const p1 = sh.points.length >= 2 ? resolveAnchorPt(sh.points[1]) : null;
+                const rawX0 = p1 ? Math.min(p0.x, p1.x) : p0.x;
+                const rawX1 = p1 ? Math.max(p0.x, p1.x) : p0.x + 120;
+                const xStart = sh.extendLeft || !hasStartTime ? 12 : rawX0;
+                const xEnd =
+                  sh.extendRight === false
+                    ? Math.max(xStart + 8, Math.min(chartDrawWidth - 12, rawX1))
+                    : chartDrawWidth - 18;
+                return { x0: xStart, y0: p0.y, x1: xEnd, y1: p0.y, isBox: false };
+              }
+              if (sh.kind === 'text' || sh.kind === 'badge' || sh.kind === 'callout' || sh.points.length < 2) {
+                return { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y, isBox: false, isPoint: true };
+              }
+              const pLast = resolveAnchorPt(sh.points[sh.points.length - 1]);
+              if (!pLast) {
+                return { x0: p0.x, y0: p0.y, x1: p0.x, y1: p0.y, isBox: false, isPoint: true };
+              }
+              if (sh.kind === 'zone' || sh.kind === 'rect') {
+                const xMin = Math.min(p0.x, pLast.x);
+                const xMax = Math.max(p0.x, pLast.x);
+                return { x0: xMin, y0: p0.y, x1: xMax, y1: pLast.y, isBox: true };
+              }
+              if (sh.kind === 'ray' || sh.extendRight) {
+                const dx = pLast.x - p0.x;
+                const dy = pLast.y - p0.y;
+                let ex = pLast.x;
+                let ey = pLast.y;
+                if (Math.abs(dx) > 0.5) {
+                  const t = dx > 0 ? (chartDrawWidth - p0.x) / dx : (0 - p0.x) / dx;
+                  if (t > 1) {
+                    ex = p0.x + dx * t;
+                    ey = p0.y + dy * t;
+                  }
+                }
+                return { x0: p0.x, y0: p0.y, x1: ex, y1: ey, isBox: false };
+              }
+              return { x0: p0.x, y0: p0.y, x1: pLast.x, y1: pLast.y, isBox: false };
+            },
+          });
+        } catch (err) {
+          console.error('[MasterFxChart] renderAiDrawingAnimationOverlay error:', err);
+          stillRunning = false;
+        } finally {
+          ctx.restore();
+        }
         if (!stillRunning) {
           aiDrawingAnimRef.current = null;
           if (!aiCameraPlanRef.current || aiCameraPlanRef.current.cancelled) {
@@ -12708,7 +12756,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         aiSparkParticlesRef.current = [];
         aiCameraPlanRef.current = null;
         aiCameraActionLabelRef.current = null;
-        if (aiStrokes.length === 0 || targetSymbolId !== symbolInfoRef.current.id) {
+        if (aiStrokes.length === 0 || !isSameSymbolId(targetSymbolId, symbolInfoRef.current.id)) {
           aiDrawingAnimRef.current = null;
           return;
         }
@@ -12848,26 +12896,36 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           let cameraStillMoving = false;
           const plan = aiCameraPlanRef.current;
 
-          if (plan && plan.active && !plan.cancelled && plan.symbolId === symbolInfoRef.current.id) {
+          if (plan && plan.active && !plan.cancelled && isSameSymbolId(plan.symbolId, symbolInfoRef.current.id)) {
             const sample = evaluateAiCameraFrame(plan, nowMs, animState.startedAtMs);
             const liveChart = chartRef.current;
             if (sample && liveChart) {
               try {
-                const nextRange = {
-                  from: sample.fromLogical,
-                  to: sample.toLogical,
-                };
-                liveChart.timeScale().setVisibleLogicalRange(nextRange);
-                userVisibleLogicalRangeRef.current = nextRange;
+                if (
+                  Number.isFinite(sample.fromLogical) &&
+                  Number.isFinite(sample.toLogical) &&
+                  sample.toLogical - sample.fromLogical >= 2
+                ) {
+                  const nextRange = {
+                    from: sample.fromLogical,
+                    to: sample.toLogical,
+                  };
+                  liveChart.timeScale().setVisibleLogicalRange(nextRange);
+                  userVisibleLogicalRangeRef.current = nextRange;
+                }
                 if (
                   Number.isFinite(sample.minPrice) &&
                   Number.isFinite(sample.maxPrice) &&
                   sample.maxPrice > sample.minPrice
                 ) {
-                  liveChart.priceScale('right').setVisibleRange({
-                    from: sample.minPrice,
-                    to: sample.maxPrice,
-                  });
+                  try {
+                    liveChart.priceScale('right').setVisibleRange({
+                      from: sample.minPrice,
+                      to: sample.maxPrice,
+                    });
+                  } catch {
+                    // Keep drawing animation running even if price scale range adjustment is unavailable
+                  }
                 }
                 aiCameraActionLabelRef.current = sample.actionLabel;
                 if (sample.isDone) {
@@ -12885,13 +12943,25 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             }
           }
 
-          renderPenCanvasRef.current?.();
+          let frameFailed = false;
+          try {
+            renderPenCanvasRef.current?.();
+          } catch (err) {
+            console.error('[MasterFxChart] AI animation frame error:', err);
+            frameFailed = true;
+          }
 
-          if (aiDrawingAnimRef.current?.active || cameraStillMoving) {
+          if (!frameFailed && (aiDrawingAnimRef.current?.active || cameraStillMoving)) {
             aiDrawingRafRef.current = requestAnimationFrame(tick);
           } else {
             aiDrawingRafRef.current = null;
+            aiDrawingAnimRef.current = null;
             aiCameraActionLabelRef.current = null;
+            try {
+              renderPenCanvasRef.current?.();
+            } catch (err) {
+              console.error('[MasterFxChart] Final static pen render error:', err);
+            }
           }
         };
         aiDrawingRafRef.current = requestAnimationFrame(tick);
@@ -12902,7 +12972,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     const handleReplayAiDrawAnimation = useCallback(
       (targetSymbolId?: string) => {
         const activeId = targetSymbolId || symbolInfoRef.current.id;
-        if (activeId !== symbolInfoRef.current.id) return;
+        if (!isSameSymbolId(activeId, symbolInfoRef.current.id)) return;
         const isAiStroke = (s: PenStroke) =>
           (typeof s.id === 'string' && s.id.startsWith('ai_plan_')) || s.toolId === 'ai_sandbox';
 
@@ -12954,7 +13024,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         nextStrokes: PenStroke[],
         options?: { animateIds?: string[]; label?: string }
       ) => {
-        if (targetSymbolId !== symbolInfoRef.current.id) {
+        if (!isSameSymbolId(targetSymbolId, symbolInfoRef.current.id)) {
           try {
             const storageKey = `masterfx_pen_doodles_${targetSymbolId}`;
             if (nextStrokes.length === 0) {
@@ -12976,6 +13046,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         if (isSame) {
           if (strokesToAnimate.length > 0) {
             startAiDrawAnimation(targetSymbolId, strokesToAnimate);
+          } else {
+            schedulePenCanvasRender();
           }
           return;
         }
@@ -13021,7 +13093,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const isAiPlanStroke = (s: PenStroke) =>
           typeof s.id === 'string' && s.id.startsWith('ai_plan_');
 
-        if (targetSymbolId !== symbolInfoRef.current.id) {
+        if (!isSameSymbolId(targetSymbolId, symbolInfoRef.current.id)) {
           try {
             const storageKey = `masterfx_pen_doodles_${targetSymbolId}`;
             const raw = localStorage.getItem(storageKey);
@@ -13046,6 +13118,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         if (isSame) {
           if (aiStrokes.length > 0 && options?.animate !== false) {
             startAiDrawAnimation(targetSymbolId, aiStrokes);
+          } else {
+            schedulePenCanvasRender();
           }
           return;
         }

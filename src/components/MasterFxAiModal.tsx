@@ -215,6 +215,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
   // Track active symbol ID to detect pair switches immediately
   const lastSymbolIdRef = useRef<string>(currentSymbol.id);
+  // Keep latest chart drawing snapshot accessible after async AI calls finish
+  const existingPenStrokesRef = useRef<PenStroke[]>(existingPenStrokes);
+  existingPenStrokesRef.current = existingPenStrokes;
+  const selectedPenStrokeIdRef = useRef<string | null>(selectedPenStrokeId);
+  selectedPenStrokeIdRef.current = selectedPenStrokeId;
 
   // Chat messages scoped per-symbol (localStorage with sessionStorage fallback for lasting memory)
   const [localMessages, setLocalMessages] = useState<ChatMessage[]>(() => {
@@ -922,7 +927,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       const targetSymbolId = currentSymbol.id;
       const savedStrokes = Array.isArray(msg.chartDrawStrokes)
         ? (msg.chartDrawStrokes as PenStroke[]).filter(
-            (s) => s && typeof s === 'object' && Array.isArray(s.points)
+            (s) =>
+              s &&
+              typeof s === 'object' &&
+              Array.isArray(s.points) &&
+              s.points.some((p) => typeof p?.price === 'number' && Number.isFinite(p.price) && p.price > 0)
           )
         : [];
 
@@ -930,8 +939,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         ...s,
         hidden: false,
       }));
+      const liveExistingStrokes = existingPenStrokesRef.current;
 
-      // If compact storage omitted full strokes, rebuild fresh from saved raw AI commands
+      // If compact storage omitted full strokes or prices were invalid, rebuild fresh from saved raw AI commands
       if (strokesToDraw.length === 0 && Array.isArray(msg.chartDrawRaw) && msg.chartDrawRaw.length > 0) {
         try {
           const isDarkUi =
@@ -946,7 +956,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             candles,
             isDarkTheme: activeCandleTheme.isDark,
             candleTheme: activeCandleTheme,
-            existingStrokes: existingPenStrokes,
+            existingStrokes: liveExistingStrokes,
           });
           if (rebuilt.strokes.length > 0) {
             strokesToDraw = rebuilt.strokes.map((s) => ({ ...s, hidden: false }));
@@ -968,7 +978,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           }
           if (onApplyAllChartDrawings) {
             const byId = new Map<string, PenStroke>();
-            for (const s of existingPenStrokes) {
+            for (const s of existingPenStrokesRef.current) {
               byId.set(s.id, s);
             }
             for (const s of strokesToDraw) {
@@ -1264,14 +1274,17 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         let startPendingChartAnimation: (() => void) | null = null;
         let awaitingDrawingConfirm = false;
 
+        const liveExistingStrokes = existingPenStrokesRef.current;
+        const liveSelectedStrokeId = selectedPenStrokeIdRef.current;
+
         if (
           mutationCommands.length > 0 &&
-          existingPenStrokes.length > 0 &&
+          liveExistingStrokes.length > 0 &&
           onApplyAllChartDrawings
         ) {
           const mutResult = applyAiDrawingMutations({
-            existingStrokes: existingPenStrokes,
-            selectedStrokeId: selectedPenStrokeId,
+            existingStrokes: liveExistingStrokes,
+            selectedStrokeId: liveSelectedStrokeId,
             symbolId: targetSymbolId,
             candles,
             granularity,
@@ -1340,12 +1353,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             candles,
             isDarkTheme: activeCandleTheme.isDark,
             candleTheme: activeCandleTheme,
-            existingStrokes: existingPenStrokes,
+            existingStrokes: liveExistingStrokes,
           });
 
           if (chartDrawResult.strokes.length > 0) {
             savedDrawStrokes = chartDrawResult.strokes;
-            if (existingPenStrokes.length > 0 && onApplyAllChartDrawings) {
+            if (liveExistingStrokes.length > 0 && onApplyAllChartDrawings) {
               // Never silently overwrite previous drawings — ask inline: Append / Replace / Cancel
               awaitingDrawingConfirm = true;
               setPendingDrawingConfirm({
@@ -1354,12 +1367,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                 symbolId: targetSymbolId,
                 newStrokes: chartDrawResult.strokes,
                 summaryLabels: chartDrawResult.summaryLabels,
-                existingCount: existingPenStrokes.length,
+                existingCount: liveExistingStrokes.length,
               });
               appendTraceEvent(runId, {
                 stage: 'DRAW',
                 level: 'warn',
-                message: `Menunggu konfirmasi: ${chartDrawResult.strokes.length} gambar baru vs ${existingPenStrokes.length} tersimpan`,
+                message: `Menunggu konfirmasi: ${chartDrawResult.strokes.length} gambar baru vs ${liveExistingStrokes.length} tersimpan`,
                 detail: chartDrawResult.summaryLabels.slice(0, 3).join(', ') || undefined,
               });
             } else if (onApplyAiChartDrawings) {
