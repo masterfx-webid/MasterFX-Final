@@ -770,196 +770,374 @@ function samplePolylinePath(
   };
 }
 
-interface WorkerBadgeRenderTask {
-  workerId: number;
-  cx: number;
-  cy: number;
-  angleRad: number;
-  color: string;
-  label: string;
-  alpha: number;
-  pillW: number;
-  pillH: number;
-  bx: number;
-  by: number;
-  isComplete: boolean;
-  isMulti: boolean;
+export const AI_DRAWING_STATE_EVENT = 'mfx:ai-drawing-state';
+
+export interface AiDrawingLiveState {
+  active: boolean;
+  activeWorkers: number;
 }
 
-/**
- * Lightweight vertical nudge so neighboring worker pills never pile on top of each other.
- */
-function resolveWorkerPillCollisions(
-  tasks: WorkerBadgeRenderTask[],
-  chartDrawWidth: number,
-  chartDrawHeight: number
-) {
-  if (tasks.length <= 1) return;
-  const gap = 3;
-  const minY = chartDrawWidth < 520 ? 112 : 12;
-  const maxY = Math.max(minY + 40, chartDrawHeight - 54);
-  const sorted = [...tasks].sort((a, b) => a.by - b.by || a.bx - b.bx);
-
-  for (let pass = 0; pass < 4; pass++) {
-    for (let i = 0; i < sorted.length; i++) {
-      const a = sorted[i];
-      for (let j = i + 1; j < sorted.length; j++) {
-        const b = sorted[j];
-        const overlapX = a.bx < b.bx + b.pillW + gap && a.bx + a.pillW + gap > b.bx;
-        const overlapY = a.by < b.by + b.pillH + gap && a.by + a.pillH + gap > b.by;
-        if (!overlapX || !overlapY) continue;
-
-        const pushNeeded = a.by + a.pillH + gap - b.by;
-        if (pushNeeded > 0) {
-          const half = pushNeeded * 0.52;
-          if (a.by - half >= minY) {
-            a.by -= half;
-            b.by = Math.min(maxY - b.pillH, b.by + pushNeeded - half);
-          } else {
-            b.by = Math.min(maxY - b.pillH, a.by + a.pillH + gap);
-          }
-          a.by = Math.max(minY, Math.min(maxY - a.pillH, a.by));
-          a.bx = Math.max(4, Math.min(chartDrawWidth - a.pillW - 4, a.bx));
-          b.bx = Math.max(4, Math.min(chartDrawWidth - b.pillW - 4, b.bx));
-        }
-      }
-    }
+export function emitAiDrawingLiveState(state: AiDrawingLiveState): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    window.dispatchEvent(new CustomEvent<AiDrawingLiveState>(AI_DRAWING_STATE_EVENT, { detail: state }));
+  } catch {
+    // ignore environments without CustomEvent
   }
 }
 
-/**
- * Draw a crisp glowing MasterFX AI worker cursor arrow with a compact rounded pill badge.
- */
-function drawAiWorkerCursor(
-  ctx: CanvasRenderingContext2D,
-  task: WorkerBadgeRenderTask,
-  isDark: boolean,
-  chartDrawWidth: number,
-  chartDrawHeight: number
-) {
-  const { cx, cy, angleRad, color, label, alpha, pillW, pillH, bx, by, isComplete, isMulti } = task;
-  if (alpha <= 0.01) return;
+const MAX_OCTOPUS_ARMS = 8;
 
-  const px = Math.max(6, Math.min(chartDrawWidth - 6, cx));
-  const py = Math.max(6, Math.min(chartDrawHeight - 6, cy));
+interface TentacleTask {
+  workerId: number;
+  armIndex: number;
+  tipX: number;
+  tipY: number;
+  color: string;
+  alpha: number;
+  reach: number; // 0 = retracted inside hub, 1 = touching drawing tip
+  isComplete: boolean;
+  rawT: number;
+  phase: number;
+  fanAngleBias: number;
+}
+
+/**
+ * Evaluates a smooth cubic Bezier point & tangent normal at t in [0..1].
+ */
+function sampleCubicBezier(
+  p0x: number, p0y: number,
+  p1x: number, p1y: number,
+  p2x: number, p2y: number,
+  p3x: number, p3y: number,
+  t: number
+): { x: number; y: number; dx: number; dy: number } {
+  const mt = 1 - t;
+  const mt2 = mt * mt;
+  const t2 = t * t;
+  const x = mt2 * mt * p0x + 3 * mt2 * t * p1x + 3 * mt * t2 * p2x + t2 * t * p3x;
+  const y = mt2 * mt * p0y + 3 * mt2 * t * p1y + 3 * mt * t2 * p2y + t2 * t * p3y;
+  const dx =
+    3 * mt2 * (p1x - p0x) +
+    6 * mt * t * (p2x - p1x) +
+    3 * t2 * (p3x - p2x);
+  const dy =
+    3 * mt2 * (p1y - p0y) +
+    6 * mt * t * (p2y - p1y) +
+    3 * t2 * (p3y - p2y);
+  return { x, y, dx, dy };
+}
+
+/**
+ * Draws the sculpted glowing central hub collar right around the AI button core
+ * with a clean transparent cutout so the active AI model symbol shines straight through.
+ */
+function drawOctopusCoreHub(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  radius: number,
+  pulsePhase: number,
+  alpha: number,
+  activeArmCount: number
+) {
+  if (alpha <= 0.01) return;
+  const pulse = 0.5 + 0.5 * Math.sin(pulsePhase * 3.4);
+  const outerGlowR = radius * (2.25 + pulse * 0.35 + Math.min(0.45, activeArmCount * 0.05));
 
   ctx.save();
   ctx.globalAlpha = alpha;
 
-  // Soft outer glow halo around the active pen tip
-  const haloR = isMulti ? (isComplete ? 14 : 18) : 24;
-  const haloGrad = ctx.createRadialGradient(px, py, 0, px, py, haloR);
-  haloGrad.addColorStop(0, `${color}${isComplete ? '66' : '99'}`);
-  haloGrad.addColorStop(0.5, `${color}2b`);
-  haloGrad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = haloGrad;
+  // Atmospheric amber-gold halo radiating outward behind the tentacles
+  const halo = ctx.createRadialGradient(ox, oy, radius * 0.72, ox, oy, outerGlowR);
+  halo.addColorStop(0, 'rgba(253, 224, 71, 0.58)');
+  halo.addColorStop(0.32, 'rgba(245, 158, 11, 0.34)');
+  halo.addColorStop(0.68, 'rgba(217, 119, 6, 0.12)');
+  halo.addColorStop(1, 'rgba(217, 119, 6, 0)');
+  ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(px, py, haloR, 0, Math.PI * 2);
+  ctx.arc(ox, oy, outerGlowR, 0, Math.PI * 2);
   ctx.fill();
 
-  // Crisp glowing tip dot
-  ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = color;
-  ctx.shadowBlur = isMulti ? 8 : 12;
+  // Concentric glowing golden mantle collar ring
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
+  ctx.shadowColor = '#f59e0b';
+  ctx.shadowBlur = 14 + pulse * 6;
+  ctx.lineWidth = 2.6;
   ctx.beginPath();
-  ctx.arc(px, py, isMulti ? 2.5 : 3.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.shadowBlur = 0;
+  ctx.arc(ox, oy, radius + 2.2, 0, Math.PI * 2);
+  ctx.stroke();
 
-  // Directional cursor arrow trailing behind the pen tip
+  // Outer rotating delicate dashed energy arc
+  ctx.shadowBlur = 6;
+  ctx.strokeStyle = 'rgba(254, 240, 138, 0.55)';
+  ctx.lineWidth = 1.25;
+  ctx.setLineDash([6, 7]);
   ctx.save();
-  ctx.translate(px + (isMulti ? 5 : 8), py + (isMulti ? 5 : 8));
-  const clampedAngle = Number.isFinite(angleRad)
-    ? Math.atan2(Math.sin(angleRad), Math.cos(angleRad))
-    : -Math.PI * 0.75;
-  ctx.rotate(clampedAngle * 0.14 - 0.18);
-  const scale = isMulti ? 0.84 : 1;
-  ctx.scale(scale, scale);
-  ctx.shadowColor = color;
-  ctx.shadowBlur = isMulti ? 7 : 10;
-  ctx.fillStyle = isDark ? '#f8fafc' : '#131722';
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.1;
+  ctx.translate(ox, oy);
+  ctx.rotate(pulsePhase * 0.9);
   ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(13, 5.5);
-  ctx.lineTo(7.4, 7.6);
-  ctx.lineTo(5.2, 13.5);
-  ctx.closePath();
-  ctx.fill();
+  ctx.arc(0, 0, radius + 6.5, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
-
-  // Sleek rounded badge pill beside the cursor
-  ctx.save();
-  ctx.shadowColor = color;
-  ctx.shadowBlur = isMulti ? 7 : 12;
-  ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.94)';
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  if (typeof ctx.roundRect === 'function') {
-    ctx.roundRect(bx, by, pillW, pillH, 999);
-  } else {
-    ctx.rect(bx, by, pillW, pillH);
-  }
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-
-  if (isMulti) {
-    // Tiny colored worker dot inside pill for crisp scanning
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(bx + 8.5, by + pillH / 2, 2.3, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.font = '700 9px "Plus Jakarta Sans", "JetBrains Mono", sans-serif';
-    ctx.fillStyle = isDark ? '#f8fafc' : '#131722';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, bx + 14.5, by + pillH / 2 + 0.4);
-  } else {
-    ctx.font = '700 10px "Plus Jakarta Sans", "JetBrains Mono", sans-serif';
-    ctx.fillStyle = isDark ? '#f8fafc' : '#131722';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, bx + pillW / 2, by + pillH / 2 + 0.5);
-  }
+  ctx.setLineDash([]);
 
   ctx.restore();
 }
 
 /**
- * Renders one subtle floating top-center camera pill during pan/zoom/overview moves,
- * completely separate from individual worker cursors so labels stay clean.
+ * Cuts a crisp circular hole at the AI button center so BottomBar's live
+ * active model symbol medallion remains sharp and unobstructed.
+ */
+function cutoutCoreHubCenter(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  radius: number
+) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath();
+  ctx.arc(ox, oy, Math.max(12, radius - 1.5), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draws one sculpted, luminous golden-amber octopus tentacle growing organically
+ * out of the AI button hub and latching its glowing tip onto the live drawing head.
+ */
+function drawOctopusTentacle(
+  ctx: CanvasRenderingContext2D,
+  originX: number,
+  originY: number,
+  hubRadius: number,
+  task: TentacleTask,
+  timeSec: number,
+  totalArms: number,
+  isCompactViewport: boolean
+) {
+  const { tipX, tipY, alpha, reach, isComplete, phase, fanAngleBias } = task;
+  if (alpha <= 0.015 || reach <= 0.02) return;
+
+  const dxAll = tipX - originX;
+  const dyAll = tipY - originY;
+  const distAll = Math.hypot(dxAll, dyAll);
+  if (distAll < 6) return;
+
+  // Base direction from hub towards target, subtly fanned out so parallel arms spread organically
+  const baseDirAngle = Math.atan2(dyAll, dxAll);
+  const spreadFactor = totalArms > 1 ? fanAngleBias : 0;
+  const exitAngle = baseDirAngle + spreadFactor * (Math.abs(dyAll) > 40 ? 0.34 : 0.18);
+
+  const startX = originX + Math.cos(exitAngle) * (hubRadius * 0.88);
+  const startY = originY + Math.sin(exitAngle) * (hubRadius * 0.88);
+
+  // Full target bezier control points creating natural S-curve octopus sweep
+  const totalLen = Math.hypot(tipX - startX, tipY - startY);
+  const perpX = -(tipY - startY) / Math.max(1, totalLen);
+  const perpY = (tipX - startX) / Math.max(1, totalLen);
+
+  const waveSign = task.armIndex % 2 === 0 ? 1 : -1;
+  const bendMag = Math.min(92, Math.max(20, totalLen * 0.24));
+  const sway1 = Math.sin(timeSec * 2.4 + phase) * Math.min(18, totalLen * 0.085);
+  const sway2 = Math.cos(timeSec * 2.1 + phase * 1.3) * Math.min(15, totalLen * 0.075);
+
+  const c1x =
+    startX +
+    Math.cos(exitAngle) * Math.min(110, totalLen * 0.36) +
+    perpX * (waveSign * bendMag * 0.72 + sway1);
+  const c1y =
+    startY +
+    Math.sin(exitAngle) * Math.min(110, totalLen * 0.36) +
+    perpY * (waveSign * bendMag * 0.72 + sway1);
+
+  const c2x =
+    startX +
+    (tipX - startX) * 0.68 -
+    perpX * (waveSign * bendMag * 0.56 - sway2);
+  const c2y =
+    startY +
+    (tipY - startY) * 0.68 -
+    perpY * (waveSign * bendMag * 0.56 - sway2);
+
+  // Build spine samples up to current extend/retract `reach` (0..1)
+  const SAMPLES = 24;
+  const maxU = Math.max(0.06, Math.min(1, reach));
+  const spine: Array<{ x: number; y: number; nx: number; ny: number; s: number }> = [];
+
+  for (let i = 0; i <= SAMPLES; i++) {
+    const frac = i / SAMPLES; // normalized along visible arm (0=root, 1=current tip)
+    const u = frac * maxU;
+    const bz = sampleCubicBezier(startX, startY, c1x, c1y, c2x, c2y, tipX, tipY, u);
+    const tangLen = Math.hypot(bz.dx, bz.dy) || 1;
+    const nx = -bz.dy / tangLen;
+    const ny = bz.dx / tangLen;
+
+    // Living undulating ripple — pinned to 0 at both hub root (frac=0) and active drawing tip (frac=1)
+    const envelope = Math.sin(frac * Math.PI);
+    const rippleAmp = Math.min(12, totalLen * 0.045) * (isComplete ? 0.6 : 1) * maxU;
+    const ripple =
+      Math.sin(timeSec * 4.2 + phase - frac * 5.6) * rippleAmp * envelope +
+      Math.sin(timeSec * 2.5 + phase * 0.7 + frac * 3.1) * rippleAmp * 0.38 * envelope;
+
+    spine.push({
+      x: bz.x + nx * ripple,
+      y: bz.y + ny * ripple,
+      nx,
+      ny,
+      s: frac,
+    });
+  }
+
+  // Tapered muscular half-width: thick amber base tapering smoothly to slender luminous tip
+  const densityScale = totalArms >= 6 ? 0.78 : totalArms >= 4 ? 0.88 : 1;
+  const baseHalfW = (isCompactViewport ? 7.6 : 9.4) * densityScale * (0.45 + 0.55 * maxU);
+  const tipHalfW = isComplete ? 1.15 : 1.75;
+
+  const halfWidthAt = (s: number) => {
+    const flare = s < 0.14 ? (1 - s / 0.14) * 2.6 * densityScale : 0;
+    return Math.max(tipHalfW, tipHalfW + (baseHalfW - tipHalfW) * Math.pow(1 - s, 0.74) + flare);
+  };
+
+  const leftPts: Array<{ x: number; y: number }> = [];
+  const rightPts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < spine.length; i++) {
+    const sp = spine[i];
+    const hw = halfWidthAt(sp.s);
+    leftPts.push({ x: sp.x + sp.nx * hw, y: sp.y + sp.ny * hw });
+    rightPts.push({ x: sp.x - sp.nx * hw, y: sp.y - sp.ny * hw });
+  }
+
+  const endPt = spine[spine.length - 1];
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // 1. Soft atmospheric golden bloom glow behind the tentacle
+  ctx.save();
+  ctx.strokeStyle = 'rgba(245, 158, 11, 0.28)';
+  ctx.shadowColor = '#f59e0b';
+  ctx.shadowBlur = isCompactViewport ? 14 : 20;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(6, baseHalfW * 1.45);
+  ctx.beginPath();
+  ctx.moveTo(spine[0].x, spine[0].y);
+  for (let i = 1; i < spine.length; i++) ctx.lineTo(spine[i].x, spine[i].y);
+  ctx.stroke();
+  ctx.restore();
+
+  // 2. Sculpted tapered organic body gradient (bronze root -> amber -> warm gold -> incandescent tip)
+  const bodyGrad = ctx.createLinearGradient(spine[0].x, spine[0].y, endPt.x, endPt.y);
+  bodyGrad.addColorStop(0, '#92400e');
+  bodyGrad.addColorStop(0.24, '#d97706');
+  bodyGrad.addColorStop(0.58, '#f59e0b');
+  bodyGrad.addColorStop(0.86, '#fde047');
+  bodyGrad.addColorStop(1, '#fefce8');
+
+  ctx.beginPath();
+  ctx.moveTo(leftPts[0].x, leftPts[0].y);
+  for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i].x, leftPts[i].y);
+  for (let i = rightPts.length - 1; i >= 0; i--) ctx.lineTo(rightPts[i].x, rightPts[i].y);
+  ctx.closePath();
+
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+
+  // Crisp subtle bronze-amber contour for contrast on both light and dark chart backgrounds
+  ctx.strokeStyle = 'rgba(120, 53, 15, 0.42)';
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  // 3. Glossy golden-cream specular ridge filament running along the upper arm
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 251, 235, 0.65)';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(0.8, baseHalfW * 0.2);
+  ctx.beginPath();
+  for (let i = 0; i < spine.length; i++) {
+    const sp = spine[i];
+    const hw = halfWidthAt(sp.s) * 0.34;
+    const hx = sp.x + sp.nx * hw;
+    const hy = sp.y + sp.ny * hw;
+    if (i === 0) ctx.moveTo(hx, hy);
+    else ctx.lineTo(hx, hy);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  // 4. Organic luminous suction-cup / neural pearl nodes along the inner edge
+  const sideSign = -waveSign;
+  const nodeCount = Math.min(9, Math.max(4, Math.floor((totalLen * maxU) / 36)));
+  for (let ni = 1; ni <= nodeCount; ni++) {
+    const ns = 0.12 + (ni / (nodeCount + 1)) * 0.76;
+    const idx = Math.min(spine.length - 1, Math.round(ns * (spine.length - 1)));
+    const sp = spine[idx];
+    const hw = halfWidthAt(sp.s);
+    const nodeR = Math.max(0.95, Math.min(2.6, hw * 0.33));
+    const cx = sp.x + sp.nx * sideSign * (hw * 0.76);
+    const cy = sp.y + sp.ny * sideSign * (hw * 0.76);
+
+    ctx.fillStyle = 'rgba(146, 64, 14, 0.78)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, nodeR + 0.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.arc(cx, cy, nodeR * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 5. Incandescent luminous tip orb right at the live drawing head (NO pointer arrow!)
+  const orbR = isComplete ? 9 : 14;
+  const tipHalo = ctx.createRadialGradient(endPt.x, endPt.y, 0, endPt.x, endPt.y, orbR);
+  tipHalo.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+  tipHalo.addColorStop(0.28, 'rgba(254, 240, 138, 0.85)');
+  tipHalo.addColorStop(0.62, 'rgba(245, 158, 11, 0.32)');
+  tipHalo.addColorStop(1, 'rgba(245, 158, 11, 0)');
+  ctx.fillStyle = tipHalo;
+  ctx.beginPath();
+  ctx.arc(endPt.x, endPt.y, orbR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = '#fde047';
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.arc(endPt.x, endPt.y, isComplete ? 2.1 : 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/**
+ * Renders one subtle floating pill ONLY during active pan/zoom camera moves.
  */
 function drawCameraHudPill(
   ctx: CanvasRenderingContext2D,
   text: string,
-  activeWorkers: number,
   alpha: number,
   isDark: boolean,
   chartDrawWidth: number,
   chartDrawHeight: number
 ) {
   if (alpha <= 0.01) return;
-  const label = activeWorkers >= 2 ? `${text} · ${activeWorkers} pekerja` : text;
   ctx.save();
-  ctx.globalAlpha = Math.min(0.95, alpha);
+  ctx.globalAlpha = Math.min(0.92, alpha);
   ctx.font = '700 9.5px "Plus Jakarta Sans", "JetBrains Mono", sans-serif';
-  const tw = ctx.measureText(label).width;
+  const tw = ctx.measureText(text).width;
   const pillW = tw + 24;
   const pillH = 22;
   const isCompactMobile = chartDrawWidth < 520;
   const bx = Math.max(8, Math.min(chartDrawWidth - pillW - 8, (chartDrawWidth - pillW) / 2));
-  // On mobile, sit cleanly above the bottom time axis so it never collides with SELL/BUY/SPREAD headers
   const by = isCompactMobile
     ? Math.max(120, chartDrawHeight - 66)
     : 14;
 
-  ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.9)';
-  ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.35)' : 'rgba(19, 23, 34, 0.14)';
+  ctx.fillStyle = isDark ? 'rgba(18, 14, 7, 0.88)' : 'rgba(255, 251, 235, 0.94)';
+  ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') {
@@ -970,16 +1148,15 @@ function drawCameraHudPill(
   ctx.fill();
   ctx.stroke();
 
-  // Subtle live dot
-  ctx.fillStyle = '#089981';
+  ctx.fillStyle = '#f59e0b';
   ctx.beginPath();
   ctx.arc(bx + 9.5, by + pillH / 2, 2.5, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = isDark ? '#e2e8f0' : '#131722';
+  ctx.fillStyle = isDark ? '#fef3c7' : '#78350f';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, bx + 16, by + pillH / 2 + 0.4);
+  ctx.fillText(text, bx + 16, by + pillH / 2 + 0.4);
   ctx.restore();
 }
 
@@ -992,6 +1169,12 @@ export interface RenderAiAnimationFrameParams {
   isDark: boolean;
   particles: AiSparkParticle[];
   cameraActionLabel?: AiCameraActionLabel | null;
+  /** Optional viewport-wide canvas context so octopus tentacles emerge cleanly from the AI button without chart clipping. */
+  octopusCtx?: CanvasRenderingContext2D | null;
+  /** Offset from viewport origin (0,0) to chart canvas origin (0,0). */
+  octopusOffset?: { x: number; y: number };
+  /** Exact viewport coordinates & radius of the AI button core medallion. */
+  coreOrigin?: { x: number; y: number; radius: number } | null;
   resolvePointScreen: (stroke: PenStroke, ptIndex: number) => { x: number; y: number } | null;
   resolvePriceY: (price: number) => number | null;
   resolveSandboxShapeAnchor?: (
@@ -1001,9 +1184,10 @@ export interface RenderAiAnimationFrameParams {
 }
 
 /**
- * Renders ALL concurrent AI drawing workers (each label, line, zone, polyline, and tool),
- * glowing pen trails, point-pulse rings, subtle sparks, and optional top camera pill.
- * Returns `true` while any worker or particle is still active (needs another rAF frame).
+ * Renders luminous organic golden octopus tentacles emerging straight out of the AI button
+ * (with its active model symbol) and smoothly sketching every chart label, line, zone,
+ * polyline, and brush stroke in parallel — NO mouse pointer arrows.
+ * Returns `true` while any tentacle or spark particle is still active.
  */
 export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFrameParams): boolean {
   const {
@@ -1015,6 +1199,9 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     isDark,
     particles,
     cameraActionLabel,
+    octopusCtx,
+    octopusOffset = { x: 0, y: 0 },
+    coreOrigin,
     resolvePointScreen,
     resolvePriceY,
     resolveSandboxShapeAnchor,
@@ -1031,13 +1218,14 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     return false;
   }
 
-  // Delta-time scaling for silky consistent particle physics across 60Hz/90Hz/120Hz screens
+  // Delta-time scaling for silky consistent physics across 60Hz/90Hz/120Hz displays
   const prevMs = typeof anim.lastFrameMs === 'number' ? anim.lastFrameMs : nowMs - 16.67;
   const dtMs = Math.max(4, Math.min(48, nowMs - prevMs));
   const dtScale = dtMs / 16.67;
   anim.lastFrameMs = nowMs;
+  const timeSec = nowMs * 0.001;
 
-  // Update & render subtle spark particles
+  // Update & render warm golden spark particles along chart canvas
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
     p.life += dtMs;
@@ -1047,13 +1235,13 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     }
     p.x += p.vx * dtScale;
     p.y += p.vy * dtScale;
-    p.vy += 0.024 * dtScale;
+    p.vy += 0.022 * dtScale;
     const lifeRatio = p.life / p.maxLife;
-    const pAlpha = Math.max(0, (1 - lifeRatio) * (1 - lifeRatio)) * 0.78;
+    const pAlpha = Math.max(0, (1 - lifeRatio) * (1 - lifeRatio)) * 0.85;
     ctx.save();
     ctx.globalAlpha = pAlpha;
     ctx.fillStyle = p.color;
-    ctx.shadowColor = p.color;
+    ctx.shadowColor = '#f59e0b';
     ctx.shadowBlur = 6;
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
@@ -1064,21 +1252,18 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
   const clampX = (v: number) => Math.max(10, Math.min(chartDrawWidth - 14, v));
   const clampY = (v: number) => Math.max(14, Math.min(chartDrawHeight - 28, v));
 
-  const isMultiMode = anim.items.length >= 2;
-  const badgeTasks: WorkerBadgeRenderTask[] = [];
+  const tentacleTasks: TentacleTask[] = [];
   let activeDrawingWorkers = 0;
 
-  // Compute anchor and render trail for EVERY active/holding worker simultaneously
+  // Compute anchor and render trail for every active/holding element
   for (let i = 0; i < anim.items.length; i++) {
     const item = anim.items[i];
     const localElapsed = elapsedTotal - item.startDelayMs;
     const finishMs = item.durationMs + item.holdAfterMs;
     const exitEndMs = finishMs + WORKER_FADE_OUT_MS;
 
-    // Not started yet, or completely faded out after finishing
     if (localElapsed < 0 || localElapsed > exitEndMs) continue;
 
-    // Per-worker fade-in & fade-out lifecycle
     const fadeIn = localElapsed < WORKER_FADE_IN_MS ? easeOutCubic(localElapsed / WORKER_FADE_IN_MS) : 1;
     const fadeOut =
       localElapsed > finishMs
@@ -1093,7 +1278,18 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     const rawT = Math.max(0, Math.min(1, localElapsed / Math.max(1, item.durationMs)));
     const t = easeInOutCubic(rawT);
 
-    // Resolve screen anchor for this specific item (sandbox shape or standard tool stroke)
+    // Tentacle organic extend/retract reach (shoots out from button -> draws -> curls back into button)
+    const extendMs = Math.min(280, Math.max(120, item.durationMs * 0.24));
+    const extendFrac = Math.min(1, localElapsed / extendMs);
+    const retractWindow = Math.max(160, item.holdAfterMs + WORKER_FADE_OUT_MS);
+    const retractFrac = isComplete
+      ? Math.max(0, Math.min(1, (localElapsed - item.durationMs) / retractWindow))
+      : 0;
+    const reach = isComplete
+      ? Math.max(0.05, 1 - easeInOutCubic(retractFrac) * 0.92)
+      : easeOutCubic(extendFrac);
+
+    // Resolve screen anchor for this element
     const s = item.stroke;
     let anchor: AiScreenAnchor | null = null;
 
@@ -1181,7 +1377,6 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
 
     let tipX = anchor.x0;
     let tipY = anchor.y0;
-    let cursorAngle = 0;
 
     if (anchor.ellipse) {
       const { cx, cy, rx, ry } = anchor.ellipse;
@@ -1189,16 +1384,15 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
       const endAngle = startAngle + Math.PI * 2 * t;
       tipX = clampX(cx + rx * Math.cos(endAngle));
       tipY = clampY(cy + ry * Math.sin(endAngle));
-      cursorAngle = endAngle + Math.PI / 2;
 
       if (!isComplete) {
         const tailStart = Math.max(startAngle, endAngle - Math.PI * 0.45);
         ctx.save();
-        ctx.strokeStyle = item.accentColor;
-        ctx.shadowColor = item.accentColor;
-        ctx.shadowBlur = 7;
-        ctx.lineWidth = 1.6;
-        ctx.globalAlpha = 0.8 * workerAlpha;
+        ctx.strokeStyle = '#fbbf24';
+        ctx.shadowColor = '#f59e0b';
+        ctx.shadowBlur = 8;
+        ctx.lineWidth = 1.9;
+        ctx.globalAlpha = 0.85 * workerAlpha;
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx, ry, 0, tailStart, endAngle);
         ctx.stroke();
@@ -1208,18 +1402,17 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
       const sampled = samplePolylinePath(anchor.pathPoints, t);
       tipX = sampled.tipX;
       tipY = sampled.tipY;
-      cursorAngle = sampled.angleRad;
 
       if (!isComplete) {
         const segCount = anchor.pathPoints.length - 1;
         const tailT = Math.max(0, t - Math.min(0.28, 0.9 / segCount));
         const tailSample = samplePolylinePath(anchor.pathPoints, tailT);
         ctx.save();
-        ctx.strokeStyle = item.accentColor;
-        ctx.shadowColor = item.accentColor;
-        ctx.shadowBlur = 7;
-        ctx.lineWidth = 1.6;
-        ctx.globalAlpha = 0.82 * workerAlpha;
+        ctx.strokeStyle = '#fbbf24';
+        ctx.shadowColor = '#f59e0b';
+        ctx.shadowBlur = 8;
+        ctx.lineWidth = 1.9;
+        ctx.globalAlpha = 0.85 * workerAlpha;
         ctx.beginPath();
         ctx.moveTo(tailSample.tipX, tailSample.tipY);
         for (let si = tailSample.fullSegs + 1; si <= sampled.fullSegs; si++) {
@@ -1231,23 +1424,17 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
         ctx.restore();
       }
     } else if (anchor.isPoint) {
-      // Smooth organic hand-approach glide into the label anchor before settling
-      const approachT = easeOutCubic(Math.min(1, rawT / 0.35));
-      const glideOffset = (1 - approachT) * 14;
-      const curveLift = Math.sin(approachT * Math.PI) * 3;
-      tipX = clampX(anchor.x0 + glideOffset * 0.65);
-      tipY = clampY(anchor.y0 - glideOffset - curveLift);
-      cursorAngle = -Math.PI * 0.75 + (1 - approachT) * 0.28;
+      tipX = clampX(anchor.x0);
+      tipY = clampY(anchor.y0);
 
-      // Crisp expanding pulse ring as each text/badge/callout label settles in
       if (!isComplete) {
-        const ringT = easeOutCubic(Math.max(0, (rawT - 0.15) / 0.85));
+        const ringT = easeOutCubic(Math.max(0, (rawT - 0.12) / 0.88));
         if (ringT > 0) {
-          const radius = 3 + ringT * 15;
+          const radius = 3 + ringT * 16;
           ctx.save();
-          ctx.strokeStyle = item.accentColor;
-          ctx.lineWidth = 1.25;
-          ctx.globalAlpha = Math.max(0, (1 - ringT) * 0.75) * workerAlpha;
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 1.35;
+          ctx.globalAlpha = Math.max(0, (1 - ringT) * 0.82) * workerAlpha;
           ctx.beginPath();
           ctx.arc(anchor.x0, anchor.y0, radius, 0, Math.PI * 2);
           ctx.stroke();
@@ -1258,23 +1445,21 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
       tipX = anchor.x0 + (anchor.x1 - anchor.x0) * t;
       const midY = (anchor.y0 + anchor.y1) / 2;
       tipY = anchor.isBox ? midY : anchor.y0 + (anchor.y1 - anchor.y0) * t;
-      cursorAngle = Math.atan2(anchor.y1 - anchor.y0, anchor.x1 - anchor.x0);
 
       if (!isComplete) {
         ctx.save();
-        ctx.strokeStyle = item.accentColor;
-        ctx.shadowColor = item.accentColor;
-        ctx.shadowBlur = 6;
-        ctx.lineWidth = anchor.isBox ? 1.4 : 1.5;
-        ctx.globalAlpha = 0.8 * workerAlpha;
+        ctx.strokeStyle = '#fbbf24';
+        ctx.shadowColor = '#f59e0b';
+        ctx.shadowBlur = 7;
+        ctx.lineWidth = anchor.isBox ? 1.5 : 1.7;
+        ctx.globalAlpha = 0.84 * workerAlpha;
         if (anchor.isBox) {
           const yTop = Math.min(anchor.y0, anchor.y1);
           const yBot = Math.max(anchor.y0, anchor.y1);
-          // Soft manual-drag highlighter sweep behind the moving box edge
-          const sweepW = Math.min(28, Math.max(8, Math.abs(tipX - anchor.x0)));
+          const sweepW = Math.min(30, Math.max(8, Math.abs(tipX - anchor.x0)));
           const grad = ctx.createLinearGradient(tipX - sweepW, 0, tipX, 0);
-          grad.addColorStop(0, 'rgba(0,0,0,0)');
-          grad.addColorStop(1, `${item.accentColor}2e`);
+          grad.addColorStop(0, 'rgba(245, 158, 11, 0)');
+          grad.addColorStop(1, 'rgba(251, 191, 36, 0.25)');
           ctx.fillStyle = grad;
           ctx.fillRect(tipX - sweepW, yTop, sweepW, Math.max(2, yBot - yTop));
 
@@ -1296,93 +1481,111 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
       }
     }
 
-    // Subtle confirmation pulse ring right when a worker finishes sketching its line/zone/polyline
+    // Subtle golden confirmation ripple right when an element finishes drawing
     if (isComplete && !anchor.isPoint) {
       const doneElapsed = localElapsed - item.durationMs;
-      if (doneElapsed >= 0 && doneElapsed <= 280) {
-        const sr = easeOutCubic(doneElapsed / 280);
+      if (doneElapsed >= 0 && doneElapsed <= 320) {
+        const sr = easeOutCubic(doneElapsed / 320);
         ctx.save();
-        ctx.strokeStyle = item.accentColor;
-        ctx.lineWidth = 1.2;
-        ctx.globalAlpha = Math.max(0, (1 - sr) * 0.65) * workerAlpha;
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.4;
+        ctx.globalAlpha = Math.max(0, (1 - sr) * 0.72) * workerAlpha;
         ctx.beginPath();
-        ctx.arc(tipX, tipY, 3 + sr * 12, 0, Math.PI * 2);
+        ctx.arc(tipX, tipY, 3 + sr * 14, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
     }
 
-    // Subtle spark emission per active worker (capped globally for smooth 60fps on mobile)
-    const sparkChance = activeDrawingWorkers > 6 ? 0.16 : activeDrawingWorkers > 3 ? 0.28 : 0.42;
+    // Warm golden energy sparks along active drawing tips
+    const sparkChance = activeDrawingWorkers > 6 ? 0.18 : activeDrawingWorkers > 3 ? 0.3 : 0.44;
     if (!isComplete && particles.length < MAX_SPARK_PARTICLES && Math.random() < sparkChance) {
       particles.push({
         x: tipX,
         y: tipY,
-        vx: (Math.random() - 0.5) * 1.15,
-        vy: -0.35 - Math.random() * 0.85,
+        vx: (Math.random() - 0.5) * 1.2,
+        vy: -0.35 - Math.random() * 0.9,
         life: 0,
-        maxLife: 280 + Math.random() * 220,
-        color: item.accentColor,
-        size: 0.8 + Math.random() * 1.2,
+        maxLife: 280 + Math.random() * 240,
+        color: Math.random() > 0.45 ? '#fde047' : '#f59e0b',
+        size: 0.9 + Math.random() * 1.35,
       });
     }
 
-    // Prepare compact badge geometry for collision resolution
-    const pillLabel = isMultiMode
-      ? item.shortLabel
-      : item.shortLabel
-        ? `AI · ${item.shortLabel}`
-        : 'AI';
-    ctx.font = isMultiMode
-      ? '700 9px "Plus Jakarta Sans", "JetBrains Mono", sans-serif'
-      : '700 10px "Plus Jakarta Sans", "JetBrains Mono", sans-serif';
-    const tw = ctx.measureText(pillLabel).width;
-    const pillW = isMultiMode ? tw + 22 : tw + 18;
-    const pillH = isMultiMode ? 18 : 22;
-    const offsetX = isMultiMode ? 14 : 22;
-    const flipLeft = tipX + offsetX + pillW > chartDrawWidth - 6;
-    const bx = flipLeft ? Math.max(4, tipX - pillW - (isMultiMode ? 8 : 14)) : Math.min(chartDrawWidth - pillW - 4, tipX + offsetX);
-    const minPillY = chartDrawWidth < 520 ? 112 : 6;
-    const by = Math.max(minPillY, Math.min(chartDrawHeight - pillH - 48, tipY + (isMultiMode ? 10 : 16)));
-
-    badgeTasks.push({
+    tentacleTasks.push({
       workerId: item.workerId,
-      cx: tipX,
-      cy: tipY,
-      angleRad: cursorAngle,
+      armIndex: i,
+      tipX,
+      tipY,
       color: item.accentColor,
-      label: pillLabel,
       alpha: workerAlpha,
-      pillW,
-      pillH,
-      bx,
-      by,
+      reach,
       isComplete,
-      isMulti: isMultiMode,
+      rawT,
+      phase: (item.workerId * 1.37 + i * 0.93) % (Math.PI * 2),
+      fanAngleBias: 0,
     });
   }
 
-  // Gently nudge overlapping worker pills apart so every label stays legible
-  resolveWorkerPillCollisions(badgeTasks, chartDrawWidth, chartDrawHeight);
+  // Prioritize up to 8 majestic octopus arms (actively drawing tips first)
+  tentacleTasks.sort((a, b) => {
+    if (a.isComplete !== b.isComplete) return a.isComplete ? 1 : -1;
+    return b.alpha - a.alpha;
+  });
+  const armsToDraw = tentacleTasks.slice(0, MAX_OCTOPUS_ARMS);
 
-  // Draw active workers last so actively sketching tips stay crisp above fading ones
-  badgeTasks.sort((a, b) => (a.isComplete === b.isComplete ? a.workerId - b.workerId : a.isComplete ? -1 : 1));
-  for (const task of badgeTasks) {
-    drawAiWorkerCursor(ctx, task, isDark, chartDrawWidth, chartDrawHeight);
+  // Assign natural fan-out angles across the upper arc of the AI button hub
+  const armCount = armsToDraw.length;
+  for (let ai = 0; ai < armCount; ai++) {
+    armsToDraw[ai].armIndex = ai;
+    armsToDraw[ai].fanAngleBias =
+      armCount <= 1 ? 0 : (ai / (armCount - 1)) * 2 - 1;
   }
 
-  // Subtle single camera/team status pill (never cluttering individual worker cursors or mobile headers)
-  if (cameraActionLabel || activeDrawingWorkers >= 2) {
-    const hudText =
-      cameraActionLabel && cameraActionLabel !== 'Overview'
-        ? `AI · ${cameraActionLabel}`
-        : activeDrawingWorkers >= 2
-          ? 'AI · Menggambar'
-          : 'AI · Overview';
+  // Draw octopus tentacles + hub onto viewport-wide portal canvas (zero bottom clipping!)
+  const usePortal = Boolean(octopusCtx && coreOrigin);
+  const tCtx = usePortal ? octopusCtx! : ctx;
+  const offX = usePortal ? octopusOffset.x : 0;
+  const offY = usePortal ? octopusOffset.y : 0;
+  const hubX = usePortal ? coreOrigin!.x : chartDrawWidth * 0.5;
+  const hubY = usePortal ? coreOrigin!.y : chartDrawHeight - 10;
+  const hubR = usePortal ? Math.max(16, coreOrigin!.radius) : 20;
+  const isCompactViewport = chartDrawWidth < 520;
+
+  if (armsToDraw.length > 0 || globalFadeAlpha > 0.02) {
+    // Soft glowing collar behind the emerging tentacle roots
+    drawOctopusCoreHub(tCtx, hubX, hubY, hubR, timeSec, globalFadeAlpha, activeDrawingWorkers);
+
+    // Draw each organic golden octopus tentacle from button rim straight to drawing tip
+    for (let ai = 0; ai < armsToDraw.length; ai++) {
+      const arm = armsToDraw[ai];
+      drawOctopusTentacle(
+        tCtx,
+        hubX,
+        hubY,
+        hubR,
+        {
+          ...arm,
+          tipX: arm.tipX + offX,
+          tipY: arm.tipY + offY,
+        },
+        timeSec,
+        armCount,
+        isCompactViewport
+      );
+    }
+
+    // Punch a crisp clean cutout inside the AI button center so its active model symbol shines unobstructed
+    if (usePortal) {
+      cutoutCoreHubCenter(tCtx, hubX, hubY, hubR);
+    }
+  }
+
+  // Only show a sleek minimal top pill during active camera pan/zoom movements
+  if (cameraActionLabel && cameraActionLabel !== 'Overview') {
     drawCameraHudPill(
       ctx,
-      hudText,
-      activeDrawingWorkers,
+      `AI · ${cameraActionLabel}`,
       globalFadeAlpha,
       isDark,
       chartDrawWidth,

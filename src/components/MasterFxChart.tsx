@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, memo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   createChart,
   IChartApi,
@@ -121,6 +122,7 @@ import {
   AiSparkParticle,
   buildAiCameraPlan,
   createAiDrawingAnimationState,
+  emitAiDrawingLiveState,
   evaluateAiCameraFrame,
   getAiAnimSandboxShapeProgress,
   getAiAnimStrokeProgress,
@@ -2689,6 +2691,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     const aiCameraActionLabelRef = useRef<AiCameraActionLabel | null>(null);
     const aiSparkParticlesRef = useRef<AiSparkParticle[]>([]);
     const aiDrawingRafRef = useRef<number | null>(null);
+    const aiOctopusCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const aiLiveStateEmittedRef = useRef<boolean>(false);
     useEffect(() => {
       if (!isDraggingStrokeRef.current) {
         penStrokesRef.current = penStrokes;
@@ -2699,6 +2703,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         if (aiDrawingRafRef.current !== null) {
           cancelAnimationFrame(aiDrawingRafRef.current);
           aiDrawingRafRef.current = null;
+        }
+        if (aiLiveStateEmittedRef.current) {
+          aiLiveStateEmittedRef.current = false;
+          emitAiDrawingLiveState({ active: false, activeWorkers: 0 });
         }
       };
     }, []);
@@ -10169,6 +10177,53 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       if (activeAiAnim) {
         const isDarkAi =
           chartSettingsRef.current.theme === 'dark' || chartSettingsRef.current.theme === 'black';
+        if (!aiLiveStateEmittedRef.current) {
+          aiLiveStateEmittedRef.current = true;
+          emitAiDrawingLiveState({ active: true, activeWorkers: activeAiAnim.items.length });
+        }
+
+        // Prepare viewport-wide octopus tentacle overlay anchored straight on #btn_bottom_analisa_ai
+        const octCanvas = aiOctopusCanvasRef.current;
+        let octCtx: CanvasRenderingContext2D | null = null;
+        let octOffset = { x: 0, y: 0 };
+        let coreOrigin: { x: number; y: number; radius: number } | null = null;
+        if (octCanvas && typeof window !== 'undefined') {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const octDpr = Math.min(2, window.devicePixelRatio || 1);
+          const targetW = Math.max(1, Math.round(vw * octDpr));
+          const targetH = Math.max(1, Math.round(vh * octDpr));
+          if (octCanvas.width !== targetW || octCanvas.height !== targetH) {
+            octCanvas.width = targetW;
+            octCanvas.height = targetH;
+          }
+          octCtx = octCanvas.getContext('2d');
+          if (octCtx) {
+            octCtx.setTransform(octDpr, 0, 0, octDpr, 0, 0);
+            octCtx.clearRect(0, 0, vw, vh);
+            const canvasRect = canvas.getBoundingClientRect();
+            octOffset = { x: canvasRect.left, y: canvasRect.top };
+            const aiBtn = document.getElementById('btn_bottom_analisa_ai');
+            if (aiBtn) {
+              const bRect = aiBtn.getBoundingClientRect();
+              if (bRect.width > 0 && bRect.height > 0) {
+                coreOrigin = {
+                  x: bRect.left + bRect.width / 2,
+                  y: bRect.top + bRect.height / 2,
+                  radius: Math.max(18, Math.min(bRect.width, bRect.height) * 0.45),
+                };
+              }
+            }
+            if (!coreOrigin) {
+              coreOrigin = {
+                x: canvasRect.left + canvasRect.width / 2,
+                y: canvasRect.bottom + 8,
+                radius: 19,
+              };
+            }
+          }
+        }
+
         const stillRunning = renderAiDrawingAnimationOverlay({
           ctx,
           anim: activeAiAnim,
@@ -10178,6 +10233,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           isDark: isDarkAi,
           particles: aiSparkParticlesRef.current,
           cameraActionLabel: aiCameraActionLabelRef.current,
+          octopusCtx: octCtx,
+          octopusOffset: octOffset,
+          coreOrigin,
           resolvePointScreen: (stroke, ptIndex) => {
             const pt = stroke.points[ptIndex];
             if (!pt) return null;
@@ -10286,9 +10344,26 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         });
         if (!stillRunning) {
           aiDrawingAnimRef.current = null;
+          if (octCanvas && octCtx) {
+            octCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+          }
+          if (aiLiveStateEmittedRef.current) {
+            aiLiveStateEmittedRef.current = false;
+            emitAiDrawingLiveState({ active: false, activeWorkers: 0 });
+          }
           if (!aiCameraPlanRef.current || aiCameraPlanRef.current.cancelled) {
             aiCameraActionLabelRef.current = null;
           }
+        }
+      } else {
+        const octCanvas = aiOctopusCanvasRef.current;
+        if (octCanvas && octCanvas.width > 0 && octCanvas.height > 0) {
+          const octCtx = octCanvas.getContext('2d');
+          octCtx?.clearRect(0, 0, octCanvas.width, octCanvas.height);
+        }
+        if (aiLiveStateEmittedRef.current) {
+          aiLiveStateEmittedRef.current = false;
+          emitAiDrawingLiveState({ active: false, activeWorkers: 0 });
         }
       }
 
@@ -12750,6 +12825,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         aiCameraActionLabelRef.current = null;
         if (aiStrokes.length === 0 || targetSymbolId !== symbolInfoRef.current.id) {
           aiDrawingAnimRef.current = null;
+          if (aiLiveStateEmittedRef.current) {
+            aiLiveStateEmittedRef.current = false;
+            emitAiDrawingLiveState({ active: false, activeWorkers: 0 });
+          }
           return;
         }
 
@@ -17250,6 +17329,17 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           id="chart_pen_doodle_canvas"
           className="absolute top-0 left-0 z-20 select-none overflow-hidden pointer-events-none"
         />
+        {/* Viewport-wide AI Octopus Tentacle Overlay (originates straight from #btn_bottom_analisa_ai with zero clipping) */}
+        {typeof document !== 'undefined' &&
+          createPortal(
+            <canvas
+              ref={aiOctopusCanvasRef}
+              id="ai_octopus_tentacle_overlay"
+              aria-hidden="true"
+              className="fixed inset-0 z-[42] w-full h-full pointer-events-none select-none"
+            />,
+            document.body
+          )}
         {/* Interactive Touch/Hand Drag Surface for Cut Mode */}
         {isCutMode && (
           <div

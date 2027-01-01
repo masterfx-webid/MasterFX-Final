@@ -23,6 +23,9 @@ import masterfxAiAnime80 from '../assets/images/masterfx_ai_anime_bright_80.png'
 import masterfxAiAnime120 from '../assets/images/masterfx_ai_anime_bright_120.png';
 import masterfxAiAnime160 from '../assets/images/masterfx_ai_anime_bright_160.png';
 import { PairIcon } from './PairIcon';
+import { AiBrandIcon } from './AiBrandIcon';
+import { aiConfigService } from '../services/aiConfigService';
+import { AI_DRAWING_STATE_EVENT, type AiDrawingLiveState } from '../utils/aiChartDrawingAnimator';
 import { notificationService, NotificationStateSnapshot } from '../services/notificationService';
 import {
   isRunningInHostBridgeIframe,
@@ -114,9 +117,31 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
   const [notifSnap, setNotifSnap] = useState<NotificationStateSnapshot>(() => notificationService.getState());
   const [pushBusy, setPushBusy] = useState<boolean>(false);
   const [pushErrorToast, setPushErrorToast] = useState<string | null>(null);
+  const [isAiDrawing, setIsAiDrawing] = useState<boolean>(false);
+  const [activeAiModelId, setActiveAiModelId] = useState<string>(() =>
+    aiConfigService.getActiveProviderAndModel().model
+  );
   const barRef = useRef<HTMLDivElement | null>(null);
   const aiButtonRef = useRef<HTMLButtonElement | null>(null);
   const toolsScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const syncModel = () => {
+      setActiveAiModelId(aiConfigService.getActiveProviderAndModel().model);
+    };
+    const unsubCfg = aiConfigService.subscribe(syncModel);
+    const onDrawState = (e: Event) => {
+      const detail = (e as CustomEvent<AiDrawingLiveState>).detail;
+      if (!detail) return;
+      setIsAiDrawing(Boolean(detail.active));
+      if (detail.active) syncModel();
+    };
+    window.addEventListener(AI_DRAWING_STATE_EVENT, onDrawState);
+    return () => {
+      unsubCfg();
+      window.removeEventListener(AI_DRAWING_STATE_EVENT, onDrawState);
+    };
+  }, []);
   const [aiBubbleAnchor, setAiBubbleAnchor] = useState<{
     btnCenterX: number;
     left: number;
@@ -639,7 +664,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                 </button>
               )}
 
-              {/* 2. Analisa AI — Karakter Anime MasterFX */}
+              {/* 2. Analisa AI — Karakter Anime MasterFX (berubah menjadi simbol model AI inti gurita saat menggambar) */}
               {onOpenAiAnalysis && (
                 <button
                   ref={aiButtonRef}
@@ -650,21 +675,53 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
                     triggerHaptic();
                     onOpenAiAnalysis();
                   }}
-                  title="Analisa — Mentor Trading MasterFX"
+                  title={
+                    isAiDrawing
+                      ? 'MasterFX AI sedang menggambar chart...'
+                      : 'Analisa — Mentor Trading MasterFX'
+                  }
                   aria-label="Analisa — Mentor Trading MasterFX"
-                  className="relative h-[42px] w-[42px] sm:w-[44px] flex items-end justify-center bg-transparent border-0 p-0 cursor-pointer transition-transform active:scale-95 shrink-0 focus:outline-none focus-visible:outline-none"
+                  className="relative z-10 h-[42px] w-[42px] sm:w-[44px] flex items-center justify-center bg-transparent border-0 p-0 cursor-pointer transition-transform active:scale-95 shrink-0 focus:outline-none focus-visible:outline-none"
                 >
-                  <img
-                    src={masterfxAiAnime120}
-                    srcSet={`${masterfxAiAnime80} 80w, ${masterfxAiAnime120} 120w, ${masterfxAiAnime160} 160w`}
-                    sizes="40px"
-                    width={40}
-                    height={40}
-                    decoding="sync"
-                    alt="Karakter Anime MasterFX AI"
-                    referrerPolicy="no-referrer"
-                    className="w-[40px] h-[40px] object-contain object-bottom pointer-events-none select-none"
-                  />
+                  <AnimatePresence mode="wait" initial={false}>
+                    {isAiDrawing ? (
+                      <motion.span
+                        key="ai-core-medallion"
+                        initial={{ scale: 0.65, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0.72, opacity: 0 }}
+                        transition={{ duration: 0.24, ease: 'easeOut' }}
+                        className="relative w-[38px] h-[38px] rounded-full bg-[#140e05] border-2 border-[#f59e0b] shadow-[0_0_20px_rgba(245,158,11,0.78),inset_0_0_12px_rgba(251,191,36,0.35)] flex items-center justify-center"
+                      >
+                        <motion.span
+                          aria-hidden="true"
+                          animate={{ rotate: 360 }}
+                          transition={{ repeat: Infinity, duration: 5.5, ease: 'linear' }}
+                          className="pointer-events-none absolute inset-[2px] rounded-full border border-dashed border-[#fde047]/60"
+                        />
+                        <span className="relative flex items-center justify-center text-[#fef08a] drop-shadow-[0_0_8px_rgba(253,224,71,0.85)]">
+                          <AiBrandIcon brand={activeAiModelId} className="w-[20px] h-[20px]" inverted />
+                        </span>
+                      </motion.span>
+                    ) : (
+                      <motion.img
+                        key="ai-anime-mascot"
+                        initial={{ scale: 0.85, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0.78, opacity: 0 }}
+                        transition={{ duration: 0.2 }}
+                        src={masterfxAiAnime120}
+                        srcSet={`${masterfxAiAnime80} 80w, ${masterfxAiAnime120} 120w, ${masterfxAiAnime160} 160w`}
+                        sizes="40px"
+                        width={40}
+                        height={40}
+                        decoding="sync"
+                        alt="Karakter Anime MasterFX AI"
+                        referrerPolicy="no-referrer"
+                        className="w-[40px] h-[40px] object-contain object-bottom pointer-events-none select-none self-end"
+                      />
+                    )}
+                  </AnimatePresence>
                 </button>
               )}
 
@@ -788,6 +845,7 @@ export const BottomBar: React.FC<BottomBarProps> = React.memo(({
           {onOpenAiAnalysis &&
             activeTab === 'chart' &&
             !isMoreOpen &&
+            !isAiDrawing &&
             aiBubbleAnchor && (
               <div
                 style={{
