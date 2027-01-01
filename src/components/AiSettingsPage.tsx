@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   AlertCircle,
@@ -41,6 +41,7 @@ import {
   ZrouterUsageReport,
 } from '../services/aiConfigService';
 import { AiBrandIcon, ZrouterBrandIcon } from './AiBrandIcon';
+import { ProfessionalSelect, SelectOption } from './ProfessionalSelect';
 
 function toLocalDateInput(date: Date): string {
   const y = date.getFullYear();
@@ -485,6 +486,15 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       .sort((a, b) => (a.displayName || a.id).localeCompare(b.displayName || b.id));
   }, [catalogModels, swapPlan]);
 
+  const swapSelectOptions = useMemo<SelectOption[]>(
+    () =>
+      swapTargetOptions.map((opt) => ({
+        label: opt.displayName || opt.id,
+        value: opt.id,
+      })),
+    [swapTargetOptions]
+  );
+
   const swapQuote = useMemo(() => {
     if (!swapPlan) return null;
     const maxSwitchable = getSwitchablePlanTokens(swapPlan);
@@ -568,11 +578,11 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
       className="fixed inset-0 z-[90] flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif] overflow-hidden select-none will-change-transform notranslate"
     >
-      {/* Solid non-overlapping Header Bar — scrolled content never bleeds behind capsules */}
-      <header className="relative z-30 shrink-0 px-3 sm:px-6 pt-[max(10px,env(safe-area-inset-top,10px))] pb-2.5 bg-[#ffffff] dark:bg-[#131722] border-b border-[#f0f0f0] dark:border-[#2a2e39]/70 select-none">
-        <div className="max-w-3xl lg:max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
+      {/* Floating Split-Capsule Header — matches other menus & full-page views */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 fintech-floating-header select-none">
+        <div className="pointer-events-none max-w-3xl lg:max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
           {/* Left Capsule */}
-          <div className="relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0 text-left">
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0 text-left">
             <button
               type="button"
               id="btn_back_from_ai_settings"
@@ -601,7 +611,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             onClick={() => void handleManualSyncZrouter()}
             aria-label={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
             title={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
-            className="relative h-[50px] px-4 rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center gap-1.5 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
+            className="pointer-events-auto relative h-[50px] px-4 rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center gap-1.5 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0 ${isAutoSyncingModels ? 'animate-spin' : ''}`} />
             <span className="whitespace-nowrap">{isAutoSyncingModels ? 'Mengecek' : 'Sinkron'}</span>
@@ -609,8 +619,8 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
         </div>
       </header>
 
-      {/* Scrollable Body — cleanly below header */}
-      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-4 pb-12">
+      {/* Scrollable Body — glides cleanly beneath floating header capsules */}
+      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 sm:px-6 pt-[calc(max(10px,env(safe-area-inset-top,10px))+62px)] pb-12">
         <div className="max-w-3xl lg:max-w-4xl mx-auto flex flex-col gap-3.5">
           {/* Status Alerts */}
           {errorMsg && (
@@ -858,24 +868,24 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                             </span>
                           </div>
 
-                          <div className="grid grid-cols-2 gap-2">
+                          <div className="grid grid-cols-2 gap-2.5">
                             <a
                               href={ZROUTER_WORKSPACE_URL}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="h-9 px-3 rounded-xl bg-[#f5f5f5] dark:bg-[#252936] border border-[#e5e5e5] dark:border-[#323646] hover:border-[#ea580c]/50 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.98]"
+                              className="h-10 px-3 rounded-xl bg-[#f5f5f5] dark:bg-[#252936] border border-[#e5e5e5] dark:border-[#323646] hover:border-[#ea580c]/50 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-[0.98]"
                             >
                               <span>Beli lagi</span>
-                              <ExternalLink className="w-3 h-3 text-[#737373]" />
+                              <ExternalLink className="w-3.5 h-3.5 text-[#737373] shrink-0" />
                             </a>
                             <button
                               type="button"
                               id={`btn_swap_plan_${plan.model.replace(/[^a-zA-Z0-9]/g, '_')}`}
                               disabled={switchable <= 0}
                               onClick={() => void handleOpenSwapModal(plan)}
-                              className="h-9 px-3 rounded-xl bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/35 hover:border-[#ea580c]/70 text-xs font-bold text-[#ea580c] dark:text-[#fb923c] inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                              className="h-10 px-3 rounded-xl bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/35 hover:border-[#ea580c]/70 text-xs font-bold text-[#ea580c] dark:text-[#fb923c] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                              <ArrowLeftRight className="w-3.5 h-3.5" />
+                              <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
                               <span>Tukar model</span>
                             </button>
                           </div>
@@ -896,27 +906,31 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                                   }}
                                 />
                               </div>
-                              <div className="grid grid-cols-2 gap-2">
-                                <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
-                                  <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                                    Token asli
-                                  </span>
-                                  <span className="block text-sm font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                                    {formatZrouterTokens(switchable)}
-                                  </span>
-                                  <span className="block text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug">
+                              <div className="grid grid-cols-2 gap-2.5 items-stretch">
+                                <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 flex flex-col justify-between h-full min-w-0">
+                                  <div>
+                                    <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                                      Token asli
+                                    </span>
+                                    <span className="block text-[15px] font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5 leading-tight">
+                                      {formatZrouterTokens(switchable)}
+                                    </span>
+                                  </div>
+                                  <span className="block text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-1 leading-snug">
                                     Dipakai dulu · bisa ditukar
                                   </span>
                                 </div>
-                                <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
-                                  <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                                    Bonus event
-                                  </span>
-                                  <span className="block text-sm font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                                    {formatZrouterTokens(lockedBonus)}
-                                  </span>
-                                  <span className="block text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug">
-                                    Dipakai terakhir · tidak bisa ditukar
+                                <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 flex flex-col justify-between h-full min-w-0">
+                                  <div>
+                                    <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                                      Bonus event
+                                    </span>
+                                    <span className="block text-[15px] font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5 leading-tight">
+                                      {formatZrouterTokens(lockedBonus)}
+                                    </span>
+                                  </div>
+                                  <span className="block text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-1 leading-snug">
+                                    Dipakai akhir · tidak ditukar
                                   </span>
                                 </div>
                               </div>
@@ -960,12 +974,12 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
               {/* Statistik Pemakaian zrouter.dev */}
               <section id="section_zrouter_usage" className="fintech-card rounded-2xl p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-2.5 pb-3 mb-3.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 rounded-lg bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
                       <Activity className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
                     </div>
                     <div className="min-w-0">
-                      <h2 className="text-[13px] sm:text-[14px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight">
+                      <h2 className="text-[13px] sm:text-[14px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight truncate">
                         Statistik Pemakaian
                       </h2>
                       <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-tight mt-0.5 truncate">
@@ -983,12 +997,12 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       onClick={() => void handleExportUsageCsv()}
                       title="Ekspor CSV"
                       aria-label="Ekspor CSV"
-                      className="h-8 px-2.5 rounded-lg fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1 cursor-pointer active:scale-95 shrink-0 disabled:opacity-60"
+                      className="w-9 sm:w-auto h-9 sm:px-3 rounded-xl fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shrink-0 disabled:opacity-60"
                     >
                       {isExportingUsage ? (
-                        <Loader2 className="w-3 h-3 animate-spin text-[#ea580c]" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ea580c]" />
                       ) : (
-                        <Download className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c]" />
+                        <Download className="w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c]" />
                       )}
                       <span className="whitespace-nowrap hidden sm:inline">CSV</span>
                     </button>
@@ -1003,10 +1017,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                           void loadZrouterUsageReport(zrouterSince, zrouterUntil);
                         }
                       }}
-                      className="h-8 px-2.5 rounded-lg fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1 cursor-pointer active:scale-95 shrink-0 disabled:opacity-60"
+                      className="h-9 px-3 rounded-xl fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shrink-0 disabled:opacity-60"
                     >
                       <RefreshCw
-                        className={`w-3 h-3 text-[#ea580c] dark:text-[#fb923c] ${
+                        className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] shrink-0 ${
                           (usageTab === 'transactions' ? zrouterTxLoading : zrouterUsageLoading) ? 'animate-spin' : ''
                         }`}
                       />
@@ -1018,17 +1032,17 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 </div>
 
                 {/* Switch between Usage and Transactions */}
-                <div className="grid grid-cols-2 gap-1.5 mb-3.5 p-1 rounded-xl bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39]">
+                <div className="grid grid-cols-2 gap-1 mb-3.5 p-1 rounded-xl bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39]">
                   <button
                     type="button"
                     onClick={() => setUsageTab('usage')}
-                    className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    className={`h-9 rounded-lg text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       usageTab === 'usage'
-                        ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] shadow-sm'
-                        : 'text-[#737373] dark:text-[#8a8a8a]'
+                        ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] border border-[#e5e5e5]/80 dark:border-[#363a45]'
+                        : 'text-[#737373] dark:text-[#8a8a8a] border border-transparent'
                     }`}
                   >
-                    <Activity className="w-3.5 h-3.5" />
+                    <Activity className="w-3.5 h-3.5 shrink-0" />
                     <span>Pemakaian</span>
                   </button>
                   <button
@@ -1039,13 +1053,13 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         void loadZrouterTransactions();
                       }
                     }}
-                    className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    className={`h-9 rounded-lg text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       usageTab === 'transactions'
-                        ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] shadow-sm'
-                        : 'text-[#737373] dark:text-[#8a8a8a]'
+                        ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] border border-[#e5e5e5]/80 dark:border-[#363a45]'
+                        : 'text-[#737373] dark:text-[#8a8a8a] border border-transparent'
                     }`}
                   >
-                    <ReceiptText className="w-3.5 h-3.5" />
+                    <ReceiptText className="w-3.5 h-3.5 shrink-0" />
                     <span>Transaksi</span>
                   </button>
                 </div>
@@ -1109,8 +1123,8 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   <>
                 {/* Date Filters & Quick Presets */}
                 <div className="space-y-2.5 mb-3.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="block">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="block min-w-0">
                       <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-1">
                         Dari
                       </span>
@@ -1119,10 +1133,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         value={zrouterSince}
                         max={zrouterUntil}
                         onChange={(e) => setZrouterSince(e.target.value)}
-                        className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none"
+                        className="w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none"
                       />
                     </label>
-                    <label className="block">
+                    <label className="block min-w-0">
                       <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-1">
                         Sampai
                       </span>
@@ -1132,7 +1146,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         min={zrouterSince}
                         max={defaultRange.maxDate}
                         onChange={(e) => setZrouterUntil(e.target.value)}
-                        className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none"
+                        className="w-full min-w-0 h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none"
                       />
                     </label>
                   </div>
@@ -1505,177 +1519,230 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
         </div>
       </div>
 
-      {/* Tukar Model (Token Plan Swap Simulator) Modal */}
-      {swapPlan && (
-        <div
-          className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-[#000000]/45 backdrop-blur-[2px] p-0 sm:p-4"
-          onClick={() => setSwapPlan(null)}
-        >
+      {/* Tukar Model (Token Plan Swap Simulator) Sliding Bottom Sheet — matches TimeframeModal */}
+      <AnimatePresence>
+        {swapPlan && (
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="swap_modal_title"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md max-h-[92vh] overflow-y-auto no-scrollbar rounded-t-3xl sm:rounded-3xl bg-[#ffffff] dark:bg-[#1a1e29] border border-[#e5e5e5] dark:border-[#2e3342] p-5 space-y-4 shadow-2xl"
+            id="swap_model_modal_wrapper"
+            className="fixed inset-0 z-[110] flex flex-col justify-end select-none font-['Plus_Jakarta_Sans',sans-serif]"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3
-                  id="swap_modal_title"
-                  className="text-lg font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight"
-                >
-                  Tukar model
-                </h3>
-                <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5 font-mono-num">
-                  Dari {swapPlan.model}.
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Tutup modal tukar model"
-                onClick={() => setSwapPlan(null)}
-                className="p-1.5 rounded-full hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39] text-[#737373] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            {/* Backdrop Overlay */}
+            <motion.div
+              id="swap_model_modal_backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setSwapPlan(null)}
+              className="fixed inset-0 bg-[#131722]/65 cursor-pointer"
+            />
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
-                <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                  Bisa ditukar
-                </span>
-                <span className="block text-sm font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                  {formatZrouterTokens(getSwitchablePlanTokens(swapPlan))}
-                </span>
-              </div>
-              <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
-                <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                  Bonus event
-                </span>
-                <span className="block text-sm font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                  {formatZrouterTokens(swapPlan.lockedBonusTokens || 0)}
-                </span>
-                <span className="block text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-0.5">
-                  Tetap di model ini
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="select_swap_target_model"
-                className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5]"
-              >
-                Ke model
-              </label>
-              {catalogLoading && swapTargetOptions.length === 0 ? (
-                <div className="h-11 rounded-xl border border-[#e5e5e5] dark:border-[#323646] flex items-center justify-center gap-2 text-xs text-[#737373]">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ea580c]" />
-                  <span>Memuat katalog harga zrouter.dev...</span>
+            {/* Sliding Bottom Sheet Drawer */}
+            <motion.div
+              id="swap_model_modal_container"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="swap_modal_title"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 30, stiffness: 350, mass: 0.9 }}
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-xl mx-auto max-h-[88dvh] fintech-sheet border-t border-x sm:border-b flex flex-col rounded-t-[20px] sm:rounded-[20px] sm:mb-4 overflow-hidden z-10"
+            >
+              {/* Floating Split-Capsule Sheet Header */}
+              <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-4 pt-2.5 flex items-center justify-between gap-2 fintech-floating-header select-none">
+                <div className="pointer-events-auto relative h-[46px] pl-3 pr-4 rounded-full fintech-capsule flex items-center gap-2 min-w-0 text-left">
+                  <ArrowLeftRight className="w-[16px] h-[16px] text-[#ea580c] dark:text-[#fb923c] shrink-0" />
+                  <div className="min-w-0">
+                    <h3
+                      id="swap_modal_title"
+                      className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] tracking-tight truncate leading-tight"
+                    >
+                      Tukar Model
+                    </h3>
+                    <span className="block text-[10px] font-mono-num text-[#737373] dark:text-[#8a8a8a] truncate leading-none mt-0.5">
+                      Dari {swapPlan.model}
+                    </span>
+                  </div>
                 </div>
-              ) : (
-                <select
-                  id="select_swap_target_model"
-                  value={swapTargetModel}
-                  onChange={(e) => setSwapTargetModel(e.target.value)}
-                  className="w-full h-11 px-3 rounded-xl fintech-input text-sm font-semibold text-[#131722] dark:text-[#e5e5e5] outline-none"
+
+                <button
+                  id="btn_close_swap_modal"
+                  type="button"
+                  aria-label="Tutup modal tukar model"
+                  title="Tutup"
+                  onClick={() => setSwapPlan(null)}
+                  className="pointer-events-auto relative w-[46px] h-[46px] rounded-full flex items-center justify-center fintech-capsule hover:bg-[#ea580c] text-[#131722] dark:text-[#e5e5e5] hover:text-white hover:border-[#ea580c] transition-colors cursor-pointer active:scale-95 shrink-0"
                 >
-                  {swapTargetOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.displayName || opt.id}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
+                  <X className="w-4 h-4" />
+                </button>
+              </header>
 
-            <div className="space-y-2">
-              <label
-                htmlFor="input_swap_token_amount"
-                className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5]"
-              >
-                Jumlah token yang ditukar
-              </label>
-              <input
-                id="input_swap_token_amount"
-                type="text"
-                inputMode="numeric"
-                value={swapAmountInput}
-                onChange={(e) => setSwapAmountInput(e.target.value.replace(/[^\d]/g, ''))}
-                placeholder={`Maks. ${getSwitchablePlanTokens(swapPlan).toLocaleString('id-ID')}`}
-                className="w-full h-11 px-3.5 rounded-xl fintech-input text-sm font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none select-text"
-              />
-              <span className="block text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
-                Tersedia {formatZrouterTokens(getSwitchablePlanTokens(swapPlan))}
-              </span>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { label: '25%', pct: 0.25 },
-                  { label: '50%', pct: 0.5 },
-                  { label: 'Semua', pct: 1 },
-                ].map((btn) => (
-                  <button
-                    key={btn.label}
-                    type="button"
-                    onClick={() => {
-                      const maxVal = getSwitchablePlanTokens(swapPlan);
-                      setSwapAmountInput(String(Math.floor(maxVal * btn.pct)));
-                    }}
-                    className="h-9 rounded-xl bg-[#f5f5f5] dark:bg-[#252936] border border-[#e5e5e5] dark:border-[#323646] hover:border-[#ea580c]/50 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-[0.97]"
+              {/* Scrollable Sheet Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-4 pt-[66px] pb-4 space-y-3.5 relative z-10">
+                {/* Symmetrical 2-Column Token Summary */}
+                <div className="grid grid-cols-2 gap-2.5 items-stretch">
+                  <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 flex flex-col justify-between h-full min-w-0">
+                    <div>
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                        Bisa ditukar
+                      </span>
+                      <span className="block text-[15px] font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5 leading-tight">
+                        {formatZrouterTokens(getSwitchablePlanTokens(swapPlan))}
+                      </span>
+                    </div>
+                    <span className="block text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-1 leading-snug">
+                      Token asli · fleksibel
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 flex flex-col justify-between h-full min-w-0">
+                    <div>
+                      <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                        Bonus event
+                      </span>
+                      <span className="block text-[15px] font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5 leading-tight">
+                        {formatZrouterTokens(swapPlan.lockedBonusTokens || 0)}
+                      </span>
+                    </div>
+                    <span className="block text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-1 leading-snug">
+                      Tetap di model ini
+                    </span>
+                  </div>
+                </div>
+
+                {/* Target Model Picker */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="select_swap_target_model"
+                    className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5]"
                   >
-                    {btn.label}
-                  </button>
-                ))}
+                    Ke model
+                  </label>
+                  {catalogLoading && swapTargetOptions.length === 0 ? (
+                    <div className="h-11 rounded-xl border border-[#e5e5e5] dark:border-[#323646] bg-[#f8f8f8] dark:bg-[#252936] flex items-center justify-center gap-2 text-xs text-[#737373]">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ea580c]" />
+                      <span>Memuat katalog harga zrouter.dev...</span>
+                    </div>
+                  ) : (
+                    <ProfessionalSelect
+                      id="select_swap_target_model"
+                      value={swapTargetModel}
+                      options={swapSelectOptions}
+                      onChange={setSwapTargetModel}
+                      align="full"
+                      searchable={swapSelectOptions.length > 6}
+                      searchPlaceholder="Cari model..."
+                      buttonClassName="h-11 !px-3.5 !rounded-xl !text-[13px] !font-sans"
+                    />
+                  )}
+                </div>
+
+                {/* Swap Amount Input & Presets */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="input_swap_token_amount"
+                      className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]"
+                    >
+                      Jumlah token
+                    </label>
+                    <span className="text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
+                      Tersedia {formatZrouterTokens(getSwitchablePlanTokens(swapPlan))}
+                    </span>
+                  </div>
+                  <input
+                    id="input_swap_token_amount"
+                    type="text"
+                    inputMode="numeric"
+                    value={swapAmountInput}
+                    onChange={(e) => setSwapAmountInput(e.target.value.replace(/[^\d]/g, ''))}
+                    placeholder={`Maks. ${getSwitchablePlanTokens(swapPlan).toLocaleString('id-ID')}`}
+                    className="w-full h-11 px-3.5 rounded-xl fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] text-sm font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none select-text"
+                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { label: '25%', pct: 0.25 },
+                      { label: '50%', pct: 0.5 },
+                      { label: 'Semua', pct: 1 },
+                    ].map((btn) => {
+                      const maxVal = getSwitchablePlanTokens(swapPlan);
+                      const targetStr = String(Math.floor(maxVal * btn.pct));
+                      const isPresetActive = maxVal > 0 && swapAmountInput === targetStr;
+                      return (
+                        <button
+                          key={btn.label}
+                          type="button"
+                          onClick={() => setSwapAmountInput(targetStr)}
+                          className={`h-9 rounded-xl border text-xs font-bold cursor-pointer active:scale-[0.97] transition-all ${
+                            isPresetActive
+                              ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
+                              : 'bg-[#f5f5f5] dark:bg-[#252936] border-[#e5e5e5] dark:border-[#323646] hover:border-[#ea580c]/50 text-[#131722] dark:text-[#e5e5e5]'
+                          }`}
+                        >
+                          {btn.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Estimated Output */}
+                <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3.5 py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                      Kamu dapat (estimasi)
+                    </span>
+                    <span className="block text-base font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5 leading-tight">
+                      {swapQuote && swapQuote.estimatedTargetTokens > 0
+                        ? `${formatZrouterTokens(swapQuote.estimatedTargetTokens)} token`
+                        : '—'}
+                    </span>
+                    {swapQuote?.error && (
+                      <span className="block text-[11px] font-semibold text-[#b04b36] dark:text-[#f29d89] mt-1">
+                        {swapQuote.error}
+                      </span>
+                    )}
+                  </div>
+                  {swapQuote && swapQuote.valueUsd > 0 && (
+                    <span className="shrink-0 px-2.5 py-1 rounded-lg bg-[#ffffff] dark:bg-[#1a1e29] border border-[#e5e5e5] dark:border-[#323646] text-[11px] font-bold font-mono-num text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap">
+                      ≈ ${swapQuote.valueUsd.toFixed(2)}
+                    </span>
+                  )}
+                </div>
+
+                {/* Read-only API Notice */}
+                <div className="rounded-xl px-3 py-2.5 bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 text-[11px] text-[#7c3710] dark:text-[#fdba74] leading-relaxed">
+                  Sesuai dokumentasi resmi zrouter.dev, API key <span className="font-mono-num font-semibold">zr_...</span> hanya memiliki akses baca untuk saldo &amp; riwayat. Konfirmasi eksekusi tukar model dilakukan langsung di Workspace zrouter.dev.
+                </div>
               </div>
-            </div>
 
-            <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3.5 py-3">
-              <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
-                Kamu dapat (estimasi)
-              </span>
-              <span className="block text-base font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                {swapQuote && swapQuote.estimatedTargetTokens > 0
-                  ? `${formatZrouterTokens(swapQuote.estimatedTargetTokens)} token`
-                  : '—'}
-              </span>
-              {swapQuote && swapQuote.valueUsd > 0 && (
-                <span className="block text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5">
-                  Nilai tukar ≈ ${swapQuote.valueUsd.toFixed(2)} USD
-                </span>
-              )}
-              {swapQuote?.error && (
-                <span className="block text-[11px] font-semibold text-[#b04b36] dark:text-[#f29d89] mt-1">
-                  {swapQuote.error}
-                </span>
-              )}
-            </div>
-
-            <div className="rounded-xl px-3 py-2.5 bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 text-[11px] text-[#7c3710] dark:text-[#fdba74] leading-relaxed">
-              Sesuai dokumentasi resmi zrouter.dev, API key <span className="font-mono-num font-semibold">zr_...</span> hanya memiliki akses baca untuk saldo &amp; riwayat. Konfirmasi eksekusi tukar model dilakukan langsung di Workspace zrouter.dev.
-            </div>
-
-            <div className="space-y-2 pt-1">
-              <a
-                href={catalogWorkspaceUrl || ZROUTER_WORKSPACE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full h-11 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+              {/* Sticky Symmetrical Bottom Action Bar */}
+              <div
+                className="shrink-0 px-4 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] grid grid-cols-2 gap-2.5 relative z-20"
+                style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom, 14px))' }}
               >
-                <span>Lanjut di zrouter.dev</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <button
-                type="button"
-                onClick={() => setSwapPlan(null)}
-                className="w-full h-10 rounded-xl bg-[#f5f5f5] dark:bg-[#252936] border border-[#e5e5e5] dark:border-[#323646] text-xs font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer"
-              >
-                Tutup
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setSwapPlan(null)}
+                  className="h-11 rounded-xl bg-[#f5f5f5] dark:bg-[#252936] border border-[#e5e5e5] dark:border-[#323646] hover:border-[#d4d4d4] dark:hover:border-[#404040] text-xs font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-[0.98] transition-all"
+                >
+                  Tutup
+                </button>
+                <a
+                  href={catalogWorkspaceUrl || ZROUTER_WORKSPACE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-11 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-[0.98]"
+                >
+                  <span>Lanjut</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                </a>
+              </div>
+            </motion.div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 };

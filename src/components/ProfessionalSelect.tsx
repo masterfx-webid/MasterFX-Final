@@ -26,6 +26,7 @@ export interface ProfessionalSelectProps {
   iconType?: 'time' | 'settings' | 'none';
   showCategoryTabs?: boolean;
   searchable?: boolean;
+  searchPlaceholder?: string;
   menuPlacement?: 'bottom' | 'top';
 }
 
@@ -62,6 +63,7 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
   buttonClassName = '',
   align = 'auto',
   searchable = false,
+  searchPlaceholder = 'Cari jenis MA...',
   menuPlacement = 'bottom',
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -287,8 +289,8 @@ export const ProfessionalSelect: React.FC<ProfessionalSelectProps> = ({
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Cari jenis MA..."
-                        aria-label="Cari jenis Moving Average"
+                        placeholder={searchPlaceholder}
+                        aria-label={searchPlaceholder}
                         className="w-full min-w-0 bg-transparent text-[11px] font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#737373] focus:outline-none select-text"
                       />
                       {searchQuery && (

@@ -299,7 +299,7 @@ async function fetchLiveStrategyReferencesBounded(
   researchTarget: string,
   symbol: string | undefined,
   onProgress?: (prog: { phase: string; message: string; detail?: string }) => void,
-  maxWaitMs = 4500
+  maxWaitMs = 7500
 ): Promise<LiveStrategyResearchResult | null> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -436,7 +436,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   level: 'info',
                   replaceKey: 'live-web-research',
                   message: 'Mencari sumber web baru secara live...',
-                  detail: 'Memindai halaman publik, ide chart, blog independen & repositori strategi',
+                  detail: 'Menelusuri hasil pencarian web & membaca halaman sumber secara langsung',
                 });
                 liveResearch = await fetchLiveStrategyReferencesBounded(
                   researchTarget,
@@ -451,7 +451,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                       detail: prog.detail,
                     });
                   },
-                  4500
+                  7500
                 );
                 if (liveResearch && liveResearch.sources.length > 0) {
                   const domainsText = liveResearch.domains.join(', ');
@@ -592,7 +592,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         researchTarget,
         symbol || undefined,
         undefined,
-        4500
+        7500
       );
     }
 
