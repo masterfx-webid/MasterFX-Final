@@ -56,7 +56,6 @@ import {
   buildAiChartPenStrokes,
   hasDestructiveDrawingCommands,
   isExplicitChartEditRequest,
-  isNonTradingDrawRequest,
   parseDirectDrawingEditFromUserMessage,
   resolveAiCandleThemePalette,
   stripAiChartDrawBlocks,
@@ -1345,7 +1344,6 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             isDarkTheme: activeCandleTheme.isDark,
             candleTheme: activeCandleTheme,
             existingStrokes: existingPenStrokes,
-            avoidCandles: isNonTradingDrawRequest(query),
           });
 
           if (chartDrawResult.strokes.length > 0) {
@@ -2733,20 +2731,9 @@ function parseMarkdownToBlocks(text: string): ParsedMarkdownBlock[] {
   if (!text || typeof text !== 'string') return [];
   const rawLines = text.split('\n');
   const blocks: ParsedMarkdownBlock[] = [];
-  let inCode = false;
 
   for (const raw of rawLines) {
     const trimmed = raw.trim();
-
-    if (trimmed.startsWith('```')) {
-      inCode = !inCode;
-      continue;
-    }
-
-    if (inCode) {
-      continue;
-    }
-
     if (!trimmed) continue;
 
     // Horizontal divider

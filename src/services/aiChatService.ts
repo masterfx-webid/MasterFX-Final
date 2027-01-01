@@ -49,7 +49,6 @@ import {
   extractAndStripAiChartDrawBlocks,
   isExplicitChartDrawRequest,
   isExplicitChartEditRequest,
-  isNonTradingDrawRequest,
   stripAiChartDrawBlocks,
   type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
@@ -2757,7 +2756,7 @@ ${statsStr}`;
 
 IDENTITAS & ATURAN WAJIB:
 Anda adalah MENTOR TRADING MASTERFX senior Indonesia yang serba bisa & kreatif (BUKAN bot kaku). Gunakan panggilan "${traderCallName}" secara natural (tidak harus selalu di kata pertama setiap jawaban). Jawab dalam BAHASA INDONESIA mengalir & nyaman dibaca maupun untuk suara TTS.
-- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK & DILARANG MENAMBAH PRESET): Gambar 100% HANYA objek/konsep yang diminta pengguna — DILARANG menambahkan latar, pemandangan, langit, matahari, gunung, bangunan, atau hiasan apa pun yang tidak diperintahkan! GAMBAR HANYA DI CHART: Semua permintaan gambar WAJIB digambar langsung di kanvas chart lewat tepat 1 blok \`\`\`chart-draw [...]\`\`\` (DILARANG membuat gambar HTML/SVG/JS/Canvas di dalam chat!). Jika tidak ada alat chart khusus yang sesuai, WAJIB gunakan alat "brush" berlapis ("opacity": 0.08–1.0, "width": 1–24, arsiran/hatching, bayangan, highlight, dan warna akurat) bersama bentuk native di area kosong kanvas.
+- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/sketsa/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram), LANGSUNG gambar di kanvas chart menggunakan alat resmi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox". Jika pengguna meminta membuat kode (HTML, SVG, CSS, JS, TS, Python, Pine Script, MQL4/MQL5, dll.), LANGSUNG tulis kodenya secara lengkap & rapi. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"!
 - Gunakan DATA REAL-TIME TERMINAL di bawah ini sebagai fakta akurat, pilih hanya data yang relevan dengan pertanyaan (jangan membeberkan semua angka bila tidak ditanyakan).
 ${intentRule}
 ${antiRepetitionRule}
@@ -2818,32 +2817,27 @@ ${appMenuGuideSection}`;
 
     const tradingKeywordRegex =
       /\b(ob|order\s*block|fvg|ifvg|bos|choch|mss|smc|ict|fib\w*|gann|harmonic|elliott|trend\s*line|channel|pitchfork|support|resistance|snr|supply|demand|likuiditas|liquidity|bsl|ssl|sweep|entry|buy|sell|long|short|tp|sl|rr|r\s*:\s*r|risk|setup|sinyal|signal|mapping|pair|candle|timeframe|mtf|chart\s+trading|xau\w*|eur\w*|gbp\w*|jpy\w*|usd\w*|btc\w*|eth\w*|gold|forex|crypto|bbma|vwap|volume\s+profile|killzone|session|pola\s+harga|head\s+(?:and\s+)?shoulders|cypher|abcd|three\s+drives|eqh|eql|premium|discount|imbalance)\b/i;
-    const negatesCodeRequest =
-      /\b(?:jangan|tanpa|tidak|bukan|gak|nggak|stop)\s+(?:buat|bikin|tulis|kirim|pakai|gunakan|generate)?\s*(?:kode|code|html|svg|script|skrip)\b/i.test(
-        userMessage
-      );
     const isGeneralCodeRequest =
-      !negatesCodeRequest &&
-      (/\b(koding|coding|kode|code|script|skrip|program|fungsi|function|html|css|svg|javascript|typescript|python|pine\s*script|mql4|mql5|react|canvas|sql|regex|api|endpoint|komponen|component)\b/i.test(
+      /\b(koding|coding|kode|code|script|skrip|program|fungsi|function|html|css|svg|javascript|typescript|python|pine\s*script|mql4|mql5|react|canvas|sql|regex|api|endpoint|komponen|component)\b/i.test(
         userMessage
       ) ||
-        /\b(?:buat|tulis|bikin)\w*\s+(?:kode|code|script|skrip|program|html|css|svg|js|ts|python|pine\s*script|mql4|mql5|ea|indikator|aplikasi|website|fungsi|bot)\b/i.test(
-          userMessage
-        ));
+      /\b(?:buat|tulis|bikin)\w*\s+(?:kode|code|script|skrip|program|html|css|svg|js|ts|python|pine\s*script|mql4|mql5|ea|indikator|aplikasi|website|fungsi|bot)\b/i.test(
+        userMessage
+      );
     const hasTradingContextWords = tradingKeywordRegex.test(userMessage);
     const isChartDrawOrEdit =
       isExplicitChartDrawRequest(userMessage) || isExplicitChartEditRequest(userMessage);
     const isCreativeDrawRequest =
-      !isGeneralCodeRequest && isNonTradingDrawRequest(userMessage);
+      isExplicitChartDrawRequest(userMessage) && !isGeneralCodeRequest && !hasTradingContextWords;
     const isPureChartEdit =
       isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage) && hasExistingDrawings;
 
-    // Fast-path 1: Freehand / custom object drawing directly on EMPTY chart canvas (away from candles, zero hardcoded presets!)
+    // Fast-path 1: Creative / freehand illustration on the chart canvas (joglo, landscape, animal, logo, etc.)
     if (isCreativeDrawRequest) {
-      const bounds = buildCreativeDrawCanvasBounds(candles, dec, { avoidCandles: true });
-      const bLeft = bounds ? bounds.barLeft : 8;
-      const bRight = bounds ? bounds.barRight : 46;
-      const bCenter = bounds ? bounds.barCenter : 27;
+      const bounds = buildCreativeDrawCanvasBounds(candles, dec);
+      const bLeft = bounds ? bounds.barLeft : -44;
+      const bRight = bounds ? bounds.barRight : -4;
+      const bCenter = bounds ? bounds.barCenter : -24;
       const pBottom = bounds ? bounds.priceBottom : Number((effectiveLivePrice * 0.996).toFixed(dec));
       const pTop = bounds ? bounds.priceTop : Number((effectiveLivePrice * 1.004).toFixed(dec));
       const pMid = bounds ? bounds.priceCenter : Number(effectiveLivePrice.toFixed(dec));
@@ -2851,22 +2845,48 @@ ${appMenuGuideSection}`;
       const reservedHist =
         historySection.length > 1600 ? `\n...${historySection.slice(-1595)}` : historySection;
 
-      return `TUGAS GAMBAR LANGSUNG DI AREA KOSONG KANVAS CHART:
+      return `TUGAS GAMBAR KREATIF LANGSUNG DI KANVAS CHART (${symCode} ${tfLabel}):
 Permintaan ${traderCallName}: "${userMessage}"${reservedHist}
 
-ATURAN WAJIB (100% DI CHART — DILARANG MENGGAMBAR DI CHAT / DILARANG HTML/SVG/JS/CANVAS!):
-- Gambar HANYA objek/subjek yang tertulis di permintaan "${userMessage}" secara presisi, proporsional, dan rapi langsung di AREA KOSONG KANVAS CHART di sebelah kanan candle (bar positif ${bLeft} s.d. ${bRight}) — JANGAN tumpang tindih dengan candle! Kamera otomatis menyingkirkan candle ke kiri.
-- Jika tersedia blok <live_web_references> (hasil deep search dari Wikipedia/Wikimedia Commons/DuckDuckGo/Web), pelajari detail fisik, siluet, anatomi/struktur bagian, warna asli, tekstur, dan proporsinya agar hasil gambar 100% akurat sesuai dunia nyata.
-- DILARANG keras menambahkan elemen latar atau hiasan yang TIDAK diminta (mis. kotak background penuh, langit, matahari, awan, gunung, tanah, rumput, bangunan, pohon, atau bingkai tambahan)!
-- DILARANG keras membuat kode HTML, SVG, JS, atau Canvas di dalam chat! DILARANG menolak dengan alasan "hanya mentor trading" atau "tidak bisa menggambar"!
-- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu keluarkan tepat **1 blok** \`\`\`chart-draw [...]\`\`\`!
+ATURAN WAJIB (DILARANG MENOLAK!):
+- LANGSUNG gambar permintaan di atas secara visual, detail, proporsional, dan rapi langsung di atas kanvas chart!
+- DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual".
+- JANGAN mengganti gambar dengan ASCII art teks — WAJIB keluarkan blok \`\`\`chart-draw [...]\`\`\` yang valid!
+- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.
 
-KOORDINAT & ALAT GAMBAR KANVAS CHART:
-- Sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight}.
-- Sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
-- Jika tidak ada alat chart khusus yang cocok untuk subjek "${userMessage}", WAJIB gunakan **"tool": "brush"** berlapis ("width": 1–24, "opacity": 0.08–1.0, isi warna berlapis + arsiran/hatching + bayangan + highlight + kontur halus) dan/atau alat native ("polyline", "curve", "double_curve", "arc", "circle", "ellipse", "triangle", "rectangle" dengan "extendRight":false, "path").
+KOORDINAT KANVAS CHART YANG TERLIHAT SAAT INI (WAJIB pakai angka di dalam rentang ini agar pas di tengah layar!):
+- Rentang sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight} (bar negatif berada di atas area chart yang terlihat).
+- Rentang sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
+- Urutkan elemen "shapes" dari LAPISAN BELAKANG ke DEPAN (langit/gunung/awan/matahari → tanah/rumput → bangunan/dinding/tiang → atap/detail/pintu/jendela → pohon/semak/jalan/bunga → teks judul opsional).
 
-Hasilkan gambar murni "${userMessage}" langsung di kanvas chart dengan kualitas profesional, proporsi akurat, dan sesuai perintah!`;
+ALAT GAMBAR BEBAS & KREATIF YANG TERSEDIA:
+1. "tool": "ai_sandbox" (DIREKOMENDASIKAN untuk ilustrasi kaya warna & berlapis — boleh 1 objek berisi hingga 80 shapes!):
+   Jenis shape:
+   - "polygon": {"kind":"polygon","fillColor":"#64748b","fillOpacity":0.8,"color":"#334155","showBorder":true,"width":1.2,"smooth":false,"pts":[{"bar":...,"price":...},...]} (tutup otomatis; pakai "smooth":true untuk bukit/awan/daun!)
+   - "polyline": {"kind":"polyline","color":"#5c3a21","width":2,"smooth":true,"pts":[{"bar":...,"price":...},...]} (garis kontur/atap melengkung/jalan/sungai)
+   - "rect": {"kind":"rect","extendRight":false,"fillColor":"#d6c29f","fillOpacity":0.92,"color":"#6b4423","showBorder":true,"width":1.4,"bar1":...,"price1":...,"bar2":...,"price2":...} (WAJIB "extendRight":false agar tidak memanjang ke kanan!)
+   - "circle": {"kind":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 = titik pusat, jarak ke bar2/price2 = jari-jari)
+   - "ellipse": {"kind":"ellipse","fillColor":"#16a34a","fillOpacity":0.88,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 s.d. bar2/price2 = kotak pembatas)
+   - "line": {"kind":"line","color":"#5c3a21","width":2,"bar1":...,"price1":...,"bar2":...,"price2":...}
+   - "text": {"kind":"text","label":"...","textColor":"#78350f","fontSize":11,"bar":...,"price":...} (teks polos tanpa bingkai belakang)
+2. Alat kuas & geometri resmi aplikasi (juga boleh dipakai berdampingan atau berdiri sendiri):
+   - "brush" (goresan kuas bebas halus dengan "pts":[...], "color":"#...", "width":2.5), "path", "polyline", "rectangle" (dengan "extendRight":false), "triangle" (3 pts), "circle", "ellipse", "arc" (3 pts), "curve", "double_curve".
+
+CONTOH STRUKTUR JSON RINGKAS:
+\`\`\`chart-draw
+[
+  {
+    "tool": "ai_sandbox",
+    "label": "Ilustrasi Joglo",
+    "extendRight": false,
+    "shapes": [
+      {"kind":"rect","extendRight":false,"fillColor":"#bae6fd","fillOpacity":0.35,"showBorder":false,"bar1":${bLeft},"price1":${pMid},"bar2":${bRight},"price2":${pTop}},
+      {"kind":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":${Math.round(bLeft + (bRight - bLeft) * 0.2)},"price1":${Number((pBottom + (pTop - pBottom) * 0.82).toFixed(dec))},"bar2":${Math.round(bLeft + (bRight - bLeft) * 0.25)},"price2":${Number((pBottom + (pTop - pBottom) * 0.86).toFixed(dec))}}
+    ]
+  }
+]
+\`\`\`
+Buat komposisi selengkap, seindah, dan semirip mungkin dengan "${userMessage}" memakai banyak shapes warna alami yang harmonis!`;
     }
 
     // Fast-path 2: General / trading code generation without refusal or bloated market context
@@ -3087,45 +3107,33 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     });
 
     try {
-      const isTransientGatewayStatus = (status: number) =>
-        status === 502 || status === 503 || status === 504 || status === 520 || status === 522 || status === 524;
+      const resp = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: aiConfigService.getRequestHeaders({
+          'X-MasterFX-AI-Provider': activeProvider,
+          Accept: 'text/event-stream, application/json',
+        }),
+        credentials: 'include',
+        body: JSON.stringify({
+          prompt,
+          symbol: symCode,
+          userMessage: userMessage.trim(),
+          analysisType: activeProvider,
+          aiProvider: activeProvider,
+          xemaruxModel: selectedModel,
+          stream: true,
+        }),
+        signal: controller.signal,
+      });
 
-      let resp: Response | null = null;
-      let initialNetworkErr: any = null;
-      try {
-        resp = await fetch('/api/ai/chat', {
-          method: 'POST',
-          headers: aiConfigService.getRequestHeaders({
-            'X-MasterFX-AI-Provider': activeProvider,
-            Accept: 'text/event-stream, application/json',
-          }),
-          credentials: 'include',
-          body: JSON.stringify({
-            prompt,
-            symbol: symCode,
-            userMessage: userMessage.trim(),
-            analysisType: activeProvider,
-            aiProvider: activeProvider,
-            xemaruxModel: selectedModel,
-            stream: true,
-          }),
-          signal: controller.signal,
-        });
-      } catch (fetchErr: any) {
-        if (controller.signal.aborted || fetchErr?.name === 'AbortError') {
-          throw createAbortError();
-        }
-        initialNetworkErr = fetchErr;
-      }
-
-      const contentType = resp ? (resp.headers.get('content-type') || '').toLowerCase() : '';
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
       let data: any = {};
       let streamedTraceSeen = false;
-      let effectiveStatus = resp ? resp.status : 0;
-      let effectiveOk = resp ? resp.ok : false;
-      let sseClosedPrematurely = Boolean(initialNetworkErr);
+      let effectiveStatus = resp.status;
+      let effectiveOk = resp.ok;
+      let sseClosedPrematurely = false;
 
-      if (resp && resp.ok && contentType.includes('text/event-stream') && resp.body) {
+      if (resp.ok && contentType.includes('text/event-stream') && resp.body) {
         const reader = resp.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
@@ -3221,97 +3229,43 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         if (!seenFinal && !seenError) {
           sseClosedPrematurely = true;
         }
-      } else if (resp) {
+      } else {
         data = await resp.json().catch(() => ({}));
       }
 
-      // Auto-recover with progressive backoff if stream dropped, network glitched, or proxy/server returned transient 502/503/504
-      const needsJsonRecovery =
-        !controller.signal.aborted &&
-        (sseClosedPrematurely || (!effectiveOk && isTransientGatewayStatus(effectiveStatus)));
-
-      if (needsJsonRecovery) {
-        const retryDelaysMs = [650, 1500, 2800];
-        let recovered = false;
-
-        for (let attemptIdx = 0; attemptIdx < retryDelaysMs.length; attemptIdx++) {
-          if (controller.signal.aborted) {
-            throw createAbortError();
-          }
-          const delayMs = retryDelaysMs[attemptIdx];
-          emit({
-            stage: 'RETRY',
-            level: 'warn',
-            replaceKey: 'auto-json-retry',
-            message:
-              attemptIdx === 0
-                ? 'Stream terputus sebelum selesai, beralih ke mode JSON...'
-                : `Server sedang sibuk (${effectiveStatus || 'koneksi'}), mencoba ulang (${attemptIdx + 1}/${retryDelaysMs.length})...`,
-            detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel}) • jeda ${(delayMs / 1000).toFixed(1)} dtk`,
-            meta: {
-              provider: activeProvider,
-              model: selectedModel,
-            },
-          });
-
-          if (attemptIdx > 0 || (!effectiveOk && isTransientGatewayStatus(effectiveStatus))) {
-            await raceWithAbort(
-              new Promise((resolve) => setTimeout(resolve, delayMs)),
-              controller.signal
-            );
-          }
-
-          try {
-            const jsonResp = await fetch('/api/ai/chat', {
-              method: 'POST',
-              headers: aiConfigService.getRequestHeaders({
-                'X-MasterFX-AI-Provider': activeProvider,
-                Accept: 'application/json',
-              }),
-              credentials: 'include',
-              body: JSON.stringify({
-                prompt,
-                symbol: symCode,
-                userMessage: userMessage.trim(),
-                analysisType: activeProvider,
-                aiProvider: activeProvider,
-                xemaruxModel: selectedModel,
-                stream: false,
-                skipLiveResearch: true,
-              }),
-              signal: controller.signal,
-            });
-            effectiveStatus = jsonResp.status;
-            effectiveOk = jsonResp.ok;
-            data = await jsonResp.json().catch(() => ({}));
-
-            if (effectiveOk && data?.status === true && typeof data?.response === 'string' && data.response.trim()) {
-              recovered = true;
-              break;
-            }
-
-            // Do not retry fatal auth/billing/validation responses
-            if (effectiveStatus === 400 || effectiveStatus === 401 || effectiveStatus === 402 || effectiveStatus === 403) {
-              break;
-            }
-            if (!isTransientGatewayStatus(effectiveStatus) && (data?.error || data?.message)) {
-              break;
-            }
-          } catch (retryFetchErr: any) {
-            if (controller.signal.aborted || retryFetchErr?.name === 'AbortError') {
-              throw createAbortError();
-            }
-            effectiveStatus = 0;
-            effectiveOk = false;
-            data = {};
-          }
-        }
-
-        if (!recovered && effectiveStatus === 0 && initialNetworkErr && !data?.error && !data?.message) {
-          throw new Error(
-            'Koneksi jaringan ke server MasterFX terputus. Periksa internet Anda lalu coba kirim ulang.'
-          );
-        }
+      // Auto-recover seamlessly if a reverse proxy/browser dropped the SSE stream with HTTP 200 before final payload
+      if (sseClosedPrematurely && !controller.signal.aborted) {
+        emit({
+          stage: 'RETRY',
+          level: 'warn',
+          message: 'Stream terputus sebelum selesai, beralih ke mode JSON...',
+          detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel})`,
+          meta: {
+            provider: activeProvider,
+            model: selectedModel,
+          },
+        });
+        const jsonResp = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders({
+            'X-MasterFX-AI-Provider': activeProvider,
+            Accept: 'application/json',
+          }),
+          credentials: 'include',
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: activeProvider,
+            aiProvider: activeProvider,
+            xemaruxModel: selectedModel,
+            stream: false,
+          }),
+          signal: controller.signal,
+        });
+        effectiveStatus = jsonResp.status;
+        effectiveOk = jsonResp.ok;
+        data = await jsonResp.json().catch(() => ({}));
       }
 
       if (!effectiveOk || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
@@ -3325,11 +3279,9 @@ ${buildAiChartDrawPromptInstruction(true)}`;
               ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
               : effectiveStatus === 401
                 ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
-                : isTransientGatewayStatus(effectiveStatus)
-                  ? `Server / proxy AI sedang sibuk sementara (HTTP ${effectiveStatus}). Tunggu beberapa detik lalu coba kirim ulang.`
-                  : sseClosedPrematurely
-                    ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus || 'network'}). Silakan coba lagi.`
-                    : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}).`)
+                : sseClosedPrematurely
+                  ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus}). Silakan coba lagi.`
+                  : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}).`)
         );
       }
 

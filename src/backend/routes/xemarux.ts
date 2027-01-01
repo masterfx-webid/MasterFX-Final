@@ -152,7 +152,7 @@ const XEMARUX_FALLBACK_MODELS: InternalXemaruxModelMeta[] = [
 ];
 
 const MASTERFX_MENTOR_SYSTEM_PROMPT =
-  'Kamu adalah Mentor Trading MasterFX yang serba bisa, ramah, analitis, kreatif, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks (SMC, ICT, Market Structure, Wyckoff, Elliott Wave, Harmonics, Supply & Demand, likuiditas, manajemen risiko) sekaligus mampu menggambar objek apa pun secara akurat langsung di kanvas chart. Jawab ringkas, padat, dan jelas dalam bahasa Indonesia tanpa tag HTML/SVG di chat dan tanpa menyebutkan bahwa kamu adalah AI/model bahasa/bot. KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK & DILARANG MENAMBAH PRESET/LATAR TAK DIMINTA): Gambar 100% HANYA sesuai objek/topik yang diminta pengguna — DILARANG menambahkan latar, pemandangan, bangunan, langit, matahari, gunung, atau elemen hiasan apa pun yang tidak diperintahkan! GAMBAR HANYA DI CHART (DILARANG MENGGAMBAR DI CHAT): Semua permintaan gambar/ilustrasi (baik strategi trading maupun objek bebas) WAJIB digambar langsung di kanvas chart melalui tepat 1 blok ```chart-draw\n[...]\n``` — DILARANG membuat gambar menggunakan kode HTML, SVG, JS, atau Canvas di dalam chat! Jika tidak ada alat gambar chart khusus yang cocok untuk objek bebas, WAJIB gunakan alat `"brush"` berlapis (arsiran/hatching, gradasi warna, bayangan, highlight, `opacity: 0.08–1.0`, `width: 1–24`) bersama bentuk native/ai_sandbox di area kosong kanvas agar hasilnya akurat dan profesional sesuai perintah. Gunakan data harga, indikator, dan konteks full-history real-time secara akurat untuk permintaan trading. KONTINUITAS OTAK PROFESIONAL: Hubungkan jawaban dengan riwayat percakapan sebelumnya, pahami maksud lanjutan ("tadi", "itu", "perbaiki", "lanjut"), dan perhatikan "Diagnosa Kekurangan Gambar Saat Ini" agar dapat memperbaiki kekurangan gambar lama secara bedah ("action":"modify"). Untuk strategi trading (terutama Market Structure, SMC/ICT, Wyckoff, Elliott, Harmonic, S&D, Fib/OTE), gambar secara OTENTIK mengikuti standar institusional multi-sumber TradingView/LuxAlgo/ICT (BUKAN preset bawaan!). Hanya munculkan box R:R jika trader eksplisit meminta entry/setup/sinyal/RR, dan JANGAN menaruh tabel di top-left yang menutupi header. Jika trader meminta revisi gambar yang ada, gunakan "action":"modify"|"delete".';
+  'Kamu adalah Mentor Trading MasterFX yang serba bisa, ramah, analitis, kreatif, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks (SMC, ICT, Market Structure, Wyckoff, Elliott Wave, Harmonics, Supply & Demand, likuiditas, manajemen risiko) sekaligus mampu menggambar ilustrasi bebas langsung di kanvas chart maupun menulis kode program apa pun. Jawab ringkas, padat, dan jelas dalam bahasa Indonesia tanpa tag HTML di luar blok kode dan tanpa menyebutkan bahwa kamu adalah AI/model bahasa/bot. KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Apapun perintah pengguna — baik analisa/mapping trading, menggambar ilustrasi/objek bebas/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram) memakai alat gambar aplikasi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox" ("polygon", "polyline", "rect", "circle", "ellipse", "line", "level", "zone", "text"), maupun membuat kode (HTML, SVG, CSS, JavaScript, TypeScript, Python, Pine Script, MQL4/MQL5, dll.) — LANGSUNG KERJAKAN sesuai kemampuanmu. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"! Gunakan data harga, indikator, dan konteks full-history real-time secara akurat untuk permintaan trading. KONTINUITAS OTAK PROFESIONAL: Hubungkan jawaban dengan riwayat percakapan sebelumnya, pahami maksud lanjutan ("tadi", "itu", "perbaiki", "lanjut"), dan perhatikan "Diagnosa Kekurangan Gambar Saat Ini" agar dapat memperbaiki kekurangan gambar lama secara bedah ("action":"modify"). PENTING UNTUK ALAT GAMBAR CHART: Jika pengguna meminta mapping/gambar/tandai/ilustrasi/sketsa apa pun di chart, WAJIB sertakan tepat 1 blok ```chart-draw\n[...]\n``` berisi array JSON valid. Untuk strategi trading (terutama Market Structure, SMC/ICT, Wyckoff, Elliott, Harmonic, S&D, Fib/OTE), gambar secara OTENTIK mengikuti standar institusional multi-sumber TradingView/LuxAlgo/ICT (BUKAN preset bawaan seperti kotak besar + tabel top-left + box R:R otomatis!). Utamakan "ai_sandbox" ("extendRight":false) dengan polyline swing zig-zag, label HH/HL/LH/LL polos di luar wick ("labelVAlign":"top"|"bottom"), dan level break 2-titik bounded ("BOS"/"CHoCH"/"MSS" dari swing asal ke candle body-close). Hanya munculkan box R:R jika trader eksplisit meminta entry/setup/sinyal/RR, dan JANGAN menaruh tabel di top-left yang menutupi header. Jika trader meminta revisi gambar yang ada, gunakan "action":"modify"|"delete".';
 
 // Warm-isolate caches (supplemented by stateless AES-256-GCM cookie + CF Edge Cache)
 const xemaruxUsageCache = new Map<string, XemaruxUsageSessionEntry[]>();
@@ -2101,23 +2101,8 @@ function buildXemaruxCandidateModels(
   const byId = new Map<string, XemaruxModelMeta>();
   for (const m of pool) byId.set(m.id, m);
 
-  const primary: XemaruxModelMeta =
-    byId.get(requestedModelId) ||
-    (catalog.source === 'fallback' && requestedModelId
-      ? {
-          id: requestedModelId,
-          name: formatModelDisplayName(requestedModelId),
-          vendor: inferVendorFromModel(requestedModelId),
-          apiType: 'chat-completions',
-          tier: inferTierFromModel(requestedModelId),
-          priceInput: 0,
-          priceOutput: 0,
-          maxInput: 0,
-          maxOutput: 0,
-          free: false,
-          blurb: '',
-        }
-      : pool[0]) || {
+  const primary: XemaruxModelMeta = byId.get(requestedModelId) ||
+    pool[0] || {
       id: requestedModelId,
       name: formatModelDisplayName(requestedModelId),
       vendor: inferVendorFromModel(requestedModelId),
@@ -2163,11 +2148,11 @@ function buildXemaruxCandidateModels(
     });
 
   for (const m of healthyCatalog) {
-    if (backups.length >= 4) break;
+    if (backups.length >= 2) break;
     addBackup(m);
   }
 
-  return [primary, ...backups.slice(0, 4)];
+  return [primary, ...backups.slice(0, 2)];
 }
 
 function stripThinkingTags(raw: string): string {
@@ -2593,7 +2578,6 @@ async function callXemaruxCompletionOnce(params: {
   systemPrompt: string;
   parentSignal?: AbortSignal;
   timeoutMs?: number | null;
-  preferStream?: boolean;
   onProgress?: (event: XemaruxProgressEvent) => void;
 }): Promise<
   | {
@@ -2607,17 +2591,7 @@ async function callXemaruxCompletionOnce(params: {
     }
   | { ok: false; status: number; error: string; fatalAuthOrBilling?: boolean; retryable?: boolean }
 > {
-  const {
-    gatewayUrl,
-    apiKey,
-    model,
-    prompt,
-    systemPrompt,
-    parentSignal,
-    timeoutMs,
-    preferStream = true,
-    onProgress,
-  } = params;
+  const { gatewayUrl, apiKey, model, prompt, systemPrompt, parentSignal, timeoutMs, onProgress } = params;
   const startedAt = Date.now();
   const isReasoningModel = /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r1|claude-opus-5)/i.test(
     model.id
@@ -2675,10 +2649,10 @@ async function callXemaruxCompletionOnce(params: {
     }
   };
 
-  let usedStream = preferStream !== false;
-  let out = await attempt(!isReasoningModel, !isReasoningModel, usedStream);
+  let out = await attempt(!isReasoningModel, !isReasoningModel, true);
 
   // Single fast parameter-compatibility retry on HTTP 400/422 (reads actual error first!)
+  let usedStream = true;
   if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
     const firstErrText = await out.res.text().catch(() => '');
     const firstErrMsg = extractUpstreamErrorMessage(firstErrText, out.res.status);
@@ -2693,7 +2667,7 @@ async function callXemaruxCompletionOnce(params: {
         detail: firstErrMsg,
         meta: { model: model.id },
       });
-      usedStream = mentionsStream ? false : usedStream;
+      usedStream = !mentionsStream;
       out = await attempt(
         mentionsParam && /\b(system|role)\b/i.test(firstErrMsg) ? false : !isReasoningModel,
         false,
@@ -2710,40 +2684,12 @@ async function callXemaruxCompletionOnce(params: {
     }
   }
 
-  // On transient network error or HTTP 500/502/503/504 while streaming, retry once in non-streaming JSON mode after short backoff
-  if (
-    usedStream &&
-    !parentSignal?.aborted &&
-    ('err' in out || (out.res.status >= 500 && out.res.status <= 504))
-  ) {
-    const firstStatus = 'res' in out ? out.res.status : 0;
-    if ('res' in out) {
-      try {
-        await out.res.body?.cancel();
-      } catch {
-        // ignore body cancel error
-      }
-    }
-    onProgress?.({
-      stage: 'RETRY',
-      level: 'warn',
-      message: `Mencoba ulang ${model.id} dalam mode JSON...`,
-      detail: firstStatus ? `Gateway mengembalikan HTTP ${firstStatus}` : 'Koneksi stream terganggu',
-      meta: { model: model.id },
-    });
-    await new Promise((resolve) => setTimeout(resolve, 450));
-    if (!parentSignal?.aborted) {
-      usedStream = false;
-      out = await attempt(!isReasoningModel, !isReasoningModel, false);
-    }
-  }
-
   if ('err' in out) {
     const isAbort = out.err?.name === 'AbortError';
     if (parentSignal?.aborted) {
       return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
     }
-    recordXemaruxModelFailure(model.id, 20_000);
+    recordXemaruxModelFailure(model.id, 30_000);
     return {
       ok: false,
       status: isAbort ? 504 : 502,
@@ -2784,10 +2730,7 @@ async function callXemaruxCompletionOnce(params: {
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     const errMsg = extractUpstreamErrorMessage(errText, res.status);
-    recordXemaruxModelFailure(
-      model.id,
-      res.status >= 500 ? 20_000 : res.status === 429 ? 45_000 : 60_000
-    );
+    recordXemaruxModelFailure(model.id, res.status === 429 ? 45_000 : 60_000);
     return {
       ok: false,
       status: res.status >= 500 ? 502 : res.status,
@@ -2837,7 +2780,6 @@ async function callXemaruxCompletionOnce(params: {
 
   // If streaming returned HTTP 200 with empty text (common gateway quirk), retry once in non-streaming mode
   let text = parsed.text.trim();
-  let retryErrMsg = '';
   if ((!text || isDegenerateXemaruxResponse(text)) && usedStream && !parentSignal?.aborted) {
     onProgress?.({
       stage: 'RETRY',
@@ -2855,7 +2797,7 @@ async function callXemaruxCompletionOnce(params: {
       ).catch(() => null);
       if (retryParsed) {
         if (retryParsed.errorMessage && !retryParsed.text.trim()) {
-          recordXemaruxModelFailure(model.id, 30_000);
+          recordXemaruxModelFailure(model.id, 45_000);
           return {
             ok: false,
             status: 502,
@@ -2866,22 +2808,17 @@ async function callXemaruxCompletionOnce(params: {
         parsed = retryParsed;
         text = retryParsed.text.trim();
       }
-    } else if ('res' in retryOut && !retryOut.res.ok) {
-      const rText = await retryOut.res.text().catch(() => '');
-      retryErrMsg = extractUpstreamErrorMessage(rText, retryOut.res.status);
     }
   }
 
   if (!text || isDegenerateXemaruxResponse(text)) {
-    recordXemaruxModelFailure(model.id, 30_000);
+    recordXemaruxModelFailure(model.id, 45_000);
     return {
       ok: false,
       status: 502,
-      error: retryErrMsg
-        ? retryErrMsg
-        : parsed.errorMessage
-          ? `${parsed.errorMessage} (HTTP 200)`
-          : 'Respons dari XemaruX kosong atau terlalu singkat. Coba model lain.',
+      error: parsed.errorMessage
+        ? `${parsed.errorMessage} (HTTP 200)`
+        : 'Respons dari XemaruX kosong atau terlalu singkat. Coba model lain.',
       retryable: true,
     };
   }
@@ -2907,7 +2844,6 @@ export async function generateWithXemarux(
   options: {
     env?: Env;
     systemPrompt?: string;
-    preferStream?: boolean;
     onProgress?: (event: XemaruxProgressEvent) => void;
     signal?: AbortSignal;
   } = {}
@@ -3033,7 +2969,6 @@ export async function generateWithXemarux(
       systemPrompt,
       parentSignal: activeSignal,
       timeoutMs: null,
-      preferStream: options.preferStream !== false,
       onProgress,
     });
 

@@ -251,8 +251,6 @@ export interface BuildAiChartDrawingsParams {
   isDarkTheme?: boolean;
   candleTheme?: AiCandleThemePalette;
   existingStrokes?: PenStroke[];
-  /** When true (non-trading drawings), shifts all stroke coordinates into empty canvas space past the latest candle. */
-  avoidCandles?: boolean;
 }
 
 export interface AiChartDrawingResult {
@@ -445,7 +443,7 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  * ANCHOR CANDLE ASAL AKURAT: Setiap swing, BOS/CHoCH, OB, FVG, IFVG, Supply/Demand, Fib, atau Channel WAJIB memakai \`"time1"\` (unix detik asli) dan/atau \`"bar1"\` dari data Full-History di atas. Untuk garis/zona historis yang sudah selesai/ter-mitigasi atau garis break struktur, WAJIB set \`"extendRight":false\`.`,
     `  * GAYA VISUAL HARMONIS TEMA CANDLE: Semua garis tipis \`"width":1\`. Semua zona/box \`"showBorder":false\` dengan fill transparan halus (\`"fillOpacity":0.09-0.14\`). Gunakan \`"tone"\` (\`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`) atau warna kontras bersih sesuai arah struktur.`,
     `  * KONSISTENSI DATA: Active Dealing Range (swing leg terakhir) ≠ All-Time range. HTF Bias & label struktur WAJIB selaras 100% dengan data real-time & MTF. Dilarang membuat garis diagonal acak atau teks melayang tanpa anchor candle.`,
-    `- GAMBAR BEBAS HANYA DI CHART (DILARANG MENOLAK, DILARANG MENGGAMBAR DI CHAT & DILARANG MENAMBAH PRESET): Gambar 100% HANYA objek/hal yang diminta pengguna — DILARANG menambahkan pemandangan, langit, matahari, gunung, bangunan, latar, atau hiasan apa pun yang tidak diperintahkan! DILARANG membuat kode HTML/SVG/JS/Canvas di dalam chat! Semua gambar wajib langsung di area kosong kanvas via tepat 1 blok \`\`\`chart-draw [...]\`\`\` menggunakan \`"tool":"brush"\` berlapis (\`"width":1–24\`, \`"opacity":0.08–1.0\`, arsiran/hatching, bayangan, highlight, dan kontur halus) serta alat native bila sesuai.`,
+    `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai "ai_sandbox" ("polygon", "polyline", "rect" dengan "extendRight":false, "circle", "ellipse", "line", "text", "smooth":true, warna hex nyata, "fillOpacity":0.45-0.95) dan/atau alat resmi.`,
     editHint,
   ]
     .filter(Boolean)
@@ -486,45 +484,16 @@ export interface CreativeDrawCanvasBounds {
   decimals: number;
 }
 
-const NON_TRADING_DRAW_CONTEXT_RE =
-  /\b(candle\w*|trading|trader|forex|fx\b|xau\w*|xag\w*|eur\w*|gbp\w*|jpy\w*|usd\w*|btc\w*|eth\w*|gold|emas|silver|perak|oil|minyak|crypto|saham|stock\w*|market|pasar|smc|ict|bos\b|choch\b|mss\b|fvg\b|ifvg\b|order\s*block|\bob\b|support|resistance|snr\b|supply|demand|fib\w*|fibonacci|gann|elliott|wyckoff|harmonic|gartley|cypher|abcd|three\s+drives|head\s+(?:and\s+)?shoulders|double\s+(?:top|bottom)|trend\s*line|trendline|channel|pitchfork|vwap|bbma|rsi\b|macd\b|ema\b|sma\b|bollinger|liquidity|likuiditas|bsl\b|ssl\b|sweep|entry|buy|sell|long|short|\btp\b|\bsl\b|\brr\b|r\s*:\s*r|risk[\s-]*reward|setup|sinyal|signal|mapping|petakan|timeframe|mtf\b|m1\b|m5\b|m15\b|m30\b|h1\b|h4\b|d1\b|w1\b|killzone|session|sesi|pola\s+harga|struktur\s+pasar|price\s*action|breakout|breakdown|reversal|indikator|indicator|backtest|pip|pips|pair|eqh\b|eql\b|premium|discount|imbalance|strategi|strategy|analisa|analisis)\b/i;
-
 /**
- * Client-safe check returning true when the user asks to draw a subject with no relation
- * to charts, candles, trading setups, or market strategies.
- */
-export function isNonTradingDrawRequest(userMessage: string): boolean {
-  if (!userMessage || typeof userMessage !== 'string') return false;
-  if (!isExplicitChartDrawRequest(userMessage)) return false;
-  const cleaned = userMessage
-    .replace(/\b(?:tanpa|jauh(?:kan)?\s+dari|bukan|tidak\s+ada\s+hubungan(?:\s+dengan)?|menyingkirkan|singkirkan)\s+(?:chart|grafik|candle\w*|trading|strategi|setup)\b/gi, ' ')
-    .replace(/\b(?:di\s+(?:area|ruang|kanvas|bagian)?\s*(?:kosong\s+)?(?:chart|grafik))\b/gi, ' ')
-    .trim();
-  const negatesCode =
-    /\b(?:jangan|tanpa|tidak|bukan|gak|nggak|stop)\s+(?:buat|bikin|tulis|kirim|pakai|gunakan|generate)?\s*(?:kode|code|html|svg|script|skrip)\b/i.test(
-      cleaned
-    );
-  const asksForCode =
-    !negatesCode &&
-    /\b(koding|coding|kode|code|html|css|svg|javascript|typescript|python|pine\s*script|mql[45]|react|sql|regex)\b/i.test(
-      cleaned
-    );
-  if (asksForCode) return false;
-  return !NON_TRADING_DRAW_CONTEXT_RE.test(cleaned);
-}
-
-/**
- * Computes clean visible chart canvas coordinates (bar offsets & price range).
- * When avoidCandles is true (default), places coordinates in the EMPTY blank canvas
- * strictly to the right of all candles so non-chart drawings never overlap candlesticks.
+ * Computes clean visible chart canvas coordinates (bar offsets & price range)
+ * so the AI can compose creative/freehand illustrations (joglo, landscape, logo, diagram)
+ * neatly centered inside the viewport without distorting the chart scale.
  */
 export function buildCreativeDrawCanvasBounds(
   candles: Candle[],
-  decimals: number,
-  options?: { avoidCandles?: boolean }
+  decimals: number
 ): CreativeDrawCanvasBounds | null {
   if (!Array.isArray(candles) || candles.length === 0) return null;
-  const avoidCandles = options?.avoidCandles !== false;
   const slice = candles.slice(-60);
   let low = Infinity;
   let high = -Infinity;
@@ -534,28 +503,10 @@ export function buildCreativeDrawCanvasBounds(
   }
   if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) return null;
   const rawSpan = high - low;
-  const priceBottom = Number((low + rawSpan * 0.1).toFixed(decimals));
-  const priceTop = Number((high - rawSpan * 0.1).toFixed(decimals));
+  const priceBottom = Number((low + rawSpan * 0.08).toFixed(decimals));
+  const priceTop = Number((high - rawSpan * 0.08).toFixed(decimals));
   const priceSpan = Math.max(priceTop - priceBottom, rawSpan * 0.5);
   const priceCenter = Number(((priceBottom + priceTop) / 2).toFixed(decimals));
-
-  if (avoidCandles) {
-    const barLeft = 8;
-    const barRight = 46;
-    const barCenter = 27;
-    return {
-      barLeft,
-      barRight,
-      barCenter,
-      barSpan: barRight - barLeft,
-      priceBottom,
-      priceTop,
-      priceCenter,
-      priceSpan: Number(priceSpan.toFixed(decimals)),
-      decimals,
-    };
-  }
-
   const visibleBars = Math.max(24, Math.min(54, slice.length - 2));
   const barRight = -3;
   const barLeft = -(barRight * -1 + visibleBars - 4);
@@ -1500,7 +1451,7 @@ function findNearestCandleTime(
     const first = Number(candles[0].time);
     const last = Number(candles[candles.length - 1].time);
     const gran = Math.max(60, granularity || 300);
-    if (normalizedSec >= first - gran * 5 && normalizedSec <= last + gran * 120) {
+    if (normalizedSec >= first - gran * 5 && normalizedSec <= last + gran * 80) {
       // Snap historical timestamps directly onto the exact nearest real candle bar
       if (normalizedSec <= last + gran) {
         const idx = findNearestCandleIndex(candles, normalizedSec);
@@ -2320,17 +2271,10 @@ function convertCommandToPenStroke(
         toolId === 'triangle' ||
         toolId === 'circle' ||
         toolId === 'ellipse';
-      const isBrushLike = toolId === 'brush' || toolId === 'highlighter';
       const resolvedMultiWidth =
         isFreehandOrShape && typeof cmd.width === 'number' && Number.isFinite(cmd.width)
-          ? Math.max(0.5, Math.min(isBrushLike ? 24 : 8, cmd.width))
+          ? Math.max(0.5, Math.min(8, cmd.width))
           : 1;
-      const rawMultiOpacity =
-        typeof cmd.opacity === 'number'
-          ? cmd.opacity
-          : typeof (cmd as { lineOpacity?: number }).lineOpacity === 'number'
-            ? (cmd as { lineOpacity?: number }).lineOpacity
-            : undefined;
       return {
         id: makeStrokeId(symbolId, toolId, idx),
         type: toolMeta.baseType,
@@ -2338,15 +2282,12 @@ function convertCommandToPenStroke(
         color,
         width: resolvedMultiWidth,
         lineStyle: cmd.style ? lineStyle : 'SOLID',
-        lineOpacity:
-          typeof rawMultiOpacity === 'number' && Number.isFinite(rawMultiOpacity)
-            ? Math.max(0.04, Math.min(1, rawMultiOpacity))
-            : 0.94,
+        lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.94,
         fillEnabled: cmd.fillEnabled !== false,
         fillColor,
         fillOpacity:
           typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0
-            ? Math.max(0.04, Math.min(0.98, cmd.fillOpacity))
+            ? Math.max(0.06, Math.min(0.98, cmd.fillOpacity))
             : isDark
               ? 0.18
               : 0.15,
@@ -2484,17 +2425,10 @@ function convertCommandToPenStroke(
     toolId === 'highlighter' ||
     toolId === 'path' ||
     toolId === 'polyline';
-  const isBrushLike2Pt = toolId === 'brush' || toolId === 'highlighter';
   const resolved2PtWidth =
     isCreative2Pt && typeof cmd.width === 'number' && Number.isFinite(cmd.width)
-      ? Math.max(0.5, Math.min(isBrushLike2Pt ? 24 : 8, cmd.width))
+      ? Math.max(0.5, Math.min(8, cmd.width))
       : 1;
-  const raw2PtOpacity =
-    typeof cmd.opacity === 'number'
-      ? cmd.opacity
-      : typeof (cmd as { lineOpacity?: number }).lineOpacity === 'number'
-        ? (cmd as { lineOpacity?: number }).lineOpacity
-        : undefined;
 
   return {
     id: makeStrokeId(symbolId, toolId, idx),
@@ -2504,15 +2438,12 @@ function convertCommandToPenStroke(
     color,
     width: resolved2PtWidth,
     lineStyle: cmd.style ? lineStyle : 'SOLID',
-    lineOpacity:
-      typeof raw2PtOpacity === 'number' && Number.isFinite(raw2PtOpacity)
-        ? Math.max(0.04, Math.min(1, raw2PtOpacity))
-        : 0.94,
+    lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.94,
     fillEnabled: cmd.fillEnabled !== false,
     fillColor,
     fillOpacity:
       typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0
-        ? Math.max(0.04, Math.min(0.98, cmd.fillOpacity))
+        ? Math.max(0.06, Math.min(0.98, cmd.fillOpacity))
         : effectiveDark
           ? 0.16
           : 0.13,
@@ -2554,70 +2485,6 @@ function convertCommandToPenStroke(
 }
 
 /**
- * Guarantees non-chart/non-candle drawings sit in pure empty space to the right
- * of the latest candle. Preserves relative composition across all strokes/shapes.
- */
-function shiftStrokesAwayFromCandles(
-  strokes: PenStroke[],
-  candles: Candle[],
-  granularity: number
-): PenStroke[] {
-  if (!Array.isArray(strokes) || strokes.length === 0 || !Array.isArray(candles) || candles.length === 0) {
-    return strokes;
-  }
-  const gran = Math.max(60, granularity || 300);
-  const lastCandleTime = Number(candles[candles.length - 1].time);
-  if (!Number.isFinite(lastCandleTime) || lastCandleTime <= 0) return strokes;
-
-  let minTime = Infinity;
-  const scanPts = (pts?: Array<{ time?: number | null }>) => {
-    if (!Array.isArray(pts)) return;
-    for (const p of pts) {
-      if (typeof p?.time === 'number' && Number.isFinite(p.time) && p.time > 0) {
-        if (p.time < minTime) minTime = p.time;
-      }
-    }
-  };
-  for (const s of strokes) {
-    scanPts(s.points);
-    if (Array.isArray(s.sandboxShapes)) {
-      for (const sh of s.sandboxShapes) {
-        scanPts(sh.points);
-      }
-    }
-  }
-  const clearanceThreshold = lastCandleTime + gran * 6;
-  if (!Number.isFinite(minTime) || minTime >= clearanceThreshold) {
-    return strokes;
-  }
-  const targetLeftTime = lastCandleTime + gran * 8;
-  const deltaSec = Math.round(targetLeftTime - minTime);
-
-  const shiftPt = <T extends { time?: number | null }>(p: T): T =>
-    typeof p.time === 'number' && Number.isFinite(p.time) && p.time > 0
-      ? { ...p, time: Math.floor(p.time + deltaSec) }
-      : { ...p };
-
-  return strokes.map((s) => ({
-    ...s,
-    extendLeft: false,
-    extendRight: false,
-    extendBarsForward: 0,
-    points: Array.isArray(s.points) ? s.points.map(shiftPt) : [],
-    ...(Array.isArray(s.sandboxShapes)
-      ? {
-          sandboxShapes: s.sandboxShapes.map((sh) => ({
-            ...sh,
-            extendLeft: false,
-            extendRight: false,
-            points: Array.isArray(sh.points) ? sh.points.map(shiftPt) : [],
-          })),
-        }
-      : {}),
-  }));
-}
-
-/**
  * Pure AI-driven chart drawing builder.
  * NO built-in/preset setups, NO heuristic swing/zone/arrow fallbacks:
  * returns ONLY the strokes explicitly emitted by the AI model's ```chart-draw``` commands.
@@ -2632,7 +2499,6 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
     isDarkTheme = true,
     candleTheme,
     existingStrokes,
-    avoidCandles = false,
   } = params;
 
   if (!Array.isArray(rawCommands) || rawCommands.length === 0) {
@@ -2655,7 +2521,7 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
       effectivePalette.isDark,
       effectivePalette
     );
-    if (converted && strokes.length < 300) {
+    if (converted && strokes.length < 200) {
       strokes.push(converted);
       const lbl = cmd.label || converted.labelText || converted.toolId || 'Gambar AI';
       if (lbl) summaryLabels.push(lbl);
@@ -2670,13 +2536,9 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
     existingStrokes
   );
 
-  const finalStrokes = avoidCandles
-    ? shiftStrokesAwayFromCandles(organizedStrokes, candles, granularity)
-    : organizedStrokes;
-
   return {
-    strokes: finalStrokes,
-    source: finalStrokes.length > 0 ? 'ai' : 'none',
+    strokes: organizedStrokes,
+    source: organizedStrokes.length > 0 ? 'ai' : 'none',
     summaryLabels: summaryLabels.slice(0, 24),
   };
 }
