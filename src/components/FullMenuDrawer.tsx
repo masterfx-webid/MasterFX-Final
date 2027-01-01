@@ -5,6 +5,7 @@ import { speechService } from '../services/speechService';
 import {
   BarChart2,
   Bot,
+  Compass,
   Newspaper,
   Calendar,
   Tv,
@@ -188,6 +189,27 @@ export const FullMenuDrawer: React.FC<FullMenuDrawerProps> = ({
                   </div>
                   <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'chart' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
                     Chart
+                  </span>
+                </button>
+
+                {/* Feed Mapping AI */}
+                <button
+                  type="button"
+                  id="btn_radial_feed"
+                  onClick={() => handleSelectNavTab('feed')}
+                  className="flex flex-col items-center group cursor-pointer active:scale-90 transition-transform"
+                >
+                  <div
+                    className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex items-center justify-center transition-all ${
+                      activeTab === 'feed'
+                        ? BTN_ACTIVE_FINTECH
+                        : 'fintech-pill-inactive'
+                    }`}
+                  >
+                    <Compass className="w-5 h-5" />
+                  </div>
+                  <span className={`text-[10px] font-mono-num font-black uppercase mt-1 tracking-tight ${activeTab === 'feed' ? 'text-[#ea580c] dark:text-[#fb923c]' : 'text-[#737373] dark:text-[#8a8a8a]'}`}>
+                    Feed
                   </span>
                 </button>
 

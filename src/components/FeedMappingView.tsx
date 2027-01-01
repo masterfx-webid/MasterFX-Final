@@ -1,0 +1,1379 @@
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Compass,
+  LineChart,
+  Lock,
+  Minus,
+  Plus,
+  RefreshCw,
+  Rocket,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  X,
+  MessageSquareText,
+} from 'lucide-react';
+import {
+  aiConfigService,
+  AiConfigState,
+  formatZrouterTokens,
+  isZrouterModelLocked,
+  ZrouterModelMeta,
+} from '../services/aiConfigService';
+import {
+  FEED_INTERVAL_OPTIONS,
+  FEED_PAIR_QUICK_LIST,
+  FEED_PROMPT_PRESETS,
+  FEED_TIMEFRAME_OPTIONS,
+  clampCustomIntervalValue,
+  formatHourMin,
+  formatScheduleIntervalLabel,
+  generateAiMappingPrompt,
+  generateFeedMappingItem,
+  getActiveSessionLabel,
+  isScheduleDue,
+  loadFeedItems,
+  loadFeedSettings,
+  saveFeedItems,
+  saveFeedSettings,
+} from '../services/feedMappingService';
+import {
+  FeedCustomIntervalUnit,
+  FeedMappingItem,
+  FeedMappingSettings,
+  FeedScheduleInterval,
+  FeedSessionKey,
+} from '../types/feedMapping';
+import { AiBrandIcon } from './AiBrandIcon';
+import { FeedMappingLiveChart } from './FeedMappingLiveChart';
+import { FeedMappingDetailPage } from './FeedMappingDetailPage';
+import { formatPrice } from '../utils/formatters';
+
+interface FeedMappingViewProps {
+  isActive: boolean;
+  isDarkTheme: boolean;
+  activeSymbolCode: string;
+  onAddToChart: (item: FeedMappingItem) => void;
+  onOpenAiSettings: () => void;
+}
+
+function formatShortDate(ms: number): string {
+  try {
+    return new Date(ms).toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+}
+
+const CUSTOM_INTERVAL_PRESETS: Array<{ label: string; value: number; unit: FeedCustomIntervalUnit }> = [
+  { label: '5m', value: 5, unit: 'minutes' },
+  { label: '15m', value: 15, unit: 'minutes' },
+  { label: '30m', value: 30, unit: 'minutes' },
+  { label: '1j', value: 1, unit: 'hours' },
+  { label: '4j', value: 4, unit: 'hours' },
+];
+
+export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
+  isActive,
+  isDarkTheme,
+  activeSymbolCode,
+  onAddToChart,
+  onOpenAiSettings,
+}) => {
+  const [aiState, setAiState] = useState<AiConfigState>(() => aiConfigService.getState());
+  const [settings, setSettings] = useState<FeedMappingSettings>(() => loadFeedSettings());
+  const [items, setItems] = useState<FeedMappingItem[]>(() => loadFeedItems());
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [selectedItem, setSelectedItem] = useState<FeedMappingItem | null>(null);
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [isGeneratingPrompt, setIsGeneratingPrompt] = useState<boolean>(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusInfo, setStatusInfo] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [draftSettings, setDraftSettings] = useState<FeedMappingSettings>(() => loadFeedSettings());
+  const [customPairInput, setCustomPairInput] = useState<string>('');
+  const [promptSeedInput, setPromptSeedInput] = useState<string>('');
+  const [isModelDropdownOpen, setIsModelDropdownOpen] = useState<boolean>(false);
+  const [modelSearchQuery, setModelSearchQuery] = useState<string>('');
+  const modelDropdownRef = useRef<HTMLDivElement | null>(null);
+  const autoRunningRef = useRef<boolean>(false);
+
+  // Subscribe to AI config updates (models & connection status from Pengaturan AI)
+  useEffect(() => {
+    const unsub = aiConfigService.subscribe(() => setAiState(aiConfigService.getState()));
+    void aiConfigService.restoreZrouterSession();
+    return unsub;
+  }, []);
+
+  // Sort models so unlocked/active models appear first, locked models below
+  const sortedModels: ZrouterModelMeta[] = useMemo(() => {
+    const list = aiState.zrouterModels || [];
+    if (list.length === 0) return [];
+    const unlocked: ZrouterModelMeta[] = [];
+    const locked: ZrouterModelMeta[] = [];
+    for (const m of list) {
+      if (isZrouterModelLocked(m)) locked.push(m);
+      else unlocked.push(m);
+    }
+    return [...unlocked, ...locked];
+  }, [aiState.zrouterModels]);
+
+  const filteredModels: ZrouterModelMeta[] = useMemo(() => {
+    const q = modelSearchQuery.trim().toLowerCase();
+    if (!q) return sortedModels;
+    return sortedModels.filter(
+      (m) =>
+        (m.name || '').toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        (m.vendor || '').toLowerCase().includes(q)
+    );
+  }, [modelSearchQuery, sortedModels]);
+
+  const resolveValidModelId = useCallback(
+    (preferredId: string): string => {
+      if (sortedModels.length === 0) return preferredId || aiState.zrouterModel || '';
+      const exact = sortedModels.find((m) => m.id === preferredId);
+      if (exact && !isZrouterModelLocked(exact)) return exact.id;
+      const activeGlobal = sortedModels.find((m) => m.id === aiState.zrouterModel);
+      if (activeGlobal && !isZrouterModelLocked(activeGlobal)) return activeGlobal.id;
+      const firstUnlocked = sortedModels.find((m) => !isZrouterModelLocked(m));
+      return firstUnlocked ? firstUnlocked.id : preferredId || sortedModels[0].id;
+    },
+    [aiState.zrouterModel, sortedModels]
+  );
+
+  // Automatically fall back if selected model is empty or locked
+  useEffect(() => {
+    if (sortedModels.length === 0 && !aiState.zrouterModel) return;
+    const validId = resolveValidModelId(settings.selectedModelId);
+    if (validId && validId !== settings.selectedModelId) {
+      setSettings((prev) => {
+        const next = { ...prev, selectedModelId: validId };
+        saveFeedSettings(next);
+        return next;
+      });
+    }
+  }, [aiState.zrouterModel, resolveValidModelId, settings.selectedModelId, sortedModels.length]);
+
+  // Close model dropdown when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!isModelDropdownOpen) {
+      setModelSearchQuery('');
+      return;
+    }
+    const handleOutside = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (target && modelDropdownRef.current && !modelDropdownRef.current.contains(target)) {
+        setIsModelDropdownOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsModelDropdownOpen(false);
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [isModelDropdownOpen]);
+
+  // Persist items & settings
+  useEffect(() => {
+    saveFeedItems(items);
+  }, [items]);
+
+  useEffect(() => {
+    saveFeedSettings(settings);
+  }, [settings]);
+
+  // Auto-dismiss floating toast messages so nothing lingers in the feed
+  useEffect(() => {
+    if (!statusInfo) return;
+    const t = window.setTimeout(() => setStatusInfo(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [statusInfo]);
+
+  useEffect(() => {
+    if (!statusError) return;
+    const t = window.setTimeout(() => setStatusError(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [statusError]);
+
+  const activeDraftModelObj: ZrouterModelMeta | null = useMemo(() => {
+    const id = draftSettings.selectedModelId || aiState.zrouterModel;
+    return sortedModels.find((m) => m.id === id) || sortedModels[0] || null;
+  }, [aiState.zrouterModel, draftSettings.selectedModelId, sortedModels]);
+
+  const handleGenerateNow = useCallback(
+    async (overrideSettings?: FeedMappingSettings, trigger: 'manual' | 'scheduled' = 'manual') => {
+      const rawCfg = overrideSettings || settings;
+      const cfg: FeedMappingSettings = {
+        ...rawCfg,
+        selectedModelId: resolveValidModelId(rawCfg.selectedModelId),
+      };
+      setStatusError(null);
+      setStatusInfo(null);
+      if (!aiState.zrouterConnected) {
+        setStatusError('Hubungkan API key zrouter.dev di Pengaturan AI terlebih dahulu untuk membuat mapping AI.');
+        return;
+      }
+      setIsGenerating(true);
+      try {
+        const item = await generateFeedMappingItem({ settings: cfg, trigger });
+        setItems((prev) => [item, ...prev].slice(0, 40));
+        setSettings((prev) => ({
+          ...prev,
+          selectedModelId: cfg.selectedModelId,
+          lastAutoRunAt: Date.now(),
+        }));
+        setStatusInfo(`Mapping baru ${item.symbolCode} (${item.timeframeLabel}) berhasil ditambahkan.`);
+      } catch (err: any) {
+        setStatusError(err?.message || 'Gagal membuat mapping AI.');
+      } finally {
+        setIsGenerating(false);
+      }
+    },
+    [aiState.zrouterConnected, resolveValidModelId, settings]
+  );
+
+  const handleRefreshItem = useCallback(
+    async (target: FeedMappingItem) => {
+      setStatusError(null);
+      if (!aiState.zrouterConnected) {
+        setStatusError('Hubungkan API key zrouter.dev di Pengaturan AI untuk memperbarui analisa.');
+        return;
+      }
+      setRefreshingId(target.id);
+      try {
+        const updated = await generateFeedMappingItem({
+          settings,
+          trigger: 'manual',
+          existingItem: target,
+        });
+        setItems((prev) => prev.map((it) => (it.id === target.id ? updated : it)));
+        setSelectedItem((prev) => (prev?.id === target.id ? updated : prev));
+        setStatusInfo(`Analisa ${updated.symbolCode} diperbarui (revisi ke-${updated.updateCount}).`);
+      } catch (err: any) {
+        setStatusError(err?.message || 'Gagal memperbarui analisa.');
+      } finally {
+        setRefreshingId(null);
+      }
+    },
+    [aiState.zrouterConnected, settings]
+  );
+
+  // Real session & interval scheduler (checks every 30s while tab is active)
+  useEffect(() => {
+    if (!isActive) return;
+    const tick = window.setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+      if (
+        !autoRunningRef.current &&
+        !isGenerating &&
+        aiState.zrouterConnected &&
+        isScheduleDue(settings, now)
+      ) {
+        autoRunningRef.current = true;
+        void handleGenerateNow(settings, 'scheduled').finally(() => {
+          autoRunningRef.current = false;
+        });
+      }
+    }, 30_000);
+    return () => window.clearInterval(tick);
+  }, [aiState.zrouterConnected, handleGenerateNow, isActive, isGenerating, settings]);
+
+  const handleOpenSettings = () => {
+    setDraftSettings({
+      ...settings,
+      selectedModelId: resolveValidModelId(settings.selectedModelId),
+      sessions: {
+        asia: { ...settings.sessions.asia },
+        london: { ...settings.sessions.london },
+        newyork: { ...settings.sessions.newyork },
+      },
+    });
+    setCustomPairInput('');
+    setIsModelDropdownOpen(false);
+    setModelSearchQuery('');
+    setIsSettingsOpen(true);
+  };
+
+  const handleAiGeneratePrompt = async () => {
+    setStatusError(null);
+    if (!aiState.zrouterConnected) {
+      setStatusError('Hubungkan akun zrouter.dev di Pengaturan AI agar AI dapat membuat perintah otomatis.');
+      return;
+    }
+    setIsGeneratingPrompt(true);
+    try {
+      const generated = await generateAiMappingPrompt(
+        draftSettings.symbolCode,
+        draftSettings.granularity,
+        promptSeedInput.trim(),
+        draftSettings.selectedModelId || undefined
+      );
+      if (generated) {
+        setDraftSettings((prev) => ({ ...prev, customPrompt: generated }));
+      }
+    } catch (err: any) {
+      setStatusError(err?.message || 'Gagal membuat perintah dengan AI.');
+    } finally {
+      setIsGeneratingPrompt(false);
+    }
+  };
+
+  const handleSaveSettings = (runNow: boolean) => {
+    const cleanPair = (customPairInput.trim() || draftSettings.symbolCode || activeSymbolCode || 'XAUUSD')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    const unit: FeedCustomIntervalUnit =
+      draftSettings.customIntervalUnit === 'hours' ? 'hours' : 'minutes';
+    const safeVal = clampCustomIntervalValue(draftSettings.customIntervalValue, unit);
+    const next: FeedMappingSettings = {
+      ...draftSettings,
+      selectedModelId: resolveValidModelId(draftSettings.selectedModelId),
+      symbolCode: cleanPair || 'XAUUSD',
+      customIntervalUnit: unit,
+      customIntervalValue: safeVal,
+      // Auto-enable scheduler when user picks a timed/session interval
+      autoUpdateEnabled:
+        draftSettings.interval === 'manual' ? false : draftSettings.autoUpdateEnabled,
+    };
+    setSettings(next);
+    saveFeedSettings(next);
+    setIsModelDropdownOpen(false);
+    setIsSettingsOpen(false);
+    setStatusInfo(
+      `Pengaturan disimpan · ${next.symbolCode} · ${formatScheduleIntervalLabel(next)}`
+    );
+    if (runNow) {
+      void handleGenerateNow(next, 'manual');
+    }
+  };
+
+  const handleToggleBoost = (id: string) => {
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === id
+          ? {
+              ...it,
+              boostedByMe: !it.boostedByMe,
+              boostCount: Math.max(0, (it.boostCount || 0) + (it.boostedByMe ? -1 : 1)),
+            }
+          : it
+      )
+    );
+  };
+
+  const handleDeleteItem = (id: string) => {
+    setItems((prev) => prev.filter((it) => it.id !== id));
+    setSelectedItem((prev) => (prev?.id === id ? null : prev));
+  };
+
+  const activeSession = getActiveSessionLabel(settings.sessions, new Date(nowTick));
+
+  return (
+    <div
+      id="feed_mapping_ai_view"
+      translate="no"
+      className="w-full h-full flex flex-col bg-[#f4f5f7] dark:bg-[#0d111a] text-[#131722] dark:text-[#e5e5e5] overflow-hidden font-['Plus_Jakarta_Sans',sans-serif] notranslate relative"
+    >
+      {/* Floating Split-Capsule Header matching MasterFX menus with clean top fade scrim */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-[max(10px,env(safe-area-inset-top,10px))] pb-4 bg-gradient-to-b from-[#f4f5f7] via-[#f4f5f7]/85 to-transparent dark:from-[#0d111a] dark:via-[#0d111a]/85 dark:to-transparent select-none">
+        <div className="pointer-events-none max-w-4xl lg:max-w-6xl mx-auto w-full flex items-center justify-between gap-2">
+          {/* Left Floating Capsule */}
+          <div className="pointer-events-auto h-[50px] pl-2 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2 min-w-0">
+            <div className="w-[34px] h-[34px] flex items-center justify-center text-[#ea580c] dark:text-[#fb923c] shrink-0">
+              <Compass className="w-[18px] h-[18px]" />
+            </div>
+            <div className="min-w-0 text-left">
+              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
+                FEED MAPPING AI
+              </span>
+              <h1 className="text-[13px] sm:text-sm font-black tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase truncate leading-tight">
+                {activeSession.label}
+              </h1>
+            </div>
+          </div>
+
+          {/* Right Floating Split Capsules */}
+          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              id="btn_feed_open_settings"
+              onClick={handleOpenSettings}
+              className="h-[50px] w-[50px] rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-all"
+              title="Pengaturan Model, Perintah & Jadwal Sesi"
+              aria-label="Pengaturan Model, Perintah & Jadwal Sesi"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
+            </button>
+            <button
+              type="button"
+              id="btn_feed_generate_now"
+              disabled={isGenerating}
+              onClick={() => void handleGenerateNow(settings, 'manual')}
+              className="h-[50px] px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] border border-[#ea580c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap disabled:opacity-60"
+            >
+              {isGenerating ? (
+                <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <Plus className="w-4 h-4 shrink-0" />
+              )}
+              <span>{isGenerating ? 'Memetakan...' : 'Mapping'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Scrollable Feed Body — clean feed cards directly beneath floating header */}
+      <div className="flex-1 overflow-y-auto px-3 sm:px-6 pt-[calc(max(10px,env(safe-area-inset-top,10px))+64px)] pb-28">
+        <div className="max-w-4xl lg:max-w-6xl mx-auto w-full space-y-4">
+          {/* Empty State */}
+          {items.length === 0 && !isGenerating && (
+            <div className="rounded-2xl bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] p-6 sm:p-8 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 text-[#ea580c] mx-auto flex items-center justify-center">
+                <Compass className="w-6 h-6" />
+              </div>
+              <div className="space-y-1 max-w-md mx-auto">
+                <h2 className="text-base font-extrabold text-[#131722] dark:text-[#e5e5e5]">
+                  Belum ada Feed Mapping AI
+                </h2>
+                <p className="text-xs text-[#737373] dark:text-[#9ca3af] leading-relaxed">
+                  Tekan tombol pengaturan di header untuk memilih model AI, perintah mapping, pair, serta jadwal sesi &amp; interval otomatis.
+                </p>
+              </div>
+              {!aiState.zrouterConnected && (
+                <div className="max-w-md mx-auto rounded-xl px-3 py-2.5 bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-between gap-2 text-[11px] text-[#7c3710] dark:text-[#fdba74] text-left">
+                  <span>Hubungkan akun zrouter.dev di Pengaturan AI terlebih dahulu.</span>
+                  <button
+                    type="button"
+                    onClick={onOpenAiSettings}
+                    className="font-bold underline whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    Pengaturan AI
+                  </button>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2 pt-1 max-w-xs mx-auto">
+                <button
+                  type="button"
+                  onClick={handleOpenSettings}
+                  className="h-10 px-3 rounded-xl bg-[#f4f5f7] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] text-xs font-bold cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
+                >
+                  Pengaturan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateNow(settings, 'manual')}
+                  className="h-10 px-3 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
+                >
+                  Buat Mapping
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Generating Shimmer Card */}
+          {isGenerating && (
+            <div className="rounded-2xl bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] p-4 flex items-center gap-3 text-xs font-semibold text-[#737373] dark:text-[#9ca3af]">
+              <RefreshCw className="w-4 h-4 animate-spin text-[#ea580c] shrink-0" />
+              <span>AI sedang menganalisa candle live {settings.symbolCode} &amp; menyusun gambar mapping terbaru...</span>
+            </div>
+          )}
+
+          {/* Feed Cards Grid (1-col mobile, 2-col desktop, matching screenshot style) */}
+          {items.length > 0 && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+              {items.map((item) => {
+                const isCardRefreshing = refreshingId === item.id;
+                const BiasIcon =
+                  item.bias === 'bullish'
+                    ? ArrowUpRight
+                    : item.bias === 'bearish'
+                      ? ArrowDownRight
+                      : Minus;
+                const biasTone =
+                  item.bias === 'bullish'
+                    ? 'text-[#089981]'
+                    : item.bias === 'bearish'
+                      ? 'text-[#f23645]'
+                      : 'text-[#737373] dark:text-[#9ca3af]';
+
+                return (
+                  <article
+                    key={item.id}
+                    className="rounded-2xl bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] p-4 flex flex-col gap-3 transition-colors"
+                  >
+                    {/* Card Header: Model Avatar + Name + Clean Date/Session Metadata */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-[#f4f5f7] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] flex items-center justify-center shrink-0">
+                          <AiBrandIcon brand={item.modelId || item.modelName} className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] truncate leading-tight">
+                            {item.modelName}
+                          </div>
+                          <div className="text-[11px] text-[#737373] dark:text-[#9ca3af] truncate mt-0.5">
+                            {formatShortDate(item.updatedAt)} · {item.sessionLabel}
+                            {item.updateCount > 1 ? ` · ${item.updateCount}x update` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <span className={`text-[11px] font-bold inline-flex items-center gap-0.5 shrink-0 ${biasTone}`}>
+                        <BiasIcon className="w-3.5 h-3.5" />
+                        <span>{item.bias === 'bullish' ? 'Bull' : item.bias === 'bearish' ? 'Bear' : 'Netral'}</span>
+                      </span>
+                    </div>
+
+                    {/* Isolated Bounded Live Chart Preview (Tap opens Detail Page) */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedItem(item)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedItem(item);
+                        }
+                      }}
+                      className="cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ea580c] rounded-xl"
+                    >
+                      <FeedMappingLiveChart
+                        symbolCode={item.symbolCode}
+                        decimals={item.decimals}
+                        granularity={item.granularity}
+                        timeframeLabel={item.timeframeLabel}
+                        maxBarsWindow={item.maxBarsWindow}
+                        bias={item.bias}
+                        rawCommands={item.rawCommands}
+                        setup={item.setup}
+                        keyLevels={item.keyLevels}
+                        height={224}
+                        interactive={false}
+                        isDarkTheme={isDarkTheme}
+                      />
+                    </div>
+
+                    {/* Card Title & Concise Setup Line */}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedItem(item)}
+                      className="text-left space-y-1 cursor-pointer group"
+                    >
+                      <h2 className="text-[15px] sm:text-base font-extrabold leading-snug text-[#131722] dark:text-[#e5e5e5] group-hover:text-[#ea580c] transition-colors line-clamp-2">
+                        {item.title}
+                      </h2>
+                      {item.setup && (
+                        <div className="text-[11px] font-mono-num text-[#525252] dark:text-[#9ca3af] truncate">
+                          <span className={item.setup.side === 'BUY' ? 'font-bold text-[#089981]' : 'font-bold text-[#f23645]'}>
+                            {item.setup.orderType.replace('_', ' ')}
+                          </span>
+                          {' · '}Entry {formatPrice(item.setup.entryPrice, item.decimals)}
+                          {item.setup.stopLoss ? ` · SL ${formatPrice(item.setup.stopLoss, item.decimals)}` : ''}
+                          {item.setup.takeProfit ? ` · TP ${formatPrice(item.setup.takeProfit, item.decimals)}` : ''}
+                          {item.setup.riskReward ? ` · R:R ${item.setup.riskReward}` : ''}
+                        </div>
+                      )}
+                    </button>
+
+                    {/* Action Bar — balanced & zero-overflow on 340px+ mobile */}
+                    <div className="flex items-center justify-between gap-2 pt-1 mt-auto min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleBoost(item.id)}
+                          className={`h-9 px-2.5 rounded-xl border text-xs font-bold font-mono-num inline-flex items-center gap-1 cursor-pointer active:scale-95 transition-colors shrink-0 ${
+                            item.boostedByMe
+                              ? 'bg-[#fff7ed] dark:bg-[#2a2018] border-[#ea580c]/50 text-[#ea580c] dark:text-[#fb923c]'
+                              : 'bg-[#ffffff] dark:bg-[#1a1f2c] border-[#e5e7eb] dark:border-[#2e3446] text-[#131722] dark:text-[#e5e5e5]'
+                          }`}
+                          aria-label="Sukai mapping"
+                        >
+                          <Rocket className="w-3.5 h-3.5 shrink-0" />
+                          <span>{item.boostCount || 0}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedItem(item)}
+                          className="h-9 w-9 min-[420px]:w-auto min-[420px]:px-2.5 rounded-xl bg-[#ffffff] dark:bg-[#1a1f2c] border border-[#e5e7eb] dark:border-[#2e3446] text-xs font-bold text-[#131722] dark:text-[#e5e5e5] inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors shrink-0"
+                          title="Analisa Lengkap"
+                          aria-label="Buka analisa lengkap"
+                        >
+                          <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
+                          <span className="hidden min-[420px]:inline">Analisa</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isCardRefreshing}
+                          onClick={() => void handleRefreshItem(item)}
+                          className="h-9 w-9 rounded-xl bg-[#ffffff] dark:bg-[#1a1f2c] border border-[#e5e7eb] dark:border-[#2e3446] text-[#525252] dark:text-[#9ca3af] inline-flex items-center justify-center cursor-pointer active:scale-95 transition-colors disabled:opacity-50 shrink-0"
+                          title="Perbarui Data Mapping"
+                          aria-label="Perbarui Data Mapping"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isCardRefreshing ? 'animate-spin text-[#ea580c]' : ''}`} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteItem(item.id)}
+                          className="h-9 w-9 rounded-xl bg-[#ffffff] dark:bg-[#1a1f2c] border border-[#e5e7eb] dark:border-[#2e3446] text-[#737373] hover:text-[#f23645] inline-flex items-center justify-center cursor-pointer active:scale-95 transition-colors shrink-0"
+                          title="Hapus Mapping"
+                          aria-label="Hapus Mapping"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        id={`btn_add_chart_${item.id}`}
+                        onClick={() => onAddToChart(item)}
+                        className="h-9 px-3 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <LineChart className="w-3.5 h-3.5 shrink-0" />
+                        <span>Add Chart</span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Floating Auto-Dismiss Toast (never scrolls behind header capsules) */}
+      <AnimatePresence>
+        {(statusError || statusInfo) && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            transition={{ duration: 0.16 }}
+            className="pointer-events-none fixed bottom-[86px] sm:bottom-6 inset-x-3 z-40 flex justify-center"
+          >
+            <div
+              className={`pointer-events-auto max-w-md w-full rounded-xl px-3.5 py-2.5 border shadow-lg flex items-center gap-2 text-xs font-semibold ${
+                statusError
+                  ? 'bg-[#fef2f2] dark:bg-[#2a1719] border-[#f23645]/35 text-[#b91c1c] dark:text-[#fca5a5]'
+                  : 'bg-[#ecfdf5] dark:bg-[#132620] border-[#089981]/35 text-[#047857] dark:text-[#6ee7b7]'
+              }`}
+            >
+              <span className="flex-1 min-w-0 leading-snug">{statusError || statusInfo}</span>
+              {statusError && !aiState.zrouterConnected && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusError(null);
+                    onOpenAiSettings();
+                  }}
+                  className="text-[11px] font-bold underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Pengaturan AI
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusError(null);
+                  setStatusInfo(null);
+                }}
+                aria-label="Tutup notifikasi"
+                className="p-0.5 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Bottom Sheet: Prompt, Model, Pair & Session Schedule Settings */}
+      <AnimatePresence>
+        {isSettingsOpen && (
+          <div
+            className="fixed inset-0 z-[130] flex items-end justify-center font-['Plus_Jakarta_Sans',sans-serif]"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pengaturan Feed Mapping AI"
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsSettingsOpen(false)}
+              className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            />
+
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 28, stiffness: 320, mass: 0.9 }}
+              className="relative z-10 w-full max-w-2xl max-h-[88vh] flex flex-col rounded-t-3xl bg-[#ffffff] dark:bg-[#131722] border-t border-x border-[#e5e7eb] dark:border-[#2a2e39] shadow-2xl overflow-hidden"
+            >
+              {/* Grab handle */}
+              <div className="pt-2.5 pb-1 flex justify-center shrink-0">
+                <div className="w-10 h-1 rounded-full bg-[#d4d4d8] dark:bg-[#3f3f46]" />
+              </div>
+
+              {/* Sheet Header */}
+              <div className="px-4 pb-3 pt-1 flex items-center justify-between gap-2 border-b border-[#f0f0f0] dark:border-[#2a2e39] shrink-0">
+                <div>
+                  <h2 className="text-base font-extrabold text-[#131722] dark:text-[#e5e5e5]">
+                    Perintah &amp; Jadwal Sesi AI
+                  </h2>
+                  <p className="text-[11px] text-[#737373] dark:text-[#9ca3af]">
+                    Atur model, prompt mapping, pair, sesi Asia/London/NY, dan interval otomatis
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsSettingsOpen(false)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[#f4f5f7] dark:hover:bg-[#1e222d] text-[#737373] cursor-pointer"
+                  aria-label="Tutup pengaturan"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Scrollable Sheet Body */}
+              <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+                {/* Connection notice if disconnected */}
+                {!aiState.zrouterConnected && (
+                  <div className="rounded-xl px-3 py-2.5 bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-between gap-2 text-[11px] text-[#7c3710] dark:text-[#fdba74]">
+                    <span>Akun zrouter.dev belum terhubung.</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsSettingsOpen(false);
+                        onOpenAiSettings();
+                      }}
+                      className="font-bold underline whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                      Pengaturan AI
+                    </button>
+                  </div>
+                )}
+
+                {/* Model AI Picker — Solid Opaque Dropdown matching AI Assistant (icons, status dot, plan balance & lock state) */}
+                <div className="space-y-1.5" ref={modelDropdownRef}>
+                  <label className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
+                    Model AI
+                  </label>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      id="btn_feed_model_picker"
+                      aria-haspopup="listbox"
+                      aria-expanded={isModelDropdownOpen}
+                      onClick={() => setIsModelDropdownOpen((open) => !open)}
+                      className={`w-full min-h-[48px] px-3 py-2 rounded-xl bg-[#f8f9fb] dark:bg-[#1a1f2c] border flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                        isModelDropdownOpen
+                          ? 'border-[#ea580c] ring-2 ring-[#ea580c]/15 bg-[#ffffff] dark:bg-[#1a1f2c]'
+                          : 'border-[#e5e7eb] dark:border-[#2e3446] hover:border-[#ea580c]/60'
+                      }`}
+                    >
+                      {activeDraftModelObj ? (() => {
+                        const locked = isZrouterModelLocked(activeDraftModelObj);
+                        return (
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div className={`relative shrink-0 w-7 h-7 rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2e3446] flex items-center justify-center ${locked ? 'grayscale opacity-75' : ''}`}>
+                              <AiBrandIcon
+                                brand={activeDraftModelObj.vendor || activeDraftModelObj.name || activeDraftModelObj.id}
+                                className="w-4 h-4"
+                              />
+                              <span
+                                className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[#f8f9fb] dark:ring-[#1a1f2c] ${
+                                  locked
+                                    ? 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                    : aiState.zrouterConnected
+                                      ? 'bg-[#059669]'
+                                      : 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                }`}
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[13px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-tight truncate">
+                                {activeDraftModelObj.name || activeDraftModelObj.id}
+                              </div>
+                              <div className="text-[11px] font-mono-num text-[#737373] dark:text-[#9ca3af] leading-tight truncate mt-0.5">
+                                {locked
+                                  ? 'Terkunci · Di luar plan'
+                                  : activeDraftModelObj.hasTokenPlan && typeof activeDraftModelObj.remainingTokens === 'number'
+                                    ? `Plan: ${formatZrouterTokens(activeDraftModelObj.remainingTokens)}`
+                                    : activeDraftModelObj.free
+                                      ? 'Gratis'
+                                      : activeDraftModelObj.vendor}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })() : (
+                        <span className="text-xs font-semibold text-[#737373] dark:text-[#9ca3af] truncate">
+                          Belum ada model · Login zrouter.dev
+                        </span>
+                      )}
+                      <ChevronDown
+                        className={`w-4 h-4 shrink-0 transition-transform duration-150 ${
+                          isModelDropdownOpen
+                            ? 'rotate-180 text-[#ea580c] dark:text-[#fb923c]'
+                            : 'text-[#737373] dark:text-[#9ca3af]'
+                        }`}
+                      />
+                    </button>
+
+                    <AnimatePresence>
+                      {isModelDropdownOpen && (
+                        <motion.div
+                          role="listbox"
+                          aria-label="Pilih model zrouter.dev"
+                          initial={{ opacity: 0, y: -4, scale: 0.99 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: -4, scale: 0.99 }}
+                          transition={{ duration: 0.14 }}
+                          className="absolute top-[calc(100%+6px)] inset-x-0 z-40 rounded-2xl bg-[#ffffff] dark:bg-[#181c26] border border-[#e5e7eb] dark:border-[#323646] shadow-[0_14px_38px_-10px_rgba(0,0,0,0.22)] dark:shadow-[0_16px_42px_-10px_rgba(0,0,0,0.65)] overflow-hidden"
+                        >
+                          {/* Dropdown Header */}
+                          <div className="px-3 pt-2.5 pb-2 border-b border-[#f0f1f4] dark:border-[#262b38] bg-[#ffffff] dark:bg-[#181c26] space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#9ca3af]">
+                                Model zrouter.dev
+                              </span>
+                              <span className="text-[10px] font-mono-num text-[#9ca3af] dark:text-[#6b7280]">
+                                {sortedModels.filter((m) => !isZrouterModelLocked(m)).length} aktif · {sortedModels.length} total
+                              </span>
+                            </div>
+
+                            {sortedModels.length > 5 && (
+                              <div className="h-9 px-2.5 rounded-xl bg-[#f4f5f7] dark:bg-[#11151e] border border-[#e5e7eb] dark:border-[#2e3446] focus-within:border-[#ea580c] flex items-center gap-2">
+                                <Search className="w-3.5 h-3.5 text-[#737373] dark:text-[#8a8a8a] shrink-0" />
+                                <input
+                                  type="text"
+                                  value={modelSearchQuery}
+                                  onChange={(e) => setModelSearchQuery(e.target.value)}
+                                  placeholder="Cari model AI..."
+                                  aria-label="Cari model AI"
+                                  className="w-full min-w-0 bg-transparent text-xs text-[#131722] dark:text-[#e5e5e5] placeholder-[#737373] dark:placeholder-[#6b7280] focus:outline-none"
+                                />
+                                {modelSearchQuery && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setModelSearchQuery('')}
+                                    aria-label="Hapus pencarian"
+                                    className="text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer shrink-0"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Solid Opaque Model List */}
+                          <div className="max-h-[268px] overflow-y-auto overscroll-contain p-1.5 space-y-0.5 bg-[#ffffff] dark:bg-[#181c26]">
+                            {filteredModels.length === 0 ? (
+                              <div className="px-3 py-5 text-center text-xs text-[#737373] dark:text-[#8a8a8a]">
+                                {sortedModels.length === 0
+                                  ? 'Belum ada model. Hubungkan akun zrouter.dev di Pengaturan AI.'
+                                  : 'Tidak ada model yang cocok.'}
+                              </div>
+                            ) : (
+                              filteredModels.map((model) => {
+                                const isLocked = isZrouterModelLocked(model);
+                                const isSelected =
+                                  !isLocked &&
+                                  (draftSettings.selectedModelId || aiState.zrouterModel) === model.id;
+                                return (
+                                  <button
+                                    key={model.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isSelected}
+                                    aria-disabled={isLocked}
+                                    disabled={isLocked}
+                                    onClick={() => {
+                                      if (isLocked) return;
+                                      setDraftSettings((prev) => ({
+                                        ...prev,
+                                        selectedModelId: model.id,
+                                      }));
+                                      setIsModelDropdownOpen(false);
+                                    }}
+                                    className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2.5 rounded-xl text-left transition-colors ${
+                                      isLocked
+                                        ? 'opacity-55 cursor-not-allowed text-[#737373] dark:text-[#8a8a8a] bg-transparent'
+                                        : isSelected
+                                          ? 'bg-[#fff7ed] dark:bg-[#2a2018] text-[#ea580c] dark:text-[#fb923c] cursor-pointer'
+                                          : 'hover:bg-[#f4f5f7] dark:hover:bg-[#222836] text-[#131722] dark:text-[#e5e5e5] cursor-pointer'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                      <div
+                                        className={`relative shrink-0 w-7 h-7 rounded-lg flex items-center justify-center border ${
+                                          isLocked
+                                            ? 'bg-[#f4f5f7] dark:bg-[#1f2430] border-[#e5e7eb] dark:border-[#2e3446] grayscale'
+                                            : isSelected
+                                              ? 'bg-[#ffffff] dark:bg-[#1a1614] border-[#ea580c]/30'
+                                              : 'bg-[#f4f5f7] dark:bg-[#232938] border-[#e5e7eb] dark:border-[#2e3446]'
+                                        }`}
+                                      >
+                                        <AiBrandIcon
+                                          brand={model.vendor || model.name || model.id}
+                                          className="w-4 h-4"
+                                        />
+                                        <span
+                                          className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ${
+                                            isSelected
+                                              ? 'ring-[#fff7ed] dark:ring-[#2a2018]'
+                                              : 'ring-[#ffffff] dark:ring-[#181c26]'
+                                          } ${
+                                            isLocked
+                                              ? 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                              : aiState.zrouterConnected
+                                                ? 'bg-[#059669]'
+                                                : 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                          }`}
+                                        />
+                                      </div>
+                                      <div className="min-w-0 flex-1">
+                                        <div className="text-[13px] font-bold leading-tight truncate">
+                                          {model.name || model.id}
+                                        </div>
+                                        <div className="text-[11px] font-mono-num text-[#737373] dark:text-[#9ca3af] leading-tight truncate mt-0.5">
+                                          {isLocked
+                                            ? 'Terkunci · Di luar plan'
+                                            : model.hasTokenPlan && typeof model.remainingTokens === 'number'
+                                              ? `Plan: ${formatZrouterTokens(model.remainingTokens)}`
+                                              : model.free
+                                                ? 'Gratis'
+                                                : model.vendor}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    {isLocked ? (
+                                      <Lock className="w-4 h-4 shrink-0 text-[#8a8a8a] dark:text-[#737373]" />
+                                    ) : isSelected ? (
+                                      <Check className="w-4 h-4 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
+                                    ) : null}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                </div>
+
+                {/* Pair & Timeframe */}
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
+                    Pair &amp; Timeframe
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {FEED_PAIR_QUICK_LIST.map((code) => {
+                      const active = draftSettings.symbolCode.toUpperCase() === code;
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => {
+                            setCustomPairInput('');
+                            setDraftSettings((prev) => ({ ...prev, symbolCode: code }));
+                          }}
+                          className={`h-8 px-2.5 rounded-lg text-[11px] font-mono-num font-bold border cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#ea580c] border-[#ea580c] text-white'
+                              : 'bg-[#f8f9fb] dark:bg-[#1e222d] border-[#e5e7eb] dark:border-[#2e3446] text-[#374151] dark:text-[#d1d5db]'
+                          }`}
+                        >
+                          {code}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={customPairInput}
+                      onChange={(e) => setCustomPairInput(e.target.value.toUpperCase())}
+                      placeholder={`Atau ketik pair lain (aktif: ${draftSettings.symbolCode})`}
+                      className="h-10 px-3 rounded-xl bg-[#f8f9fb] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none focus:border-[#ea580c]"
+                    />
+                    <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#f4f5f7] dark:bg-[#1e222d]">
+                      {FEED_TIMEFRAME_OPTIONS.map((tf) => {
+                        const active = draftSettings.granularity === tf.value;
+                        return (
+                          <button
+                            key={tf.value}
+                            type="button"
+                            onClick={() =>
+                              setDraftSettings((prev) => ({ ...prev, granularity: tf.value }))
+                            }
+                            className={`h-8 rounded-lg text-[11px] font-mono-num font-bold cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#ffffff] dark:bg-[#131722] text-[#ea580c] shadow-sm'
+                                : 'text-[#737373] dark:text-[#9ca3af]'
+                            }`}
+                          >
+                            {tf.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <span className="text-[11px] font-semibold text-[#737373] dark:text-[#9ca3af]">
+                      Batas histori candle area mapping:
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="range"
+                        min={35}
+                        max={100}
+                        step={5}
+                        value={draftSettings.maxBarsWindow}
+                        onChange={(e) =>
+                          setDraftSettings((prev) => ({
+                            ...prev,
+                            maxBarsWindow: Number(e.target.value),
+                          }))
+                        }
+                        className="accent-[#ea580c] w-28"
+                      />
+                      <span className="text-xs font-mono-num font-bold w-14 text-right">
+                        {draftSettings.maxBarsWindow} bar
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Custom Prompt + AI Generate Prompt */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
+                      Isi Perintah Mapping AI
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isGeneratingPrompt}
+                      onClick={() => void handleAiGeneratePrompt()}
+                      className="h-8 px-2.5 rounded-lg bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/35 text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                    >
+                      {isGeneratingPrompt ? (
+                        <RefreshCw className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" />
+                      )}
+                      <span>{isGeneratingPrompt ? 'Menyusun...' : 'AI Buat Perintah'}</span>
+                    </button>
+                  </div>
+
+                  {/* Quick Prompt Templates */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {FEED_PROMPT_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          setDraftSettings((prev) => ({ ...prev, customPrompt: preset.prompt }))
+                        }
+                        className="h-7 px-2.5 rounded-lg bg-[#f4f5f7] dark:bg-[#1e222d] hover:border-[#ea580c]/50 border border-[#e5e7eb] dark:border-[#2e3446] text-[10.5px] font-semibold text-[#374151] dark:text-[#d1d5db] cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={promptSeedInput}
+                    onChange={(e) => setPromptSeedInput(e.target.value)}
+                    placeholder="Ide singkat untuk AI Buat Perintah (misal: fokus scalping London sweep)"
+                    className="w-full h-9 px-3 rounded-xl bg-[#f8f9fb] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] text-xs outline-none focus:border-[#ea580c]"
+                  />
+
+                  <textarea
+                    rows={4}
+                    value={draftSettings.customPrompt}
+                    onChange={(e) =>
+                      setDraftSettings((prev) => ({ ...prev, customPrompt: e.target.value }))
+                    }
+                    className="w-full p-3 rounded-xl bg-[#f8f9fb] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] text-xs leading-relaxed outline-none focus:border-[#ea580c] resize-none"
+                    placeholder="Tuliskan perintah mapping yang akan dijalankan AI..."
+                  />
+                </div>
+
+                {/* Trading Sessions (Asia / London / New York) */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
+                      Jadwal Sesi Trading (WIB)
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={draftSettings.autoUpdateEnabled}
+                        onChange={(e) =>
+                          setDraftSettings((prev) => ({
+                            ...prev,
+                            autoUpdateEnabled: e.target.checked,
+                          }))
+                        }
+                        className="accent-[#ea580c] w-4 h-4"
+                      />
+                      <span>Auto aktif</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-2">
+                    {(['asia', 'london', 'newyork'] as FeedSessionKey[]).map((key) => {
+                      const s = draftSettings.sessions[key];
+                      const updateSession = (patch: Partial<typeof s>) => {
+                        setDraftSettings((prev) => ({
+                          ...prev,
+                          sessions: {
+                            ...prev.sessions,
+                            [key]: { ...prev.sessions[key], ...patch },
+                          },
+                        }));
+                      };
+                      return (
+                        <div
+                          key={key}
+                          className="rounded-xl bg-[#f8f9fb] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] p-3 flex items-center justify-between gap-2 flex-wrap"
+                        >
+                          <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer min-w-[100px]">
+                            <input
+                              type="checkbox"
+                              checked={s.enabled}
+                              onChange={(e) => updateSession({ enabled: e.target.checked })}
+                              className="accent-[#ea580c] w-4 h-4"
+                            />
+                            <span>{s.label}</span>
+                          </label>
+                          <div className="flex items-center gap-1.5 text-xs font-mono-num">
+                            <input
+                              type="time"
+                              value={formatHourMin(s.startHour, s.startMinute)}
+                              onChange={(e) => {
+                                const [h, m] = e.target.value.split(':').map(Number);
+                                if (Number.isFinite(h) && Number.isFinite(m)) {
+                                  updateSession({ startHour: h, startMinute: m });
+                                }
+                              }}
+                              className="h-8 px-2 rounded-lg bg-white dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#323646] text-xs"
+                            />
+                            <span className="text-[#9ca3af]">—</span>
+                            <input
+                              type="time"
+                              value={formatHourMin(s.endHour, s.endMinute)}
+                              onChange={(e) => {
+                                const [h, m] = e.target.value.split(':').map(Number);
+                                if (Number.isFinite(h) && Number.isFinite(m)) {
+                                  updateSession({ endHour: h, endMinute: m });
+                                }
+                              }}
+                              className="h-8 px-2 rounded-lg bg-white dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#323646] text-xs"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Interval Selector — Symmetrical 2×4 (8 options) + Custom Interval Controls */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
+                      Muncul / Perbarui Setiap
+                    </label>
+                    <span className="text-[10.5px] font-mono-num font-bold text-[#ea580c] dark:text-[#fb923c]">
+                      {formatScheduleIntervalLabel(draftSettings)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {FEED_INTERVAL_OPTIONS.map((opt) => {
+                      const active = draftSettings.interval === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() =>
+                            setDraftSettings((prev) => ({
+                              ...prev,
+                              interval: opt.value as FeedScheduleInterval,
+                              autoUpdateEnabled:
+                                opt.value === 'manual' ? false : true,
+                            }))
+                          }
+                          className={`h-10 px-2.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap truncate ${
+                            active
+                              ? 'bg-[#fff7ed] dark:bg-[#2a2018] border-[#ea580c] text-[#ea580c] dark:text-[#fb923c]'
+                              : 'bg-[#f8f9fb] dark:bg-[#1e222d] border-[#e5e7eb] dark:border-[#2e3446] text-[#374151] dark:text-[#d1d5db]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Custom Interval Input Row (e.g., 5 menit, 15 menit, 2 jam) */}
+                  {draftSettings.interval === 'custom' && (
+                    <div className="rounded-xl bg-[#f8f9fb] dark:bg-[#1e222d] border border-[#ea580c]/35 p-3 space-y-2.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={draftSettings.customIntervalUnit === 'hours' ? 24 : 1440}
+                          inputMode="numeric"
+                          value={draftSettings.customIntervalValue}
+                          onChange={(e) => {
+                            const raw = Math.floor(Number(e.target.value));
+                            setDraftSettings((prev) => ({
+                              ...prev,
+                              customIntervalValue: Number.isFinite(raw) ? raw : 1,
+                              autoUpdateEnabled: true,
+                            }));
+                          }}
+                          onBlur={() =>
+                            setDraftSettings((prev) => ({
+                              ...prev,
+                              customIntervalValue: clampCustomIntervalValue(
+                                prev.customIntervalValue,
+                                prev.customIntervalUnit
+                              ),
+                            }))
+                          }
+                          aria-label="Nilai interval kustom"
+                          className="h-10 px-3 rounded-xl bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#323646] text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] outline-none focus:border-[#ea580c]"
+                        />
+                        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#eef0f3] dark:bg-[#131722]">
+                          {(['minutes', 'hours'] as FeedCustomIntervalUnit[]).map((u) => {
+                            const active = draftSettings.customIntervalUnit === u;
+                            return (
+                              <button
+                                key={u}
+                                type="button"
+                                onClick={() =>
+                                  setDraftSettings((prev) => ({
+                                    ...prev,
+                                    customIntervalUnit: u,
+                                    customIntervalValue: clampCustomIntervalValue(
+                                      prev.customIntervalValue,
+                                      u
+                                    ),
+                                    autoUpdateEnabled: true,
+                                  }))
+                                }
+                                className={`h-8 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                                  active
+                                    ? 'bg-[#ffffff] dark:bg-[#1e222d] text-[#ea580c] shadow-sm'
+                                    : 'text-[#737373] dark:text-[#9ca3af]'
+                                }`}
+                              >
+                                {u === 'minutes' ? 'Menit' : 'Jam'}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {CUSTOM_INTERVAL_PRESETS.map((preset) => {
+                          const isSelected =
+                            draftSettings.customIntervalValue === preset.value &&
+                            draftSettings.customIntervalUnit === preset.unit;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() =>
+                                setDraftSettings((prev) => ({
+                                  ...prev,
+                                  customIntervalValue: preset.value,
+                                  customIntervalUnit: preset.unit,
+                                  autoUpdateEnabled: true,
+                                }))
+                              }
+                              className={`h-8 rounded-lg border text-[11px] font-mono-num font-bold cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-[#ea580c] border-[#ea580c] text-white'
+                                  : 'bg-[#ffffff] dark:bg-[#131722] border-[#e5e7eb] dark:border-[#323646] text-[#374151] dark:text-[#d1d5db]'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[10.5px] text-[#737373] dark:text-[#9ca3af]">
+                        Otomatis memperbarui mapping setiap {clampCustomIntervalValue(draftSettings.customIntervalValue, draftSettings.customIntervalUnit)}{' '}
+                        {draftSettings.customIntervalUnit === 'hours' ? 'jam' : 'menit'} pada sesi yang dicentang.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Sticky 2-Column Action Bar */}
+              <div
+                className="shrink-0 px-4 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] bg-[#ffffff] dark:bg-[#131722] grid grid-cols-2 gap-2.5"
+                style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom, 14px))' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSaveSettings(false)}
+                  className="h-11 rounded-xl bg-[#f4f5f7] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] text-xs font-bold cursor-pointer active:scale-[0.98]"
+                >
+                  Simpan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveSettings(true)}
+                  className="h-11 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold cursor-pointer active:scale-[0.98]"
+                >
+                  Simpan &amp; Mapping
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Full Analysis Detail Page */}
+      <AnimatePresence>
+        {selectedItem && (
+          <FeedMappingDetailPage
+            item={selectedItem}
+            isDarkTheme={isDarkTheme}
+            isRefreshing={refreshingId === selectedItem.id}
+            onBack={() => setSelectedItem(null)}
+            onRefreshItem={(it) => void handleRefreshItem(it)}
+            onAddToChart={(it) => {
+              setSelectedItem(null);
+              onAddToChart(it);
+            }}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};

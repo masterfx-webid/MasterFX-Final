@@ -1,0 +1,928 @@
+import {
+  BacktestOrderType,
+  Candle,
+  DEFAULT_SMC_MTF_SETTINGS,
+  SymbolInfo,
+} from '../types';
+import {
+  CorrelatedAssetConfig,
+  CorrelatedAssetLiveQuote,
+  FeedExtractedSetup,
+  FeedKeyLevel,
+  FeedMappingItem,
+  FeedMappingSettings,
+  FeedScheduleInterval,
+  FeedSessionKey,
+  FeedSessionWindow,
+  FeedWindowBar,
+} from '../types/feedMapping';
+import { BIQUOTE_SYMBOLS, findAnySymbol, resolveCanonicalSymbolCode } from '../constants/symbols';
+import { mapGranularityToBiquoteInterval } from './biquoteService';
+import { aiChatService, humanTf } from './aiChatService';
+import { aiConfigService } from './aiConfigService';
+import { RawAiChartDrawingCommand } from '../utils/aiChartDrawingEngine';
+
+const SETTINGS_STORAGE_KEY = 'masterfx_feed_mapping_settings_v1';
+const ITEMS_STORAGE_KEY = 'masterfx_feed_mapping_items_v1';
+
+export const DEFAULT_FEED_PROMPT =
+  'Lakukan mapping teknikal profesional menggunakan struktur market terbaru (SMC: BOS/CHoCH, Order Block, Fair Value Gap, Liquidity Sweep) serta level Support/Resistance dan Pivot utama pada area candle terbaru. Sertakan skenario setup trading lengkap jika valid (jenis order: BUY / SELL / BUY LIMIT / SELL LIMIT / BUY STOP / SELL STOP, Entry, SL, TP1, TP2, dan Risk:Reward).';
+
+export const FEED_PROMPT_PRESETS: Array<{ id: string; label: string; prompt: string }> = [
+  {
+    id: 'smc',
+    label: 'SMC & Likuiditas',
+    prompt:
+      'Petakan struktur pasar SMC terbaru (BOS, CHoCH, Order Block, Fair Value Gap, EQH/EQL liquidity sweep) pada area swing aktif. Tandai zona entry high-probability, invalidasi SL, dan target TP1/TP2 dengan R:R minimal 1:2.',
+  },
+  {
+    id: 'wyckoff',
+    label: 'Wyckoff Range',
+    prompt:
+      'Identifikasi fase Wyckoff (Accumulation/Distribution), range trading, Spring/UTAD, dan Sign of Strength/Weakness pada area candle terbaru. Gambar kotak range serta skenario entry konfirmasi dengan SL dan TP.',
+  },
+  {
+    id: 'session',
+    label: 'Session Sweep',
+    prompt:
+      'Analisis likuiditas sesi Asia/London/New York, tandai High/Low sesi sebelumnya, potensi judas swing atau breakout retest, lalu susun setup pending/market order beserta level SL dan TP realistis.',
+  },
+  {
+    id: 'swing',
+    label: 'Pivot & Fibonacci',
+    prompt:
+      'Mapping level Pivot, Support/Resistance dinamis, dan retracement Fibonacci Golden Zone (0.5–0.618–0.786) di area swing utama. Sertakan arah bias, level invalidasi, dan target proyeksi.',
+  },
+];
+
+export const FEED_INTERVAL_OPTIONS: Array<{ value: FeedScheduleInterval; label: string; ms: number | null }> = [
+  { value: 'manual', label: 'Manual saja', ms: null },
+  { value: 'custom', label: 'Kustom (atur sendiri)', ms: null },
+  { value: '1h', label: 'Setiap 1 jam', ms: 60 * 60 * 1000 },
+  { value: '2h', label: 'Setiap 2 jam', ms: 2 * 60 * 60 * 1000 },
+  { value: '4h', label: 'Setiap 4 jam', ms: 4 * 60 * 60 * 1000 },
+  { value: '6h', label: 'Setiap 6 jam', ms: 6 * 60 * 60 * 1000 },
+  { value: '8h', label: 'Setiap 8 jam', ms: 8 * 60 * 60 * 1000 },
+  { value: 'session', label: 'Per sesi baru', ms: 60 * 60 * 1000 },
+];
+
+export const FEED_TIMEFRAME_OPTIONS: Array<{ label: string; value: number }> = [
+  { label: 'M15', value: 900 },
+  { label: 'M30', value: 1800 },
+  { label: 'H1', value: 3600 },
+  { label: 'H4', value: 14400 },
+  { label: 'D1', value: 86400 },
+];
+
+export const FEED_PAIR_QUICK_LIST = [
+  'XAUUSD',
+  'BTCUSD',
+  'EURUSD',
+  'GBPUSD',
+  'USDJPY',
+  'XAGUSD',
+  'USOIL',
+  'NAS100',
+];
+
+export const DEFAULT_FEED_SESSIONS: Record<FeedSessionKey, FeedSessionWindow> = {
+  asia: {
+    key: 'asia',
+    label: 'Asia',
+    enabled: true,
+    startHour: 6,
+    startMinute: 0,
+    endHour: 13,
+    endMinute: 0,
+  },
+  london: {
+    key: 'london',
+    label: 'London',
+    enabled: true,
+    startHour: 14,
+    startMinute: 0,
+    endHour: 21,
+    endMinute: 0,
+  },
+  newyork: {
+    key: 'newyork',
+    label: 'New York',
+    enabled: true,
+    startHour: 19,
+    startMinute: 0,
+    endHour: 4,
+    endMinute: 0,
+  },
+};
+
+export function getDefaultFeedSettings(): FeedMappingSettings {
+  const aiState = aiConfigService.getState();
+  return {
+    selectedModelId: aiState.zrouterModel || '',
+    customPrompt: DEFAULT_FEED_PROMPT,
+    symbolCode: 'XAUUSD',
+    granularity: 3600,
+    maxBarsWindow: 65,
+    interval: '4h',
+    customIntervalValue: 5,
+    customIntervalUnit: 'minutes',
+    sessions: {
+      asia: { ...DEFAULT_FEED_SESSIONS.asia },
+      london: { ...DEFAULT_FEED_SESSIONS.london },
+      newyork: { ...DEFAULT_FEED_SESSIONS.newyork },
+    },
+    autoUpdateEnabled: true,
+    lastAutoRunAt: null,
+  };
+}
+
+export function clampCustomIntervalValue(value: number, unit: 'minutes' | 'hours'): number {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n) || n < 1) return unit === 'hours' ? 1 : 5;
+  return unit === 'hours' ? Math.min(24, n) : Math.min(1440, n);
+}
+
+export function loadFeedSettings(): FeedMappingSettings {
+  const defaults = getDefaultFeedSettings();
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    const unit: 'minutes' | 'hours' =
+      parsed.customIntervalUnit === 'hours' ? 'hours' : 'minutes';
+    return {
+      ...defaults,
+      ...parsed,
+      customIntervalUnit: unit,
+      customIntervalValue: clampCustomIntervalValue(parsed.customIntervalValue, unit),
+      sessions: {
+        asia: { ...defaults.sessions.asia, ...(parsed.sessions?.asia || {}) },
+        london: { ...defaults.sessions.london, ...(parsed.sessions?.london || {}) },
+        newyork: { ...defaults.sessions.newyork, ...(parsed.sessions?.newyork || {}) },
+      },
+      maxBarsWindow: Math.max(30, Math.min(120, Number(parsed.maxBarsWindow) || 65)),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveFeedSettings(settings: FeedMappingSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadFeedItems(): FeedMappingItem[] {
+  try {
+    const raw = localStorage.getItem(ITEMS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 40);
+  } catch {
+    return [];
+  }
+}
+
+export function saveFeedItems(items: FeedMappingItem[]): void {
+  try {
+    localStorage.setItem(ITEMS_STORAGE_KEY, JSON.stringify(items.slice(0, 40)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function resolveFeedSymbolInfo(symbolCode: string): SymbolInfo {
+  const canonical = resolveCanonicalSymbolCode(symbolCode || 'XAUUSD');
+  const found =
+    findAnySymbol(canonical) ||
+    BIQUOTE_SYMBOLS.find((s) => s.code.toUpperCase() === canonical.toUpperCase());
+  if (found) return found;
+  return {
+    id: `bq_${canonical}`,
+    code: canonical,
+    name: canonical,
+    nameId: canonical,
+    category: 'Forex',
+    decimals: canonical.includes('JPY') ? 3 : canonical.includes('XAU') ? 2 : 5,
+    source: 'biquote',
+  };
+}
+
+export function formatHourMin(hour: number, minute: number): string {
+  const h = String(Math.max(0, Math.min(23, Math.floor(hour)))).padStart(2, '0');
+  const m = String(Math.max(0, Math.min(59, Math.floor(minute)))).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+function getCurrentWibMinutes(date: Date = new Date()): number {
+  const utcMs = date.getTime() + date.getTimezoneOffset() * 60_000;
+  const wibDate = new Date(utcMs + 7 * 60 * 60_000);
+  return wibDate.getHours() * 60 + wibDate.getMinutes();
+}
+
+export function isMinutesInSession(nowMin: number, win: FeedSessionWindow): boolean {
+  const start = win.startHour * 60 + win.startMinute;
+  const end = win.endHour * 60 + win.endMinute;
+  if (start === end) return true;
+  if (start < end) {
+    return nowMin >= start && nowMin < end;
+  }
+  // Overnight session (e.g., 19:00 - 04:00 WIB)
+  return nowMin >= start || nowMin < end;
+}
+
+export function detectActiveFeedSessions(
+  sessions: Record<FeedSessionKey, FeedSessionWindow>,
+  date: Date = new Date()
+): FeedSessionWindow[] {
+  const nowMin = getCurrentWibMinutes(date);
+  return (['asia', 'london', 'newyork'] as FeedSessionKey[])
+    .map((k) => sessions[k])
+    .filter((win) => win && win.enabled && isMinutesInSession(nowMin, win));
+}
+
+export function getActiveSessionLabel(
+  sessions: Record<FeedSessionKey, FeedSessionWindow>,
+  date: Date = new Date()
+): { key: FeedSessionKey | 'custom'; label: string } {
+  const active = detectActiveFeedSessions(sessions, date);
+  if (active.length === 0) return { key: 'custom', label: 'Luar Sesi' };
+  if (active.length === 1) return { key: active[0].key, label: `Sesi ${active[0].label}` };
+  return {
+    key: active[active.length - 1].key,
+    label: `Overlap ${active.map((a) => a.label).join(' / ')}`,
+  };
+}
+
+export function getScheduleIntervalMs(settings: FeedMappingSettings): number | null {
+  if (settings.interval === 'manual') return null;
+  if (settings.interval === 'custom') {
+    const unit = settings.customIntervalUnit === 'hours' ? 'hours' : 'minutes';
+    const val = clampCustomIntervalValue(settings.customIntervalValue, unit);
+    return val * (unit === 'hours' ? 60 * 60 * 1000 : 60 * 1000);
+  }
+  const opt = FEED_INTERVAL_OPTIONS.find((o) => o.value === settings.interval);
+  return opt?.ms ?? null;
+}
+
+export function formatScheduleIntervalLabel(settings: FeedMappingSettings): string {
+  if (settings.interval === 'manual') return 'Manual saja';
+  if (settings.interval === 'custom') {
+    const unit = settings.customIntervalUnit === 'hours' ? 'hours' : 'minutes';
+    const val = clampCustomIntervalValue(settings.customIntervalValue, unit);
+    return `Setiap ${val} ${unit === 'hours' ? 'jam' : 'menit'}`;
+  }
+  return FEED_INTERVAL_OPTIONS.find((o) => o.value === settings.interval)?.label || 'Manual';
+}
+
+export function getNextScheduledRunAt(settings: FeedMappingSettings): number | null {
+  if (!settings.autoUpdateEnabled || settings.interval === 'manual') return null;
+  const ms = getScheduleIntervalMs(settings);
+  if (!ms) return null;
+  const base = settings.lastAutoRunAt || Date.now();
+  return base + ms;
+}
+
+export function isScheduleDue(settings: FeedMappingSettings, nowMs: number = Date.now()): boolean {
+  if (!settings.autoUpdateEnabled || settings.interval === 'manual') return false;
+  const anySessionEnabled = (['asia', 'london', 'newyork'] as FeedSessionKey[]).some(
+    (k) => settings.sessions[k]?.enabled
+  );
+  if (anySessionEnabled) {
+    const active = detectActiveFeedSessions(settings.sessions, new Date(nowMs));
+    if (active.length === 0) return false;
+  }
+  if (!settings.lastAutoRunAt) return true;
+  if (settings.interval === 'session') {
+    const active = detectActiveFeedSessions(settings.sessions, new Date(nowMs));
+    const prevActive = detectActiveFeedSessions(settings.sessions, new Date(settings.lastAutoRunAt));
+    const prevKey = prevActive.map((s) => s.key).join(',');
+    const nowKey = active.map((s) => s.key).join(',');
+    if (prevKey !== nowKey && nowMs - settings.lastAutoRunAt > 20 * 60_000) return true;
+    return false;
+  }
+  const ms = getScheduleIntervalMs(settings);
+  if (!ms) return false;
+  return nowMs - settings.lastAutoRunAt >= ms;
+}
+
+/**
+ * Isolated live candle fetcher — reads directly from /api/tradingview/history
+ * so it NEVER touches the main Chart tab's biquoteService singleton.
+ */
+export async function fetchIsolatedLiveBars(
+  symbolCode: string,
+  granularity: number,
+  limit: number = 90
+): Promise<FeedWindowBar[]> {
+  const canonical = resolveCanonicalSymbolCode(symbolCode);
+  const { fetchInterval } = mapGranularityToBiquoteInterval(granularity);
+  const safeLimit = Math.max(30, Math.min(200, Math.round(limit)));
+  const url = `/api/tradingview/history?symbol=${encodeURIComponent(canonical)}&interval=${encodeURIComponent(fetchInterval)}&limit=${safeLimit}&granularity=${granularity}`;
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error(`Gagal memuat candle live ${canonical} (${res.status}).`);
+  }
+  const json = await res.json();
+  const rawBars: any[] = Array.isArray(json?.bars) ? json.bars : [];
+  const map = new Map<number, FeedWindowBar>();
+  for (const b of rawBars) {
+    const time = Number(b?.epoch ?? b?.time ?? 0);
+    const open = Number(b?.open);
+    const high = Number(b?.high);
+    const low = Number(b?.low);
+    const close = Number(b?.close);
+    if (!Number.isFinite(time) || time <= 0) continue;
+    if (![open, high, low, close].every((v) => Number.isFinite(v) && v > 0)) continue;
+    map.set(time, {
+      time,
+      open,
+      high,
+      low,
+      close,
+      volume: Number(b?.volume ?? b?.tickVolume ?? 0) || 0,
+    });
+  }
+  return Array.from(map.values()).sort((a, b) => a.time - b.time);
+}
+
+export interface IsolatedQuoteSnapshot {
+  symbol: string;
+  price: number;
+  bid: number;
+  ask: number;
+  high: number | null;
+  low: number | null;
+  dayDiffPercent: number | null;
+  direction: 'up' | 'down' | 'flat';
+  updatedAt: number;
+}
+
+export async function fetchIsolatedLiveQuote(
+  symbolCode: string
+): Promise<IsolatedQuoteSnapshot | null> {
+  const canonical = resolveCanonicalSymbolCode(symbolCode);
+  try {
+    const res = await fetch(`/api/biquote/quote?symbol=${encodeURIComponent(canonical)}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const bid = Number(data?.bid || 0);
+    const ask = Number(data?.ask || 0);
+    const mid = Number(data?.mid || 0);
+    const price = bid > 0 ? bid : mid > 0 ? mid : ask > 0 ? ask : Number(data?.last || 0);
+    if (!Number.isFinite(price) || price <= 0) return null;
+    const diff = Number(data?.dayDiffPercent);
+    const rawDir = String(data?.direction || '').toUpperCase();
+    const direction: 'up' | 'down' | 'flat' =
+      rawDir === 'UP' || (Number.isFinite(diff) && diff > 0)
+        ? 'up'
+        : rawDir === 'DOWN' || (Number.isFinite(diff) && diff < 0)
+          ? 'down'
+          : 'flat';
+    return {
+      symbol: canonical,
+      price,
+      bid: bid > 0 ? bid : price,
+      ask: ask > 0 ? ask : price,
+      high: Number.isFinite(Number(data?.high)) && Number(data?.high) > 0 ? Number(data.high) : null,
+      low: Number.isFinite(Number(data?.low)) && Number(data?.low) > 0 ? Number(data.low) : null,
+      dayDiffPercent: Number.isFinite(diff) ? diff : null,
+      direction,
+      updatedAt: Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function getCorrelatedPairsForSymbol(symbolCode: string): CorrelatedAssetConfig[] {
+  const code = resolveCanonicalSymbolCode(symbolCode).toUpperCase();
+  if (code.includes('XAU') || code === 'GOLD') {
+    return [
+      { code: 'XAGUSD', label: 'Silver / USD', relationship: 'positive', note: 'Logam mulia searah kuat dengan emas' },
+      { code: 'EURUSD', label: 'EUR / USD', relationship: 'positive', note: 'Proksi pelemahan USD terhadap emas' },
+      { code: 'USDJPY', label: 'USD / JPY', relationship: 'inverse', note: 'Imbal hasil AS & kekuatan USD' },
+      { code: 'USDCHF', label: 'USD / CHF', relationship: 'inverse', note: 'Safe-haven kompetitor USD' },
+      { code: 'USOIL', label: 'WTI Crude Oil', relationship: 'positive', note: 'Ekspektasi inflasi & komoditas' },
+      { code: 'BTCUSD', label: 'Bitcoin / USD', relationship: 'context', note: 'Sentimen risiko & aset lindung nilai' },
+    ];
+  }
+  if (code.includes('XAG') || code === 'SILVER') {
+    return [
+      { code: 'XAUUSD', label: 'Gold / USD', relationship: 'positive', note: 'Korelasi logam mulia utama' },
+      { code: 'EURUSD', label: 'EUR / USD', relationship: 'positive', note: 'Sensitivitas Dolar AS' },
+      { code: 'USDJPY', label: 'USD / JPY', relationship: 'inverse', note: 'Arah USD & yield obligasi AS' },
+      { code: 'USOIL', label: 'WTI Crude Oil', relationship: 'positive', note: 'Siklus komoditas industri' },
+      { code: 'GBPUSD', label: 'GBP / USD', relationship: 'positive', note: 'Beta mata uang mayor terhadap USD' },
+    ];
+  }
+  if (code.includes('BTC') || code.includes('ETH') || code.includes('SOL')) {
+    const list: CorrelatedAssetConfig[] = [
+      { code: 'ETHUSD', label: 'Ethereum / USD', relationship: 'positive', note: 'Rotasi likuiditas altcoin utama' },
+      { code: 'SOLUSD', label: 'Solana / USD', relationship: 'positive', note: 'Beta tinggi pasar kripto' },
+      { code: 'NAS100', label: 'Nasdaq 100', relationship: 'positive', note: 'Sentimen aset risiko teknologi AS' },
+      { code: 'XAUUSD', label: 'Gold / USD', relationship: 'context', note: 'Perbandingan aset store-of-value' },
+      { code: 'EURUSD', label: 'EUR / USD', relationship: 'positive', note: 'Arah Dolar AS global' },
+      { code: 'USDJPY', label: 'USD / JPY', relationship: 'inverse', note: 'Likuiditas carry trade global' },
+    ];
+    return list.filter((c) => c.code !== code);
+  }
+  if (code.includes('EURUSD')) {
+    return [
+      { code: 'GBPUSD', label: 'GBP / USD', relationship: 'positive', note: 'Korelasi kuat mata uang Eropa' },
+      { code: 'USDCHF', label: 'USD / CHF', relationship: 'inverse', note: 'Cermin klasik invers terhadap EUR/USD' },
+      { code: 'XAUUSD', label: 'Gold / USD', relationship: 'positive', note: 'Sama-sama berlawanan dengan Dolar AS' },
+      { code: 'USDJPY', label: 'USD / JPY', relationship: 'inverse', note: 'Indikasi penguatan/pelemahan USD' },
+      { code: 'AUDUSD', label: 'AUD / USD', relationship: 'positive', note: 'Sentimen risiko global vs USD' },
+      { code: 'USDCAD', label: 'USD / CAD', relationship: 'inverse', note: 'Kontra arah kekuatan USD' },
+    ];
+  }
+  if (code.includes('GBPUSD')) {
+    return [
+      { code: 'EURUSD', label: 'EUR / USD', relationship: 'positive', note: 'Pasangan Eropa paling berkorelasi' },
+      { code: 'USDCHF', label: 'USD / CHF', relationship: 'inverse', note: 'Cermin kekuatan USD' },
+      { code: 'XAUUSD', label: 'Gold / USD', relationship: 'positive', note: 'Sensitif terhadap indeks USD' },
+      { code: 'USDJPY', label: 'USD / JPY', relationship: 'inverse', note: 'Arah USD terhadap safe-haven yen' },
+      { code: 'AUDUSD', label: 'AUD / USD', relationship: 'positive', note: 'Risk-on / risk-off mayor' },
+    ];
+  }
+  if (code.includes('JPY')) {
+    const list: CorrelatedAssetConfig[] = [
+      { code: 'XAUUSD', label: 'Gold / USD', relationship: 'inverse', note: 'Safe-haven & yield obligasi AS' },
+      { code: 'EURUSD', label: 'EUR / USD', relationship: 'inverse', note: 'Arah Dolar AS berlawanan' },
+      { code: 'USDCHF', label: 'USD / CHF', relationship: 'positive', note: 'Dolar AS terhadap mata uang defensif' },
+      { code: 'GBPJPY', label: 'GBP / JPY', relationship: 'positive', note: 'Korelasi lintas pasangan Yen' },
+      { code: 'USOIL', label: 'WTI Crude Oil', relationship: 'positive', note: 'Dampak biaya impor energi Jepang' },
+    ];
+    return list.filter((c) => c.code !== code);
+  }
+  const fallbackList: CorrelatedAssetConfig[] = [
+    { code: 'XAUUSD', label: 'Gold / USD', relationship: 'context', note: 'Barometer risiko & lindung nilai' },
+    { code: 'EURUSD', label: 'EUR / USD', relationship: 'context', note: 'Proksi utama kekuatan Dolar AS' },
+    { code: 'USDJPY', label: 'USD / JPY', relationship: 'context', note: 'Indikator yield AS & sentimen yen' },
+    { code: 'BTCUSD', label: 'Bitcoin / USD', relationship: 'context', note: 'Sentimen likuiditas & risiko global' },
+    { code: 'USOIL', label: 'WTI Crude Oil', relationship: 'context', note: 'Barometer komoditas & inflasi' },
+  ];
+  return fallbackList.filter((c) => c.code !== code);
+}
+
+export async function fetchLiveCorrelations(
+  symbolCode: string,
+  primaryBias: 'bullish' | 'bearish' | 'neutral'
+): Promise<CorrelatedAssetLiveQuote[]> {
+  const configs = getCorrelatedPairsForSymbol(symbolCode);
+  const quotes = await Promise.all(configs.map((c) => fetchIsolatedLiveQuote(c.code)));
+  return configs.map((cfg, idx) => {
+    const q = quotes[idx];
+    if (!q) {
+      return {
+        ...cfg,
+        price: null,
+        changePct: null,
+        direction: 'flat',
+        alignment: 'menunggu',
+        updatedAt: null,
+      };
+    }
+    let alignment: CorrelatedAssetLiveQuote['alignment'] = 'netral';
+    if (primaryBias === 'neutral' || q.direction === 'flat') {
+      alignment = 'netral';
+    } else if (cfg.relationship === 'positive') {
+      const sameDir =
+        (primaryBias === 'bullish' && q.direction === 'up') ||
+        (primaryBias === 'bearish' && q.direction === 'down');
+      alignment = sameDir ? 'searah' : 'berlawanan';
+    } else if (cfg.relationship === 'inverse') {
+      const inverseValid =
+        (primaryBias === 'bullish' && q.direction === 'down') ||
+        (primaryBias === 'bearish' && q.direction === 'up');
+      alignment = inverseValid ? 'searah' : 'berlawanan';
+    } else {
+      alignment = q.direction === 'up' ? 'searah' : 'berlawanan';
+    }
+    return {
+      ...cfg,
+      price: q.price,
+      changePct: q.dayDiffPercent,
+      direction: q.direction,
+      alignment,
+      updatedAt: q.updatedAt,
+    };
+  });
+}
+
+function parseNumericToken(raw: string): number | null {
+  const cleaned = raw.replace(/[,_\s$]/g, '').trim();
+  const n = Number(cleaned);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * Extracts structured trade setup (BUY / SELL / BUY LIMIT / SELL LIMIT / BUY STOP / SELL STOP)
+ * from AI analysis text and/or chart drawing commands.
+ */
+export function extractSetupFromMapping(
+  text: string,
+  commands: RawAiChartDrawingCommand[],
+  referencePrice: number,
+  decimals: number
+): FeedExtractedSetup | null {
+  const sourceText = String(text || '');
+
+  // 1. Detect explicit order type
+  let orderType: BacktestOrderType | null = null;
+  if (/\bBUY\s*LIMIT\b/i.test(sourceText)) orderType = 'BUY_LIMIT';
+  else if (/\bSELL\s*LIMIT\b/i.test(sourceText)) orderType = 'SELL_LIMIT';
+  else if (/\bBUY\s*STOP\b/i.test(sourceText)) orderType = 'BUY_STOP';
+  else if (/\bSELL\s*STOP\b/i.test(sourceText)) orderType = 'SELL_STOP';
+  else if (/\b(?:SETUP|ORDER|POSISI|SINYAL|REKOMENDASI|ACTION|BIAS)\s*[:\-]?\s*BUY\b/i.test(sourceText) || /\bBUY\s+NOW\b/i.test(sourceText)) {
+    orderType = 'BUY';
+  } else if (/\b(?:SETUP|ORDER|POSISI|SINYAL|REKOMENDASI|ACTION|BIAS)\s*[:\-]?\s*SELL\b/i.test(sourceText) || /\bSELL\s+NOW\b/i.test(sourceText)) {
+    orderType = 'SELL';
+  }
+
+  // Fallback: detect from long/short position drawing commands
+  if (!orderType && Array.isArray(commands)) {
+    for (const cmd of commands) {
+      const tool = String(cmd.tool || '').toLowerCase();
+      const lbl = String(cmd.label || '').toUpperCase();
+      if (tool.includes('long_position') || lbl.includes('BUY LIMIT')) {
+        orderType = lbl.includes('LIMIT') ? 'BUY_LIMIT' : lbl.includes('STOP') ? 'BUY_STOP' : 'BUY';
+        break;
+      }
+      if (tool.includes('short_position') || lbl.includes('SELL LIMIT')) {
+        orderType = lbl.includes('LIMIT') ? 'SELL_LIMIT' : lbl.includes('STOP') ? 'SELL_STOP' : 'SELL';
+        break;
+      }
+    }
+  }
+
+  if (!orderType) return null;
+
+  const side: 'BUY' | 'SELL' = orderType.startsWith('BUY') ? 'BUY' : 'SELL';
+  const orderMode: 'market' | 'pending' = orderType === 'BUY' || orderType === 'SELL' ? 'market' : 'pending';
+
+  const grabPrice = (patterns: RegExp[]): number | null => {
+    for (const re of patterns) {
+      const m = sourceText.match(re);
+      if (m && m[1]) {
+        const val = parseNumericToken(m[1]);
+        if (val && referencePrice > 0) {
+          const ratio = val / referencePrice;
+          if (ratio >= 0.4 && ratio <= 2.5) return Number(val.toFixed(decimals));
+        } else if (val) {
+          return Number(val.toFixed(decimals));
+        }
+      }
+    }
+    return null;
+  };
+
+  let entryPrice = grabPrice([
+    /\b(?:entry|ep|harga\s*masuk|area\s*entry|trigger)\s*(?:di|at|:|=|-)?\s*\$?(\d[\d.,]*)/i,
+  ]);
+  let stopLoss = grabPrice([
+    /\b(?:stop\s*loss|sl|invalidasi)\s*(?:di|at|:|=|-)?\s*\$?(\d[\d.,]*)/i,
+  ]);
+  let takeProfit = grabPrice([
+    /\b(?:tp\s*1|take\s*profit\s*1|target\s*1|tp|take\s*profit)\s*(?:di|at|:|=|-)?\s*\$?(\d[\d.,]*)/i,
+  ]);
+  const takeProfit2 = grabPrice([
+    /\b(?:tp\s*2|take\s*profit\s*2|target\s*2)\s*(?:di|at|:|=|-)?\s*\$?(\d[\d.,]*)/i,
+  ]);
+
+  // Also check labels in commands if prices weren't matched in prose
+  if (Array.isArray(commands)) {
+    for (const cmd of commands) {
+      const lbl = String(cmd.label || '').toLowerCase();
+      const px = Number(cmd.price ?? cmd.price1 ?? cmd.pts?.[0]?.price ?? 0);
+      if (!Number.isFinite(px) || px <= 0) continue;
+      if (!entryPrice && /\b(entry|buy|sell|limit|stop)\b/.test(lbl)) {
+        entryPrice = Number(px.toFixed(decimals));
+      }
+      if (!stopLoss && /\b(sl|stop\s*loss|invalid)\b/.test(lbl)) {
+        stopLoss = Number(px.toFixed(decimals));
+      }
+      if (!takeProfit && /\b(tp1|tp|take\s*profit|target)\b/.test(lbl)) {
+        takeProfit = Number(px.toFixed(decimals));
+      }
+    }
+  }
+
+  const finalEntry = entryPrice ?? (referencePrice > 0 ? Number(referencePrice.toFixed(decimals)) : 0);
+  if (!finalEntry) return null;
+
+  let riskReward: string | undefined;
+  if (stopLoss && takeProfit && Math.abs(finalEntry - stopLoss) > 0) {
+    const risk = Math.abs(finalEntry - stopLoss);
+    const reward = Math.abs(takeProfit - finalEntry);
+    const rr = reward / risk;
+    if (Number.isFinite(rr) && rr > 0 && rr < 30) {
+      riskReward = `1:${rr.toFixed(2)}`;
+    }
+  }
+
+  return {
+    orderType,
+    side,
+    orderMode,
+    entryPrice: finalEntry,
+    stopLoss,
+    takeProfit,
+    takeProfit2: takeProfit2 ?? undefined,
+    riskReward,
+  };
+}
+
+export function extractKeyLevels(
+  commands: RawAiChartDrawingCommand[],
+  setup: FeedExtractedSetup | null,
+  decimals: number
+): FeedKeyLevel[] {
+  const levels: FeedKeyLevel[] = [];
+  const seen = new Set<string>();
+  const pushLevel = (label: string, price: number, kind: FeedKeyLevel['kind']) => {
+    if (!Number.isFinite(price) || price <= 0) return;
+    const rounded = Number(price.toFixed(decimals));
+    const key = `${kind}:${rounded}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    levels.push({ label: label.slice(0, 40), price: rounded, kind });
+  };
+
+  if (setup) {
+    pushLevel(`Entry (${setup.orderType.replace('_', ' ')})`, setup.entryPrice, 'entry');
+    if (setup.stopLoss) pushLevel('Stop Loss', setup.stopLoss, 'sl');
+    if (setup.takeProfit) pushLevel('Take Profit 1', setup.takeProfit, 'tp');
+    if (setup.takeProfit2) pushLevel('Take Profit 2', setup.takeProfit2, 'tp');
+  }
+
+  if (Array.isArray(commands)) {
+    for (const cmd of commands) {
+      const lbl = String(cmd.label || cmd.tool || '').trim();
+      const px = Number(cmd.price ?? cmd.price1 ?? cmd.pts?.[0]?.price ?? 0);
+      if (!Number.isFinite(px) || px <= 0) continue;
+      const lower = lbl.toLowerCase();
+      let kind: FeedKeyLevel['kind'] = 'pivot';
+      if (lower.includes('res') || lower.includes('supply') || lower.includes('r1') || lower.includes('r2')) kind = 'resistance';
+      else if (lower.includes('sup') || lower.includes('demand') || lower.includes('s1') || lower.includes('s2')) kind = 'support';
+      else if (lower.includes('ob') || lower.includes('fvg') || lower.includes('zone') || lower.includes('zona')) kind = 'zone';
+      else if (lower.includes('sl')) kind = 'sl';
+      else if (lower.includes('tp')) kind = 'tp';
+      else if (lower.includes('entry')) kind = 'entry';
+      pushLevel(lbl || 'Level', px, kind);
+      if (levels.length >= 10) break;
+    }
+  }
+
+  return levels;
+}
+
+function inferBias(text: string, setup: FeedExtractedSetup | null): 'bullish' | 'bearish' | 'neutral' {
+  if (setup) return setup.side === 'BUY' ? 'bullish' : 'bearish';
+  const bullHits = (text.match(/\b(bullish|uptrend|buy|akumulasi|accumulation|rebound|kenaikan|naik)\b/gi) || []).length;
+  const bearHits = (text.match(/\b(bearish|downtrend|sell|distribusi|distribution|breakdown|tekanan jual|turun)\b/gi) || []).length;
+  if (bullHits >= bearHits + 2) return 'bullish';
+  if (bearHits >= bullHits + 2) return 'bearish';
+  if (bullHits > bearHits) return 'bullish';
+  if (bearHits > bullHits) return 'bearish';
+  return 'neutral';
+}
+
+function extractHeadline(text: string, symbolCode: string, tfLabel: string): string {
+  const firstLine = String(text || '')
+    .split('\n')
+    .map((l) => l.replace(/^[#*\-•\s]+/, '').replace(/\*\*/g, '').trim())
+    .find((l) => l.length >= 12 && l.length <= 120);
+  if (firstLine) {
+    return firstLine.length > 92 ? `${firstLine.slice(0, 89)}...` : firstLine;
+  }
+  return `Mapping ${symbolCode} · ${tfLabel}`;
+}
+
+/**
+ * Uses the user's selected AI model to generate or refine a professional mapping prompt.
+ */
+export async function generateAiMappingPrompt(
+  symbolCode: string,
+  granularity: number,
+  seedHint: string,
+  modelId?: string
+): Promise<string> {
+  const symbolInfo = resolveFeedSymbolInfo(symbolCode);
+  const tfLabel = humanTf(undefined, granularity);
+  const bars = await fetchIsolatedLiveBars(symbolInfo.code, granularity, 40).catch(() => []);
+  const liveQuote = await fetchIsolatedLiveQuote(symbolInfo.code);
+  const candles: Candle[] = bars.map((b) => ({
+    time: b.time,
+    open: b.open,
+    high: b.high,
+    low: b.low,
+    close: b.close,
+    volume: b.volume,
+  }));
+
+  const promptRequest = [
+    `Buatkan 1 template perintah (prompt) analisa & mapping chart trading profesional dalam bahasa Indonesia untuk pair ${symbolInfo.code} timeframe ${tfLabel}.`,
+    seedHint ? `Fokus khusus dari trader: "${seedHint}".` : 'Fokus: struktur market, likuiditas, zona kunci, dan setup entry/SL/TP.',
+    'Tulis HANYA isi prompt-nya saja dalam 2–4 kalimat padat dan siap pakai (tanpa sapaan, tanpa pembukaan, tanpa blok ```chart-draw).',
+  ].join(' ');
+
+  const res = await aiChatService.sendChatMessage(
+    promptRequest,
+    {
+      currentSymbol: symbolInfo,
+      granularity,
+      livePrice: liveQuote?.price ?? (candles.length > 0 ? candles[candles.length - 1].close : null),
+      candles,
+      smcSettings: DEFAULT_SMC_MTF_SETTINGS,
+    },
+    [],
+    undefined,
+    {
+      zrouterModel: modelId || undefined,
+    }
+  );
+
+  return res.response
+    .replace(/^["'“”]+|["'“”]+$/g, '')
+    .replace(/```[\s\S]*?```/g, '')
+    .trim();
+}
+
+/**
+ * Executes a full fresh live AI mapping for the feed (isolated from main Chart tab!).
+ */
+export async function generateFeedMappingItem(params: {
+  settings: FeedMappingSettings;
+  symbolCode?: string;
+  granularity?: number;
+  trigger: 'manual' | 'scheduled';
+  existingItem?: FeedMappingItem;
+}): Promise<FeedMappingItem> {
+  const { settings, trigger, existingItem } = params;
+  const symbolInfo = resolveFeedSymbolInfo(params.symbolCode || existingItem?.symbolCode || settings.symbolCode);
+  const granularity = params.granularity || existingItem?.granularity || settings.granularity || 3600;
+  const tfLabel = humanTf(undefined, granularity);
+  const maxBars = Math.max(30, Math.min(120, settings.maxBarsWindow || 65));
+
+  const [bars, liveQuote] = await Promise.all([
+    fetchIsolatedLiveBars(symbolInfo.code, granularity, Math.max(maxBars + 20, 90)),
+    fetchIsolatedLiveQuote(symbolInfo.code),
+  ]);
+
+  if (bars.length < 10) {
+    throw new Error(`Data candle live untuk ${symbolInfo.code} (${tfLabel}) belum mencukupi.`);
+  }
+
+  const windowBars = bars.slice(-maxBars);
+  const latestBar = windowBars[windowBars.length - 1];
+  const refPrice = liveQuote?.price ?? latestBar.close;
+  const sessionInfo = getActiveSessionLabel(settings.sessions);
+
+  const candles: Candle[] = windowBars.map((b) => ({
+    time: b.time,
+    open: b.open,
+    high: b.high,
+    low: b.low,
+    close: b.close,
+    volume: b.volume,
+  }));
+
+  const minWinPrice = Math.min(...windowBars.map((b) => b.low));
+  const maxWinPrice = Math.max(...windowBars.map((b) => b.high));
+  const fullPrompt = [
+    `[MODE FEED MAPPING AI — ${sessionInfo.label.toUpperCase()} — ${symbolInfo.code} ${tfLabel}]`,
+    settings.customPrompt.trim() || DEFAULT_FEED_PROMPT,
+    '',
+    `DATA RENTANG AREA MAPPING (${windowBars.length} candle):`,
+    `- time1/time2 valid: ${windowBars[0].time} s.d. ${latestBar.time} (bar relatif: ${-(windowBars.length - 1)} s.d. 0)`,
+    `- Rentang harga aktif: low ${minWinPrice.toFixed(symbolInfo.decimals)} — high ${maxWinPrice.toFixed(symbolInfo.decimals)} (live ${refPrice.toFixed(symbolInfo.decimals)})`,
+    '',
+    'WAJIB SERTAKAN:',
+    '1. Baris pertama adalah JUDUL singkat analisa yang tegas (contoh: "XAUUSD - Liquidity Sweep & Demand Zone H1").',
+    '2. Penjelasan analisa struktur, konteks sesi, dan level kunci yang akurat sesuai data candle live.',
+    '3. Jika ada setup trading valid, tuliskan format jelas: Order Type (BUY / SELL / BUY LIMIT / SELL LIMIT / BUY STOP / SELL STOP), Entry, SL, TP1, TP2.',
+    '4. WAJIB gambar strategi sesuai perintah di atas chart dalam 1 blok ```chart-draw [...]``` di akhir jawaban. Sertakan zona utama (`rectangle` / `ai_sandbox` `zone` / `rect` dengan `extendRight:false`), garis level struktur (`horizontal_line` / `level` untuk BOS/CHoCH/S&R/OB/FVG), jalur proyeksi harga (`polyline` / `trend_line` / `arrow`), dan bila ada setup valid sertakan `long_position` atau `short_position` (dengan `entry`, `sl`, `tp`). Gunakan harga dan `bar1`/`bar2` atau `time1`/`time2` di dalam rentang di atas.',
+    existingItem
+      ? `Catatan pembaruan: Ini adalah revisi terbaru dari mapping sebelumnya (harga awal ${existingItem.entryPriceRef.toFixed(symbolInfo.decimals)} → harga sekarang ${refPrice.toFixed(symbolInfo.decimals)}). Jelaskan apa yang berubah.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const aiRes = await aiChatService.sendChatMessage(
+    fullPrompt,
+    {
+      currentSymbol: symbolInfo,
+      granularity,
+      livePrice: refPrice,
+      candles,
+      smcSettings: DEFAULT_SMC_MTF_SETTINGS,
+    },
+    [],
+    undefined,
+    {
+      zrouterModel: settings.selectedModelId || undefined,
+    }
+  );
+
+  const commands: RawAiChartDrawingCommand[] = Array.isArray(aiRes.chartDrawings)
+    ? aiRes.chartDrawings
+    : [];
+
+  const setup = extractSetupFromMapping(aiRes.response, commands, refPrice, symbolInfo.decimals);
+  const bias = inferBias(aiRes.response, setup);
+  const keyLevels = extractKeyLevels(commands, setup, symbolInfo.decimals);
+  const title = extractHeadline(aiRes.response, symbolInfo.code, tfLabel);
+
+  const summaryClean = aiRes.response
+    .split('\n')
+    .map((l) => l.replace(/^[#*\-•\s]+/, '').replace(/\*\*/g, '').trim())
+    .filter((l) => l.length > 24 && l !== title)
+    .slice(0, 2)
+    .join(' ')
+    .slice(0, 220);
+
+  const nowMs = Date.now();
+  const basePriceRef = existingItem ? existingItem.entryPriceRef : refPrice;
+  const priceChangePct =
+    basePriceRef > 0 ? ((refPrice - basePriceRef) / basePriceRef) * 100 : 0;
+
+  const newRevision = {
+    id: `rev_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: nowMs,
+    trigger: existingItem ? (trigger === 'scheduled' ? 'scheduled' : 'manual') : 'initial',
+    sessionLabel: sessionInfo.label,
+    livePrice: refPrice,
+    priceChangePct,
+    bias,
+    summary: summaryClean || `Pembaruan mapping ${symbolInfo.code} (${tfLabel})`,
+    modelName: aiRes.modelName || aiRes.model || 'AI Model',
+  } as const;
+
+  if (existingItem) {
+    return {
+      ...existingItem,
+      title,
+      updatedAt: nowMs,
+      sessionKey: sessionInfo.key,
+      sessionLabel: sessionInfo.label,
+      modelId: aiRes.model || settings.selectedModelId,
+      modelName: aiRes.modelName || aiRes.model || existingItem.modelName,
+      bias,
+      summary: summaryClean || existingItem.summary,
+      fullAnalysis: aiRes.response,
+      latestPrice: refPrice,
+      priceRangeStartTime: windowBars[0].time,
+      priceRangeEndTime: latestBar.time,
+      maxBarsWindow: maxBars,
+      rawCommands: commands.length > 0 ? commands : existingItem.rawCommands,
+      setup: setup || existingItem.setup,
+      keyLevels: keyLevels.length > 0 ? keyLevels : existingItem.keyLevels,
+      revisions: [newRevision, ...existingItem.revisions].slice(0, 30),
+      updateCount: (existingItem.updateCount || 1) + 1,
+    };
+  }
+
+  return {
+    id: `feed_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+    title,
+    symbolId: symbolInfo.id,
+    symbolCode: symbolInfo.code,
+    symbolName: symbolInfo.nameId || symbolInfo.name,
+    decimals: symbolInfo.decimals,
+    granularity,
+    timeframeLabel: tfLabel,
+    createdAt: nowMs,
+    updatedAt: nowMs,
+    sessionKey: sessionInfo.key,
+    sessionLabel: sessionInfo.label,
+    modelId: aiRes.model || settings.selectedModelId,
+    modelName: aiRes.modelName || aiRes.model || 'AI Model',
+    promptUsed: settings.customPrompt.trim() || DEFAULT_FEED_PROMPT,
+    bias,
+    summary: summaryClean || `Mapping live ${symbolInfo.code} (${tfLabel})`,
+    fullAnalysis: aiRes.response,
+    entryPriceRef: refPrice,
+    latestPrice: refPrice,
+    priceRangeStartTime: windowBars[0].time,
+    priceRangeEndTime: latestBar.time,
+    maxBarsWindow: maxBars,
+    rawCommands: commands,
+    setup,
+    keyLevels,
+    revisions: [newRevision],
+    trigger,
+    updateCount: 1,
+    boostCount: 0,
+    boostedByMe: false,
+  };
+}

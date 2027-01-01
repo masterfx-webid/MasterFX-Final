@@ -79,6 +79,7 @@ const NewsHubView = lazy(() => import('./components/NewsHubView').then((m) => ({
 const JournalTradingView = lazy(() => import('./components/JournalTradingView').then((m) => ({ default: m.JournalTradingView })));
 const MessagesView = lazy(() => import('./components/MessagesView').then((m) => ({ default: m.MessagesView })));
 const SignalsView = lazy(() => import('./components/SignalsView').then((m) => ({ default: m.SignalsView })));
+const FeedMappingView = lazy(() => import('./components/FeedMappingView').then((m) => ({ default: m.FeedMappingView })));
 const ChartSettingsPage = lazy(() => import('./components/ChartSettingsPage').then((m) => ({ default: m.ChartSettingsPage })));
 const SmcMtfModal = lazy(() => import('./components/SmcMtfModal').then((m) => ({ default: m.SmcMtfModal })));
 const ChartSnapshotModal = lazy(() => import('./components/ChartSnapshotModal').then((m) => ({ default: m.ChartSnapshotModal })));
@@ -122,7 +123,13 @@ import { idleScheduler, TaskPriority } from './utils/idleScheduler';
 const MasterFxAiModal = lazy(() => import('./components/MasterFxAiModal').then((m) => ({ default: m.MasterFxAiModal })));
 const AiSettingsPage = lazy(() => import('./components/AiSettingsPage').then((m) => ({ default: m.AiSettingsPage })));
 import { ChatMessage } from './services/aiChatService';
-import { AI_PLAN_STROKE_ID_PREFIX } from './utils/aiChartDrawingEngine';
+import {
+  AI_PLAN_STROKE_ID_PREFIX,
+  buildAiChartPenStrokes,
+  RawAiChartDrawingCommand,
+} from './utils/aiChartDrawingEngine';
+import type { FeedMappingItem } from './types/feedMapping';
+import { fetchIsolatedLiveBars, resolveFeedSymbolInfo } from './services/feedMappingService';
 const OnboardingLandingPage = lazy(() => import('./components/OnboardingLandingPage').then((m) => ({ default: m.OnboardingLandingPage })));
 import { AlertCircle, ChevronLeft, Megaphone, RefreshCw, Users, X } from 'lucide-react';
 import {
@@ -572,6 +579,7 @@ export default function App() {
   }, []);
 
   // Pen Undo / Redo / Clear / Remove / Object Tree Actions (registered by MasterFxChart, triggered from BottomBar / Objek)
+  const feedAddChartRunRef = useRef<number>(0);
   const penHistoryActionsRef = useRef<{
     undo: () => void;
     redo: () => void;
@@ -588,7 +596,7 @@ export default function App() {
     openSettingsById?: (id: string) => void;
     selectById?: (id: string | null) => void;
     duplicateById?: (id: string) => void;
-    replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean }) => void;
+    replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean; onAnimationComplete?: () => void }) => void;
     applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string }) => void;
     clearAiPlanStrokes?: (targetSymbolId: string) => void;
     replayAiDrawAnimation?: (targetSymbolId?: string) => void;
@@ -640,7 +648,7 @@ export default function App() {
       openSettingsById?: (id: string) => void;
       selectById?: (id: string | null) => void;
       duplicateById?: (id: string) => void;
-      replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean }) => void;
+      replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean; onAnimationComplete?: () => void }) => void;
       applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string }) => void;
       clearAiPlanStrokes?: (targetSymbolId: string) => void;
       replayAiDrawAnimation?: (targetSymbolId?: string) => void;
@@ -719,12 +727,17 @@ export default function App() {
   }, []);
 
   const handleApplyAiChartDrawings = useCallback(
-    (symbolId: string, strokes: PenStroke[], options?: { animate?: boolean }) => {
+    (
+      symbolId: string,
+      strokes: PenStroke[],
+      options?: { animate?: boolean; onAnimationComplete?: () => void }
+    ) => {
       setIsAiAnalysisOpen(false);
       setActiveTab('chart');
       if (penHistoryActionsRef.current?.replaceAiPlanStrokes) {
         penHistoryActionsRef.current.replaceAiPlanStrokes(symbolId, strokes, {
           animate: options?.animate !== false,
+          onAnimationComplete: options?.onAnimationComplete,
         });
         return;
       }
@@ -739,6 +752,7 @@ export default function App() {
           : [];
         localStorage.setItem(key, JSON.stringify([...preserved, ...strokes]));
       } catch {}
+      options?.onAnimationComplete?.();
     },
     []
   );
@@ -1305,6 +1319,10 @@ export default function App() {
           setActiveTab('news');
           return;
         }
+        if (tabParam === 'feed') {
+          setActiveTab('feed');
+          return;
+        }
         if (tabParam === 'signals' || tabParam === 'vps') {
           setActiveTab('signals');
           setSignalsDeepLinkRequest({
@@ -1467,7 +1485,8 @@ export default function App() {
       } else if (p.includes('/tv') || p.includes('/live')) {
         setNewsSubTab('tv');
         setActiveTab('news');
-      } else if (p.includes('/signals') || p.includes('/sinyal')) setActiveTab('signals');
+      } else if (p.includes('/feed')) setActiveTab('feed');
+      else if (p.includes('/signals') || p.includes('/sinyal')) setActiveTab('signals');
       else if (p.includes('/journal') || p.includes('/jurnal')) setActiveTab('journal');
       else if (p.includes('/messages') || p.includes('/pesan')) setActiveTab('messages');
       else if (p.includes('/account') || p.includes('/akun')) setActiveTab('account');
@@ -7520,6 +7539,154 @@ export default function App() {
     };
   }, [newOrderDraft, selectedChartOrder, activeLivePrice, currentSymbol]);
 
+  const handleAddFeedMappingToChart = useCallback(
+    async (item: FeedMappingItem) => {
+      const targetSymbol = resolveFeedSymbolInfo(item.symbolCode);
+      const matched =
+        activeAvailableSymbols.find((s) => s.code.toUpperCase() === targetSymbol.code.toUpperCase()) ||
+        targetSymbol;
+
+      // Switch main chart to the mapping's pair & timeframe
+      setIsAiAnalysisOpen(false);
+      setActiveTab('chart');
+      if (matched.id !== currentSymbol.id) {
+        handleSelectSymbol(matched);
+      }
+      if (item.granularity && item.granularity !== granularity) {
+        handleSelectGranularity(item.granularity);
+      }
+
+      // Build drawing commands (always include Entry/SL/TP reference lines if setup exists)
+      const commands: RawAiChartDrawingCommand[] = Array.isArray(item.rawCommands)
+        ? [...item.rawCommands]
+        : [];
+      if (item.setup) {
+        const hasEntryLine = commands.some((c) => /entry|buy|sell/i.test(String(c.label || '')));
+        if (!hasEntryLine) {
+          commands.push({
+            action: 'add',
+            tool: 'horizontal_line',
+            label: `${item.setup.orderType.replace('_', ' ')} Entry`,
+            tone: item.setup.side === 'BUY' ? 'bull' : 'bear',
+            color: '#ea580c',
+            price: item.setup.entryPrice,
+          });
+        }
+        if (item.setup.stopLoss && !commands.some((c) => /\bsl\b|stop\s*loss/i.test(String(c.label || '')))) {
+          commands.push({
+            action: 'add',
+            tool: 'horizontal_line',
+            label: 'SL Invalidasi',
+            tone: 'bear',
+            color: '#f23645',
+            style: 'dashed',
+            price: item.setup.stopLoss,
+          });
+        }
+        if (item.setup.takeProfit && !commands.some((c) => /\btp\b|\btp1\b|take\s*profit/i.test(String(c.label || '')))) {
+          commands.push({
+            action: 'add',
+            tool: 'horizontal_line',
+            label: 'TP1 Target',
+            tone: 'bull',
+            color: '#089981',
+            style: 'dashed',
+            price: item.setup.takeProfit,
+          });
+        }
+        if (item.setup.takeProfit2 && !commands.some((c) => /\btp2\b/i.test(String(c.label || '')))) {
+          commands.push({
+            action: 'add',
+            tool: 'horizontal_line',
+            label: 'TP2 Target',
+            tone: 'bull',
+            color: '#059669',
+            style: 'dashed',
+            price: item.setup.takeProfit2,
+          });
+        }
+      }
+
+      const liveBars = await fetchIsolatedLiveBars(matched.code, item.granularity || granularity, Math.max(60, item.maxBarsWindow || 65)).catch(() => []);
+      const drawCandles = liveBars.length > 0
+        ? liveBars.map((b) => ({
+            time: b.time,
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            volume: b.volume,
+          }))
+        : candles;
+
+      const built = buildAiChartPenStrokes({
+        symbolId: matched.id,
+        granularity: item.granularity || granularity,
+        referencePrice: item.latestPrice || matched.defaultPrice || 1,
+        rawCommands: commands,
+        candles: drawCandles,
+        isDarkTheme: isDark,
+      });
+
+      // Ensure no stale order modal is open while AI draws the full strategy & SL/TP zone
+      setChartOrderDraft(null);
+      setNewOrderDraft(null);
+
+      const openOrderModalForSetup = () => {
+        if (!item.setup) return;
+        const setup = item.setup;
+        const lots = Math.max(0.01, Math.min(100, Number((backtestAccount.defaultLots || 0.1).toFixed(2))));
+        setChartOrderDraft(null);
+        setNewOrderDraft({
+          side: setup.side,
+          orderMode: setup.orderMode,
+          pendingType:
+            setup.orderType === 'BUY'
+              ? 'BUY_LIMIT'
+              : setup.orderType === 'SELL'
+                ? 'SELL_LIMIT'
+                : setup.orderType,
+          entryPrice: Number(setup.entryPrice.toFixed(matched.decimals)),
+          lots,
+          takeProfit: setup.takeProfit !== null ? Number(setup.takeProfit.toFixed(matched.decimals)) : null,
+          stopLoss: setup.stopLoss !== null ? Number(setup.stopLoss.toFixed(matched.decimals)) : null,
+        });
+      };
+
+      // Wait briefly so symbol/timeframe switch settles before animating strokes onto chart
+      const runToken = ++feedAddChartRunRef.current;
+      window.setTimeout(() => {
+        if (feedAddChartRunRef.current !== runToken) return;
+        if (built.strokes.length > 0) {
+          handleApplyAiChartDrawings(matched.id, built.strokes, {
+            animate: true,
+            onAnimationComplete: () => {
+              if (feedAddChartRunRef.current !== runToken) return;
+              // Brief pause after the last SL/TP zone completes so trader sees it clearly first
+              window.setTimeout(() => {
+                if (feedAddChartRunRef.current !== runToken) return;
+                openOrderModalForSetup();
+              }, 220);
+            },
+          });
+        } else {
+          openOrderModalForSetup();
+        }
+      }, 280);
+    },
+    [
+      activeAvailableSymbols,
+      backtestAccount.defaultLots,
+      candles,
+      currentSymbol.id,
+      granularity,
+      handleApplyAiChartDrawings,
+      handleSelectGranularity,
+      handleSelectSymbol,
+      isDark,
+    ]
+  );
+
   const effectiveChartOrderDraft: ChartOrderDraft | null = useMemo(() => {
     if (selectedChartOrder && chartOrderDraft) return chartOrderDraft;
     if (syntheticNewOrder && newOrderDraft) {
@@ -7906,6 +8073,21 @@ export default function App() {
             onPriceScaleWidthChange={setChartPriceScaleWidth}
           />
         </div>
+
+        {/* FEED MAPPING AI (ISOLATED LIVE BOUNDED CHART FEED) */}
+        {activeTab === 'feed' && (
+          <div translate="no" className="w-full h-full relative overflow-clip flex flex-col notranslate">
+            <Suspense fallback={null}>
+              <FeedMappingView
+                isActive={true}
+                isDarkTheme={isDark}
+                activeSymbolCode={currentSymbol.code}
+                onAddToChart={(item) => void handleAddFeedMappingToChart(item)}
+                onOpenAiSettings={() => setIsAiSettingsOpen(true)}
+              />
+            </Suspense>
+          </div>
+        )}
 
         {/* AUTO SIGNAL & SIGNAL HISTORY (unmounted when inactive to free low-RAM mobile memory) */}
         {activeTab === 'signals' && (

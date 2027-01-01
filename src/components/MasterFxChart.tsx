@@ -359,7 +359,7 @@ interface MasterFxChartProps {
     openSettingsById?: (id: string) => void;
     selectById?: (id: string | null) => void;
     duplicateById?: (id: string) => void;
-    replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean }) => void;
+    replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean; onAnimationComplete?: () => void }) => void;
     applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string }) => void;
     clearAiPlanStrokes?: (targetSymbolId: string) => void;
     replayAiDrawAnimation?: (targetSymbolId?: string) => void;
@@ -12748,7 +12748,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     );
 
     const startAiDrawAnimation = useCallback(
-      (targetSymbolId: string, aiStrokes: PenStroke[]) => {
+      (targetSymbolId: string, aiStrokes: PenStroke[], onAnimationComplete?: () => void) => {
         if (aiDrawingRafRef.current !== null) {
           cancelAnimationFrame(aiDrawingRafRef.current);
           aiDrawingRafRef.current = null;
@@ -12758,6 +12758,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         aiCameraActionLabelRef.current = null;
         if (aiStrokes.length === 0 || !isSameSymbolId(targetSymbolId, symbolInfoRef.current.id)) {
           aiDrawingAnimRef.current = null;
+          onAnimationComplete?.();
           return;
         }
 
@@ -12962,6 +12963,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             } catch (err) {
               console.error('[MasterFxChart] Final static pen render error:', err);
             }
+            if (onAnimationComplete) {
+              onAnimationComplete();
+            }
           }
         };
         aiDrawingRafRef.current = requestAnimationFrame(tick);
@@ -13089,7 +13093,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     );
 
     const handleReplaceAiPlanStrokes = useCallback(
-      (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean }) => {
+      (
+        targetSymbolId: string,
+        aiStrokes: PenStroke[],
+        options?: { animate?: boolean; onAnimationComplete?: () => void }
+      ) => {
         const isAiPlanStroke = (s: PenStroke) =>
           typeof s.id === 'string' && s.id.startsWith('ai_plan_');
 
@@ -13108,6 +13116,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               localStorage.setItem(storageKey, JSON.stringify(next));
             }
           } catch {}
+          options?.onAnimationComplete?.();
           return;
         }
 
@@ -13117,9 +13126,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const isSame = areStrokesEqual(current, next);
         if (isSame) {
           if (aiStrokes.length > 0 && options?.animate !== false) {
-            startAiDrawAnimation(targetSymbolId, aiStrokes);
+            startAiDrawAnimation(targetSymbolId, aiStrokes, options?.onAnimationComplete);
           } else {
             schedulePenCanvasRender();
+            options?.onAnimationComplete?.();
           }
           return;
         }
@@ -13144,10 +13154,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         });
         smcOverlayRenderRef.current?.();
         if (aiStrokes.length > 0 && options?.animate !== false) {
-          startAiDrawAnimation(targetSymbolId, aiStrokes);
+          startAiDrawAnimation(targetSymbolId, aiStrokes, options?.onAnimationComplete);
         } else {
           aiDrawingAnimRef.current = null;
           schedulePenCanvasRender();
+          options?.onAnimationComplete?.();
         }
       },
       [persistPenStrokes, recordChartHistory, schedulePenCanvasRender, startAiDrawAnimation]

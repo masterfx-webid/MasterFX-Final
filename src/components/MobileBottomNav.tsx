@@ -3,6 +3,7 @@ import { NavigationTab } from '../types';
 import {
   BarChart2,
   Bot,
+  Compass,
   Newspaper,
   BookOpen,
   Users,
@@ -52,6 +53,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'account', tab: 'account', label: 'Akun', icon: AccountGridIcon, title: 'Menu Akun Trading & Simulasi' },
   { id: 'chart', tab: 'chart', label: 'Chart', icon: BarChart2, title: 'Grafik Interaktif' },
+  { id: 'feed', tab: 'feed', label: 'Feed', icon: Compass, title: 'Feed Mapping AI Live' },
   { id: 'signals', tab: 'signals', label: 'Robot', icon: Bot, title: 'Robot Trading & Auto Signal' },
   { id: 'news', tab: 'news', label: 'News', icon: Newspaper, title: 'Berita, Kalender Ekonomi & Live TV' },
   { id: 'journal', tab: 'journal', label: 'Jurnal', icon: BookOpen, title: 'MasterFX Jurnal Trading' },
@@ -91,7 +93,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
           : 'pointer-events-auto relative w-full max-w-3xl mx-auto h-[52px] px-1.5 rounded-full fintech-capsule touch-manipulation'
       }
     >
-      <div className="relative grid grid-cols-6 items-center h-full">
+      <div className="relative grid grid-cols-7 items-center h-full">
         {NAV_ITEMS.map((item, idx) => {
           const Icon = item.icon;
           const isActive = idx === activeIndex;
@@ -132,10 +134,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
                 )}
               </span>
               <span
-                className={`relative ${
+                className={`relative max-w-full truncate ${
                   isInline
-                    ? 'text-[9px] leading-none tracking-tight'
-                    : 'text-[9.5px] leading-none tracking-tight'
+                    ? 'text-[8.5px] sm:text-[9px] leading-none tracking-tight'
+                    : 'text-[8.5px] sm:text-[9.5px] leading-none tracking-tight'
                 } whitespace-nowrap ${
                   isActive ? 'font-bold' : 'font-medium'
                 }`}

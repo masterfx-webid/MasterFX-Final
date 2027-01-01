@@ -89,6 +89,7 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
 export interface AiSendOptions {
   onTrace?: AiTraceCallback;
   skipCache?: boolean;
+  zrouterModel?: string;
 }
 
 /**
@@ -218,6 +219,19 @@ export interface AiChatResponse {
   fromCache?: boolean;
   zrouterAccount?: ZrouterAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
+  liveResearch?: {
+    query?: string;
+    domains?: string[];
+    elapsedMs?: number;
+    sources?: Array<{
+      source: string;
+      domain: string;
+      title: string;
+      url: string;
+      publishedAt?: string;
+      scrapedFullPage?: boolean;
+    }>;
+  };
 }
 
 export interface ChatMessage {
@@ -3041,7 +3055,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       );
     }
 
-    const selectedModel = (currentCfg.zrouterModel || '').trim() || 'deepseek-v4.1-flash';
+    const selectedModel = (options.zrouterModel || currentCfg.zrouterModel || '').trim() || 'deepseek-v4.1-flash';
     const existingCount = Array.isArray(context.existingDrawings) ? context.existingDrawings.length : 0;
     const isFollowUpChartAction =
       isExplicitChartEditRequest(userMessage) ||
@@ -3408,6 +3422,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         fromCache: false,
         zrouterAccount: account,
         chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
+        ...(data?.liveResearch ? { liveResearch: data.liveResearch } : {}),
       };
       aiResponseCache.set(cacheKey, { data: zrSuccess, time: Date.now() });
       return zrSuccess;

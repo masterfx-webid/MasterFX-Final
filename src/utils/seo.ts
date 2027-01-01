@@ -179,6 +179,19 @@ export const TAB_SEO_CONFIGS: Record<string, SEOConfig> = {
       browserRequirements: 'Requires JavaScript. HTML5 and Canvas compatible browser.',
     },
   },
+  feed: {
+    title: 'Feed Mapping AI – MasterFX',
+    description:
+      'Feed analisa dan mapping chart live berbasis AI per sesi Asia, London, dan New York dengan korelasi pasar multi-pair.',
+    canonicalPath: '/feed',
+    keywords: [
+      'feed mapping ai',
+      'analisa chart live',
+      'mapping smc otomatis',
+      'sesi asia london new york',
+      'korelasi pasar forex',
+    ],
+  },
   news: {
     title: 'Berita Pasar Global – MasterFX',
     description:
