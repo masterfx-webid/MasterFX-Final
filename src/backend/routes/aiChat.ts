@@ -227,6 +227,7 @@ export async function generateWithActiveAi(
     preferredProvider?: string;
     xemaruxModel?: string;
     allowProviderFallback?: boolean;
+    preferStream?: boolean;
     onProgress?: (event: import('./xemarux').XemaruxProgressEvent) => void;
     signal?: AbortSignal;
   } = {}
@@ -254,6 +255,7 @@ export async function generateWithActiveAi(
     (options.xemaruxModel || req.headers.get('x-xemarux-model') || '').trim();
   const xrxRes = await generateWithXemarux(req, trimmedPrompt, xrxModel, {
     env: options.env,
+    preferStream: options.preferStream,
     onProgress: options.onProgress,
     signal: options.signal,
   });
@@ -325,6 +327,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     let symbol = '';
     let analysisType = '';
     let requestedXemaruxModelParam = '';
+    let skipLiveResearch = false;
     let wantStream = (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream');
 
     if (req.method === 'POST') {
@@ -336,7 +339,9 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
         requestedXemaruxModelParam =
           typeof body?.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
+        skipLiveResearch = body?.skipLiveResearch === true;
         if (body?.stream === true) wantStream = true;
+        else if (body?.stream === false) wantStream = false;
       } catch {
         // Fallback to query params
       }
@@ -354,6 +359,27 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     }
 
     const researchTarget = userMessage || prompt.slice(0, 400);
+
+    const runBoundedLiveResearch = async (
+      onProgress?: (prog: { phase: string; message: string; detail?: string }) => void
+    ): Promise<LiveStrategyResearchResult | null> => {
+      if (skipLiveResearch || !shouldRunLiveStrategyResearch(researchTarget)) return null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        return await Promise.race<LiveStrategyResearchResult | null>([
+          fetchLiveStrategyReferences(researchTarget, symbol || undefined, onProgress).catch(
+            () => null
+          ),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), 4500);
+          }),
+        ]);
+      } catch {
+        return null;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
 
     // Real-time SSE mode: streams live web scraping, model dispatch, tokens, retries & fallbacks
     if (wantStream) {
@@ -396,6 +422,14 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
             }
           };
 
+          // Flush immediate SSE comment so mobile/proxy gateways keep the stream open right away
+          try {
+            controller.enqueue(sseEncoder.encode(': connected\n\n'));
+          } catch {
+            closed = true;
+            return;
+          }
+
           keepAliveTimer = setInterval(() => {
             if (closed) {
               clearKeepAlive();
@@ -407,12 +441,12 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               closed = true;
               clearKeepAlive();
             }
-          }, 10_000);
+          }, 5_000);
 
           (async () => {
             try {
               let liveResearch: LiveStrategyResearchResult | null = null;
-              if (shouldRunLiveStrategyResearch(researchTarget)) {
+              if (!skipLiveResearch && shouldRunLiveStrategyResearch(researchTarget)) {
                 sendEvent('trace', {
                   stage: 'WEB',
                   level: 'info',
@@ -420,28 +454,20 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   message: 'Mencari sumber web baru secara live...',
                   detail: 'Memindai halaman publik, ide chart, blog independen & repositori strategi',
                 });
-                try {
-                  liveResearch = await fetchLiveStrategyReferences(
-                    researchTarget,
-                    symbol || undefined,
-                    (prog) => {
-                      if (prog.phase === 'done') return;
-                      try {
-                        sendEvent('trace', {
-                          stage: 'WEB',
-                          level: 'info',
-                          replaceKey: 'live-web-research',
-                          message: prog.message,
-                          detail: prog.detail,
-                        });
-                      } catch {
-                        // never break live search on trace emit failure
-                      }
-                    }
-                  );
-                } catch {
-                  liveResearch = null;
-                }
+                liveResearch = await runBoundedLiveResearch((prog) => {
+                  if (prog.phase === 'done') return;
+                  try {
+                    sendEvent('trace', {
+                      stage: 'WEB',
+                      level: 'info',
+                      replaceKey: 'live-web-research',
+                      message: prog.message,
+                      detail: prog.detail,
+                    });
+                  } catch {
+                    // never break live search on trace emit failure
+                  }
+                });
                 if (liveResearch && liveResearch.sources.length > 0) {
                   const domainsText = liveResearch.domains.join(', ');
                   const fullCount = liveResearch.sources.filter((s) => s.scrapedFullPage).length;
@@ -487,6 +513,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                 env,
                 preferredProvider: 'xemarux',
                 xemaruxModel: requestedXemaruxModelParam,
+                preferStream: true,
                 signal: abortCtrl.signal,
                 onProgress: (ev) => {
                   try {
@@ -584,15 +611,8 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       });
     }
 
-    // Standard JSON mode (backward compatible)
-    let liveResearch: LiveStrategyResearchResult | null = null;
-    if (shouldRunLiveStrategyResearch(researchTarget)) {
-      try {
-        liveResearch = await fetchLiveStrategyReferences(researchTarget, symbol || undefined);
-      } catch {
-        liveResearch = null;
-      }
-    }
+    // Standard JSON mode (backward compatible & resilient recovery mode)
+    const liveResearch = await runBoundedLiveResearch();
 
     const effectivePrompt =
       liveResearch && liveResearch.promptBlock
@@ -603,6 +623,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       env,
       preferredProvider: 'xemarux',
       xemaruxModel: requestedXemaruxModelParam,
+      preferStream: false,
     });
 
     if (!aiRes.ok) {
@@ -611,7 +632,12 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         ? { 'Set-Cookie': fail.setCookieHeader }
         : {};
       return new Response(
-        JSON.stringify({ status: 'error', provider: fail.provider, message: fail.error }),
+        JSON.stringify({
+          status: 'error',
+          provider: fail.provider,
+          message: fail.error,
+          error: fail.error,
+        }),
         {
           status: fail.status,
           headers: {

@@ -3107,33 +3107,45 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     });
 
     try {
-      const resp = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: aiConfigService.getRequestHeaders({
-          'X-MasterFX-AI-Provider': activeProvider,
-          Accept: 'text/event-stream, application/json',
-        }),
-        credentials: 'include',
-        body: JSON.stringify({
-          prompt,
-          symbol: symCode,
-          userMessage: userMessage.trim(),
-          analysisType: activeProvider,
-          aiProvider: activeProvider,
-          xemaruxModel: selectedModel,
-          stream: true,
-        }),
-        signal: controller.signal,
-      });
+      const isTransientGatewayStatus = (status: number) =>
+        status === 502 || status === 503 || status === 504 || status === 520 || status === 522 || status === 524;
 
-      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      let resp: Response | null = null;
+      let initialNetworkErr: any = null;
+      try {
+        resp = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders({
+            'X-MasterFX-AI-Provider': activeProvider,
+            Accept: 'text/event-stream, application/json',
+          }),
+          credentials: 'include',
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: activeProvider,
+            aiProvider: activeProvider,
+            xemaruxModel: selectedModel,
+            stream: true,
+          }),
+          signal: controller.signal,
+        });
+      } catch (fetchErr: any) {
+        if (controller.signal.aborted || fetchErr?.name === 'AbortError') {
+          throw createAbortError();
+        }
+        initialNetworkErr = fetchErr;
+      }
+
+      const contentType = resp ? (resp.headers.get('content-type') || '').toLowerCase() : '';
       let data: any = {};
       let streamedTraceSeen = false;
-      let effectiveStatus = resp.status;
-      let effectiveOk = resp.ok;
-      let sseClosedPrematurely = false;
+      let effectiveStatus = resp ? resp.status : 0;
+      let effectiveOk = resp ? resp.ok : false;
+      let sseClosedPrematurely = Boolean(initialNetworkErr);
 
-      if (resp.ok && contentType.includes('text/event-stream') && resp.body) {
+      if (resp && resp.ok && contentType.includes('text/event-stream') && resp.body) {
         const reader = resp.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
@@ -3229,43 +3241,97 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         if (!seenFinal && !seenError) {
           sseClosedPrematurely = true;
         }
-      } else {
+      } else if (resp) {
         data = await resp.json().catch(() => ({}));
       }
 
-      // Auto-recover seamlessly if a reverse proxy/browser dropped the SSE stream with HTTP 200 before final payload
-      if (sseClosedPrematurely && !controller.signal.aborted) {
-        emit({
-          stage: 'RETRY',
-          level: 'warn',
-          message: 'Stream terputus sebelum selesai, beralih ke mode JSON...',
-          detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel})`,
-          meta: {
-            provider: activeProvider,
-            model: selectedModel,
-          },
-        });
-        const jsonResp = await fetch('/api/ai/chat', {
-          method: 'POST',
-          headers: aiConfigService.getRequestHeaders({
-            'X-MasterFX-AI-Provider': activeProvider,
-            Accept: 'application/json',
-          }),
-          credentials: 'include',
-          body: JSON.stringify({
-            prompt,
-            symbol: symCode,
-            userMessage: userMessage.trim(),
-            analysisType: activeProvider,
-            aiProvider: activeProvider,
-            xemaruxModel: selectedModel,
-            stream: false,
-          }),
-          signal: controller.signal,
-        });
-        effectiveStatus = jsonResp.status;
-        effectiveOk = jsonResp.ok;
-        data = await jsonResp.json().catch(() => ({}));
+      // Auto-recover with progressive backoff if stream dropped, network glitched, or proxy/server returned transient 502/503/504
+      const needsJsonRecovery =
+        !controller.signal.aborted &&
+        (sseClosedPrematurely || (!effectiveOk && isTransientGatewayStatus(effectiveStatus)));
+
+      if (needsJsonRecovery) {
+        const retryDelaysMs = [650, 1500, 2800];
+        let recovered = false;
+
+        for (let attemptIdx = 0; attemptIdx < retryDelaysMs.length; attemptIdx++) {
+          if (controller.signal.aborted) {
+            throw createAbortError();
+          }
+          const delayMs = retryDelaysMs[attemptIdx];
+          emit({
+            stage: 'RETRY',
+            level: 'warn',
+            replaceKey: 'auto-json-retry',
+            message:
+              attemptIdx === 0
+                ? 'Stream terputus sebelum selesai, beralih ke mode JSON...'
+                : `Server sedang sibuk (${effectiveStatus || 'koneksi'}), mencoba ulang (${attemptIdx + 1}/${retryDelaysMs.length})...`,
+            detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel}) • jeda ${(delayMs / 1000).toFixed(1)} dtk`,
+            meta: {
+              provider: activeProvider,
+              model: selectedModel,
+            },
+          });
+
+          if (attemptIdx > 0 || (!effectiveOk && isTransientGatewayStatus(effectiveStatus))) {
+            await raceWithAbort(
+              new Promise((resolve) => setTimeout(resolve, delayMs)),
+              controller.signal
+            );
+          }
+
+          try {
+            const jsonResp = await fetch('/api/ai/chat', {
+              method: 'POST',
+              headers: aiConfigService.getRequestHeaders({
+                'X-MasterFX-AI-Provider': activeProvider,
+                Accept: 'application/json',
+              }),
+              credentials: 'include',
+              body: JSON.stringify({
+                prompt,
+                symbol: symCode,
+                userMessage: userMessage.trim(),
+                analysisType: activeProvider,
+                aiProvider: activeProvider,
+                xemaruxModel: selectedModel,
+                stream: false,
+                skipLiveResearch: true,
+              }),
+              signal: controller.signal,
+            });
+            effectiveStatus = jsonResp.status;
+            effectiveOk = jsonResp.ok;
+            data = await jsonResp.json().catch(() => ({}));
+
+            if (effectiveOk && data?.status === true && typeof data?.response === 'string' && data.response.trim()) {
+              recovered = true;
+              break;
+            }
+
+            // Do not retry fatal auth/billing/validation responses
+            if (effectiveStatus === 400 || effectiveStatus === 401 || effectiveStatus === 402 || effectiveStatus === 403) {
+              break;
+            }
+            if (!isTransientGatewayStatus(effectiveStatus) && (data?.error || data?.message)) {
+              break;
+            }
+          } catch (retryFetchErr: any) {
+            if (controller.signal.aborted || retryFetchErr?.name === 'AbortError') {
+              throw createAbortError();
+            }
+            effectiveStatus = 0;
+            effectiveOk = false;
+            data = {};
+          }
+        }
+
+        if (!recovered && effectiveStatus === 0 && initialNetworkErr && !data?.error && !data?.message) {
+          throw new Error(
+            'Koneksi jaringan ke server MasterFX terputus. Periksa internet Anda lalu coba kirim ulang.'
+          );
+        }
       }
 
       if (!effectiveOk || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
@@ -3279,9 +3345,11 @@ ${buildAiChartDrawPromptInstruction(true)}`;
               ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
               : effectiveStatus === 401
                 ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
-                : sseClosedPrematurely
-                  ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus}). Silakan coba lagi.`
-                  : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}).`)
+                : isTransientGatewayStatus(effectiveStatus)
+                  ? `Server / proxy AI sedang sibuk sementara (HTTP ${effectiveStatus}). Tunggu beberapa detik lalu coba kirim ulang.`
+                  : sseClosedPrematurely
+                    ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus || 'network'}). Silakan coba lagi.`
+                    : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}).`)
         );
       }
 

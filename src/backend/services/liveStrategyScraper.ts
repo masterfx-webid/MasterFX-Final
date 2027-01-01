@@ -545,6 +545,9 @@ export function shouldRunLiveStrategyResearch(userMessage: string): boolean {
   if (/^(hapus|clear|bersihkan|reset|tutup|close|buka|open)\s+(chart|gambar|semua|drawing|menu|panel)?\s*$/i.test(msg)) {
     return false;
   }
+  if (/^(geser|pindah|ubah|ganti|perkecil|perbesar|rapikan|perbaiki|lanjut|ulangi|hapus|tambahkan|warnai)\s+(kiri|kanan|atas|bawah|warna|label|teks|garis|kotak|zona|posisi|ukuran|gambar|chart|tadi|itu|semua)\b/i.test(msg)) {
+    return false;
+  }
   return true;
 }
 

@@ -21,6 +21,16 @@ async function expressToWebRequest(req: express.Request, signal?: AbortSignal): 
 
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {
+    const lower = key.toLowerCase();
+    if (
+      lower === 'content-length' ||
+      lower === 'transfer-encoding' ||
+      lower === 'connection' ||
+      lower === 'keep-alive' ||
+      lower === 'expect'
+    ) {
+      continue;
+    }
     if (value) {
       if (Array.isArray(value)) {
         value.forEach((v) => headers.append(key, v));
@@ -33,7 +43,7 @@ async function expressToWebRequest(req: express.Request, signal?: AbortSignal): 
   const method = req.method.toUpperCase();
   let body: any = null;
   if (method !== 'GET' && method !== 'HEAD') {
-    if (req.body) {
+    if (req.body !== undefined && req.body !== null) {
       body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
     }
   }
@@ -75,7 +85,11 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
     expressRes.setHeader('Content-Encoding', 'identity');
     expressRes.setHeader('X-Accel-Buffering', 'no');
     if (typeof expressRes.flushHeaders === 'function') {
-      expressRes.flushHeaders();
+      try {
+        expressRes.flushHeaders();
+      } catch {
+        // ignore header flush errors on closed sockets
+      }
     }
     const reader = webRes.body.getReader();
     let streamFinished = false;
@@ -84,7 +98,13 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
         reader.cancel().catch(() => {});
       }
     };
+    const onErr = () => {
+      if (!streamFinished) {
+        reader.cancel().catch(() => {});
+      }
+    };
     expressRes.on('close', onClose);
+    expressRes.on('error', onErr);
     try {
       while (true) {
         const { done, value } = await reader.read();
@@ -92,7 +112,7 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
           streamFinished = true;
           break;
         }
-        if (value && value.byteLength > 0 && !expressRes.writableEnded) {
+        if (value && value.byteLength > 0 && !expressRes.writableEnded && !expressRes.destroyed) {
           expressRes.write(Buffer.from(value));
           if (typeof (expressRes as any).flush === 'function') {
             try {
@@ -108,7 +128,8 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
     } finally {
       streamFinished = true;
       expressRes.off('close', onClose);
-      if (!expressRes.writableEnded) {
+      expressRes.off('error', onErr);
+      if (!expressRes.writableEnded && !expressRes.destroyed) {
         expressRes.end();
       }
     }
