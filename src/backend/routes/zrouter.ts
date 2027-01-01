@@ -5,6 +5,7 @@ import {
 } from '../utils';
 
 export const ZROUTER_CONSOLE_URL = 'https://zrouter.dev';
+export const ZROUTER_WORKSPACE_URL = 'https://zrouter.dev/id/workspace';
 export const ZROUTER_API_BASE_URL = 'https://api.zrouter.dev';
 export const ZROUTER_DEFAULT_GATEWAY_URL = 'https://api.zrouter.dev/v1';
 export const ZROUTER_DEFAULT_MODEL = 'deepseek-v4.1-flash';
@@ -15,6 +16,7 @@ export interface ZrouterTokenPlanInfo {
   usedTokens: number;
   remainingTokens: number;
   lockedBonusTokens?: number;
+  switchableTokens?: number;
   status: string;
 }
 
@@ -26,6 +28,8 @@ export interface ZrouterModelMeta {
   tier: string;
   priceInput: number;
   priceOutput: number;
+  inputDiscountPct?: number;
+  outputDiscountPct?: number;
   maxInput: number;
   maxOutput: number;
   free: boolean;
@@ -33,6 +37,12 @@ export interface ZrouterModelMeta {
   rank?: number;
   hasTokenPlan?: boolean;
   remainingTokens?: number;
+  locked?: boolean;
+  lockReason?: string;
+  supportsTokenPlan?: boolean;
+  baseTokensPerUsd?: number;
+  totalTokensPerUsd?: number;
+  lockedBonusPerUsd?: number;
 }
 
 interface InternalZrouterModelMeta extends ZrouterModelMeta {
@@ -176,11 +186,29 @@ function getEphemeralBootEntropy(): string {
 }
 
 // Warm-isolate caches (supplemented by stateless AES-256-GCM cookie + CF Edge Cache)
+interface ZrouterPublicCatalogEntry {
+  id: string;
+  displayName: string;
+  author: string;
+  contextWindowTokens: number;
+  freeEvent: boolean;
+  isNew: boolean;
+  priceInputUsd: number;
+  priceOutputUsd: number;
+  inputDiscountPct: number;
+  outputDiscountPct: number;
+  supportsTokenPlan: boolean;
+  baseTokensPerUsd: number;
+  totalTokensPerUsd: number;
+  lockedBonusPerUsd: number;
+}
+
 const zrouterUsageCache = new Map<string, ZrouterUsageSessionEntry[]>();
 const zrouterCatalogBySession = new Map<string, ZrouterCatalogSnapshot>();
 const zrouterModelHealth = new Map<string, ZrouterModelHealthState>();
 const zrouterForbiddenBySession = new Map<string, Set<string>>();
 let cachedRankings: { fetchedAt: number; map: Map<string, ZrouterRankingEntry> } | null = null;
+let cachedPublicCatalog: { fetchedAt: number; map: Map<string, ZrouterPublicCatalogEntry>; list: ZrouterPublicCatalogEntry[] } | null = null;
 
 function markZrouterModelForbidden(sessionId: string | undefined, modelId: string) {
   if (!sessionId || !modelId) return;
@@ -750,19 +778,114 @@ async function fetchZrouterRankingsMap(forceRefresh = false): Promise<Map<string
   return map;
 }
 
+/**
+ * Fetches zrouter.dev's public unauthenticated pricing catalog: GET /api/catalog
+ * Provides official PAYG prices, free_event flag, context window, and Token Plan exchange rates.
+ */
+async function fetchZrouterPublicCatalog(
+  forceRefresh = false
+): Promise<{ map: Map<string, ZrouterPublicCatalogEntry>; list: ZrouterPublicCatalogEntry[] }> {
+  if (!forceRefresh && cachedPublicCatalog && Date.now() - cachedPublicCatalog.fetchedAt < CATALOG_TTL_MS) {
+    return { map: cachedPublicCatalog.map, list: cachedPublicCatalog.list };
+  }
+  const map = new Map<string, ZrouterPublicCatalogEntry>();
+  const list: ZrouterPublicCatalogEntry[] = [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const res = await fetch(`${ZROUTER_API_BASE_URL}/api/catalog`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) {
+      return cachedPublicCatalog
+        ? { map: cachedPublicCatalog.map, list: cachedPublicCatalog.list }
+        : { map, list };
+    }
+    const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+    const rawModels = Array.isArray(data?.models) ? data.models : [];
+    for (const item of rawModels) {
+      if (!item || typeof item !== 'object') continue;
+      const publicName = sanitizeModelId(item.public_name);
+      if (!publicName) continue;
+      if (NON_CHAT_MODEL_PATTERN.test(publicName)) continue;
+
+      const payg = item.payg && typeof item.payg === 'object' ? item.payg : {};
+      const inputMicro = Math.max(0, Number(payg.input_usd_micro_per_million) || 0);
+      const outputMicro = Math.max(0, Number(payg.output_usd_micro_per_million) || 0);
+      const plans = Array.isArray(item.token_plans) ? item.token_plans : [];
+
+      let baseTokensPerUsd = 0;
+      let totalTokensPerUsd = 0;
+      let lockedBonusPerUsd = 0;
+      if (plans.length > 0) {
+        const refPlan = [...plans].sort(
+          (a: any, b: any) => (Number(a?.price_usd_micro) || Number.MAX_SAFE_INTEGER) - (Number(b?.price_usd_micro) || Number.MAX_SAFE_INTEGER)
+        )[0];
+        const priceMicro = Number(refPlan?.price_usd_micro) || 0;
+        const granted = Math.max(0, Number(refPlan?.granted_tokens) || 0);
+        const lockedBonus = Math.max(0, Number(refPlan?.locked_bonus_tokens) || 0);
+        const baseTokens = Math.max(0, granted - lockedBonus);
+        if (priceMicro > 0 && granted > 0) {
+          const usdAmount = priceMicro / 1_000_000;
+          totalTokensPerUsd = Math.round(granted / usdAmount);
+          baseTokensPerUsd = Math.round(baseTokens / usdAmount);
+          lockedBonusPerUsd = Math.round(lockedBonus / usdAmount);
+        }
+      }
+
+      const entry: ZrouterPublicCatalogEntry = {
+        id: publicName,
+        displayName: typeof item.display_name === 'string' ? item.display_name.trim() : '',
+        author: typeof item.author === 'string' ? item.author.trim() : '',
+        contextWindowTokens: Math.max(0, Math.round(Number(item.context_window_tokens) || 0)),
+        freeEvent: Boolean(item.free_event === true),
+        isNew: Boolean(item.is_new === true),
+        priceInputUsd: Number((inputMicro / 1_000_000).toFixed(4)),
+        priceOutputUsd: Number((outputMicro / 1_000_000).toFixed(4)),
+        inputDiscountPct: Math.max(0, Math.round(Number(payg.input_discount_pct) || 0)),
+        outputDiscountPct: Math.max(0, Math.round(Number(payg.output_discount_pct) || 0)),
+        supportsTokenPlan: plans.length > 0 && baseTokensPerUsd > 0,
+        baseTokensPerUsd,
+        totalTokensPerUsd,
+        lockedBonusPerUsd,
+      };
+      map.set(publicName.toLowerCase(), entry);
+      list.push(entry);
+    }
+    if (list.length > 0) {
+      cachedPublicCatalog = { fetchedAt: Date.now(), map, list };
+    }
+  } catch {
+    clearTimeout(timer);
+    return cachedPublicCatalog
+      ? { map: cachedPublicCatalog.map, list: cachedPublicCatalog.list }
+      : { map, list };
+  }
+  return { map, list };
+}
+
 function normalizeModelEntry(
   raw: any,
-  rankings: Map<string, ZrouterRankingEntry>
+  rankings: Map<string, ZrouterRankingEntry>,
+  catalogMap?: Map<string, ZrouterPublicCatalogEntry>
 ): InternalZrouterModelMeta | null {
   const id = sanitizeModelId(raw?.id || raw?.model || raw?.name);
   if (!id) return null;
   if (NON_CHAT_MODEL_PATTERN.test(id)) return null;
 
   const ranked = rankings.get(id);
-  const idLooksFree = /(?:^|[-_/.])(?:free|gratis)(?:$|[-_/.])/i.test(id);
-  const isFree = Boolean(raw?.free === true || raw?.is_free === true || idLooksFree);
-  const vendor = inferVendorFromModel(id, ranked?.author || raw?.owned_by);
-  const displayName = formatModelDisplayName(id, ranked?.displayName || raw?.display_name || raw?.name);
+  const cat = catalogMap?.get(id.toLowerCase());
+  const idLooksFree = /(?:^|[-_/.:])(?:free|gratis)(?:$|[-_/.])/i.test(id);
+  const isFree = Boolean(cat?.freeEvent || raw?.free === true || raw?.is_free === true || idLooksFree);
+  const vendor = inferVendorFromModel(id, cat?.author || ranked?.author || raw?.owned_by);
+  const displayName = formatModelDisplayName(
+    id,
+    cat?.displayName || ranked?.displayName || raw?.display_name || raw?.name
+  );
+  const contextLen = cat?.contextWindowTokens || pickNumber(raw?.context_length, raw?.max_input) || 0;
 
   return {
     id,
@@ -770,15 +893,23 @@ function normalizeModelEntry(
     vendor,
     apiType: 'chat-completions',
     tier: inferTierFromModel(id),
-    priceInput: 0,
-    priceOutput: 0,
-    maxInput: pickNumber(raw?.context_length, raw?.max_input) ?? 0,
+    priceInput: cat ? cat.priceInputUsd : 0,
+    priceOutput: cat ? cat.priceOutputUsd : 0,
+    ...(cat && cat.inputDiscountPct > 0 ? { inputDiscountPct: cat.inputDiscountPct } : {}),
+    ...(cat && cat.outputDiscountPct > 0 ? { outputDiscountPct: cat.outputDiscountPct } : {}),
+    maxInput: contextLen,
     maxOutput: pickNumber(raw?.max_output, raw?.max_completion_tokens) ?? 0,
     free: isFree,
-    blurb: ranked
-      ? `Peringkat #${ranked.rank} mingguan di zrouter.dev (${vendor}). Mendukung chat, kode, dan mapping chart.`
-      : `Tersedia di gateway zrouter.dev (${vendor}). Mendukung chat, kode, dan mapping chart.`,
+    blurb: isFree
+      ? `Model Event Gratis di zrouter.dev (${vendor}). Tidak mengurangi saldo Token Plan atau PAYG.`
+      : ranked
+        ? `Peringkat #${ranked.rank} mingguan di zrouter.dev (${vendor}). Mendukung chat, kode, dan mapping chart.`
+        : `Tersedia di gateway zrouter.dev (${vendor}). Mendukung chat, kode, dan mapping chart.`,
     ...(ranked ? { rank: ranked.rank } : {}),
+    supportsTokenPlan: Boolean(cat?.supportsTokenPlan),
+    ...(cat?.baseTokensPerUsd ? { baseTokensPerUsd: cat.baseTokensPerUsd } : {}),
+    ...(cat?.totalTokensPerUsd ? { totalTokensPerUsd: cat.totalTokensPerUsd } : {}),
+    ...(cat?.lockedBonusPerUsd ? { lockedBonusPerUsd: cat.lockedBonusPerUsd } : {}),
     usable: true,
     locked: false,
   };
@@ -798,14 +929,29 @@ function enrichModelsWithAccountPlans(
     }
   }
 
+  const hasPayg = Boolean(
+    account && typeof account.balanceUsd === 'number' && Number.isFinite(account.balanceUsd) && account.balanceUsd > 0
+  );
+  // Only enforce strict plan/PAYG locking once account balances have actually been fetched
+  const hasAccountSnapshot = account !== null;
+
   return models
-    .filter((m) => {
-      if (!m.usable || m.locked) return false;
-      if (forbiddenIds && forbiddenIds.has(m.id.toLowerCase())) return false;
-      return true;
-    })
+    .filter((m) => m.usable)
     .map((m) => {
-      const plan = plansByModel.get(m.id.toLowerCase());
+      const idLower = m.id.toLowerCase();
+      const plan = plansByModel.get(idLower);
+      const isForbidden = Boolean(forbiddenIds && forbiddenIds.has(idLower));
+      const hasTokenPlan = Boolean(plan);
+      const isUnlocked = !isForbidden && (!hasAccountSnapshot || hasTokenPlan || m.free || hasPayg);
+      const locked = !isUnlocked;
+      const lockReason = isForbidden
+        ? 'Model tidak tersedia untuk API key ini'
+        : locked
+          ? m.supportsTokenPlan
+            ? 'Memerlukan Token Plan atau saldo PAYG'
+            : 'Memerlukan saldo PAYG'
+          : undefined;
+
       return {
         id: m.id,
         name: m.name,
@@ -814,6 +960,8 @@ function enrichModelsWithAccountPlans(
         tier: m.tier,
         priceInput: m.priceInput,
         priceOutput: m.priceOutput,
+        ...(m.inputDiscountPct ? { inputDiscountPct: m.inputDiscountPct } : {}),
+        ...(m.outputDiscountPct ? { outputDiscountPct: m.outputDiscountPct } : {}),
         maxInput: m.maxInput,
         maxOutput: m.maxOutput,
         free: m.free,
@@ -825,12 +973,25 @@ function enrichModelsWithAccountPlans(
               remainingTokens: plan.remainingTokens,
             }
           : {}),
+        locked,
+        ...(lockReason ? { lockReason } : {}),
+        ...(m.supportsTokenPlan ? { supportsTokenPlan: true } : {}),
+        ...(m.baseTokensPerUsd ? { baseTokensPerUsd: m.baseTokensPerUsd } : {}),
+        ...(m.totalTokensPerUsd ? { totalTokensPerUsd: m.totalTokensPerUsd } : {}),
+        ...(m.lockedBonusPerUsd ? { lockedBonusPerUsd: m.lockedBonusPerUsd } : {}),
       };
     })
     .sort((a, b) => {
-      // Surface models with active Token Plan balance first, then ranking order
+      // 1. Active Token Plan models first
       const planDiff = Number(Boolean(b.hasTokenPlan)) - Number(Boolean(a.hasTokenPlan));
       if (planDiff !== 0) return planDiff;
+      // 2. Unlocked models (Free Event / PAYG) before locked models
+      const lockDiff = Number(Boolean(a.locked)) - Number(Boolean(b.locked));
+      if (lockDiff !== 0) return lockDiff;
+      // 3. Free Event models above regular PAYG when unlocked
+      const freeDiff = Number(Boolean(b.free)) - Number(Boolean(a.free));
+      if (freeDiff !== 0) return freeDiff;
+      // 4. Weekly rank, then display name
       const rankA = a.rank ?? 9999;
       const rankB = b.rank ?? 9999;
       if (rankA !== rankB) return rankA - rankB;
@@ -858,13 +1019,14 @@ export async function fetchZrouterModelsWithKey(
   const timer = setTimeout(() => controller.abort(), 9000);
 
   try {
-    const [res, rankings] = await Promise.all([
+    const [res, rankings, publicCatalog] = await Promise.all([
       fetch(`${gatewayUrl}/models`, {
         method: 'GET',
         headers: buildAuthHeaders(apiKey),
         signal: controller.signal,
       }),
       fetchZrouterRankingsMap(forceRefresh),
+      fetchZrouterPublicCatalog(forceRefresh),
     ]);
     clearTimeout(timer);
 
@@ -903,7 +1065,7 @@ export async function fetchZrouterModelsWithKey(
     const seen = new Set<string>();
     const models: InternalZrouterModelMeta[] = [];
     for (const item of rawList) {
-      const normalized = normalizeModelEntry(item, rankings);
+      const normalized = normalizeModelEntry(item, rankings, publicCatalog.map);
       if (normalized && !seen.has(normalized.id)) {
         seen.add(normalized.id);
         models.push(normalized);
@@ -993,16 +1155,23 @@ export async function fetchZrouterAccount(
     const rawPlans = Array.isArray(raw?.token_plans) ? raw.token_plans : [];
     const tokenPlans: ZrouterTokenPlanInfo[] = rawPlans
       .filter((p: any) => p && typeof p === 'object')
-      .map((p: any) => ({
-        model: String(p.model || '').trim(),
-        purchasedTokens: Math.max(0, Math.round(Number(p.purchased_tokens) || 0)),
-        usedTokens: Math.max(0, Math.round(Number(p.used_tokens) || 0)),
-        remainingTokens: Math.max(0, Math.round(Number(p.remaining_tokens) || 0)),
-        ...(typeof p.locked_bonus_tokens === 'number'
-          ? { lockedBonusTokens: Math.max(0, Math.round(p.locked_bonus_tokens)) }
-          : {}),
-        status: String(p.status || 'active').toLowerCase(),
-      }))
+      .map((p: any) => {
+        const remainingTokens = Math.max(0, Math.round(Number(p.remaining_tokens) || 0));
+        const lockedBonusTokens =
+          typeof p.locked_bonus_tokens === 'number' && Number.isFinite(p.locked_bonus_tokens)
+            ? Math.max(0, Math.round(p.locked_bonus_tokens))
+            : undefined;
+        const switchableTokens = Math.max(0, remainingTokens - (lockedBonusTokens || 0));
+        return {
+          model: String(p.model || '').trim(),
+          purchasedTokens: Math.max(0, Math.round(Number(p.purchased_tokens) || 0)),
+          usedTokens: Math.max(0, Math.round(Number(p.used_tokens) || 0)),
+          remainingTokens,
+          ...(lockedBonusTokens !== undefined ? { lockedBonusTokens } : {}),
+          switchableTokens,
+          status: String(p.status || 'active').toLowerCase(),
+        };
+      })
       .filter((p: ZrouterTokenPlanInfo) => Boolean(p.model));
 
     const activePlans = tokenPlans.filter((p) => p.status === 'active');
@@ -1414,7 +1583,11 @@ export async function handleZrouterCheckModel(req: Request, env?: Env): Promise<
     session.record.lastAccount,
     getZrouterForbiddenSet(session.record.sessionId)
   );
-  const found = !requestedModel || enriched.some((m) => m.id === requestedModel);
+  const matched = requestedModel
+    ? enriched.find((m) => m.id === requestedModel)
+    : enriched.find((m) => !m.locked);
+  const isLocked = Boolean(matched?.locked);
+  const found = Boolean(matched) && !isLocked;
   if (found) {
     recordZrouterModelSuccess(targetModel, latencyMs);
   } else {
@@ -1424,9 +1597,11 @@ export async function handleZrouterCheckModel(req: Request, env?: Env): Promise<
   return buildZrouterJsonResponse(req, {
     status: found,
     ok: found,
+    locked: isLocked,
+    lockReason: matched?.lockReason,
     model: targetModel,
     latencyMs,
-    message: found ? 'Online' : 'Offline',
+    message: found ? 'Online' : isLocked ? 'Terkunci' : 'Offline',
   });
 }
 
@@ -1635,6 +1810,254 @@ export async function handleZrouterUsage(
   });
 }
 
+/**
+ * Serves zrouter.dev's public live pricing catalog (`GET /api/catalog`)
+ * for the in-app Token Plan swap simulator & model pricing reference.
+ */
+export async function handleZrouterCatalog(
+  req: Request,
+  url: URL
+): Promise<Response> {
+  if (req.method === 'OPTIONS') return optionsPreflight(req);
+  const force = url.searchParams.get('refresh') === 'true';
+  const catalog = await fetchZrouterPublicCatalog(force);
+  return buildZrouterJsonResponse(req, {
+    status: true,
+    fetchedAt: cachedPublicCatalog?.fetchedAt || Date.now(),
+    workspaceUrl: ZROUTER_WORKSPACE_URL,
+    totalModels: catalog.list.length,
+    models: catalog.list,
+  });
+}
+
+/**
+ * Proxies zrouter.dev's documented read-only transactions endpoint:
+ * GET https://api.zrouter.dev/api/customer/transactions?limit=<1..100>&cursor=<cursor>
+ */
+export async function handleZrouterTransactions(
+  req: Request,
+  url: URL,
+  env?: Env
+): Promise<Response> {
+  if (req.method === 'OPTIONS') return optionsPreflight(req);
+  const session = await resolveSessionFromRequest(req, env, false);
+  if (!session) {
+    return buildZrouterErrorResponse(
+      req,
+      'Silakan login dengan API key zrouter.dev terlebih dahulu.',
+      401
+    );
+  }
+
+  const rawLimit = Number(url.searchParams.get('limit'));
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.round(rawLimit))) : 30;
+  const cursor = (url.searchParams.get('cursor') || '').trim();
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (cursor && cursor.length <= 256) {
+    qs.set('cursor', cursor);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(
+      `${ZROUTER_API_BASE_URL}/api/customer/transactions?${qs.toString()}`,
+      {
+        method: 'GET',
+        headers: buildAuthHeaders(session.record.apiKey),
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+    if (!res.ok) {
+      return buildZrouterErrorResponse(
+        req,
+        `Gagal memuat riwayat transaksi zrouter.dev (HTTP ${res.status}).`,
+        res.status === 401 ? 401 : 502
+      );
+    }
+    const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+    const items = Array.isArray(data?.data) ? data.data : [];
+    return buildZrouterJsonResponse(req, {
+      status: true,
+      items,
+      nextCursor: typeof data?.next_cursor === 'string' ? data.next_cursor : null,
+      checkedAt: Date.now(),
+    });
+  } catch (err: any) {
+    clearTimeout(timer);
+    return buildZrouterErrorResponse(
+      req,
+      err?.name === 'AbortError'
+        ? 'Koneksi ke riwayat transaksi zrouter.dev timeout.'
+        : 'Tidak dapat memuat riwayat transaksi zrouter.dev.',
+      502
+    );
+  }
+}
+
+/**
+ * Proxies zrouter.dev's documented read-only analytics endpoint:
+ * GET https://api.zrouter.dev/api/customer/analytics?from=<RFC3339>&to=<RFC3339>
+ */
+export async function handleZrouterAnalytics(
+  req: Request,
+  url: URL,
+  env?: Env
+): Promise<Response> {
+  if (req.method === 'OPTIONS') return optionsPreflight(req);
+  const session = await resolveSessionFromRequest(req, env, false);
+  if (!session) {
+    return buildZrouterErrorResponse(
+      req,
+      'Silakan login dengan API key zrouter.dev terlebih dahulu.',
+      401
+    );
+  }
+
+  const now = new Date();
+  const defaultUntil = toDateKeyUtc(now);
+  const startDefault = new Date(now);
+  startDefault.setUTCDate(startDefault.getUTCDate() - 29);
+  const defaultSince = toDateKeyUtc(startDefault);
+
+  const since = sanitizeDateParam(url.searchParams.get('since'), defaultSince);
+  const until = sanitizeDateParam(url.searchParams.get('until'), defaultUntil);
+  const safeSince = since <= until ? since : until;
+  const safeUntil = since <= until ? until : since;
+
+  const qs = new URLSearchParams({
+    from: `${safeSince}T00:00:00Z`,
+    to: `${safeUntil}T23:59:59Z`,
+  });
+  const modelFilter = sanitizeModelId(url.searchParams.get('model'));
+  if (modelFilter) qs.set('model', modelFilter);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(
+      `${ZROUTER_API_BASE_URL}/api/customer/analytics?${qs.toString()}`,
+      {
+        method: 'GET',
+        headers: buildAuthHeaders(session.record.apiKey),
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+    if (!res.ok) {
+      return buildZrouterErrorResponse(
+        req,
+        `Gagal memuat analitik zrouter.dev (HTTP ${res.status}).`,
+        res.status === 401 ? 401 : 502
+      );
+    }
+    const data = await res.json().catch(() => ({}));
+    return buildZrouterJsonResponse(req, {
+      status: true,
+      since: safeSince,
+      until: safeUntil,
+      data,
+      checkedAt: Date.now(),
+    });
+  } catch (err: any) {
+    clearTimeout(timer);
+    return buildZrouterErrorResponse(
+      req,
+      err?.name === 'AbortError'
+        ? 'Koneksi ke analitik zrouter.dev timeout.'
+        : 'Tidak dapat memuat analitik zrouter.dev.',
+      502
+    );
+  }
+}
+
+const ALLOWED_EXPORT_KINDS = new Set(['usage', 'transactions', 'balances']);
+const ALLOWED_EXPORT_FORMATS = new Set(['csv', 'json']);
+
+/**
+ * Proxies zrouter.dev's documented read-only export endpoint:
+ * GET https://api.zrouter.dev/api/customer/exports/{kind}?format=csv|json
+ */
+export async function handleZrouterExport(
+  req: Request,
+  url: URL,
+  env?: Env
+): Promise<Response> {
+  if (req.method === 'OPTIONS') return optionsPreflight(req);
+  const session = await resolveSessionFromRequest(req, env, false);
+  if (!session) {
+    return buildZrouterErrorResponse(
+      req,
+      'Silakan login dengan API key zrouter.dev terlebih dahulu.',
+      401
+    );
+  }
+
+  const kind = (url.searchParams.get('kind') || 'usage').trim().toLowerCase();
+  const format = (url.searchParams.get('format') || 'csv').trim().toLowerCase();
+  if (!ALLOWED_EXPORT_KINDS.has(kind)) {
+    return buildZrouterErrorResponse(req, 'Jenis ekspor tidak valid.', 400);
+  }
+  if (!ALLOWED_EXPORT_FORMATS.has(format)) {
+    return buildZrouterErrorResponse(req, 'Format ekspor tidak valid (csv/json).', 400);
+  }
+
+  const qs = new URLSearchParams({ format });
+  if (kind !== 'balances') {
+    const since = url.searchParams.get('since');
+    const until = url.searchParams.get('until');
+    if (since && /^\d{4}-\d{2}-\d{2}$/.test(since.trim())) {
+      qs.set('from', `${since.trim()}T00:00:00Z`);
+    }
+    if (until && /^\d{4}-\d{2}-\d{2}$/.test(until.trim())) {
+      qs.set('to', `${until.trim()}T23:59:59Z`);
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(
+      `${ZROUTER_API_BASE_URL}/api/customer/exports/${kind}?${qs.toString()}`,
+      {
+        method: 'GET',
+        headers: buildAuthHeaders(session.record.apiKey),
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+    if (!res.ok) {
+      return buildZrouterErrorResponse(
+        req,
+        `Gagal mengekspor data zrouter.dev (HTTP ${res.status}).`,
+        res.status === 401 ? 401 : 502
+      );
+    }
+    const contentText = await res.text();
+    const contentType =
+      format === 'json'
+        ? 'application/json; charset=utf-8'
+        : 'text/csv; charset=utf-8';
+    const headers = new Headers(
+      corsHeadersForRequest(req, contentType, {
+        'Content-Disposition': `attachment; filename="zrouter-${kind}.${format}"`,
+      })
+    );
+    headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return new Response(contentText, { status: 200, headers });
+  } catch (err: any) {
+    clearTimeout(timer);
+    return buildZrouterErrorResponse(
+      req,
+      err?.name === 'AbortError'
+        ? 'Ekspor data zrouter.dev timeout.'
+        : 'Tidak dapat mengekspor data zrouter.dev.',
+      502
+    );
+  }
+}
+
 function buildZrouterCandidateModels(
   catalog: ZrouterCatalogSnapshot,
   requestedModelId: string,
@@ -1646,7 +2069,8 @@ function buildZrouterCandidateModels(
     account,
     getZrouterForbiddenSet(sessionId)
   );
-  const pool = enriched.length > 0 ? enriched : catalog.models;
+  const unlockedPool = enriched.filter((m) => !m.locked);
+  const pool = unlockedPool.length > 0 ? unlockedPool : enriched.length > 0 ? enriched : catalog.models;
   const byId = new Map<string, ZrouterModelMeta>();
   for (const m of pool) byId.set(m.id, m);
 
@@ -2456,9 +2880,11 @@ export async function generateWithZrouter(
     session.record.lastAccount,
     getZrouterForbiddenSet(session.record.sessionId)
   );
-  const defaultPool = enrichedPool.length > 0 ? enrichedPool : catalog.models;
+  const unlockedPool = enrichedPool.filter((m) => !m.locked);
+  const defaultPool = unlockedPool.length > 0 ? unlockedPool : enrichedPool.length > 0 ? enrichedPool : catalog.models;
   const defaultModelId =
     defaultPool.find((m) => m.hasTokenPlan)?.id ||
+    defaultPool.find((m) => m.free)?.id ||
     defaultPool[0]?.id ||
     ZROUTER_DEFAULT_MODEL;
   const primaryModelId = safeRequested || defaultModelId;

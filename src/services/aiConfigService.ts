@@ -1,4 +1,5 @@
 export const ZROUTER_CONSOLE_URL = 'https://zrouter.dev';
+export const ZROUTER_WORKSPACE_URL = 'https://zrouter.dev/id/workspace';
 export const ZROUTER_DEFAULT_MODEL = 'deepseek-v4.1-flash';
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
@@ -29,6 +30,7 @@ export interface ZrouterTokenPlanInfo {
   usedTokens: number;
   remainingTokens: number;
   lockedBonusTokens?: number;
+  switchableTokens?: number;
   status: string;
 }
 
@@ -40,6 +42,8 @@ export interface ZrouterModelMeta {
   tier: string;
   priceInput: number;
   priceOutput: number;
+  inputDiscountPct?: number;
+  outputDiscountPct?: number;
   maxInput: number;
   maxOutput: number;
   free: boolean;
@@ -47,6 +51,143 @@ export interface ZrouterModelMeta {
   rank?: number;
   hasTokenPlan?: boolean;
   remainingTokens?: number;
+  locked?: boolean;
+  lockReason?: string;
+  supportsTokenPlan?: boolean;
+  baseTokensPerUsd?: number;
+  totalTokensPerUsd?: number;
+  lockedBonusPerUsd?: number;
+}
+
+export interface ZrouterCatalogEntry {
+  id: string;
+  displayName: string;
+  author: string;
+  contextWindowTokens: number;
+  freeEvent: boolean;
+  isNew: boolean;
+  priceInputUsd: number;
+  priceOutputUsd: number;
+  inputDiscountPct: number;
+  outputDiscountPct: number;
+  supportsTokenPlan: boolean;
+  baseTokensPerUsd: number;
+  totalTokensPerUsd: number;
+  lockedBonusPerUsd: number;
+}
+
+export interface ZrouterTransactionItem {
+  id?: string;
+  order_id?: string;
+  kind?: string;
+  type?: string;
+  status?: string;
+  model?: string;
+  amount_idr?: number;
+  fee_idr?: number;
+  total_idr?: number;
+  usd_value_micro?: number;
+  tokens?: number;
+  created_at?: string;
+  credited_at?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ZrouterSwapQuote {
+  valid: boolean;
+  tokensToSwap: number;
+  maxSwitchableTokens: number;
+  valueUsd: number;
+  valueUsdMicro: number;
+  estimatedTargetTokens: number;
+  belowMinimum: boolean;
+  error?: string;
+}
+
+export function isZrouterModelLocked(model?: ZrouterModelMeta | null): boolean {
+  return Boolean(model && model.locked === true);
+}
+
+export function getSwitchablePlanTokens(plan?: ZrouterTokenPlanInfo | null): number {
+  if (!plan) return 0;
+  if (typeof plan.switchableTokens === 'number' && Number.isFinite(plan.switchableTokens)) {
+    return Math.max(0, Math.round(plan.switchableTokens));
+  }
+  const remaining = Math.max(0, Math.round(Number(plan.remainingTokens) || 0));
+  const lockedBonus = Math.max(0, Math.round(Number(plan.lockedBonusTokens) || 0));
+  return Math.max(0, remaining - lockedBonus);
+}
+
+/**
+ * Computes an estimated Token Plan swap quote per zrouter.dev rules:
+ * - Only original (non-bonus) tokens can be swapped
+ * - Minimum swap value is $0.10 (100,000 micro-USD)
+ * - Uses live Token Plan rate ratio from GET /api/catalog
+ */
+export function computeZrouterSwapQuote(params: {
+  fromBaseTokensPerUsd: number;
+  toBaseTokensPerUsd: number;
+  tokensToSwap: number;
+  maxSwitchableTokens: number;
+}): ZrouterSwapQuote {
+  const maxSwitchableTokens = Math.max(0, Math.round(params.maxSwitchableTokens || 0));
+  const tokensToSwap = Math.max(0, Math.round(params.tokensToSwap || 0));
+  const fromRate = Number(params.fromBaseTokensPerUsd) || 0;
+  const toRate = Number(params.toBaseTokensPerUsd) || 0;
+
+  if (tokensToSwap <= 0) {
+    return {
+      valid: false,
+      tokensToSwap: 0,
+      maxSwitchableTokens,
+      valueUsd: 0,
+      valueUsdMicro: 0,
+      estimatedTargetTokens: 0,
+      belowMinimum: false,
+    };
+  }
+  if (tokensToSwap > maxSwitchableTokens) {
+    return {
+      valid: false,
+      tokensToSwap,
+      maxSwitchableTokens,
+      valueUsd: 0,
+      valueUsdMicro: 0,
+      estimatedTargetTokens: 0,
+      belowMinimum: false,
+      error: 'Jumlah token melebihi sisa token asli yang bisa ditukar.',
+    };
+  }
+  if (fromRate <= 0 || toRate <= 0) {
+    return {
+      valid: false,
+      tokensToSwap,
+      maxSwitchableTokens,
+      valueUsd: 0,
+      valueUsdMicro: 0,
+      estimatedTargetTokens: 0,
+      belowMinimum: false,
+      error: 'Harga tukar model belum tersedia dari katalog zrouter.dev.',
+    };
+  }
+
+  const valueUsdMicro = Math.floor((tokensToSwap / fromRate) * 1_000_000);
+  const valueUsd = valueUsdMicro / 1_000_000;
+  const belowMinimum = valueUsdMicro < 100_000;
+  const estimatedTargetTokens = Math.floor((valueUsdMicro / 1_000_000) * toRate);
+
+  return {
+    valid: !belowMinimum && estimatedTargetTokens > 0,
+    tokensToSwap,
+    maxSwitchableTokens,
+    valueUsd,
+    valueUsdMicro,
+    estimatedTargetTokens,
+    belowMinimum,
+    ...(belowMinimum
+      ? { error: 'Minimal penukaran di zrouter.dev adalah senilai $0.10.' }
+      : {}),
+  };
 }
 
 export interface ZrouterAccountInfo {
@@ -267,8 +408,16 @@ class AiConfigService {
     return this.state;
   }
 
-  public setZrouterModel(modelId: string): { ok: boolean; state: AiConfigState } {
+  public setZrouterModel(modelId: string): { ok: boolean; error?: string; state: AiConfigState } {
     const clean = (modelId || '').trim() || ZROUTER_DEFAULT_MODEL;
+    const match = this.state.zrouterModels.find((m) => m.id === clean);
+    if (match?.locked) {
+      return {
+        ok: false,
+        error: match.lockReason || 'Model ini terkunci dan tidak termasuk dalam plan aktif Anda.',
+        state: this.state,
+      };
+    }
     persistAiPrefs({
       provider: 'zrouter',
       zrouterModel: clean,
@@ -326,9 +475,14 @@ class AiConfigService {
 
   private pickNextZrouterModel(models: ZrouterModelMeta[], current: string): string {
     if (models.length === 0) return current || ZROUTER_DEFAULT_MODEL;
-    if (current && models.some((m) => m.id === current)) return current;
-    const withPlan = models.find((m) => m.hasTokenPlan);
+    const currentMatch = current ? models.find((m) => m.id === current) : undefined;
+    if (currentMatch && !currentMatch.locked) return currentMatch.id;
+    const withPlan = models.find((m) => m.hasTokenPlan && !m.locked);
     if (withPlan) return withPlan.id;
+    const freeModel = models.find((m) => m.free && !m.locked);
+    if (freeModel) return freeModel.id;
+    const unlocked = models.find((m) => !m.locked);
+    if (unlocked) return unlocked.id;
     const ranked = models.find((m) => typeof m.rank === 'number' && m.rank === 1);
     return (ranked || models[0]).id;
   }
@@ -635,6 +789,115 @@ class AiConfigService {
       return { ok: true, report };
     } catch {
       return { ok: false, error: 'Gagal memuat laporan pemakaian zrouter.dev dari server.' };
+    }
+  }
+
+  public async fetchZrouterCatalog(forceRefresh = false): Promise<{
+    ok: boolean;
+    models: ZrouterCatalogEntry[];
+    workspaceUrl: string;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`/api/ai/zrouter/catalog${forceRefresh ? '?refresh=true' : ''}`, {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.status !== true) {
+        return {
+          ok: false,
+          models: [],
+          workspaceUrl: ZROUTER_WORKSPACE_URL,
+          error: data?.message || 'Gagal memuat katalog harga zrouter.dev.',
+        };
+      }
+      return {
+        ok: true,
+        models: Array.isArray(data.models) ? data.models : [],
+        workspaceUrl:
+          typeof data.workspaceUrl === 'string' && data.workspaceUrl.startsWith('https://zrouter.dev')
+            ? data.workspaceUrl
+            : ZROUTER_WORKSPACE_URL,
+      };
+    } catch {
+      return {
+        ok: false,
+        models: [],
+        workspaceUrl: ZROUTER_WORKSPACE_URL,
+        error: 'Gagal terhubung ke katalog harga zrouter.dev.',
+      };
+    }
+  }
+
+  public async fetchZrouterTransactions(limit = 20): Promise<{
+    ok: boolean;
+    items: ZrouterTransactionItem[];
+    error?: string;
+  }> {
+    try {
+      const safeLimit = Math.min(100, Math.max(1, Math.round(limit)));
+      const res = await fetch(`/api/ai/zrouter/transactions?limit=${safeLimit}`, {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.status !== true) {
+        return {
+          ok: false,
+          items: [],
+          error: data?.message || 'Gagal memuat riwayat transaksi zrouter.dev.',
+        };
+      }
+      return {
+        ok: true,
+        items: Array.isArray(data.items) ? data.items : [],
+      };
+    } catch {
+      return {
+        ok: false,
+        items: [],
+        error: 'Gagal terhubung ke riwayat transaksi zrouter.dev.',
+      };
+    }
+  }
+
+  public async exportZrouterData(params: {
+    kind: 'usage' | 'transactions' | 'balances';
+    format: 'csv' | 'json';
+    since?: string;
+    until?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const qs = new URLSearchParams({
+        kind: params.kind,
+        format: params.format,
+      });
+      if (params.since) qs.set('since', params.since);
+      if (params.until) qs.set('until', params.until);
+      const res = await fetch(`/api/ai/zrouter/export?${qs.toString()}`, {
+        method: 'GET',
+        headers: this.getRequestHeaders(),
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        return { ok: false, error: data?.message || 'Gagal mengekspor data zrouter.dev.' };
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `zrouter-${params.kind}.${params.format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Gagal mengunduh ekspor data zrouter.dev.' };
     }
   }
 

@@ -36,6 +36,10 @@ import {
   handleZrouterLogout,
   handleZrouterCheckModel,
   handleZrouterUsage,
+  handleZrouterCatalog,
+  handleZrouterTransactions,
+  handleZrouterAnalytics,
+  handleZrouterExport,
 } from './routes/zrouter';
 import {
   handleGetSocialLinks,
@@ -376,6 +380,18 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   }
   if (pathname === '/api/ai/zrouter/usage' && (method === 'GET' || method === 'OPTIONS')) {
     return handleZrouterUsage(req, url, env);
+  }
+  if (pathname === '/api/ai/zrouter/catalog' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleZrouterCatalog(req, url);
+  }
+  if (pathname === '/api/ai/zrouter/transactions' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleZrouterTransactions(req, url, env);
+  }
+  if (pathname === '/api/ai/zrouter/analytics' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleZrouterAnalytics(req, url, env);
+  }
+  if (pathname === '/api/ai/zrouter/export' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleZrouterExport(req, url, env);
   }
 
   // Unified Active AI Chat Endpoint (zrouter.dev)

@@ -3,15 +3,20 @@ import { motion } from 'motion/react';
 import {
   Activity,
   AlertCircle,
+  ArrowLeftRight,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
   Loader2,
+  Lock,
   LogOut,
+  ReceiptText,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -22,10 +27,17 @@ import {
   AI_MODEL_READY_MESSAGE,
   AI_MODEL_UNREACHABLE_MESSAGE,
   AiConfigState,
+  computeZrouterSwapQuote,
   formatZrouterTokens,
+  getSwitchablePlanTokens,
+  isZrouterModelLocked,
   ZROUTER_CONSOLE_URL,
   ZROUTER_DEFAULT_MODEL,
+  ZROUTER_WORKSPACE_URL,
+  ZrouterCatalogEntry,
   ZrouterModelMeta,
+  ZrouterTokenPlanInfo,
+  ZrouterTransactionItem,
   ZrouterUsageReport,
 } from '../services/aiConfigService';
 import { AiBrandIcon, ZrouterBrandIcon } from './AiBrandIcon';
@@ -67,6 +79,19 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const [zrouterUsageReport, setZrouterUsageReport] = useState<ZrouterUsageReport | null>(null);
   const [zrouterUsageLoading, setZrouterUsageLoading] = useState<boolean>(false);
   const [zrouterUsageError, setZrouterUsageError] = useState<string | null>(null);
+  const [usageTab, setUsageTab] = useState<'usage' | 'transactions'>('usage');
+  const [zrouterTxItems, setZrouterTxItems] = useState<ZrouterTransactionItem[]>([]);
+  const [zrouterTxLoading, setZrouterTxLoading] = useState<boolean>(false);
+  const [zrouterTxError, setZrouterTxError] = useState<string | null>(null);
+  const [zrouterTxLoaded, setZrouterTxLoaded] = useState<boolean>(false);
+  const [isExportingUsage, setIsExportingUsage] = useState<boolean>(false);
+  const [showExhaustedPlans, setShowExhaustedPlans] = useState<boolean>(false);
+  const [swapPlan, setSwapPlan] = useState<ZrouterTokenPlanInfo | null>(null);
+  const [swapTargetModel, setSwapTargetModel] = useState<string>('');
+  const [swapAmountInput, setSwapAmountInput] = useState<string>('');
+  const [catalogModels, setCatalogModels] = useState<ZrouterCatalogEntry[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
+  const [catalogWorkspaceUrl, setCatalogWorkspaceUrl] = useState<string>(ZROUTER_WORKSPACE_URL);
   const [modelHealth, setModelHealth] = useState<
     Record<string, { status: 'checking' | 'ok' | 'error'; latencyMs?: number }>
   >({});
@@ -127,12 +152,78 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
+        if (swapPlan) {
+          setSwapPlan(null);
+          return;
+        }
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, swapPlan]);
+
+  const loadZrouterTransactions = useCallback(async () => {
+    if (!aiConfigService.getState().zrouterConnected) return;
+    setZrouterTxLoading(true);
+    setZrouterTxError(null);
+    try {
+      const res = await aiConfigService.fetchZrouterTransactions(25);
+      if (!res.ok) {
+        setZrouterTxError(res.error || 'Gagal memuat riwayat transaksi zrouter.dev.');
+        return;
+      }
+      setZrouterTxItems(res.items);
+      setZrouterTxLoaded(true);
+    } finally {
+      setZrouterTxLoading(false);
+    }
+  }, []);
+
+  const handleOpenSwapModal = async (plan: ZrouterTokenPlanInfo) => {
+    setSwapPlan(plan);
+    setSwapAmountInput('');
+    setCatalogLoading(true);
+    try {
+      const res = await aiConfigService.fetchZrouterCatalog(false);
+      if (res.workspaceUrl) {
+        setCatalogWorkspaceUrl(res.workspaceUrl);
+      }
+      if (res.ok && res.models.length > 0) {
+        setCatalogModels(res.models);
+        const candidates = res.models.filter(
+          (c) => c.supportsTokenPlan && !c.freeEvent && c.id.toLowerCase() !== plan.model.toLowerCase()
+        );
+        if (candidates.length > 0) {
+          setSwapTargetModel((prev) =>
+            prev && candidates.some((c) => c.id === prev) ? prev : candidates[0].id
+          );
+        }
+      }
+    } finally {
+      setCatalogLoading(false);
+    }
+  };
+
+  const handleExportUsageCsv = async () => {
+    setIsExportingUsage(true);
+    setErrorMsg(null);
+    try {
+      const res = await aiConfigService.exportZrouterData({
+        kind: usageTab === 'transactions' ? 'transactions' : 'usage',
+        format: 'csv',
+        since: zrouterSince,
+        until: zrouterUntil,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error || 'Gagal mengekspor data zrouter.dev.');
+      } else {
+        setSuccessMsg('File CSV berhasil diunduh dari zrouter.dev.');
+      }
+    } finally {
+      setIsExportingUsage(false);
+    }
+  };
 
   const handleManualSyncZrouter = async () => {
     setErrorMsg(null);
@@ -217,9 +308,16 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   };
 
   const handleSelectZrouterModel = async (model: ZrouterModelMeta) => {
+    if (isZrouterModelLocked(model)) {
+      return;
+    }
     setErrorMsg(null);
     setSuccessMsg(null);
-    aiConfigService.setZrouterModel(model.id);
+    const setRes = aiConfigService.setZrouterModel(model.id);
+    if (!setRes.ok) {
+      setErrorMsg(setRes.error || `Model ${model.name} terkunci untuk akun Anda.`);
+      return;
+    }
     const key = `zrouter:${model.id}`;
     setModelHealth((prev) => ({ ...prev, [key]: { status: 'checking' } }));
     const check = await aiConfigService.checkZrouterModelHealth(model.id);
@@ -230,7 +328,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     if (check.ok) {
       setSuccessMsg(`Model zrouter.dev aktif: ${model.name} (${AI_MODEL_READY_MESSAGE}).`);
     } else {
-      setErrorMsg(`Model ${model.name} tidak tersedia untuk akun/API key Anda.`);
+      setErrorMsg(`Model ${model.name} tidak tersedia atau terkunci untuk akun Anda.`);
     }
   };
 
@@ -239,6 +337,9 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     setSuccessMsg(null);
     setZrouterUsageReport(null);
     setZrouterUsageError(null);
+    setZrouterTxItems([]);
+    setZrouterTxLoaded(false);
+    setSwapPlan(null);
     await aiConfigService.logoutZrouter();
     setSuccessMsg('Berhasil keluar dari zrouter.dev.');
   };
@@ -257,6 +358,16 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     [zrouterModels, aiState.zrouterModel]
   );
 
+  const unlockedModelsCount = useMemo(
+    () => zrouterModels.filter((m) => !isZrouterModelLocked(m)).length,
+    [zrouterModels]
+  );
+
+  const lockedModelsCount = useMemo(
+    () => zrouterModels.filter((m) => isZrouterModelLocked(m)).length,
+    [zrouterModels]
+  );
+
   const zrouterFilterGroups = useMemo(() => {
     const vendors = new Map<string, number>();
     let flagshipCount = 0;
@@ -273,6 +384,9 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     const tierTabs: Array<{ id: string; label: string; brand: string }> = [
       { id: 'ALL', label: `Semua (${zrouterModels.length})`, brand: 'all' },
     ];
+    if (unlockedModelsCount > 0 && lockedModelsCount > 0) {
+      tierTabs.push({ id: 'unlocked', label: `Aktif (${unlockedModelsCount})`, brand: 'all' });
+    }
     if (flagshipCount > 0) {
       tierTabs.push({ id: 'tier:flagship', label: `Flagship (${flagshipCount})`, brand: 'flagship' });
     }
@@ -289,11 +403,14 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
         vendorTabs.push({ id: `vendor:${vendor}`, label: `${vendor} (${count})`, brand: vendor });
       });
     return { tierTabs, vendorTabs };
-  }, [zrouterModels]);
+  }, [zrouterModels, unlockedModelsCount, lockedModelsCount]);
 
   const filteredZrouterModels = useMemo(() => {
     const q = zrouterSearch.trim().toLowerCase();
     return zrouterModels.filter((m) => {
+      if (zrouterFilter === 'unlocked' && isZrouterModelLocked(m)) {
+        return false;
+      }
       if (zrouterFilter === 'tier:flagship' && String(m.tier || '').toLowerCase() !== 'flagship') {
         return false;
       }
@@ -342,11 +459,50 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     return 'Akun Terhubung';
   }, [aiState.zrouterAccount]);
 
-  const activeTokenPlansCount = useMemo(() => {
+  const activeTokenPlans = useMemo(() => {
     const plans = aiState.zrouterAccount?.tokenPlans;
-    if (!Array.isArray(plans)) return 0;
-    return plans.filter((p) => p.status === 'active' && p.remainingTokens > 0).length;
+    if (!Array.isArray(plans)) return [];
+    return plans.filter((p) => p.status === 'active' && p.remainingTokens > 0);
   }, [aiState.zrouterAccount]);
+
+  const exhaustedTokenPlans = useMemo(() => {
+    const plans = aiState.zrouterAccount?.tokenPlans;
+    if (!Array.isArray(plans)) return [];
+    return plans.filter((p) => p.status !== 'active' || p.remainingTokens <= 0);
+  }, [aiState.zrouterAccount]);
+
+  const activeTokenPlansCount = activeTokenPlans.length;
+
+  const swapTargetOptions = useMemo(() => {
+    if (!swapPlan) return [];
+    return catalogModels
+      .filter(
+        (c) =>
+          c.supportsTokenPlan &&
+          !c.freeEvent &&
+          c.id.toLowerCase() !== swapPlan.model.toLowerCase()
+      )
+      .sort((a, b) => (a.displayName || a.id).localeCompare(b.displayName || b.id));
+  }, [catalogModels, swapPlan]);
+
+  const swapQuote = useMemo(() => {
+    if (!swapPlan) return null;
+    const maxSwitchable = getSwitchablePlanTokens(swapPlan);
+    const fromCat = catalogModels.find(
+      (c) => c.id.toLowerCase() === swapPlan.model.toLowerCase()
+    );
+    const fromModelMeta = zrouterModels.find(
+      (m) => m.id.toLowerCase() === swapPlan.model.toLowerCase()
+    );
+    const toCat = catalogModels.find((c) => c.id === swapTargetModel);
+    const parsedAmount = Number(String(swapAmountInput || '').replace(/[^\d]/g, '')) || 0;
+    return computeZrouterSwapQuote({
+      fromBaseTokensPerUsd: fromCat?.baseTokensPerUsd || fromModelMeta?.baseTokensPerUsd || 0,
+      toBaseTokensPerUsd: toCat?.baseTokensPerUsd || 0,
+      tokensToSwap: parsedAmount,
+      maxSwitchableTokens: maxSwitchable,
+    });
+  }, [swapPlan, swapTargetModel, swapAmountInput, catalogModels, zrouterModels]);
 
   const renderConnectionStatus = (
     entry?: { status: 'checking' | 'ok' | 'error'; latencyMs?: number },
@@ -657,7 +813,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   </p>
                   <a
                     id="link_zrouter_console_account"
-                    href={ZROUTER_CONSOLE_URL}
+                    href={ZROUTER_WORKSPACE_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline whitespace-nowrap shrink-0"
@@ -668,6 +824,138 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   </a>
                 </div>
               </section>
+
+              {/* Token Plan Breakdown & Tukar Model Card */}
+              {(activeTokenPlans.length > 0 || exhaustedTokenPlans.length > 0) && (
+                <section id="section_zrouter_token_plans" className="fintech-card rounded-2xl p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-2 pb-3 mb-3.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                    <div>
+                      <h2 className="text-[14px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
+                        Token Plan
+                      </h2>
+                      <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] mt-0.5">
+                        {activeTokenPlans.length} aktif
+                        {exhaustedTokenPlans.length > 0 ? ` · ${exhaustedTokenPlans.length} habis` : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-4">
+                    {activeTokenPlans.map((plan) => {
+                      const switchable = getSwitchablePlanTokens(plan);
+                      const lockedBonus = Math.max(0, plan.lockedBonusTokens || 0);
+                      const total = Math.max(1, plan.remainingTokens);
+                      const origPct = Math.max(0, Math.min(100, (switchable / total) * 100));
+                      const bonusPct = Math.max(0, Math.min(100 - origPct, (lockedBonus / total) * 100));
+                      return (
+                        <div key={plan.model} className="space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[13.5px] font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] truncate">
+                              {plan.model}
+                            </span>
+                            <span className="text-xs font-mono-num text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
+                              sisa {formatZrouterTokens(plan.remainingTokens)}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <a
+                              href={ZROUTER_WORKSPACE_URL}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="h-9 px-3 rounded-xl bg-[#f5f5f5] dark:bg-[#252936] border border-[#e5e5e5] dark:border-[#323646] hover:border-[#ea580c]/50 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.98]"
+                            >
+                              <span>Beli lagi</span>
+                              <ExternalLink className="w-3 h-3 text-[#737373]" />
+                            </a>
+                            <button
+                              type="button"
+                              id={`btn_swap_plan_${plan.model.replace(/[^a-zA-Z0-9]/g, '_')}`}
+                              disabled={switchable <= 0}
+                              onClick={() => void handleOpenSwapModal(plan)}
+                              className="h-9 px-3 rounded-xl bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/35 hover:border-[#ea580c]/70 text-xs font-bold text-[#ea580c] dark:text-[#fb923c] inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              <ArrowLeftRight className="w-3.5 h-3.5" />
+                              <span>Tukar model</span>
+                            </button>
+                          </div>
+
+                          {lockedBonus > 0 && (
+                            <>
+                              <div className="w-full h-2 rounded-full overflow-hidden bg-[#ededed] dark:bg-[#2a2e39] flex">
+                                <div
+                                  className="h-full bg-[#3b6fd8] dark:bg-[#5c8df0] transition-all"
+                                  style={{ width: `${origPct}%` }}
+                                />
+                                <div
+                                  className="h-full transition-all"
+                                  style={{
+                                    width: `${bonusPct}%`,
+                                    backgroundImage:
+                                      'repeating-linear-gradient(135deg, #3b6fd8 0px, #3b6fd8 4px, #dbe7ff 4px, #dbe7ff 8px)',
+                                  }}
+                                />
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
+                                  <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                                    Token asli
+                                  </span>
+                                  <span className="block text-sm font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                                    {formatZrouterTokens(switchable)}
+                                  </span>
+                                  <span className="block text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug">
+                                    Dipakai dulu · bisa ditukar
+                                  </span>
+                                </div>
+                                <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
+                                  <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                                    Bonus event
+                                  </span>
+                                  <span className="block text-sm font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                                    {formatZrouterTokens(lockedBonus)}
+                                  </span>
+                                  <span className="block text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-0.5 leading-snug">
+                                    Dipakai terakhir · tidak bisa ditukar
+                                  </span>
+                                </div>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {exhaustedTokenPlans.length > 0 && (
+                      <div className="pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
+                        <button
+                          type="button"
+                          onClick={() => setShowExhaustedPlans((prev) => !prev)}
+                          className="w-full flex items-center justify-between text-xs font-semibold text-[#737373] dark:text-[#8a8a8a] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer py-1"
+                        >
+                          <span>Habis ({exhaustedTokenPlans.length})</span>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 transition-transform ${showExhaustedPlans ? 'rotate-180' : ''}`}
+                          />
+                        </button>
+                        {showExhaustedPlans && (
+                          <div className="mt-2 space-y-1.5">
+                            {exhaustedTokenPlans.map((p) => (
+                              <div
+                                key={`${p.model}-${p.purchasedTokens}`}
+                                className="flex items-center justify-between text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] px-2.5 py-1.5 rounded-lg bg-[#f8f8f8] dark:bg-[#252936]"
+                              >
+                                <span className="truncate">{p.model}</span>
+                                <span className="whitespace-nowrap">Habis</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
 
               {/* Statistik Pemakaian zrouter.dev */}
               <section id="section_zrouter_usage" className="fintech-card rounded-2xl p-4 sm:p-5">
@@ -687,18 +975,138 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       </p>
                     </div>
                   </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      id="btn_export_zrouter_csv"
+                      disabled={isExportingUsage}
+                      onClick={() => void handleExportUsageCsv()}
+                      title="Ekspor CSV"
+                      aria-label="Ekspor CSV"
+                      className="h-8 px-2.5 rounded-lg fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1 cursor-pointer active:scale-95 shrink-0 disabled:opacity-60"
+                    >
+                      {isExportingUsage ? (
+                        <Loader2 className="w-3 h-3 animate-spin text-[#ea580c]" />
+                      ) : (
+                        <Download className="w-3 h-3 text-[#ea580c] dark:text-[#fb923c]" />
+                      )}
+                      <span className="whitespace-nowrap hidden sm:inline">CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn_refresh_zrouter_usage"
+                      disabled={usageTab === 'transactions' ? zrouterTxLoading : zrouterUsageLoading}
+                      onClick={() => {
+                        if (usageTab === 'transactions') {
+                          void loadZrouterTransactions();
+                        } else {
+                          void loadZrouterUsageReport(zrouterSince, zrouterUntil);
+                        }
+                      }}
+                      className="h-8 px-2.5 rounded-lg fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1 cursor-pointer active:scale-95 shrink-0 disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 text-[#ea580c] dark:text-[#fb923c] ${
+                          (usageTab === 'transactions' ? zrouterTxLoading : zrouterUsageLoading) ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span className="whitespace-nowrap">
+                        {(usageTab === 'transactions' ? zrouterTxLoading : zrouterUsageLoading) ? 'Memuat' : 'Muat'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Switch between Usage and Transactions */}
+                <div className="grid grid-cols-2 gap-1.5 mb-3.5 p-1 rounded-xl bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39]">
                   <button
                     type="button"
-                    id="btn_refresh_zrouter_usage"
-                    disabled={zrouterUsageLoading}
-                    onClick={() => void loadZrouterUsageReport(zrouterSince, zrouterUntil)}
-                    className="h-8 px-2.5 rounded-lg fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1 cursor-pointer active:scale-95 shrink-0 disabled:opacity-60"
+                    onClick={() => setUsageTab('usage')}
+                    className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      usageTab === 'usage'
+                        ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] shadow-sm'
+                        : 'text-[#737373] dark:text-[#8a8a8a]'
+                    }`}
                   >
-                    <RefreshCw className={`w-3 h-3 text-[#ea580c] dark:text-[#fb923c] ${zrouterUsageLoading ? 'animate-spin' : ''}`} />
-                    <span className="whitespace-nowrap">{zrouterUsageLoading ? 'Memuat' : 'Muat'}</span>
+                    <Activity className="w-3.5 h-3.5" />
+                    <span>Pemakaian</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUsageTab('transactions');
+                      if (!zrouterTxLoaded && !zrouterTxLoading) {
+                        void loadZrouterTransactions();
+                      }
+                    }}
+                    className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      usageTab === 'transactions'
+                        ? 'bg-[#ffffff] dark:bg-[#2a2e39] text-[#ea580c] dark:text-[#fb923c] shadow-sm'
+                        : 'text-[#737373] dark:text-[#8a8a8a]'
+                    }`}
+                  >
+                    <ReceiptText className="w-3.5 h-3.5" />
+                    <span>Transaksi</span>
                   </button>
                 </div>
 
+                {usageTab === 'transactions' ? (
+                  zrouterTxError ? (
+                    <div className="rounded-xl px-3 py-2.5 bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] text-xs font-semibold text-[#b04b36] dark:text-[#f29d89]">
+                      {zrouterTxError}
+                    </div>
+                  ) : zrouterTxLoading && zrouterTxItems.length === 0 ? (
+                    <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#737373] dark:text-[#8a8a8a]">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" />
+                      <span>Memuat riwayat transaksi...</span>
+                    </div>
+                  ) : zrouterTxItems.length === 0 ? (
+                    <div className="py-5 px-3 text-center rounded-xl border border-dashed border-[#e5e5e5] dark:border-[#363a45]">
+                      <p className="text-xs font-medium text-[#737373] dark:text-[#8a8a8a]">
+                        Belum ada transaksi yang tercatat di akun zrouter.dev.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {zrouterTxItems.slice(0, 15).map((tx, idx) => {
+                        const orderLabel = String(tx.model || tx.kind || tx.type || tx.order_id || 'Transaksi');
+                        const totalIdr = Number(tx.total_idr ?? tx.amount_idr) || 0;
+                        const usdVal = Number(tx.usd_value_micro) ? Number(tx.usd_value_micro) / 1_000_000 : 0;
+                        const statusStr = String(tx.status || 'selesai').toLowerCase();
+                        const dateStr = tx.created_at
+                          ? new Date(String(tx.created_at)).toLocaleDateString('id-ID', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })
+                          : '';
+                        return (
+                          <div
+                            key={String(tx.id || tx.order_id || idx)}
+                            className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 flex items-center justify-between gap-2.5"
+                          >
+                            <div className="min-w-0">
+                              <span className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
+                                {orderLabel}
+                              </span>
+                              <span className="block text-[10.5px] text-[#737373] dark:text-[#8a8a8a] capitalize">
+                                {dateStr ? `${dateStr} · ` : ''}{statusStr}
+                              </span>
+                            </div>
+                            <span className="text-xs font-extrabold font-mono-num text-[#ea580c] dark:text-[#fb923c] whitespace-nowrap">
+                              {totalIdr > 0
+                                ? `Rp${totalIdr.toLocaleString('id-ID')}`
+                                : usdVal > 0
+                                  ? `$${usdVal.toFixed(2)}`
+                                  : '—'}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <>
                 {/* Date Filters & Quick Presets */}
                 <div className="space-y-2.5 mb-3.5">
                   <div className="grid grid-cols-2 gap-2">
@@ -837,6 +1245,8 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     {zrouterUsageReport.note}
                   </p>
                 )}
+                  </>
+                )}
               </section>
 
               {/* zrouter.dev Model Catalog & Picker */}
@@ -847,8 +1257,8 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       Pilih Model zrouter.dev
                     </h2>
                     <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5">
-                      {zrouterModels.length} model aktif tersedia
-                      {rawTotal > zrouterModels.length ? ` (dari ${rawTotal})` : ''}
+                      {unlockedModelsCount} model tersedia
+                      {lockedModelsCount > 0 ? ` · ${lockedModelsCount} terkunci` : rawTotal > zrouterModels.length ? ` (dari ${rawTotal})` : ''}
                       <span aria-hidden="true"> · </span>
                       {zrouterSyncTimeLabel ? `Sinkron ${zrouterSyncTimeLabel}` : 'Katalog api.zrouter.dev'}
                     </p>
@@ -967,29 +1377,37 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 ) : (
                   <div className="space-y-2.5">
                     {filteredZrouterModels.map((m) => {
-                      const isSelected = (aiState.zrouterModel || ZROUTER_DEFAULT_MODEL) === m.id;
+                      const isLocked = isZrouterModelLocked(m);
+                      const isSelected = !isLocked && (aiState.zrouterModel || ZROUTER_DEFAULT_MODEL) === m.id;
                       const ctxLabel = formatContextLimit(m.maxInput);
                       const checkState = modelHealth[`zrouter:${m.id}`];
                       return (
                         <button
                           key={m.id}
                           type="button"
-                          onClick={() => void handleSelectZrouterModel(m)}
-                          className={`w-full rounded-2xl border p-3.5 text-left transition-all active:scale-[0.988] cursor-pointer flex flex-col gap-2.5 ${
-                            isSelected
-                              ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#ea580c]'
-                              : m.hasTokenPlan
-                                ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#2f6b43]/40 hover:border-[#2f6b43]/70'
-                                : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
+                          disabled={isLocked}
+                          aria-disabled={isLocked}
+                          onClick={() => {
+                            if (isLocked) return;
+                            void handleSelectZrouterModel(m);
+                          }}
+                          className={`w-full rounded-2xl border p-3.5 text-left transition-all flex flex-col gap-2.5 ${
+                            isLocked
+                              ? 'bg-[#f8f8f8] dark:bg-[#191d28] border-[#e5e5e5] dark:border-[#262a36] opacity-60 cursor-not-allowed'
+                              : isSelected
+                                ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#ea580c] active:scale-[0.988] cursor-pointer'
+                                : m.hasTokenPlan
+                                  ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#2f6b43]/40 hover:border-[#2f6b43]/70 active:scale-[0.988] cursor-pointer'
+                                  : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040] active:scale-[0.988] cursor-pointer'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2.5 w-full">
                             <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="w-9 h-9 rounded-xl bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0">
+                              <span className={`w-9 h-9 rounded-xl bg-[#f0f0f0] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] flex items-center justify-center shrink-0 ${isLocked ? 'grayscale' : ''}`}>
                                 <AiBrandIcon brand={`${m.id} ${m.name} ${m.vendor}`} className="w-4.5 h-4.5" />
                               </span>
                               <div className="min-w-0">
-                                <span className="text-[13.5px] font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug block break-words">
+                                <span className={`text-[13.5px] font-bold leading-snug block break-words ${isLocked ? 'text-[#737373] dark:text-[#8a8a8a]' : 'text-[#131722] dark:text-[#e5e5e5]'}`}>
                                   {m.name}
                                 </span>
                                 <span className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#8a8a8a] leading-snug block break-all">
@@ -997,7 +1415,11 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                                 </span>
                               </div>
                             </div>
-                            {isSelected ? (
+                            {isLocked ? (
+                              <span className="w-7 h-7 rounded-full bg-[#ededed] dark:bg-[#2a2e39] border border-[#dedede] dark:border-[#363a45] text-[#737373] dark:text-[#8a8a8a] flex items-center justify-center shrink-0" title={m.lockReason || 'Terkunci'}>
+                                <Lock className="w-3.5 h-3.5" />
+                              </span>
+                            ) : isSelected ? (
                               <span className="w-5 h-5 rounded-full bg-[#ea580c] text-[#ffffff] flex items-center justify-center shrink-0">
                                 <Check className="w-3 h-3" />
                               </span>
@@ -1014,7 +1436,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
 
                           <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full text-[11px] text-[#737373] dark:text-[#8a8a8a]">
                             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                              <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] whitespace-nowrap">
+                              <span className={`font-semibold whitespace-nowrap ${isLocked ? 'text-[#737373] dark:text-[#8a8a8a]' : 'text-[#c2541a] dark:text-[#fb923c]'}`}>
                                 {m.vendor || 'ZRouter'}
                               </span>
                               {m.tier && (
@@ -1035,7 +1457,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                                   <span className="font-mono-num whitespace-nowrap">{ctxLabel}</span>
                                 </>
                               )}
-                              {m.hasTokenPlan && typeof m.remainingTokens === 'number' && m.remainingTokens > 0 && (
+                              {!isLocked && m.hasTokenPlan && typeof m.remainingTokens === 'number' && m.remainingTokens > 0 && (
                                 <>
                                   <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
                                   <span className="font-semibold font-mono-num text-[#2f6b43] dark:text-[#6ec089] whitespace-nowrap">
@@ -1043,14 +1465,28 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                                   </span>
                                 </>
                               )}
-                              {m.free && !m.hasTokenPlan && (
+                              {!isLocked && m.free && !m.hasTokenPlan && (
                                 <>
                                   <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
                                   <span className="font-semibold text-[#2f6b43] dark:text-[#6ec089] whitespace-nowrap">Gratis</span>
                                 </>
                               )}
+                              {isLocked && (
+                                <>
+                                  <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                                  <span className="font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
+                                    {m.lockReason || 'Terkunci'}
+                                  </span>
+                                </>
+                              )}
                             </div>
-                            {checkState ? (
+                            {isLocked ? (
+                              m.priceInput > 0 || m.priceOutput > 0 ? (
+                                <span className="font-mono-num font-semibold text-[#737373] dark:text-[#8a8a8a] whitespace-nowrap">
+                                  ${m.priceInput} / ${m.priceOutput}
+                                </span>
+                              ) : null
+                            ) : checkState ? (
                               renderConnectionStatus(checkState, 'sm')
                             ) : m.priceInput > 0 || m.priceOutput > 0 ? (
                               <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap">
@@ -1068,6 +1504,178 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
           )}
         </div>
       </div>
+
+      {/* Tukar Model (Token Plan Swap Simulator) Modal */}
+      {swapPlan && (
+        <div
+          className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-[#000000]/45 backdrop-blur-[2px] p-0 sm:p-4"
+          onClick={() => setSwapPlan(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="swap_modal_title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-[92vh] overflow-y-auto no-scrollbar rounded-t-3xl sm:rounded-3xl bg-[#ffffff] dark:bg-[#1a1e29] border border-[#e5e5e5] dark:border-[#2e3342] p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  id="swap_modal_title"
+                  className="text-lg font-extrabold text-[#131722] dark:text-[#e5e5e5] leading-tight"
+                >
+                  Tukar model
+                </h3>
+                <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5 font-mono-num">
+                  Dari {swapPlan.model}.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup modal tukar model"
+                onClick={() => setSwapPlan(null)}
+                className="p-1.5 rounded-full hover:bg-[#f5f5f5] dark:hover:bg-[#2a2e39] text-[#737373] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
+                <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                  Bisa ditukar
+                </span>
+                <span className="block text-sm font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                  {formatZrouterTokens(getSwitchablePlanTokens(swapPlan))}
+                </span>
+              </div>
+              <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5">
+                <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                  Bonus event
+                </span>
+                <span className="block text-sm font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                  {formatZrouterTokens(swapPlan.lockedBonusTokens || 0)}
+                </span>
+                <span className="block text-[10px] text-[#737373] dark:text-[#8a8a8a] mt-0.5">
+                  Tetap di model ini
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="select_swap_target_model"
+                className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5]"
+              >
+                Ke model
+              </label>
+              {catalogLoading && swapTargetOptions.length === 0 ? (
+                <div className="h-11 rounded-xl border border-[#e5e5e5] dark:border-[#323646] flex items-center justify-center gap-2 text-xs text-[#737373]">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ea580c]" />
+                  <span>Memuat katalog harga zrouter.dev...</span>
+                </div>
+              ) : (
+                <select
+                  id="select_swap_target_model"
+                  value={swapTargetModel}
+                  onChange={(e) => setSwapTargetModel(e.target.value)}
+                  className="w-full h-11 px-3 rounded-xl fintech-input text-sm font-semibold text-[#131722] dark:text-[#e5e5e5] outline-none"
+                >
+                  {swapTargetOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.displayName || opt.id}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <label
+                htmlFor="input_swap_token_amount"
+                className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5]"
+              >
+                Jumlah token yang ditukar
+              </label>
+              <input
+                id="input_swap_token_amount"
+                type="text"
+                inputMode="numeric"
+                value={swapAmountInput}
+                onChange={(e) => setSwapAmountInput(e.target.value.replace(/[^\d]/g, ''))}
+                placeholder={`Maks. ${getSwitchablePlanTokens(swapPlan).toLocaleString('id-ID')}`}
+                className="w-full h-11 px-3.5 rounded-xl fintech-input text-sm font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none select-text"
+              />
+              <span className="block text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a]">
+                Tersedia {formatZrouterTokens(getSwitchablePlanTokens(swapPlan))}
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { label: '25%', pct: 0.25 },
+                  { label: '50%', pct: 0.5 },
+                  { label: 'Semua', pct: 1 },
+                ].map((btn) => (
+                  <button
+                    key={btn.label}
+                    type="button"
+                    onClick={() => {
+                      const maxVal = getSwitchablePlanTokens(swapPlan);
+                      setSwapAmountInput(String(Math.floor(maxVal * btn.pct)));
+                    }}
+                    className="h-9 rounded-xl bg-[#f5f5f5] dark:bg-[#252936] border border-[#e5e5e5] dark:border-[#323646] hover:border-[#ea580c]/50 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-[0.97]"
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3.5 py-3">
+              <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
+                Kamu dapat (estimasi)
+              </span>
+              <span className="block text-base font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                {swapQuote && swapQuote.estimatedTargetTokens > 0
+                  ? `${formatZrouterTokens(swapQuote.estimatedTargetTokens)} token`
+                  : '—'}
+              </span>
+              {swapQuote && swapQuote.valueUsd > 0 && (
+                <span className="block text-[11px] font-mono-num text-[#737373] dark:text-[#8a8a8a] mt-0.5">
+                  Nilai tukar ≈ ${swapQuote.valueUsd.toFixed(2)} USD
+                </span>
+              )}
+              {swapQuote?.error && (
+                <span className="block text-[11px] font-semibold text-[#b04b36] dark:text-[#f29d89] mt-1">
+                  {swapQuote.error}
+                </span>
+              )}
+            </div>
+
+            <div className="rounded-xl px-3 py-2.5 bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 text-[11px] text-[#7c3710] dark:text-[#fdba74] leading-relaxed">
+              Sesuai dokumentasi resmi zrouter.dev, API key <span className="font-mono-num font-semibold">zr_...</span> hanya memiliki akses baca untuk saldo &amp; riwayat. Konfirmasi eksekusi tukar model dilakukan langsung di Workspace zrouter.dev.
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <a
+                href={catalogWorkspaceUrl || ZROUTER_WORKSPACE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full h-11 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+              >
+                <span>Lanjut di zrouter.dev</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setSwapPlan(null)}
+                className="w-full h-10 rounded-xl bg-[#f5f5f5] dark:bg-[#252936] border border-[#e5e5e5] dark:border-[#323646] text-xs font-bold text-[#131722] dark:text-[#e5e5e5] cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </motion.div>
   );
 };

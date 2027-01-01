@@ -23,12 +23,14 @@ import {
   Plus,
   Trash2,
   RefreshCw,
+  Lock,
 } from 'lucide-react';
 import { Candle, SymbolInfo, EconomicEvent, NewsArticleSummary, SmcCalculatedOutput, SmcMtfSettings, ChartSettings } from '../types';
 import { aiChatService, ChatMessage, AppMarketContext, humanTf } from '../services/aiChatService';
 import {
   aiConfigService,
   formatZrouterTokens,
+  isZrouterModelLocked,
 } from '../services/aiConfigService';
 import { speechService } from '../services/speechService';
 import { voiceRecognitionService, VoiceState } from '../services/voiceRecognitionService';
@@ -2594,34 +2596,44 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         </div>
                         {(aiEngineCfg.zrouterModels || []).length > 0 ? (
                           (aiEngineCfg.zrouterModels || []).map((model) => {
-                            const isSelected = aiEngineCfg.zrouterModel === model.id;
+                            const isLocked = isZrouterModelLocked(model);
+                            const isSelected = !isLocked && aiEngineCfg.zrouterModel === model.id;
                             return (
                               <button
                                 key={model.id}
                                 type="button"
                                 role="option"
                                 aria-selected={isSelected}
+                                aria-disabled={isLocked}
+                                disabled={isLocked}
                                 onClick={() => {
-                                  aiConfigService.setZrouterModel(model.id);
-                                  setIsModelMenuOpen(false);
+                                  if (isLocked) return;
+                                  const res = aiConfigService.setZrouterModel(model.id);
+                                  if (res.ok) {
+                                    setIsModelMenuOpen(false);
+                                  }
                                 }}
-                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
-                                  isSelected
-                                    ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c]'
-                                    : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5]'
+                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                                  isLocked
+                                    ? 'opacity-55 cursor-not-allowed text-[#737373] dark:text-[#8a8a8a]'
+                                    : isSelected
+                                      ? 'bg-[#ea580c]/10 text-[#ea580c] dark:text-[#fb923c] cursor-pointer'
+                                      : 'hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#e5e5e5] cursor-pointer'
                                 }`}
                               >
                                 <div className="flex items-center gap-2 min-w-0">
-                                  <div className="relative shrink-0 w-6 h-6 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] flex items-center justify-center">
+                                  <div className={`relative shrink-0 w-6 h-6 rounded-lg bg-[#f5f5f5] dark:bg-[#2a2e39] flex items-center justify-center ${isLocked ? 'grayscale' : ''}`}>
                                     <AiBrandIcon
                                       brand={model.vendor || model.name || model.id}
                                       className="w-3.5 h-3.5"
                                     />
                                     <span
                                       className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1e222d] ${
-                                        aiEngineCfg.zrouterConnected
-                                          ? 'bg-[#059669]'
-                                          : 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                        isLocked
+                                          ? 'bg-[#a3a3a3] dark:bg-[#525252]'
+                                          : aiEngineCfg.zrouterConnected
+                                            ? 'bg-[#059669]'
+                                            : 'bg-[#a3a3a3] dark:bg-[#525252]'
                                       }`}
                                     />
                                   </div>
@@ -2629,16 +2641,22 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                     <div className="text-[12.5px] font-semibold leading-tight truncate">
                                       {model.name}
                                     </div>
-                                    {model.vendor && (
-                                      <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
-                                        {model.vendor}
-                                      </div>
-                                    )}
+                                    <div className="text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-tight truncate">
+                                      {isLocked
+                                        ? 'Terkunci · Di luar plan'
+                                        : model.hasTokenPlan && typeof model.remainingTokens === 'number'
+                                          ? `Plan: ${formatZrouterTokens(model.remainingTokens)}`
+                                          : model.free
+                                            ? 'Gratis'
+                                            : model.vendor}
+                                    </div>
                                   </div>
                                 </div>
-                                {isSelected && (
+                                {isLocked ? (
+                                  <Lock className="w-3.5 h-3.5 shrink-0 text-[#8a8a8a] dark:text-[#737373]" />
+                                ) : isSelected ? (
                                   <Check className="w-3.5 h-3.5 shrink-0 text-[#ea580c] dark:text-[#fb923c]" />
-                                )}
+                                ) : null}
                               </button>
                             );
                           })
