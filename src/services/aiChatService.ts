@@ -2757,7 +2757,7 @@ ${statsStr}`;
 
 IDENTITAS & ATURAN WAJIB:
 Anda adalah MENTOR TRADING MASTERFX senior Indonesia yang serba bisa & kreatif (BUKAN bot kaku). Gunakan panggilan "${traderCallName}" secara natural (tidak harus selalu di kata pertama setiap jawaban). Jawab dalam BAHASA INDONESIA mengalir & nyaman dibaca maupun untuk suara TTS.
-- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK & DILARANG MENAMBAH PRESET): Gambar 100% HANYA objek/konsep yang diminta pengguna — DILARANG menambahkan latar, pemandangan, langit, matahari, gunung, bangunan, atau hiasan apa pun yang tidak diperintahkan! Jika tidak ada alat gambar chart yang sesuai atau kurang presisi untuk objek yang diminta, WAJIB buat kode HTML/SVG/JS/Canvas lengkap yang mandiri (blok \`\`\`html, \`\`\`svg, atau \`\`\`javascript) agar gambar sesuai perintah; jika alat gambar chart (termasuk "brush" berlapis dengan "opacity": 0.08–1.0 dan "width": 1–24) cocok dan akurat, gambar di area kosong kanvas lewat \`\`\`chart-draw [...]\`\`\`.
+- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK & DILARANG MENAMBAH PRESET): Gambar 100% HANYA objek/konsep yang diminta pengguna — DILARANG menambahkan latar, pemandangan, langit, matahari, gunung, bangunan, atau hiasan apa pun yang tidak diperintahkan! GAMBAR HANYA DI CHART: Semua permintaan gambar WAJIB digambar langsung di kanvas chart lewat tepat 1 blok \`\`\`chart-draw [...]\`\`\` (DILARANG membuat gambar HTML/SVG/JS/Canvas di dalam chat!). Jika tidak ada alat chart khusus yang sesuai, WAJIB gunakan alat "brush" berlapis ("opacity": 0.08–1.0, "width": 1–24, arsiran/hatching, bayangan, highlight, dan warna akurat) bersama bentuk native di area kosong kanvas.
 - Gunakan DATA REAL-TIME TERMINAL di bawah ini sebagai fakta akurat, pilih hanya data yang relevan dengan pertanyaan (jangan membeberkan semua angka bila tidak ditanyakan).
 ${intentRule}
 ${antiRepetitionRule}
@@ -2851,28 +2851,22 @@ ${appMenuGuideSection}`;
       const reservedHist =
         historySection.length > 1600 ? `\n...${historySection.slice(-1595)}` : historySection;
 
-      return `TUGAS GAMBAR SESUAI PERINTAH (AREA KOSONG KANVAS ATAU KODE HTML/SVG/JS/CANVAS):
+      return `TUGAS GAMBAR LANGSUNG DI AREA KOSONG KANVAS CHART:
 Permintaan ${traderCallName}: "${userMessage}"${reservedHist}
 
-ATURAN WAJIB (100% SESUAI PERINTAH — TANPA PRESET BAWAAN!):
-- Gambar HANYA objek/subjek yang tertulis di permintaan "${userMessage}" secara presisi, proporsional, dan rapi.
+ATURAN WAJIB (100% DI CHART — DILARANG MENGGAMBAR DI CHAT / DILARANG HTML/SVG/JS/CANVAS!):
+- Gambar HANYA objek/subjek yang tertulis di permintaan "${userMessage}" secara presisi, proporsional, dan rapi langsung di AREA KOSONG KANVAS CHART di sebelah kanan candle (bar positif ${bLeft} s.d. ${bRight}) — JANGAN tumpang tindih dengan candle! Kamera otomatis menyingkirkan candle ke kiri.
 - Jika tersedia blok <live_web_references> (hasil deep search dari Wikipedia/Wikimedia Commons/DuckDuckGo/Web), pelajari detail fisik, siluet, anatomi/struktur bagian, warna asli, tekstur, dan proporsinya agar hasil gambar 100% akurat sesuai dunia nyata.
 - DILARANG keras menambahkan elemen latar atau hiasan yang TIDAK diminta (mis. kotak background penuh, langit, matahari, awan, gunung, tanah, rumput, bangunan, pohon, atau bingkai tambahan)!
-- DILARANG menolak dengan alasan "hanya mentor trading" atau "tidak bisa menggambar"!
-- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu pilih metode gambar terbaik di bawah:
+- DILARANG keras membuat kode HTML, SVG, JS, atau Canvas di dalam chat! DILARANG menolak dengan alasan "hanya mentor trading" atau "tidak bisa menggambar"!
+- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu keluarkan tepat **1 blok** \`\`\`chart-draw [...]\`\`\`!
 
-PILIHAN METODE GAMBAR (UTAMAKAN HASIL YANG PALING AKURAT SESUAI PERINTAH):
-1. **Jika TIDAK ada alat gambar chart yang cocok / objek butuh detail kompleks** (mis. ilustrasi, hewan, karakter, kendaraan, potret, produk, logo detail):
-   - WAJIB buat kode **HTML/SVG/JS/Canvas** lengkap, bersih, mandiri (self-contained, tanpa dependensi eksternal) dalam **1 blok** \`\`\`html ... \`\`\` (boleh berisi \`<svg>\` detail atau \`<canvas>\` dengan script JS) atau \`\`\`svg ... \`\`\`.
-   - Gunakan warna alami, gradasi (\`<linearGradient>\`/\`<radialGradient>\`), bayangan, highlight, dan proporsi yang akurat sesuai subjek "${userMessage}".
-   - Jika memakai \`<html>\`, pastikan canvas/svg responsif di tengah (width 100%, height auto / max-width rapi, background bersih/transparan bila tidak diminta latar).
-2. **Jika objek cocok digambar langsung di kanvas chart** (atau pengguna eksplisit meminta "di chart" / "pakai kuas"):
-   - Gambar di AREA KOSONG KANVAS di sebelah kanan candle (bar positif ${bLeft} s.d. ${bRight}) — JANGAN tumpang tindih dengan candle! Kamera otomatis menyingkirkan candle ke kiri.
-   - Sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight}.
-   - Sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
-   - Keluarkan tepat 1 blok \`\`\`chart-draw [...]\`\`\` memakai alat native ("polyline", "curve", "double_curve", "arc", "circle", "ellipse", "triangle", "rectangle" dengan "extendRight":false, "path") dan/atau **"tool": "brush"** berlapis ("width": 1–24, "opacity": 0.08–1.0, warna isi + arsiran/hatching + bayangan + highlight + kontur).
+KOORDINAT & ALAT GAMBAR KANVAS CHART:
+- Sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight}.
+- Sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
+- Jika tidak ada alat chart khusus yang cocok untuk subjek "${userMessage}", WAJIB gunakan **"tool": "brush"** berlapis ("width": 1–24, "opacity": 0.08–1.0, isi warna berlapis + arsiran/hatching + bayangan + highlight + kontur halus) dan/atau alat native ("polyline", "curve", "double_curve", "arc", "circle", "ellipse", "triangle", "rectangle" dengan "extendRight":false, "path").
 
-Hasilkan gambar murni "${userMessage}" dengan kualitas profesional, proporsi akurat, dan sesuai perintah!`;
+Hasilkan gambar murni "${userMessage}" langsung di kanvas chart dengan kualitas profesional, proporsi akurat, dan sesuai perintah!`;
     }
 
     // Fast-path 2: General / trading code generation without refusal or bloated market context
