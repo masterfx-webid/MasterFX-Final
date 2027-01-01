@@ -430,23 +430,23 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
       ].join('\n')
     : '';
   return [
-    `ALAT GAMBAR CHART (WAJIB PAKAI SEMUA ALAT GAMBAR NATIVE APLIKASI AGAR BISA DIEDIT SATUAN):`,
+    `ALAT GAMBAR CHART (GUNAKAN ALAT NATIVE APLIKASI DULU; JIKA TIDAK ADA ALATNYA, BUAT KODE GAMBAR AI SENDIRI DI \`ai_sandbox\`):`,
     `- Pahami maksud trader & tata letak chart terlebih dahulu. JANGAN menggambar jika trader hanya menyapa, tanya menu/setting, berita, atau tidak butuh visual di chart.`,
-    `- Jika trader meminta analisa/mapping/gambar/tandai/setup/pola/ilustrasi apa pun di chart, keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
-    `- PRIORITAS UTAMA — ALAT GAMBAR RESMI (6 KATEGORI MENU, 100% BISA DIKLIK/DIGESER/DI-RESIZE/DIEDIT SATUAN SETELAH SELESAI!):`,
+    `- Jika trader meminta analisa/mapping/gambar/tandai/setup/pola/diagram/ilustrasi apa pun di chart, keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
+    `- PRIORITAS 1 — ALAT GAMBAR NATIVE APLIKASI (6 KATEGORI MENU, 100% BISA DIKLIK/DIGESER/DI-RESIZE/DIEDIT SATUAN SETELAH SELESAI!):`,
     `  1) TREN & STRUKTUR: \`trendline\`, \`ray\`, \`info_line\`, \`extended_line\`, \`trend_angle\`, \`horizontal\`, \`horizontal_ray\` (BOS/CHoCH/MSS/BSL/SSL 2-titik bounded \`"extendRight":false\`), \`vertical\`, \`cross_line\`, \`parallel_channel\`, \`regression_trend\`, \`flat_top_bottom\`, \`disjoint_channel\`, \`pitchfork\`, \`schiff_pitchfork\`, \`modified_schiff_pitchfork\`, \`inside_pitchfork\`.`,
     `  2) GANN & FIBONACCI: \`fib_retracement\` (swing asal ke ujung leg + OTE 0.618-0.786), \`fib_extension\`, \`fib_channel\`, \`fib_timezone\`, \`fib_speed_fan\`, \`fib_trend_time\`, \`fib_circles\`, \`fib_spiral\`, \`fib_arcs\`, \`fib_wedge\`, \`pitchfan\`, \`gann_box\`, \`gann_square_fixed\`, \`gann_square\`, \`gann_fan\`.`,
     `  3) MOTIF & WAVE: \`xabcd\`, \`cypher\`, \`abcd\`, \`three_drives\`, \`head_shoulders\`, \`triangle_pattern\`, \`elliott_impulse\`, \`elliott_correction\`, \`elliott_triangle\`, \`elliott_double_combo\`, \`elliott_triple_combo\`, \`cyclic_lines\`, \`time_cycles\`, \`sine_line\`.`,
     `  4) PROYEKSI & PENGUKURAN: \`long_position\` / \`short_position\` (Box Risk:Reward interaktif Entry/TP/SL!), \`forecast\`, \`bars_pattern\`, \`ghost_feed\`, \`projection\`, \`anchored_vwap\`, \`fixed_range_vp\`, \`anchored_vp\`, \`price_range\`, \`date_range\`, \`date_price_range\`.`,
     `  5) GEOMETRIS & ZONA: \`rectangle\` (OB, FVG, IFVG, Supply/Demand, POI, PRZ, Dealing Range — \`"showBorder":false,"fillOpacity":0.10-0.14\`), \`rotated_rectangle\`, \`circle\`, \`ellipse\`, \`triangle\`, \`arc\`, \`curve\`, \`double_curve\`, \`polyline\` (swing zig-zag HH/HL/LH/LL), \`path\`, \`arrow\`, \`arrow_marker\`, \`arrow_up\`, \`arrow_down\`, \`brush\`, \`highlighter\`.`,
     `  6) ANOTASI: \`text\` (label polos HH/HL/LH/LL/BSL/SSL di luar wick), \`anchored_text\`, \`note\`, \`price_note\`, \`pin\`, \`callout\`, \`comment\`, \`price_label\`, \`signpost\`, \`flag\`, \`table\` (maks 3 baris ringkas di \`"position":"bottom-left"\`).`,
-    `- PENTING: JANGAN membungkus mapping trading ke dalam 1 objek \`ai_sandbox\` besar! Emit setiap elemen sebagai OBJEK NATIVE TERPISAH (mis. 1 \`polyline\` untuk swing, beberapa \`horizontal_ray\` untuk BOS/CHoCH/BSL/SSL, \`rectangle\` untuk tiap OB/FVG/Supply/Demand, \`fib_retracement\` untuk OTE, \`parallel_channel\` / \`trendline\` untuk struktur, \`arrow\` untuk proyeksi pergerakan, \`text\`/\`callout\`/\`price_label\` untuk tiap titik penting, dan \`long_position\`/\`short_position\` bila ada setup entry/TP/SL/RR!) agar setiap objek bisa dianimasikan bertahap seperti mapping manual DAN bisa diedit satu per satu oleh trader.`,
+    `- Emit setiap elemen trading standar sebagai OBJEK NATIVE TERPISAH agar bisa dianimasikan bertahap seperti mapping manual DAN bisa diedit satu per satu oleh trader.`,
+    `- PRIORITAS 2 — KODE GAMBAR KUSTOM AI (\`"tool":"ai_sandbox"\`) JIKA ALAT NATIVE TIDAK TERSEDIA: Jika visual, struktur, zona bermidline, diagram, kurva halus, badge khusus, atau ilustrasi bebas yang diminta TIDAK memiliki alat 1:1 di daftar 6 kategori di atas, WAJIB buat kode gambar kustommu sendiri memakai \`"tool":"ai_sandbox"\` dengan array \`"shapes"\` (\`"polygon"\`, \`"polyline"\`, \`"rect"\`, \`"zone"\`, \`"level"\`, \`"line"\`, \`"ray"\`, \`"arrow"\`, \`"circle"\`, \`"ellipse"\`, \`"text"\`, \`"badge"\`, \`"callout"\`, \`"smooth":true\`, \`"midline":true\`, warna hex nyata, \`"fillOpacity"\`).`,
     `- ATURAN BOX R:R & KERAPIAN LAYAR:`,
-    `  * BOX R:R (\`long_position\`/\`short_position\`): Selalu sertakan bila trader meminta analisa setup/entry/sinyal/peluang/RR/TP-SL. Gunakan \`"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true,"posFontSize":8\` dengan \`"bar1"\` rapi sedikit di kanan harga live agar tidak menumpuk OB/FVG.`,
-    `  * URUTAN MAPPING LOGIS: (1) Kanal/Tren/Struktur/Polyline → (2) Level BOS/CHoCH/BSL/SSL/S&R → (3) Kotak OB/FVG/Supply/Demand → (4) Fib/Pattern/Gann → (5) Panah Proyeksi → (6) Label/Anotasi → (7) Box RR terakhir.`,
+    `  * BOX R:R (\`long_position\`/\`short_position\`): Sertakan bila trader meminta analisa setup/entry/sinyal/peluang/RR/TP-SL. Gunakan \`"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true,"posFontSize":8\` dengan \`"bar1"\` rapi sedikit di kanan harga live agar tidak menumpuk zona.`,
+    `  * URUTAN MAPPING LOGIS: (1) Kanal/Tren/Struktur/Polyline → (2) Level BOS/CHoCH/BSL/SSL/S&R → (3) Kotak Supply/Demand/OB/FVG → (4) Fib/Pattern/Gann → (5) Panah Proyeksi → (6) Label/Anotasi → (7) Box RR terakhir.`,
     `  * TANPA TABEL MENUTUPI HEADER: Jangan menaruh \`table\` di \`top-left\`. Gunakan \`"position":"bottom-left"\` maks 3 baris ringkas bila diperlukan.`,
-    `  * HIERARKI LABEL & AKURASI: Label singkat 1-3 kata (\`"fontSize":8-9\`). WAJIB pakai harga eksak, \`"time1"\` (unix detik asli), dan/atau \`"bar1"\` dari data Full-History M1–W1 di atas! Semua garis tipis \`"width":1\`. Zona historis ter-mitigasi & break struktur wajib \`"extendRight":false\`.`,
-    `- \`ai_sandbox\` HANYA UNTUK GAMBAR BEBAS/KREATIF NON-TRADING: Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, diagram bebas), LANGSUNG gambar di kanvas chart memakai \`ai_sandbox\` (\`"polygon"\`, \`"polyline"\`, \`"rect"\`, \`"circle"\`, \`"ellipse"\`, \`"line"\`, \`"text"\`, \`"smooth":true\`, warna hex nyata, \`"fillOpacity":0.45-0.95\`) dan/atau alat resmi.`,
+    `  * HIERARKI LABEL & AKURASI: Label singkat 1-3 kata (\`"fontSize":8-9\`). WAJIB pakai harga eksak, \`"time1"\` (unix detik asli), dan/atau \`"bar1"\` dari data OHLCV mentah di atas! Semua garis tipis \`"width":1\`. Zona historis ter-mitigasi & break struktur wajib \`"extendRight":false\`.`,
     editHint,
   ]
     .filter(Boolean)
@@ -2511,16 +2511,27 @@ function unpackSandboxTradingShapesToEditableStrokes(
     return [stroke];
   }
 
+  // Preserve `ai_sandbox` intact when the AI wrote custom drawing code using primitives
+  // that have NO 1:1 native editable app tool (polygon, midline, smooth curve, badge).
+  const hasCustomAiCodePrimitive = stroke.sandboxShapes.some(
+    (sh) =>
+      sh.kind === 'polygon' ||
+      sh.kind === 'badge' ||
+      sh.midline === true ||
+      sh.smooth === true
+  );
+  if (hasCustomAiCodePrimitive) {
+    return [stroke];
+  }
+
+  // Otherwise unpack simple 1:1 trading primitives into individual editable native PenStrokes.
   const hasTradingLabel = stroke.sandboxShapes.some(
     (sh) =>
       TRADING_SANDBOX_LABEL_RE.test(sh.label || '') ||
       TRADING_SANDBOX_LABEL_RE.test(sh.sublabel || '')
   ) || TRADING_SANDBOX_LABEL_RE.test(stroke.labelText || '');
 
-  // Check whether it is mostly decorative polygons/art (keep as single creative illustration)
-  const polygonCount = stroke.sandboxShapes.filter((sh) => sh.kind === 'polygon').length;
-  const isCreativeArt = polygonCount >= 2 && !hasTradingLabel;
-  if (!hasTradingLabel || isCreativeArt) {
+  if (!hasTradingLabel) {
     return [stroke];
   }
 
