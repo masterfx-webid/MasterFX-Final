@@ -184,12 +184,34 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       setAiEngineCfg({ ...aiConfigService.getState() });
     });
   }, []);
-  const activeXemaruxModelObj = Array.isArray(aiEngineCfg.xemaruxModels)
-    ? aiEngineCfg.xemaruxModels.find((m) => m.id === aiEngineCfg.xemaruxModel)
+  const isZrouter = aiEngineCfg.provider === 'zrouter';
+  const activeProviderLabel = isZrouter ? 'ZRouter' : 'XemaruX';
+  const activeModelsList = isZrouter
+    ? aiEngineCfg.zrouterModels || []
+    : aiEngineCfg.xemaruxModels || [];
+  const activeSelectedModelId = isZrouter
+    ? aiEngineCfg.zrouterModel
+    : aiEngineCfg.xemaruxModel;
+  const activeModelObj = Array.isArray(activeModelsList)
+    ? activeModelsList.find((m) => m.id === activeSelectedModelId)
     : undefined;
-  const activeXemaruxModelName =
-    activeXemaruxModelObj?.name || aiEngineCfg.xemaruxModel || 'XemaruX AI';
-  const xemaruxBalanceShort = (() => {
+  const activeModelName =
+    activeModelObj?.name || activeSelectedModelId || `${activeProviderLabel} AI`;
+  const activeBalanceShort = (() => {
+    if (isZrouter) {
+      const acc = aiEngineCfg.zrouterAccount;
+      if (!acc) return null;
+      if (typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd) && acc.balanceUsd > 0) {
+        return `$${acc.balanceUsd.toFixed(2)}`;
+      }
+      if (typeof acc.tokens === 'number' && Number.isFinite(acc.tokens)) {
+        return `${formatXemaruxTokens(acc.tokens)} token`;
+      }
+      if (typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd)) {
+        return `$${acc.balanceUsd.toFixed(2)}`;
+      }
+      return null;
+    }
     const acc = aiEngineCfg.xemaruxAccount;
     if (!acc) return null;
     if (typeof acc.tokens === 'number' && Number.isFinite(acc.tokens)) {
@@ -203,7 +225,20 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     }
     return null;
   })();
-  const xemaruxBalancePill = (() => {
+  const activeBalancePill = (() => {
+    if (isZrouter) {
+      const acc = aiEngineCfg.zrouterAccount;
+      if (!acc) return null;
+      if (typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd) && acc.balanceUsd > 0) {
+        return `$${acc.balanceUsd.toFixed(2)}`;
+      }
+      if (typeof acc.tokens === 'number' && Number.isFinite(acc.tokens)) {
+        return formatXemaruxTokens(acc.tokens)
+          .replace(/\s*juta\b/i, ' jt')
+          .replace(/\s*ribu\b/i, ' rb');
+      }
+      return activeBalanceShort;
+    }
     const acc = aiEngineCfg.xemaruxAccount;
     if (!acc) return null;
     if (typeof acc.tokens === 'number' && Number.isFinite(acc.tokens)) {
@@ -211,9 +246,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         .replace(/\s*juta\b/i, ' jt')
         .replace(/\s*ribu\b/i, ' rb');
     }
-    return xemaruxBalanceShort;
+    return activeBalanceShort;
   })();
-  const isActiveModelOnline = Boolean(aiEngineCfg.xemaruxConnected);
+  const isActiveModelOnline = isZrouter
+    ? Boolean(aiEngineCfg.zrouterConnected)
+    : Boolean(aiEngineCfg.xemaruxConnected);
   const isActiveModelOffline = !isActiveModelOnline;
 
   // Track active symbol ID to detect pair switches immediately
@@ -1091,9 +1128,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       const targetSymbolCode = currentSymbol.code;
       const tfLabel = humanTf(undefined, granularity);
       const liveCfg = aiConfigService.getState();
-      const activeProviderName = 'xemarux';
-      const activeModelId = liveCfg.xemaruxModel || 'XemaruX AI';
-      const activeModelDisplay = activeXemaruxModelName;
+      const activeProviderName = liveCfg.provider === 'zrouter' ? 'zrouter' : 'xemarux';
+      const activeModelId =
+        activeProviderName === 'zrouter'
+          ? liveCfg.zrouterModel || 'ZRouter AI'
+          : liveCfg.xemaruxModel || 'XemaruX AI';
+      const activeModelDisplay = activeModelName;
 
       // Create a new trace run in the Terminal Sandbox
       const runId = `run-${Date.now()}-${reqId}`;
@@ -1564,7 +1604,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       newsHeadlines,
       upcomingEvents,
       activeTab,
-      activeXemaruxModelName,
+      activeModelName,
       setMessages,
       traderName,
       onApplyAiChartDrawings,
@@ -1704,6 +1744,19 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
     const ensureOnlineModel = async () => {
       const state = aiConfigService.getState();
+      if (state.provider === 'zrouter') {
+        if (state.zrouterConnected) {
+          const lastCheck = state.zrouterAccount?.checkedAt || 0;
+          if (!lastCheck || Date.now() - lastCheck > 30 * 1000) {
+            void aiConfigService.refreshZrouterStatus();
+          }
+          return;
+        }
+        if (!cancelled) {
+          void aiConfigService.restoreZrouterSession();
+        }
+        return;
+      }
       if (state.xemaruxConnected) {
         const lastCheck = state.xemaruxAccount?.checkedAt || 0;
         if (!lastCheck || Date.now() - lastCheck > 30 * 1000) {
@@ -2030,10 +2083,10 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     id="btn_active_ai_model_pill"
                     onClick={() => onOpenAiSettings?.()}
                     disabled={!onOpenAiSettings}
-                    title={`${activeXemaruxModelName} • ${
-                      aiEngineCfg.xemaruxConnected
-                        ? xemaruxBalanceShort || 'Terhubung'
-                        : 'Belum login XemaruX'
+                    title={`${activeModelName} • ${
+                      isActiveModelOnline
+                        ? activeBalanceShort || 'Terhubung'
+                        : `Belum login ${activeProviderLabel}`
                     }${onOpenAiSettings ? ' (Ketuk untuk ganti model)' : ''}`}
                     className={`h-7 px-2.5 sm:px-3 rounded-full fintech-chip text-[#131722] dark:text-[#e5e5e5] flex items-center gap-1.5 text-[10px] font-mono-num font-bold tracking-wide min-w-0 max-w-[92%] transition-colors ${
                       onOpenAiSettings ? 'cursor-pointer hover:border-[#ea580c]/50 active:scale-[0.98]' : 'cursor-default'
@@ -2053,19 +2106,19 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                       }`}
                     />
                     <AiBrandIcon
-                      brand={`${activeXemaruxModelObj?.id || 'xemarux'} ${activeXemaruxModelName} ${activeXemaruxModelObj?.vendor || ''}`}
+                      brand={`${activeModelObj?.id || (isZrouter ? 'zrouter' : 'xemarux')} ${activeModelName} ${activeModelObj?.vendor || ''}`}
                       className="w-3.5 h-3.5 shrink-0"
                     />
                     <span className="truncate min-w-0">
-                      {aiEngineCfg.xemaruxConnected
-                        ? activeXemaruxModelName
-                        : 'XemaruX · Login'}
+                      {isActiveModelOnline
+                        ? activeModelName
+                        : `${activeProviderLabel} · Login`}
                     </span>
-                    {aiEngineCfg.xemaruxConnected && xemaruxBalancePill && (
+                    {isActiveModelOnline && activeBalancePill && (
                       <>
                         <span aria-hidden="true" className="text-[#a3a3a3] dark:text-[#525252] shrink-0">·</span>
                         <span className="whitespace-nowrap shrink-0 text-[#ea580c] dark:text-[#fb923c]">
-                          {xemaruxBalancePill}
+                          {activeBalancePill}
                         </span>
                       </>
                     )}
@@ -2553,14 +2606,14 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                     onClick={() => setIsModelMenuOpen((open) => !open)}
                     aria-haspopup="listbox"
                     aria-expanded={isModelMenuOpen}
-                    title={`Ganti model AI (aktif: ${activeXemaruxModelName})`}
+                    title={`Ganti model AI (aktif: ${activeModelName})`}
                     className="h-[36px] px-2.5 -ml-1 rounded-full flex items-center gap-1.5 text-[12.5px] sm:text-[13px] font-medium text-[#525252] dark:text-[#b3b3b3] hover:text-[#131722] dark:hover:text-[#ffffff] hover:bg-[#f2f2f2] dark:hover:bg-[#2a2e39] transition-colors cursor-pointer max-w-[180px] sm:max-w-[220px]"
                   >
                     <AiBrandIcon
-                      brand={`${activeXemaruxModelObj?.id || 'xemarux'} ${activeXemaruxModelName} ${activeXemaruxModelObj?.vendor || ''}`}
+                      brand={`${activeModelObj?.id || (isZrouter ? 'zrouter' : 'xemarux')} ${activeModelName} ${activeModelObj?.vendor || ''}`}
                       className="w-3.5 h-3.5 shrink-0"
                     />
-                    <span className="truncate">{activeXemaruxModelName}</span>
+                    <span className="truncate">{activeModelName}</span>
                     <ChevronDown
                       className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
                         isModelMenuOpen ? 'rotate-180 text-[#ea580c] dark:text-[#fb923c]' : ''
@@ -2580,11 +2633,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                         className="absolute bottom-[calc(100%+10px)] left-0 w-[238px] sm:w-[260px] max-h-[260px] overflow-y-auto no-scrollbar rounded-2xl fintech-card border border-[#e5e5e5] dark:border-[#363a45] shadow-xl p-1.5 z-50"
                       >
                         <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                          Model XemaruX AI
+                          Model {activeProviderLabel} AI
                         </div>
-                        {(aiEngineCfg.xemaruxModels || []).length > 0 ? (
-                          (aiEngineCfg.xemaruxModels || []).map((model) => {
-                            const isSelected = aiEngineCfg.xemaruxModel === model.id;
+                        {activeModelsList.length > 0 ? (
+                          activeModelsList.map((model) => {
+                            const isSelected = activeSelectedModelId === model.id;
                             return (
                               <button
                                 key={model.id}
@@ -2592,7 +2645,11 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                 role="option"
                                 aria-selected={isSelected}
                                 onClick={() => {
-                                  aiConfigService.setXemaruxModel(model.id);
+                                  if (isZrouter) {
+                                    aiConfigService.setZrouterModel(model.id);
+                                  } else {
+                                    aiConfigService.setXemaruxModel(model.id);
+                                  }
                                   setIsModelMenuOpen(false);
                                 }}
                                 className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
@@ -2609,7 +2666,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                     />
                                     <span
                                       className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1e222d] ${
-                                        aiEngineCfg.xemaruxConnected
+                                        isActiveModelOnline
                                           ? 'bg-[#059669]'
                                           : 'bg-[#a3a3a3] dark:bg-[#525252]'
                                       }`}
@@ -2634,7 +2691,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                           })
                         ) : (
                           <div className="px-2.5 py-3 text-[11.5px] text-[#737373] dark:text-[#8a8a8a]">
-                            Belum ada model. Login XemaruX di Pengaturan AI.
+                            Belum ada model. Login {activeProviderLabel} di Pengaturan AI.
                           </div>
                         )}
                       </motion.div>

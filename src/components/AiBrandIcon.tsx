@@ -21,6 +21,7 @@ import {
 
 export type AiBrandKey =
   | 'xemarux'
+  | 'zrouter'
   | 'google'
   | 'openai'
   | 'anthropic'
@@ -65,6 +66,7 @@ export function resolveAiBrandKey(input?: string | null): AiBrandKey {
   if (!raw) return 'chat';
 
   if (raw === 'xemarux' || raw.includes('xemarux')) return 'xemarux';
+  if (raw === 'zrouter' || raw.includes('zrouter')) return 'zrouter';
   if (raw === 'all' || raw === 'semua') return 'all';
   if (raw === 'discount' || raw === 'diskon') return 'discount';
   if (raw === 'media' || raw === 'billing:media') return 'media';
@@ -153,6 +155,38 @@ export const XemaruxBrandIcon: React.FC<{ className?: string; inverted?: boolean
   );
 };
 
+export const ZrouterBrandIcon: React.FC<{ className?: string; inverted?: boolean }> = ({
+  className = 'w-4 h-4',
+  inverted = false,
+}) => {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 32 32"
+      fill="none"
+      className={`${className} shrink-0`}
+      aria-hidden="true"
+    >
+      <rect
+        width="32"
+        height="32"
+        rx="8"
+        fill="#0B0D11"
+        stroke={inverted ? 'rgba(255,255,255,0.28)' : 'none'}
+        strokeWidth={inverted ? '1.5' : '0'}
+      />
+      <path
+        d="M9 10H23L10 22H23"
+        stroke="#FB923C"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="22.5" cy="10" r="2" fill="#38BDF8" />
+    </svg>
+  );
+};
+
 export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   brand,
   className = 'w-4 h-4',
@@ -164,6 +198,8 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   switch (key) {
     case 'xemarux':
       return <XemaruxBrandIcon className={className} inverted={inverted} />;
+    case 'zrouter':
+      return <ZrouterBrandIcon className={className} inverted={inverted} />;
     case 'all':
       return <LayoutGrid className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
     case 'featured':

@@ -3,7 +3,7 @@ export function corsHeaders(contentType?: string, extraHeaders: Record<string, s
   const base: Record<string, string> = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS, HEAD',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, Range, Accept, x-journal-session-auth, x-vps-host, x-vps-port, x-vps-token, x-vps-userid, X-AI-Session, X-AI-Engine-Preference, X-MasterFX-AI-Provider, X-MasterFX-Model, X-Xemarux-Model, X-Xemarux-Session, Cache-Control, Pragma',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, Range, Accept, x-journal-session-auth, x-vps-host, x-vps-port, x-vps-token, x-vps-userid, X-AI-Session, X-AI-Engine-Preference, X-MasterFX-AI-Provider, X-MasterFX-Model, X-Xemarux-Model, X-Xemarux-Session, X-Zrouter-Model, X-Zrouter-Session, Cache-Control, Pragma',
     'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Content-Type, X-Cache, x-journal-mtapi-id',
   };
   if (contentType) {

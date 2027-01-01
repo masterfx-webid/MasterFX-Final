@@ -39,6 +39,9 @@ import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
   XemaruxAccountInfo,
+  ZrouterAccountInfo,
+  ZROUTER_DEFAULT_MODEL,
+  XEMARUX_DEFAULT_MODEL,
 } from './aiConfigService';
 import {
   buildAiChartDrawPromptInstruction,
@@ -200,7 +203,7 @@ export function humanTf(tfStr?: string, defaultGranularity?: number): string {
 
 export interface AiChatResponse {
   status: boolean;
-  engine?: 'xemarux';
+  engine?: 'xemarux' | 'zrouter';
   provider: string;
   service?: string;
   model?: string;
@@ -217,6 +220,7 @@ export interface AiChatResponse {
   fallbackFrom?: string;
   fromCache?: boolean;
   xemaruxAccount?: XemaruxAccountInfo | null;
+  zrouterAccount?: ZrouterAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
 }
 
@@ -3018,16 +3022,22 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     }
 
     let currentCfg = aiConfigService.getState();
-    const activeProvider = 'xemarux' as const;
+    const activeProvider: 'xemarux' | 'zrouter' =
+      currentCfg.provider === 'zrouter' ? 'zrouter' : 'xemarux';
+    const isZrouter = activeProvider === 'zrouter';
+    const providerLabel = isZrouter ? 'ZRouter' : 'XemaruX';
 
     // Ensure session state is restored before failing, respecting abort signal
-    if (!currentCfg.xemaruxConnected) {
+    if (isZrouter ? !currentCfg.zrouterConnected : !currentCfg.xemaruxConnected) {
       emit({
         stage: 'SESSION',
         level: 'info',
-        message: 'Memverifikasi sesi XemaruX...',
+        message: `Memverifikasi sesi ${providerLabel}...`,
       });
-      await raceWithAbort(aiConfigService.restoreXemaruxSession(), signal);
+      await raceWithAbort(
+        isZrouter ? aiConfigService.restoreZrouterSession() : aiConfigService.restoreXemaruxSession(),
+        signal
+      );
       currentCfg = aiConfigService.getState();
     }
 
@@ -3035,13 +3045,15 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       throw createAbortError();
     }
 
-    if (!currentCfg.xemaruxConnected) {
+    if (isZrouter ? !currentCfg.zrouterConnected : !currentCfg.xemaruxConnected) {
       throw new Error(
-        'Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key XemaruX Anda.'
+        `Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key ${providerLabel} Anda.`
       );
     }
 
-    const selectedModel = (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-4.5';
+    const selectedModel = isZrouter
+      ? (currentCfg.zrouterModel || '').trim() || ZROUTER_DEFAULT_MODEL
+      : (currentCfg.xemaruxModel || '').trim() || XEMARUX_DEFAULT_MODEL;
     const existingCount = Array.isArray(context.existingDrawings) ? context.existingDrawings.length : 0;
     const isFollowUpChartAction =
       isExplicitChartEditRequest(userMessage) ||
@@ -3087,7 +3099,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       throw createAbortError();
     }
 
-    const providerLabel = 'XemaruX';
     const controller = new AbortController();
     const onParentAbort = () => controller.abort();
     if (signal) {
@@ -3120,7 +3131,8 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           userMessage: userMessage.trim(),
           analysisType: activeProvider,
           aiProvider: activeProvider,
-          xemaruxModel: selectedModel,
+          xemaruxModel: isZrouter ? currentCfg.xemaruxModel : selectedModel,
+          zrouterModel: isZrouter ? selectedModel : currentCfg.zrouterModel,
           stream: true,
         }),
         signal: controller.signal,
@@ -3218,7 +3230,11 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
         if ((seenError || streamErrMessage) && data?.status !== true) {
           if (streamErrStatus === 401) {
-            void aiConfigService.refreshXemaruxStatus();
+            if (isZrouter) {
+              void aiConfigService.refreshZrouterStatus();
+            } else {
+              void aiConfigService.refreshXemaruxStatus();
+            }
           }
           throw new Error(
             streamErrMessage ||
@@ -3258,7 +3274,8 @@ ${buildAiChartDrawPromptInstruction(true)}`;
             userMessage: userMessage.trim(),
             analysisType: activeProvider,
             aiProvider: activeProvider,
-            xemaruxModel: selectedModel,
+            xemaruxModel: isZrouter ? currentCfg.xemaruxModel : selectedModel,
+            zrouterModel: isZrouter ? selectedModel : currentCfg.zrouterModel,
             stream: false,
           }),
           signal: controller.signal,
@@ -3270,13 +3287,19 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
       if (!effectiveOk || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
         if (effectiveStatus === 401) {
-          void aiConfigService.refreshXemaruxStatus();
+          if (isZrouter) {
+            void aiConfigService.refreshZrouterStatus();
+          } else {
+            void aiConfigService.refreshXemaruxStatus();
+          }
         }
         throw new Error(
           data?.error ||
             data?.message ||
             (effectiveStatus === 402
-              ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
+              ? isZrouter
+                ? 'Saldo PAYG / kuota Token Plan ZRouter habis. Silakan top up di zrouter.dev.'
+                : 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
               : effectiveStatus === 401
                 ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
                 : sseClosedPrematurely
@@ -3381,23 +3404,42 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         throw new Error(`Respon ${providerLabel} AI tidak valid atau terlalu singkat.`);
       }
 
-      aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
-      aiConfigService.recordXemaruxCompletionMetadata({
-        model: resolvedModel,
-        latencyMs,
-        switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
-      });
-      const account: XemaruxAccountInfo | null = data?.xemaruxAccount || null;
-      if (account) {
-        aiConfigService.applyXemaruxAccount(account);
-      }
-      // Always refresh live account usage in background without delaying chart drawing
-      void aiConfigService.refreshXemaruxStatus();
+      const resolvedProvider: 'xemarux' | 'zrouter' =
+        data?.provider === 'zrouter' || isZrouter ? 'zrouter' : 'xemarux';
+      let xemaruxAccount: XemaruxAccountInfo | null = null;
+      let zrouterAccount: ZrouterAccountInfo | null = null;
 
-      const xrxSuccess: AiChatResponse = {
+      if (resolvedProvider === 'zrouter') {
+        aiConfigService.applyZrouterSessionToken(data?.zrouterSessionToken);
+        aiConfigService.recordZrouterCompletionMetadata({
+          model: resolvedModel,
+          latencyMs,
+          switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
+        });
+        zrouterAccount = data?.zrouterAccount || null;
+        if (zrouterAccount) {
+          aiConfigService.applyZrouterAccount(zrouterAccount);
+        }
+        void aiConfigService.refreshZrouterStatus();
+      } else {
+        aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
+        aiConfigService.recordXemaruxCompletionMetadata({
+          model: resolvedModel,
+          latencyMs,
+          switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
+        });
+        xemaruxAccount = data?.xemaruxAccount || null;
+        if (xemaruxAccount) {
+          aiConfigService.applyXemaruxAccount(xemaruxAccount);
+        }
+        // Always refresh live account usage in background without delaying chart drawing
+        void aiConfigService.refreshXemaruxStatus();
+      }
+
+      const aiSuccess: AiChatResponse = {
         status: true,
-        engine: 'xemarux',
-        provider: 'xemarux',
+        engine: resolvedProvider,
+        provider: resolvedProvider,
         service: data.service || `Mentor Trading MasterFX (${data.modelName || resolvedModel})`,
         model: resolvedModel,
         modelName: data.modelName || resolvedModel,
@@ -3408,11 +3450,11 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         usage: { promptTokens, completionTokens },
         fallbackFrom: data.fallbackFrom ? String(data.fallbackFrom) : undefined,
         fromCache: false,
-        xemaruxAccount: account,
+        ...(resolvedProvider === 'zrouter' ? { zrouterAccount } : { xemaruxAccount }),
         chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
       };
-      aiResponseCache.set(cacheKey, { data: xrxSuccess, time: Date.now() });
-      return xrxSuccess;
+      aiResponseCache.set(cacheKey, { data: aiSuccess, time: Date.now() });
+      return aiSuccess;
     } finally {
       if (signal) {
         signal.removeEventListener('abort', onParentAbort);

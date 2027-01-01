@@ -38,6 +38,14 @@ import {
   handleXemaruxUsage,
 } from './routes/xemarux';
 import {
+  handleZrouterModels,
+  handleZrouterLogin,
+  handleZrouterStatus,
+  handleZrouterLogout,
+  handleZrouterCheckModel,
+  handleZrouterUsage,
+} from './routes/zrouter';
+import {
   handleGetSocialLinks,
   handleUpdateSocialLinks,
   handleCreateSocialLink,
@@ -119,6 +127,7 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
   if (method === 'OPTIONS') {
     if (
       pathname.startsWith('/api/ai/xemarux/') ||
+      pathname.startsWith('/api/ai/zrouter/') ||
       pathname === '/api/ai/chat'
     ) {
       return new Response(null, {
@@ -378,7 +387,27 @@ export async function routeRequest(req: Request, env?: Env, ctx?: ExecutionConte
     return handleXemaruxUsage(req, url, env);
   }
 
-  // Unified Active AI Chat Endpoint (XemaruX)
+  // ZRouter AI Proxy & Session Routes
+  if (pathname === '/api/ai/zrouter/models') {
+    return handleZrouterModels(req, url, env);
+  }
+  if (pathname === '/api/ai/zrouter/login' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleZrouterLogin(req, env);
+  }
+  if (pathname === '/api/ai/zrouter/status' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleZrouterStatus(req, env);
+  }
+  if (pathname === '/api/ai/zrouter/logout' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleZrouterLogout(req, env);
+  }
+  if (pathname === '/api/ai/zrouter/check-model' && (method === 'POST' || method === 'OPTIONS')) {
+    return handleZrouterCheckModel(req, env);
+  }
+  if (pathname === '/api/ai/zrouter/usage' && (method === 'GET' || method === 'OPTIONS')) {
+    return handleZrouterUsage(req, url, env);
+  }
+
+  // Unified Active AI Chat Endpoint (XemaruX & ZRouter)
   if (pathname === '/api/ai/chat') {
     return handleAiChat(req, url, env);
   }
