@@ -3,6 +3,7 @@ import { Env } from '../types';
 import { generateWithXemarux } from './xemarux';
 import {
   fetchLiveStrategyReferences,
+  isNonTradingVisualRequest,
   shouldRunLiveStrategyResearch,
   type LiveStrategyResearchResult,
 } from '../services/liveStrategyScraper';
@@ -359,6 +360,8 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     }
 
     const researchTarget = userMessage || prompt.slice(0, 400);
+    const isVisualDeepSearch = isNonTradingVisualRequest(researchTarget);
+    const researchTimeoutMs = isVisualDeepSearch ? 7500 : 4500;
 
     const runBoundedLiveResearch = async (
       onProgress?: (prog: { phase: string; message: string; detail?: string }) => void
@@ -371,7 +374,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
             () => null
           ),
           new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), 4500);
+            timer = setTimeout(() => resolve(null), researchTimeoutMs);
           }),
         ]);
       } catch {
@@ -451,8 +454,12 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   stage: 'WEB',
                   level: 'info',
                   replaceKey: 'live-web-research',
-                  message: 'Mencari sumber web baru secara live...',
-                  detail: 'Memindai halaman publik, ide chart, blog independen & repositori strategi',
+                  message: isVisualDeepSearch
+                    ? 'Deep search referensi visual dari berbagai sumber...'
+                    : 'Mencari sumber web baru secara live...',
+                  detail: isVisualDeepSearch
+                    ? 'Memindai Wikipedia (ID/EN), Wikimedia Commons, DuckDuckGo & pencarian web'
+                    : 'Memindai halaman publik, ide chart, blog independen & repositori strategi',
                 });
                 liveResearch = await runBoundedLiveResearch((prog) => {
                   if (prog.phase === 'done') return;

@@ -49,6 +49,7 @@ import {
   extractAndStripAiChartDrawBlocks,
   isExplicitChartDrawRequest,
   isExplicitChartEditRequest,
+  isNonTradingDrawRequest,
   stripAiChartDrawBlocks,
   type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
@@ -2756,7 +2757,7 @@ ${statsStr}`;
 
 IDENTITAS & ATURAN WAJIB:
 Anda adalah MENTOR TRADING MASTERFX senior Indonesia yang serba bisa & kreatif (BUKAN bot kaku). Gunakan panggilan "${traderCallName}" secara natural (tidak harus selalu di kata pertama setiap jawaban). Jawab dalam BAHASA INDONESIA mengalir & nyaman dibaca maupun untuk suara TTS.
-- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK & DILARANG MENAMBAH PRESET): Gambar 100% HANYA objek/konsep yang diminta pengguna — DILARANG menambahkan latar, pemandangan, langit, matahari, gunung, bangunan, atau hiasan apa pun yang tidak diperintahkan! Jika tidak ada alat gambar native yang sesuai untuk objek yang diminta, WAJIB gunakan alat "brush" (kuas) secara profesional dengan lapisan warna harmonis, arsiran/hatching terarah, transparansi ("opacity": 0.08–1.0), variasi ketebalan ("width": 1–24), bayangan, highlight, dan kontur halus. JANGAN mengganti perintah gambar dengan output kode (HTML/SVG/JS/dll.) kecuali pengguna secara eksplisit meminta kode program!
+- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK & DILARANG MENAMBAH PRESET): Gambar 100% HANYA objek/konsep yang diminta pengguna — DILARANG menambahkan latar, pemandangan, langit, matahari, gunung, bangunan, atau hiasan apa pun yang tidak diperintahkan! Jika tidak ada alat gambar chart yang sesuai atau kurang presisi untuk objek yang diminta, WAJIB buat kode HTML/SVG/JS/Canvas lengkap yang mandiri (blok \`\`\`html, \`\`\`svg, atau \`\`\`javascript) agar gambar sesuai perintah; jika alat gambar chart (termasuk "brush" berlapis dengan "opacity": 0.08–1.0 dan "width": 1–24) cocok dan akurat, gambar di area kosong kanvas lewat \`\`\`chart-draw [...]\`\`\`.
 - Gunakan DATA REAL-TIME TERMINAL di bawah ini sebagai fakta akurat, pilih hanya data yang relevan dengan pertanyaan (jangan membeberkan semua angka bila tidak ditanyakan).
 ${intentRule}
 ${antiRepetitionRule}
@@ -2833,16 +2834,16 @@ ${appMenuGuideSection}`;
     const isChartDrawOrEdit =
       isExplicitChartDrawRequest(userMessage) || isExplicitChartEditRequest(userMessage);
     const isCreativeDrawRequest =
-      isExplicitChartDrawRequest(userMessage) && !isGeneralCodeRequest && !hasTradingContextWords;
+      !isGeneralCodeRequest && isNonTradingDrawRequest(userMessage);
     const isPureChartEdit =
       isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage) && hasExistingDrawings;
 
-    // Fast-path 1: Freehand / custom object drawing directly on the chart canvas (zero hardcoded presets!)
+    // Fast-path 1: Freehand / custom object drawing directly on EMPTY chart canvas (away from candles, zero hardcoded presets!)
     if (isCreativeDrawRequest) {
-      const bounds = buildCreativeDrawCanvasBounds(candles, dec);
-      const bLeft = bounds ? bounds.barLeft : -44;
-      const bRight = bounds ? bounds.barRight : -4;
-      const bCenter = bounds ? bounds.barCenter : -24;
+      const bounds = buildCreativeDrawCanvasBounds(candles, dec, { avoidCandles: true });
+      const bLeft = bounds ? bounds.barLeft : 8;
+      const bRight = bounds ? bounds.barRight : 46;
+      const bCenter = bounds ? bounds.barCenter : 27;
       const pBottom = bounds ? bounds.priceBottom : Number((effectiveLivePrice * 0.996).toFixed(dec));
       const pTop = bounds ? bounds.priceTop : Number((effectiveLivePrice * 1.004).toFixed(dec));
       const pMid = bounds ? bounds.priceCenter : Number(effectiveLivePrice.toFixed(dec));
@@ -2850,31 +2851,28 @@ ${appMenuGuideSection}`;
       const reservedHist =
         historySection.length > 1600 ? `\n...${historySection.slice(-1595)}` : historySection;
 
-      return `TUGAS GAMBAR LANGSUNG DI KANVAS CHART (${symCode} ${tfLabel}):
+      return `TUGAS GAMBAR SESUAI PERINTAH (AREA KOSONG KANVAS ATAU KODE HTML/SVG/JS/CANVAS):
 Permintaan ${traderCallName}: "${userMessage}"${reservedHist}
 
 ATURAN WAJIB (100% SESUAI PERINTAH — TANPA PRESET BAWAAN!):
-- Gambar HANYA objek/subjek yang tertulis di permintaan "${userMessage}" secara presisi, proporsional, dan rapi langsung di atas kanvas chart.
-- DILARANG keras menambahkan elemen latar atau hiasan yang TIDAK diminta (mis. kotak background, langit, matahari, awan, gunung, tanah, rumput, bangunan, pohon, atau bingkai tambahan)!
-- DILARANG menulis kode (HTML, SVG, CSS, JS, dll.) dan DILARANG membuat ASCII art teks — langsung gambar di chart lewat tepat 1 blok \`\`\`chart-draw [...]\`\`\`.
-- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.
+- Gambar HANYA objek/subjek yang tertulis di permintaan "${userMessage}" secara presisi, proporsional, dan rapi.
+- Jika tersedia blok <live_web_references> (hasil deep search dari Wikipedia/Wikimedia Commons/DuckDuckGo/Web), pelajari detail fisik, siluet, anatomi/struktur bagian, warna asli, tekstur, dan proporsinya agar hasil gambar 100% akurat sesuai dunia nyata.
+- DILARANG keras menambahkan elemen latar atau hiasan yang TIDAK diminta (mis. kotak background penuh, langit, matahari, awan, gunung, tanah, rumput, bangunan, pohon, atau bingkai tambahan)!
+- DILARANG menolak dengan alasan "hanya mentor trading" atau "tidak bisa menggambar"!
+- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu pilih metode gambar terbaik di bawah:
 
-KOORDINAT KANVAS CHART YANG TERLIHAT SAAT INI (pusatkan gambar di dalam rentang ini):
-- Sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight}.
-- Sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
+PILIHAN METODE GAMBAR (UTAMAKAN HASIL YANG PALING AKURAT SESUAI PERINTAH):
+1. **Jika TIDAK ada alat gambar chart yang cocok / objek butuh detail kompleks** (mis. ilustrasi, hewan, karakter, kendaraan, potret, produk, logo detail):
+   - WAJIB buat kode **HTML/SVG/JS/Canvas** lengkap, bersih, mandiri (self-contained, tanpa dependensi eksternal) dalam **1 blok** \`\`\`html ... \`\`\` (boleh berisi \`<svg>\` detail atau \`<canvas>\` dengan script JS) atau \`\`\`svg ... \`\`\`.
+   - Gunakan warna alami, gradasi (\`<linearGradient>\`/\`<radialGradient>\`), bayangan, highlight, dan proporsi yang akurat sesuai subjek "${userMessage}".
+   - Jika memakai \`<html>\`, pastikan canvas/svg responsif di tengah (width 100%, height auto / max-width rapi, background bersih/transparan bila tidak diminta latar).
+2. **Jika objek cocok digambar langsung di kanvas chart** (atau pengguna eksplisit meminta "di chart" / "pakai kuas"):
+   - Gambar di AREA KOSONG KANVAS di sebelah kanan candle (bar positif ${bLeft} s.d. ${bRight}) — JANGAN tumpang tindih dengan candle! Kamera otomatis menyingkirkan candle ke kiri.
+   - Sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight}.
+   - Sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
+   - Keluarkan tepat 1 blok \`\`\`chart-draw [...]\`\`\` memakai alat native ("polyline", "curve", "double_curve", "arc", "circle", "ellipse", "triangle", "rectangle" dengan "extendRight":false, "path") dan/atau **"tool": "brush"** berlapis ("width": 1–24, "opacity": 0.08–1.0, warna isi + arsiran/hatching + bayangan + highlight + kontur).
 
-PEMILIHAN ALAT GAMBAR (UTAMAKAN ALAT KUAS JIKA TIDAK ADA ALAT NATIVE YANG SESUAI):
-1. Jika tidak ada alat native yang cocok secara langsung untuk objek "${userMessage}", WAJIB gunakan **"tool": "brush"** (kuas profesional) dengan teknik melukis berlapis:
-   - Lapisan dasar/warna isi: goresan kuas lebar semi-transparan ("width": 8–22, "opacity": 0.14–0.42, warna hex alami yang sesuai objek).
-   - Lapisan bayangan & arsiran/hatching: deretan goresan sejajar/silang rapat ("width": 1–3, "opacity": 0.28–0.65, nada lebih gelap untuk memberi volume 3D & kedalaman).
-   - Lapisan midtone & gradasi: sapuan kuas menengah ("width": 4–10, "opacity": 0.25–0.55) menyatukan transisi warna.
-   - Lapisan highlight/cahaya: goresan tipis warna terang ("width": 1.2–4, "opacity": 0.45–0.85) pada sisi yang terkena cahaya.
-   - Lapisan garis kontur/detail akhir: goresan tajam halus ("width": 1–3, "opacity": 0.85–1.0) membentuk siluet & detail khas objek.
-   - Setiap elemen "brush" memakai format: {"tool":"brush","color":"#hex","width":number,"opacity":number,"pts":[{"bar":...,"price":...},{"bar":...,"price":...},...]}.
-   - Boleh menyusun puluhan hingga 200+ goresan "brush" teratur dari belakang ke depan agar hasil terlihat artistik, halus, & profesional!
-2. Boleh memadukan alat native bila memang presisi & relevan dengan objek yang diminta: "polyline", "curve", "double_curve", "arc", "circle", "ellipse", "triangle", "rectangle" (wajib "extendRight":false), "path".
-
-Susun komposisi goresan kuas dan/atau bentuk yang murni menggambarkan "${userMessage}" dengan palet warna harmonis, proporsi akurat, serta arsiran dan kontras profesional!`;
+Hasilkan gambar murni "${userMessage}" dengan kualitas profesional, proporsi akurat, dan sesuai perintah!`;
     }
 
     // Fast-path 2: General / trading code generation without refusal or bloated market context

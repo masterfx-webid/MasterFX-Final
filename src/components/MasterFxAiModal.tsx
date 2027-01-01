@@ -56,6 +56,7 @@ import {
   buildAiChartPenStrokes,
   hasDestructiveDrawingCommands,
   isExplicitChartEditRequest,
+  isNonTradingDrawRequest,
   parseDirectDrawingEditFromUserMessage,
   resolveAiCandleThemePalette,
   stripAiChartDrawBlocks,
@@ -1344,6 +1345,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             isDarkTheme: activeCandleTheme.isDark,
             candleTheme: activeCandleTheme,
             existingStrokes: existingPenStrokes,
+            avoidCandles: isNonTradingDrawRequest(query),
           });
 
           if (chartDrawResult.strokes.length > 0) {
@@ -2397,6 +2399,18 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                                     );
                                   }
 
+                                  if (block.type === 'code') {
+                                    return (
+                                      <React.Fragment key={bIdx}>
+                                        <AiCodeBlockCard
+                                          lang={block.lang || ''}
+                                          code={block.text}
+                                          isStreaming={Boolean(isLastBlock && msg.isTyping)}
+                                        />
+                                      </React.Fragment>
+                                    );
+                                  }
+
                                   return (
                                     <p key={bIdx} className="leading-relaxed py-0.5 min-w-0 break-words [overflow-wrap:anywhere]">
                                       <span dangerouslySetInnerHTML={{ __html: formatMarkdownInline(block.text) }} />
@@ -2723,17 +2737,169 @@ function formatMessageTime(ts?: Date | string | number): string {
 }
 
 interface ParsedMarkdownBlock {
-  type: 'header' | 'divider' | 'bullet' | 'paragraph';
+  type: 'header' | 'divider' | 'bullet' | 'paragraph' | 'code';
   text: string;
+  lang?: string;
+}
+
+function buildSandboxedVisualSrcDoc(lang: string, code: string): string | null {
+  const norm = (lang || '').toLowerCase().trim();
+  const trimmed = (code || '').trim();
+  if (!trimmed) return null;
+
+  const isHtmlDoc = norm === 'html' || norm === 'htm' || /<!doctype\s+html|<html\b/i.test(trimmed);
+  const isSvg =
+    norm === 'svg' ||
+    ((norm === 'xml' || norm === 'html' || norm === '') && /^<svg\b[\s\S]*<\/svg>$/i.test(trimmed));
+  const isCanvasJs =
+    (norm === 'js' || norm === 'javascript') &&
+    /\b(getContext|createElement\s*\(\s*['"]canvas['"]|canvas\b)/i.test(trimmed);
+
+  if (isSvg) {
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:10px;background:#ffffff;display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box}svg{max-width:100%;height:auto;display:block}</style></head><body>${trimmed}</body></html>`;
+  }
+  if (isHtmlDoc) {
+    if (/<!doctype\s+html|<html\b/i.test(trimmed)) return trimmed;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:8px;background:#ffffff;box-sizing:border-box;display:flex;align-items:center;justify-content:center;min-height:100vh}canvas,svg{max-width:100%;height:auto;display:block}</style></head><body>${trimmed}</body></html>`;
+  }
+  if (isCanvasJs) {
+    const safeJs = trimmed.replace(/<\/script>/gi, '<\\/script>');
+    const declaresCanvas = /\b(?:const|let|var)\s+canvas\b/.test(safeJs);
+    const declaresCtx = /\b(?:const|let|var)\s+ctx\b/.test(safeJs);
+    const prelude = [
+      declaresCanvas ? '' : "const canvas=document.getElementById('canvas')||document.querySelector('canvas');",
+      declaresCtx ? '' : "const ctx=canvas&&canvas.getContext?canvas.getContext('2d'):null;",
+    ].join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:8px;background:#ffffff;display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box}canvas{max-width:100%;height:auto;display:block}</style></head><body><canvas id="canvas" width="480" height="360"></canvas><script>try{${prelude}${safeJs}}catch(e){document.body.textContent='Error: '+String(e&&e.message||e);}</script></body></html>`;
+  }
+  return null;
+}
+
+function AiCodeBlockCard({
+  lang,
+  code,
+  isStreaming,
+}: {
+  lang: string;
+  code: string;
+  isStreaming: boolean;
+}) {
+  const previewDoc = React.useMemo(
+    () => (isStreaming ? null : buildSandboxedVisualSrcDoc(lang, code)),
+    [lang, code, isStreaming]
+  );
+  const [viewMode, setViewMode] = useState<'preview' | 'code'>(previewDoc ? 'preview' : 'code');
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (previewDoc && !isStreaming) {
+      setViewMode('preview');
+    }
+  }, [previewDoc, isStreaming]);
+
+  const handleCopyCode = () => {
+    try {
+      navigator.clipboard?.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
+
+  const label = (lang || (previewDoc ? 'html' : 'kode')).toUpperCase();
+
+  return (
+    <div className="my-2 rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-[#fafafa] dark:bg-[#161a23] overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-[#e5e5e5] dark:border-[#2a2e39] bg-[#f4f4f5] dark:bg-[#1d222e]">
+        <span className="font-mono-num text-[10px] font-black uppercase tracking-wider text-[#525252] dark:text-[#b3b3b3]">
+          {label}{previewDoc ? ' • VISUAL' : ''}
+        </span>
+        <div className="flex items-center gap-1">
+          {previewDoc && (
+            <>
+              <button
+                type="button"
+                onClick={() => setViewMode('preview')}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                  viewMode === 'preview'
+                    ? 'bg-[#ea580c] text-white'
+                    : 'text-[#525252] dark:text-[#b3b3b3] hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39]'
+                }`}
+              >
+                Gambar
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('code')}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                  viewMode === 'code'
+                    ? 'bg-[#ea580c] text-white'
+                    : 'text-[#525252] dark:text-[#b3b3b3] hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39]'
+                }`}
+              >
+                Kode
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={handleCopyCode}
+            className="px-2 py-0.5 rounded-md text-[10px] font-bold text-[#525252] dark:text-[#b3b3b3] hover:bg-[#e5e5e5] dark:hover:bg-[#2a2e39] flex items-center gap-1 cursor-pointer"
+          >
+            {copied ? <Check className="w-3 h-3 text-[#059669]" /> : <Copy className="w-3 h-3" />}
+            <span>{copied ? 'Tersalin' : 'Salin'}</span>
+          </button>
+        </div>
+      </div>
+      {previewDoc && viewMode === 'preview' ? (
+        <div className="bg-white w-full overflow-hidden">
+          <iframe
+            title="Pratinjau Gambar AI"
+            sandbox="allow-scripts"
+            srcDoc={previewDoc}
+            className="w-full h-[300px] border-0 bg-white block"
+          />
+        </div>
+      ) : (
+        <pre className="p-2.5 overflow-x-auto text-[10.5px] leading-relaxed font-mono text-[#131722] dark:text-[#e5e5e5] max-h-[260px]">
+          <code>{code}</code>
+        </pre>
+      )}
+    </div>
+  );
 }
 
 function parseMarkdownToBlocks(text: string): ParsedMarkdownBlock[] {
   if (!text || typeof text !== 'string') return [];
   const rawLines = text.split('\n');
   const blocks: ParsedMarkdownBlock[] = [];
+  let inCode = false;
+  let codeLang = '';
+  let codeLines: string[] = [];
 
   for (const raw of rawLines) {
     const trimmed = raw.trim();
+
+    if (trimmed.startsWith('```')) {
+      if (!inCode) {
+        inCode = true;
+        codeLang = trimmed.slice(3).trim().split(/\s+/)[0] || '';
+        codeLines = [];
+      } else {
+        blocks.push({ type: 'code', lang: codeLang, text: codeLines.join('\n') });
+        inCode = false;
+        codeLang = '';
+        codeLines = [];
+      }
+      continue;
+    }
+
+    if (inCode) {
+      codeLines.push(raw);
+      continue;
+    }
+
     if (!trimmed) continue;
 
     // Horizontal divider
@@ -2771,6 +2937,10 @@ function parseMarkdownToBlocks(text: string): ParsedMarkdownBlock[] {
     // Standard paragraph
     const cleanPara = trimmed.replace(/^#{1,6}\s*/, '').trim();
     blocks.push({ type: 'paragraph', text: cleanPara });
+  }
+
+  if (inCode && codeLines.length > 0) {
+    blocks.push({ type: 'code', lang: codeLang, text: codeLines.join('\n') });
   }
 
   return blocks;

@@ -164,8 +164,10 @@ export function buildAiCameraPlan(params: {
   const validBounds = itemBoundsList.filter((b): b is AiCameraBounds => b !== null);
   if (validBounds.length === 0 || anim.items.length === 0) return null;
 
+  const boundsMaxTo = Math.max(candleCount + 26, ...validBounds.map((b) => b.toLogical + 8));
+  const maxRight = Math.min(candleCount + 120, Math.ceil(boundsMaxTo));
   const minBars = containerWidth < 480 ? 22 : 30;
-  const maxBars = Math.max(minBars + 10, Math.min(candleCount + 28, containerWidth < 480 ? 150 : 220));
+  const maxBars = Math.max(minBars + 10, Math.min(maxRight + 10, containerWidth < 480 ? 150 : 220));
   const clampLogicalWindow = (rawFrom: number, rawTo: number) => {
     let from = rawFrom;
     let to = rawTo;
@@ -173,7 +175,6 @@ export function buildAiCameraPlan(params: {
     const center = (from + to) / 2;
     from = center - span / 2;
     to = center + span / 2;
-    const maxRight = candleCount + 26;
     const minLeft = -6;
     if (to > maxRight) {
       from -= to - maxRight;
@@ -206,15 +207,22 @@ export function buildAiCameraPlan(params: {
     ovMaxP = Math.max(ovMaxP, b.maxPrice);
   }
   const ovRawSpan = Math.max(14, ovTo - ovFrom);
-  const ovWindow = clampLogicalWindow(
-    ovFrom - Math.max(4, ovRawSpan * 0.14),
-    Math.max(ovTo + Math.max(6, ovRawSpan * 0.2), candleCount + 4)
-  );
-  const ovFinalWindow =
-    ovTo < candleCount - 35
+  // True when drawing was shifted into empty space strictly past the latest candle
+  const isEmptyAreaDrawing = ovFrom >= candleCount + 2;
+  const ovFinalWindow = isEmptyAreaDrawing
+    ? clampLogicalWindow(
+        ovFrom - Math.max(4, ovRawSpan * 0.14),
+        ovTo + Math.max(6, ovRawSpan * 0.16)
+      )
+    : ovTo < candleCount - 35
       ? clampLogicalWindow(ovFrom - Math.max(4, ovRawSpan * 0.16), ovTo + Math.max(8, ovRawSpan * 0.22))
-      : ovWindow;
-  const ovPrices = mergeWithCandles(ovFinalWindow.from, ovFinalWindow.to, ovMinP, ovMaxP);
+      : clampLogicalWindow(
+          ovFrom - Math.max(4, ovRawSpan * 0.14),
+          Math.max(ovTo + Math.max(6, ovRawSpan * 0.2), candleCount + 4)
+        );
+  const ovPrices = isEmptyAreaDrawing
+    ? padPriceBounds(ovMinP, ovMaxP)
+    : mergeWithCandles(ovFinalWindow.from, ovFinalWindow.to, ovMinP, ovMaxP);
 
   const overviewBounds: AiCameraBounds = {
     fromLogical: ovFinalWindow.from,
