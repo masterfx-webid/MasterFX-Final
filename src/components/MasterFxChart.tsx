@@ -10066,14 +10066,93 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 : null;
             const p0 = projPair ? projPair[0] : rawP0;
             const p1 = projPair ? projPair[1] : rawP1;
+            const toolId = stroke.toolId || '';
+            const isPositionRr = toolId === 'long_position' || toolId === 'short_position';
+            const isRectLike =
+              toolId === 'rectangle' ||
+              toolId === 'rotated_rectangle' ||
+              toolId === 'gann_box' ||
+              toolId === 'gann_square' ||
+              toolId === 'gann_square_fixed' ||
+              toolId === 'price_range' ||
+              toolId === 'date_price_range' ||
+              toolId === 'circle' ||
+              toolId === 'ellipse';
+            const isMultiPt =
+              stroke.points.length >= 3 &&
+              !isPositionRr &&
+              !isRectLike &&
+              toolId !== 'parallel_channel' &&
+              toolId !== 'disjoint_channel' &&
+              toolId !== 'flat_top_bottom';
+
             ctx.save();
             ctx.beginPath();
-            if (stroke.toolId === 'horizontal') {
+            if (toolId === 'horizontal') {
               ctx.rect(0, 0, Math.max(24, chartDrawWidth * progress), height);
-            } else if (stroke.toolId === 'horizontal_ray' && p0) {
+            } else if (toolId === 'horizontal_ray' && p0) {
               const startX = Math.max(0, p0.x);
               const revealW = Math.max(2, (chartDrawWidth - startX) * progress);
               ctx.rect(startX - 4, 0, revealW + 8, height);
+            } else if (isMultiPt) {
+              // Progressively reveal multi-point patterns (polyline, xabcd, elliott, H&S, triangle) vertex-by-vertex
+              const resolvedPts: Array<{ x: number; y: number }> = [];
+              for (let pi = 0; pi < stroke.points.length; pi++) {
+                const sp = resolveStrokePointScreen(stroke.points[pi], series);
+                if (sp) resolvedPts.push(sp);
+              }
+              if (resolvedPts.length >= 3) {
+                const segCount = resolvedPts.length - 1;
+                const scaled = Math.min(segCount, Math.max(0, progress * segCount));
+                const segIdx = Math.min(segCount - 1, Math.floor(scaled));
+                const localT = scaled - segIdx;
+                let minX = resolvedPts[0].x;
+                let maxX = resolvedPts[0].x;
+                for (let pi = 1; pi <= segIdx; pi++) {
+                  minX = Math.min(minX, resolvedPts[pi].x);
+                  maxX = Math.max(maxX, resolvedPts[pi].x);
+                }
+                const tipX =
+                  resolvedPts[segIdx].x +
+                  (resolvedPts[segIdx + 1].x - resolvedPts[segIdx].x) * localT;
+                minX = Math.min(minX, tipX) - 24;
+                maxX = Math.max(maxX, tipX) + 24;
+                ctx.rect(minX, 0, Math.max(12, maxX - minX), height);
+              } else {
+                ctx.rect(0, 0, chartDrawWidth, height);
+              }
+            } else if (isPositionRr && p0 && p1) {
+              // Stage RR Box: first draw horizontal Entry line across, then expand TP/SL boxes outward from Entry
+              const minX = Math.min(p0.x, p1.x);
+              const maxX = Math.max(p0.x, p1.x);
+              const spanW = Math.max(40, maxX - minX);
+              const horizT = Math.min(1, progress / 0.42);
+              const vertT = Math.max(0, Math.min(1, (progress - 0.3) / 0.7));
+              const revealW = Math.max(14, spanW * horizT + 30);
+              const entryY = p0.y;
+              const tpY = typeof stroke.tpPrice === 'number' && series ? series.priceToCoordinate(stroke.tpPrice) : p1.y;
+              const slY = typeof stroke.slPrice === 'number' && series ? series.priceToCoordinate(stroke.slPrice) : p0.y;
+              const maxTopDist = Math.abs(entryY - Math.min(tpY ?? entryY, slY ?? entryY)) + 44;
+              const maxBotDist = Math.abs(Math.max(tpY ?? entryY, slY ?? entryY) - entryY) + 44;
+              const topY = entryY - Math.max(14, maxTopDist * vertT);
+              const botY = entryY + Math.max(14, maxBotDist * vertT);
+              ctx.rect(minX - 18, topY, revealW + 18, Math.max(24, botY - topY));
+            } else if (isRectLike && p0 && p1) {
+              // Expand zone/box smoothly from origin corner (left->right & height settling)
+              const minX = Math.min(p0.x, p1.x);
+              const maxX = Math.max(p0.x, p1.x);
+              const minY = Math.min(p0.y, p1.y);
+              const maxY = Math.max(p0.y, p1.y);
+              const spanW = Math.max(30, maxX - minX);
+              const spanH = Math.max(16, maxY - minY);
+              const horizT = Math.min(1, progress * 1.15);
+              const vertT = Math.min(1, 0.35 + progress * 0.65);
+              ctx.rect(
+                minX - 14,
+                minY - 20,
+                Math.max(12, spanW * horizT + 28),
+                Math.max(24, spanH * vertT + 40)
+              );
             } else if (p0 && p1) {
               const minX = Math.min(p0.x, p1.x);
               const maxX = Math.max(p0.x, p1.x);
@@ -10086,7 +10165,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               ctx.globalAlpha = Math.max(0.15, progress);
             }
             ctx.clip();
-            ctx.globalAlpha = Math.max(0.28, Math.min(1, 0.35 + progress * 0.65));
+            ctx.globalAlpha = Math.max(0.32, Math.min(1, 0.38 + progress * 0.62));
             drawPenStroke(ctx, stroke, chart, series, affine, metrics.dpr);
             ctx.restore();
             return;

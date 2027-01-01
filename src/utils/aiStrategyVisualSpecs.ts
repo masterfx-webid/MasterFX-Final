@@ -45,12 +45,12 @@ const STRATEGY_SPECS: StrategyVisualSpec[] = [
     match: /\b(market\s*structure|struktur\s*pasar|structure|bos\b|choch\b|mss\b|hh\b|hl\b|lh\b|ll\b|swing\s+structure|internal\s+structure|dow\s+theory)\b/i,
     suppressAutoRrBox: true,
     rules: [
-      'WAJIB gambar di dalam 1 objek `"tool":"ai_sandbox"` (`"extendRight":false`) — JANGAN pakai `rectangle` besar, JANGAN pakai `horizontal_ray` full-layar, JANGAN pakai `long_position`/`short_position` kecuali trader eksplisit minta entry/setup/RR!',
-      '1) SWING ZIG-ZAG: Hubungkan titik swing kronologis (`HL→HH→HL→HH` atau `LH→LL→LH→LL`) dari data "Urutan Swing Pivot" memakai 1 `polyline` tipis (`"width":1`, `"style":"solid"` untuk external swing atau `"dashed"` untuk internal, warna `"tone":"neutral"`/`#64748b`).',
-      '2) LABEL SWING PIVOT (`HH`,`HL`,`LH`,`LL`,`EH`,`EL`): Pakai `kind:"text"` polos TANPA bingkai/box. WAJIB taruh di ATAS candle high (`"labelVAlign":"top"`) untuk `HH`/`LH`/`EH` dan di BAWAH candle low (`"labelVAlign":"bottom"`) untuk `HL`/`LL`/`EL`. Pakai `"fontSize":8.5`, `"bold":true`, warna bull (`#089981`/`#10b981`) untuk `HH`/`HL` dan bear (`#f23645`/`#f43f5e`) untuk `LH`/`LL`.',
-      '3) GARIS BREAK (`BOS`/`CHoCH`/`MSS`): Pakai `kind:"level"` DENGAN 2 TITIK PERSIS (`"bar1"`/`"time1"` = candle swing yang ditembus, `"bar2"`/`"time2"` = candle body-close yang menembus, `"extendRight":false`, `"labelAlign":"center"`). Gunakan `"style":"solid"` untuk Swing Break (`BOS`/`CHoCH`) dan `"style":"dashed"` untuk Internal Break (`iBOS`/`iCHoCH`). Taruh `"label":"BOS"`/`"CHoCH"`/`"MSS"` di `"labelVAlign":"top"` untuk break bullish dan `"labelVAlign":"bottom"` untuk break bearish (gunakan 1-2 kata saja, tanpa angka panjang bila menumpuk!).',
-      '4) HIERARKI BERSIH: Fokus pada 3-6 swing pivot terakhir & 2-4 break paling valid (body close, BUKAN wick sweep). Jika ada liquidity sweep (wick tembus tapi close balik), tandai `kind:"level"` dotted pendek berlabel `"Sweep"`.',
-      '5) TANPA BOX R:R & TANPA TABEL MENUTUPI HEADER: Jangan tambahkan tabel besar di `top-left` pada mapping market structure murni; jika benar-benar perlu ringkasan bias 2-3 baris, letakkan di `"position":"bottom-left"` dengan maks 3 baris ringkas.',
+      'Gunakan ALAT NATIVE APLIKASI TERPISAH agar setiap elemen bisa diklik/diedit satuan:',
+      '1) SWING ZIG-ZAG: Hubungkan titik swing kronologis (`HL→HH→HL→HH` atau `LH→LL→LH→LL`) dari data "Urutan Swing Pivot" memakai alat `"polyline"` tipis (`"width":1`, `"style":"solid"` untuk external swing atau `"dashed"` untuk internal, `"tone":"neutral"`).',
+      '2) LABEL SWING PIVOT (`HH`,`HL`,`LH`,`LL`,`EH`,`EL`): Pakai alat `"text"` polos di ATAS candle high (`"vAlign":"top"`) untuk `HH`/`LH`/`EH` dan di BAWAH candle low (`"vAlign":"bottom"`) untuk `HL`/`LL`/`EL`. Pakai `"fontSize":8.5`, `"bold":true`.',
+      '3) GARIS BREAK (`BOS`/`CHoCH`/`MSS`): Pakai alat `"horizontal_ray"` atau `"trendline"` 2-titik (`"time1"`/`"bar1"` = candle swing yang ditembus, `"time2"`/`"bar2"` = candle body-close yang menembus, `"extendRight":false`, `"hAlign":"center"`). Gunakan `"style":"solid"` untuk Swing Break dan `"style":"dashed"` untuk Internal Break.',
+      '4) HIERARKI BERSIH: Fokus pada 3-6 swing pivot terakhir & 2-4 break paling valid (body close, BUKAN wick sweep). Jika ada sweep, tandai `"horizontal_ray"` dotted pendek berlabel `"Sweep"`.',
+      '5) TANPA TABEL MENUTUPI HEADER: Bila perlu ringkasan bias 2-3 baris, letakkan `"table"` di `"position":"bottom-left"`.',
     ],
   },
   {
@@ -58,13 +58,13 @@ const STRATEGY_SPECS: StrategyVisualSpec[] = [
     title: 'Smart Money Concepts / ICT (Dealing Range, OB, FVG, Liquidity)',
     match: /\b(smc\b|smart\s*money|ict\b|dealing\s*range|premium|discount|pdh\b|pdl\b|inducement|idm\b|displacement|amd\b|po3\b|power\s+of\s+3|breaker)\b/i,
     rules: [
-      'Gunakan `"ai_sandbox"` untuk struktur presisi + `rectangle` / `level` ringkas yang rapi:',
-      '1) EXTERNAL STRUCTURE: `polyline` swing leg + bounded `level` (`"extendRight":false`) untuk `BOS`/`CHoCH`/`MSS` dari swing asal ke candle body-close.',
-      '2) ACTIVE DEALING RANGE: Tandai 3 garis tipis dotted (`"width":1`, `"style":"dotted"`) untuk Range High (`PDH`/`High`), `EQ 50%` (`midline`), dan Range Low (`PDL`/`Low`) — BUKAN blok kotak besar menutupi chart.',
-      '3) ORDER BLOCK / BREAKER: `kind:"zone"` tipis (`"showBorder":false`, `"fillOpacity":0.12`, `"midline":true` untuk Mean Threshold 50%). Anchor persis di candle OB asal (`bar1`/`time1`). Jangan biarkan zona historis ter-mitigasi memanjang melewati candle.',
-      '4) FVG / IMBALANCE: `kind:"zone"` ringkas (`"fillOpacity":0.10`, `"midline":true` untuk CE 50%), label pendek `"H1 FVG"` / `"Bear FVG"`.',
-      '5) LIKUIDITAS: Garis dashed pendek (`"extendRight":false`) pada Equal Highs/Lows dengan label `"BSL"` / `"SSL"` / `"EQH"` / `"EQL"` di atas high / bawah low.',
-      '6) BOX R:R HANYA jika trader meminta setup/entry/buy/sell/RR (jika diminta, pakai `"posCompactStats":true`, `"posShowPriceOffset":false`, `"posShowTickOffset":false`, `"posShowRr":true`, `"posFontSize":8`).',
+      'Gunakan ALAT NATIVE TERPISAH agar setiap kotak/garis/RR/label bisa diedit satu per satu:',
+      '1) EXTERNAL STRUCTURE: `"polyline"` swing leg + `"horizontal_ray"`/`"trendline"` bounded (`"extendRight":false`) untuk `BOS`/`CHoCH`/`MSS`.',
+      '2) ACTIVE DEALING RANGE: `"fib_retracement"` (0..0.5..1) atau 3 `"horizontal_ray"` dotted tipis untuk Range High (`PDH`), `EQ 50%`, dan Range Low (`PDL`).',
+      '3) ORDER BLOCK / BREAKER: `"rectangle"` tipis (`"showBorder":false`, `"fillOpacity":0.12`), anchor persis di candle OB asal (`time1`/`bar1`). Jangan biarkan zona historis ter-mitigasi memanjang melewati candle.',
+      '4) FVG / IMBALANCE: `"rectangle"` ringkas (`"fillOpacity":0.10`, `"showBorder":false`), label pendek `"H1 FVG"` / `"Bear FVG"`.',
+      '5) LIKUIDITAS: `"horizontal_ray"` dashed pendek (`"extendRight":false`) pada Equal Highs/Lows dengan label `"BSL"` / `"SSL"` / `"EQH"` / `"EQL"`.',
+      '6) BOX R:R: Gunakan `"long_position"` / `"short_position"` (`"posCompactStats":true`, `"posShowPriceOffset":false`, `"posShowTickOffset":false`, `"posShowRr":true`, `"posFontSize":8`) saat ada setup/entry/buy/sell/RR.',
     ],
   },
   {
@@ -73,9 +73,9 @@ const STRATEGY_SPECS: StrategyVisualSpec[] = [
     match: /\b(fvg\b|ifvg\b|fair\s*value\s*gap|inversion\s+fvg|imbalance|bisi\b|sibi\b|consequent\s+encroachment|ce\s*50)\b/i,
     suppressAutoRrBox: true,
     rules: [
-      'Gambar FVG/IFVG dengan `kind:"zone"` di `"ai_sandbox"`: `"showBorder":false`, `"fillOpacity":0.11`, `"midline":true` (garis putus-putus CE 50% wajib terlihat!).',
-      'Bedakan warna: Bullish FVG = tone bull, Bearish FVG = tone bear, IFVG (flip S/R) = violet/gold tipis dengan label tegas `"H1 Bull IFVG"` / `"H1 Bear IFVG"` dan sublabel singkat `"CE 50%"` bila ruang cukup.',
-      'Anchor `"bar1"`/`"time1"` tepat pada candle tengah gap (atau candle 1 pembentuk gap). Jika sudah pernah termitigasi penuh, set `"extendRight":false` sampai candle mitigasi.',
+      'Gambar FVG/IFVG dengan alat native `"rectangle"` (`"showBorder":false`, `"fillOpacity":0.11`) + garis tengah CE 50% (`"horizontal_ray"` dotted tipis bila perlu) agar bisa diedit satuan.',
+      'Bedakan warna: Bullish FVG = tone bull, Bearish FVG = tone bear, IFVG (flip S/R) = violet/gold dengan label tegas `"H1 Bull IFVG"` / `"H1 Bear IFVG"`.',
+      'Anchor `"time1"`/`"bar1"` tepat pada candle pembentuk gap. Jika sudah pernah termitigasi penuh, set `"extendRight":false` sampai candle mitigasi.',
     ],
   },
   {
@@ -84,9 +84,9 @@ const STRATEGY_SPECS: StrategyVisualSpec[] = [
     match: /\b(order\s*block|\bob\b|breaker\s*block|mitigation\s*block|refined\s*ob|poi\b|point\s+of\s+interest)\b/i,
     suppressAutoRrBox: true,
     rules: [
-      'Anchor zona tepat dari high-low (atau body open-high/low) candle berlawanan arah terakhir sebelum displacement kuat (`"bar1"`/`"time1"` wajib dari hasil pindai Full-History).',
-      'Gunakan `kind:"zone"` dengan `"showBorder":false`, `"fillOpacity":0.12`, `"midline":true` (Mean Threshold 50%), label singkat menyertakan TF & status: `"H1 Bull OB"` / `"H1 Bear OB"` / `"BB"` (Breaker).',
-      'Tambahkan panah tipis kecil (`kind:"arrow"`, `"width":1`) atau garis `BOS` pendek hanya jika displacement-nya benar-benar memicu break struktur.',
+      'Anchor `"rectangle"` tepat dari high-low candle berlawanan arah terakhir sebelum displacement kuat (`"time1"`/`"bar1"` wajib dari hasil pindai Full-History M1–W1).',
+      'Gunakan `"showBorder":false`, `"fillOpacity":0.12`, label singkat menyertakan TF & status: `"H1 Bull OB"` / `"H1 Bear OB"` / `"BB"`.',
+      'Tambahkan `"arrow"` tipis atau `"horizontal_ray"` `BOS` pendek hanya jika displacement-nya memicu break struktur.',
     ],
   },
   {
@@ -95,9 +95,9 @@ const STRATEGY_SPECS: StrategyVisualSpec[] = [
     match: /\b(liquidity|likuiditas|bsl\b|ssl\b|eqh\b|eql\b|equal\s+high|equal\s+low|sweep|stop\s*hunt|grab|raid|inducement|idm\b|erl\b|irl\b)\b/i,
     suppressAutoRrBox: true,
     rules: [
-      'Gunakan garis horizontal pendek `"kind":"level"` (`"style":"dashed"`, `"width":1`, `"extendRight":false` di antara 2 pivot yang sama tinggi/rendah!) untuk `EQH`/`BSL` dan `EQL`/`SSL`.',
-      'Label polos tanpa bingkai: `"BSL"`/`"EQH"` di `"labelVAlign":"top"` tepat di atas high, `"SSL"`/`"EQL"` di `"labelVAlign":"bottom"` tepat di bawah low.',
-      'Jika terjadi Liquidity Sweep (wick menembus lalu body close kembali di dalam range), beri titik/label ringkas `"Sweep"` tepat pada ujung wick tersebut (`"kind":"text"`, `"fontSize":8`) — JANGAN menggambar garis diagonal panjang acak!',
+      'Gunakan `"horizontal_ray"` atau `"trendline"` horizontal pendek (`"style":"dashed"`, `"width":1`, `"extendRight":false`) untuk `EQH`/`BSL` dan `EQL`/`SSL`.',
+      'Label singkat via `"text"` / `"price_label"` di atas high (`"BSL"`/`"EQH"`) atau di bawah low (`"SSL"`/`"EQL"`).',
+      'Jika terjadi Liquidity Sweep, beri `"callout"`/`"text"` ringkas `"Sweep"` tepat pada ujung wick tersebut.',
     ],
   },
   {
@@ -106,8 +106,8 @@ const STRATEGY_SPECS: StrategyVisualSpec[] = [
     match: /\b(supply\s*(?:and|&|dan)?\s*demand|snd\b|s&d\b|demand\s*zone|supply\s*zone|rbr\b|dbr\b|rbd\b|dbd\b|proximal|distal|base\s*candle|imbalance\s*base)\b/i,
     suppressAutoRrBox: true,
     rules: [
-      'Gambar zona base candle memakai `kind:"zone"` (`"showBorder":false`, `"fillOpacity":0.11`) PLUS 2 garis tipis proximal (sisi dekat harga) & distal (sisi terjauh SL) — `"width":1`, `"style":"solid"` untuk proximal dan `"dashed"` untuk distal.',
-      'Beri label jenis formasi & status: `"H1 Demand (DBR)"` / `"H1 Demand (RBR)"` / `"H1 Supply (RBD)"` / `"H1 Supply (DBD)"` dengan `"fresh"` atau `"tested"`.',
+      'Gambar zona base candle memakai alat native `"rectangle"` (`"showBorder":false`, `"fillOpacity":0.11`) PLUS garis tipis `"horizontal_ray"` proximal (solid) & distal (dashed) bila perlu.',
+      'Beri label jenis formasi & status: `"H1 Demand (DBR)"` / `"H1 Supply (RBD)"` dengan `"fresh"` atau `"tested"`.',
       'Tandai zona yang sudah tertembus/mitigasi dengan `"extendRight":false` dan opacity lebih redup (`0.06`).',
     ],
   },
@@ -232,7 +232,7 @@ const STRATEGY_SPECS: StrategyVisualSpec[] = [
     match: /\b(setup\s*(?:buy|sell|long|short|entry|trading)|sinyal|signal|entry\s*(?:buy|sell|sekarang|terbaik|ideal)|long_position|short_position|risk\s*reward|\brr\b|\br\s*:\s*r\b|tp\s*(?:dan|&|\/)?\s*sl|stop\s*loss|take\s*profit|peluang\s*entry|skenario\s*(?:buy|sell))\b/i,
     rules: [
       'Untuk setup entry: gambar **1 box R:R utama** (`long_position` atau `short_position`) yang rapi dan compact (`"posCompactStats":true`, `"posShowPriceOffset":false`, `"posShowTickOffset":false`, `"posShowRr":true`, `"posFontSize":8`), dengan `"bar1"` sedikit di kanan candle live / titik entry (bukan menindih candle & FVG!).',
-      'Sertakan 1 zona alasan entry (OB/FVG/Demand/Supply asal) + 1 level invalidasi/SL dan 1–2 target likuiditas (BSL/SSL/TP) tanpa label menumpuk.',
+      'Sertakan alat native pendukung secara bertahap: `"polyline"` struktur, `"horizontal_ray"` BOS/CHoCH/BSL/SSL, `"rectangle"` OB/FVG/Demand/Supply asal, `"fib_retracement"` jika ada OTE, `"arrow"` proyeksi arah, dan `"text"`/`"price_label"` titik penting.',
     ],
   },
 ];

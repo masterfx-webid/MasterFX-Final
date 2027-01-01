@@ -35,7 +35,18 @@ import {
 } from './economicCalendarService';
 import { calculateSmcMtf, calculateRallySmcOnly } from './smcMtfEngine';
 import { getSymbolPipInfo } from '../utils/formatters';
-import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
+import {
+  aggregateCandlesToTimeframe,
+  deduplicateCollidingBarsClient,
+  isCandlesMatchingGranularity,
+  loadCandlesCache,
+  loadCandlesCacheAsync,
+  markCandlesVerifiedClean,
+  mergeCandleArrays,
+  saveCandlesCache,
+} from '../utils/cache';
+import { mapGranularityToBiquoteInterval } from './biquoteService';
+import { journalService } from './journalService';
 import {
   aiConfigService,
   XemaruxAccountInfo,
@@ -831,17 +842,200 @@ const MTF_CANDIDATES: Array<{ gran: number; label: string }> = [
   { gran: 604800, label: '1w' },
 ];
 
+function parseRawMtfBarsFast(rawBars: any[]): Candle[] {
+  const out: Candle[] = new Array(rawBars.length);
+  let len = 0;
+  for (let i = 0; i < rawBars.length; i++) {
+    const b = rawBars[i];
+    if (!b) continue;
+    const time =
+      typeof b.epoch === 'number' && b.epoch > 0
+        ? b.epoch
+        : Math.floor(new Date(b.openTime).getTime() / 1000);
+    const close = Number(b.close);
+    if (!Number.isFinite(time) || time <= 0 || !Number.isFinite(close) || close <= 0) continue;
+    out[len++] = {
+      time,
+      open: Number(b.open),
+      high: Number(b.high),
+      low: Number(b.low),
+      close,
+      volume: Number(b.tickVolume || b.volume || 1),
+    };
+  }
+  out.length = len;
+  if (len > 1) out.sort((a, b) => a.time - b.time);
+  return out;
+}
+
 /**
- * Synchronous 0ms Multi-Timeframe (MTF) analyzer.
- * Reads cached candles across timeframes and derives missing higher timeframes instantly
- * via aggregateCandlesToTimeframe — ZERO network requests, ZERO latency overhead.
+ * Ensures DEEP candle history is hydrated for ALL 9 official timeframes (1m..1w),
+ * even if the user never opened those timeframes on the chart.
+ * Checks memory cache -> IndexedDB -> bounded parallel live fetch, while safely
+ * avoiding future-candle leakage when the chart is in replay mode.
+ */
+async function hydrateAllTimeframesHistory(
+  symbol: SymbolInfo,
+  activeGranularity: number,
+  activeCandles: Candle[],
+  signal?: AbortSignal
+): Promise<{ byGran: Map<number, Candle[]>; fetchedCount: number; totalBars: number }> {
+  const byGran = new Map<number, Candle[]>();
+  const lastActiveTime = activeCandles.length > 0 ? activeCandles[activeCandles.length - 1].time : 0;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const isReplayMode =
+    lastActiveTime > 0 && nowSec - lastActiveTime > Math.max(activeGranularity * 6, 3600 * 48);
+  const isBroker = Boolean(symbol.isBrokerLive || symbol.id.startsWith('bq_broker_'));
+  const brokerCode = symbol.brokerSymbol || (symbol.id.startsWith('bq_broker_') ? symbol.id.slice('bq_broker_'.length) : symbol.code);
+
+  // Start with active TF (merge with deepest cache if not replay)
+  let bestActive = activeCandles;
+  try {
+    const memActive = loadCandlesCache(symbol.id, activeGranularity);
+    if (memActive && memActive.length > bestActive.length) {
+      const lastMem = memActive[memActive.length - 1]?.time || 0;
+      if (!isReplayMode || (lastActiveTime > 0 && lastMem <= lastActiveTime + activeGranularity)) {
+        bestActive = memActive;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  if (bestActive.length > 0) {
+    byGran.set(activeGranularity, bestActive);
+  }
+
+  // Phase 1: Instant memory + IndexedDB hydration across ALL 9 timeframes
+  await Promise.all(
+    MTF_CANDIDATES.map(async (tf) => {
+      if (signal?.aborted) return;
+      try {
+        let best = byGran.get(tf.gran) || loadCandlesCache(symbol.id, tf.gran) || [];
+        const minCacheBars = tf.gran >= 604800 ? 60 : tf.gran >= 86400 ? 180 : 300;
+        if (best.length < minCacheBars) {
+          const idb = await loadCandlesCacheAsync(symbol.id, tf.gran);
+          if (idb && idb.length > best.length) {
+            best = idb;
+          }
+        }
+        if (best.length > 0) {
+          if (isReplayMode && lastActiveTime > 0) {
+            const clipped = best.filter((c) => c.time <= lastActiveTime + Math.max(tf.gran, activeGranularity * 2));
+            if (clipped.length >= 6) byGran.set(tf.gran, clipped);
+          } else {
+            byGran.set(tf.gran, best);
+          }
+        }
+      } catch {
+        // ignore cache errors
+      }
+    })
+  );
+
+  // Phase 2: Fetch missing or shallow timeframes in bounded parallel batches (skip in replay mode)
+  let fetchedCount = 0;
+  if (!isReplayMode && !signal?.aborted) {
+    const missingTfs = MTF_CANDIDATES.filter((tf) => {
+      const existing = byGran.get(tf.gran);
+      const minTarget = tf.gran >= 604800 ? 60 : tf.gran >= 86400 ? 150 : tf.gran >= 14400 ? 220 : 280;
+      if (!existing || existing.length < minTarget) return true;
+      const latest = existing[existing.length - 1]?.time || 0;
+      // Stale by more than 4 bars -> refresh incrementally
+      return latest > 0 && nowSec - latest > tf.gran * 4;
+    });
+
+    const BATCH_SIZE = 3;
+    for (let i = 0; i < missingTfs.length; i += BATCH_SIZE) {
+      if (signal?.aborted) break;
+      const batch = missingTfs.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (tf) => {
+          if (signal?.aborted) return;
+          try {
+            const existing = byGran.get(tf.gran) || [];
+            const minTarget = tf.gran >= 604800 ? 60 : tf.gran >= 86400 ? 150 : tf.gran >= 14400 ? 220 : 280;
+            const limit = tf.gran >= 604800 ? 260 : tf.gran >= 86400 ? 450 : 800;
+            let fetched: Candle[] = [];
+
+            if (isBroker) {
+              if (!journalService.getSession()) return;
+              const raw = await journalService.fetchBrokerBars(brokerCode, tf.gran, Math.min(500, limit));
+              if (raw && raw.length > 0) {
+                fetched = raw
+                  .filter((c) => typeof c.time === 'number' && c.time > 0 && typeof c.close === 'number' && c.close > 0)
+                  .sort((a, b) => a.time - b.time);
+              }
+            } else {
+              const { fetchInterval } = mapGranularityToBiquoteInterval(tf.gran);
+              const isDelta = existing.length >= minTarget;
+              const lastT = isDelta ? existing[existing.length - 1].time : 0;
+              const deltaLimit = isDelta
+                ? Math.min(300, Math.max(40, Math.ceil(Math.max(0, nowSec - lastT) / tf.gran) + 12))
+                : limit;
+              const url = isDelta && lastT > 0
+                ? `/api/tradingview/history?symbol=${encodeURIComponent(symbol.code)}&interval=${fetchInterval}&start=${Math.max(1, lastT - tf.gran * 3)}&limit=${deltaLimit}&granularity=${tf.gran}`
+                : `/api/tradingview/history?symbol=${encodeURIComponent(symbol.code)}&interval=${fetchInterval}&limit=${limit}&granularity=${tf.gran}`;
+              const timeoutCtrl = new AbortController();
+              const timer = setTimeout(() => timeoutCtrl.abort(), 5500);
+              const onOuterAbort = () => timeoutCtrl.abort();
+              signal?.addEventListener('abort', onOuterAbort, { once: true });
+              try {
+                const res = await fetch(url, { signal: timeoutCtrl.signal });
+                if (res.ok) {
+                  const data = await res.json();
+                  if (data && Array.isArray(data.bars) && data.bars.length > 0) {
+                    fetched = parseRawMtfBarsFast(data.bars);
+                  }
+                }
+              } finally {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort', onOuterAbort);
+              }
+            }
+
+            if (fetched.length > 0) {
+              if (tf.gran > 60 && fetched.length > 1) {
+                if (!isCandlesMatchingGranularity(fetched, tf.gran)) {
+                  fetched = aggregateCandlesToTimeframe(fetched, tf.gran);
+                }
+                fetched = deduplicateCollidingBarsClient(fetched, tf.gran);
+              }
+              if (fetched.length > 0 && isCandlesMatchingGranularity(fetched, tf.gran)) {
+                const merged =
+                  existing.length > 0 && isCandlesMatchingGranularity(existing, tf.gran)
+                    ? mergeCandleArrays(existing, fetched, tf.gran)
+                    : fetched;
+                markCandlesVerifiedClean(merged, tf.gran);
+                saveCandlesCache(symbol.id, tf.gran, merged, { immediate: true });
+                byGran.set(tf.gran, merged);
+                fetchedCount += 1;
+              }
+            }
+          } catch {
+            // Keep whatever cache/aggregation is available without failing the analysis
+          }
+        })
+      );
+    }
+  }
+
+  let totalBars = 0;
+  for (const list of byGran.values()) totalBars += list.length;
+  return { byGran, fetchedCount, totalBars };
+}
+
+/**
+ * High-precision Multi-Timeframe (MTF) institutional analyzer covering ALL 9 timeframes (1m..1w).
+ * Uses hydrated memory/IndexedDB/fetched candle history and derives any remaining gaps via
+ * aggregateCandlesToTimeframe so AI always analyzes full multi-timeframe confluence.
  */
 function buildMultiTimeframeDigest(
   symbolId: string,
   activeGranularity: number,
   activeCandles: Candle[],
   dec: number,
-  effectiveLivePrice: number
+  effectiveLivePrice: number,
+  hydratedByGran?: Map<number, Candle[]>
 ): MultiTimeframeDigest {
   const lastActiveTime = activeCandles.length > 0 ? activeCandles[activeCandles.length - 1].time : 0;
   const availableBases: Array<{ gran: number; candles: Candle[] }> = [];
@@ -852,12 +1046,14 @@ function buildMultiTimeframeDigest(
 
   const cachedByGran = new Map<number, Candle[]>();
   for (const tf of MTF_CANDIDATES) {
+    const hydrated = hydratedByGran?.get(tf.gran);
     if (tf.gran === activeGranularity) {
-      if (activeCandles.length > 0) cachedByGran.set(tf.gran, activeCandles);
+      const activePool = hydrated && hydrated.length > activeCandles.length ? hydrated : activeCandles;
+      if (activePool.length > 0) cachedByGran.set(tf.gran, activePool);
       continue;
     }
     try {
-      const c = loadCandlesCache(symbolId, tf.gran);
+      const c = hydrated && hydrated.length >= 6 ? hydrated : loadCandlesCache(symbolId, tf.gran);
       if (c && c.length >= 6) {
         // Guard against leaking future candles when user is in replay mode
         const lastC = c[c.length - 1]?.time || 0;
@@ -871,25 +1067,27 @@ function buildMultiTimeframeDigest(
     }
   }
 
-  // Prioritize key institutional timeframes (excluding active TF)
-  const priorityOrder = [60, 300, 900, 1800, 3600, 14400, 86400, 604800, 180];
+  // Analyze ALL other official timeframes (W1 down to M1 for top-down institutional clarity)
+  const priorityOrder = [604800, 86400, 14400, 3600, 1800, 900, 300, 180, 60];
   const lines: string[] = [];
   let bullCount = 0;
   let bearCount = 0;
   let htfBullCount = 0;
   let htfBearCount = 0;
+  let itfBullCount = 0;
+  let itfBearCount = 0;
+  let ltfBullCount = 0;
+  let ltfBearCount = 0;
 
   for (const gran of priorityOrder) {
-    if (lines.length >= 7) break;
     if (gran === activeGranularity) continue;
     const meta = MTF_CANDIDATES.find((t) => t.gran === gran);
     if (!meta) continue;
 
     let bars = cachedByGran.get(gran) || null;
-    let sourceTag = 'cache';
+    let sourceTag = 'hist';
 
     if (!bars || bars.length < 10) {
-      // Attempt instant synchronous aggregation from the finest available lower-TF base
       const lowerBases = availableBases
         .filter((b) => b.gran < gran && gran % b.gran === 0 && b.candles.length >= 12)
         .sort((a, b) => a.gran - b.gran);
@@ -909,6 +1107,7 @@ function buildMultiTimeframeDigest(
 
     const bn = bars.length;
     let sumRange = 0;
+    let sumBody = 0;
     let gH = -Infinity;
     let gL = Infinity;
     const closes: number[] = new Array(bn);
@@ -917,12 +1116,15 @@ function buildMultiTimeframeDigest(
       if (bar.high > gH) gH = bar.high;
       if (bar.low < gL) gL = bar.low;
       sumRange += Math.max(0, bar.high - bar.low);
+      sumBody += Math.abs(bar.close - bar.open);
       closes[i] = bar.close;
     }
     const avgR = Math.max(1e-9, sumRange / bn);
+    const avgB = Math.max(1e-9, sumBody / bn);
     const lastC = closes[bn - 1];
     const ema20 = calcSimpleEma(closes, Math.min(20, Math.max(5, Math.floor(bn / 2))));
     const ema50 = bn >= 30 ? calcSimpleEma(closes, Math.min(50, Math.floor(bn * 0.7))) : null;
+    const ema200 = bn >= 160 ? calcSimpleEma(closes, 200) : null;
     const bias =
       ema20 !== null && ema50 !== null
         ? ema20 > ema50 && lastC >= ema20
@@ -941,19 +1143,23 @@ function buildMultiTimeframeDigest(
             : 'BEAR';
 
     const isBullBias = bias.startsWith('BULL');
-    const isHtf = gran >= 3600;
     if (isBullBias) {
       bullCount += 1;
-      if (isHtf) htfBullCount += 1;
+      if (gran >= 14400) htfBullCount += 1;
+      else if (gran >= 900) itfBullCount += 1;
+      else ltfBullCount += 1;
     } else {
       bearCount += 1;
-      if (isHtf) htfBearCount += 1;
+      if (gran >= 14400) htfBearCount += 1;
+      else if (gran >= 900) itfBearCount += 1;
+      else ltfBearCount += 1;
     }
 
-    // Swings with timestamps so AI can anchor cross-TF drawings accurately
-    const pLen = bn >= 120 ? 4 : bn >= 40 ? 3 : 2;
-    const swH: Array<{ price: number; time: number }> = [];
-    const swL: Array<{ price: number; time: number }> = [];
+    // Swings + exact latest BOS/CHoCH break across full TF history
+    const pLen = bn >= 300 ? 5 : bn >= 120 ? 4 : bn >= 40 ? 3 : 2;
+    const swH: Array<{ price: number; time: number; idx: number }> = [];
+    const swL: Array<{ price: number; time: number; idx: number }> = [];
+    const swings: Array<{ price: number; time: number; idx: number; kind: 'H' | 'L' }> = [];
     for (let i = pLen; i < bn - pLen; i++) {
       let isH = true;
       let isL = true;
@@ -963,8 +1169,13 @@ function buildMultiTimeframeDigest(
         if (bars[j].low <= bars[i].low) isL = false;
         if (!isH && !isL) break;
       }
-      if (isH) swH.push({ price: bars[i].high, time: bars[i].time });
-      else if (isL) swL.push({ price: bars[i].low, time: bars[i].time });
+      if (isH) {
+        swH.push({ price: bars[i].high, time: bars[i].time, idx: i });
+        swings.push({ price: bars[i].high, time: bars[i].time, idx: i, kind: 'H' });
+      } else if (isL) {
+        swL.push({ price: bars[i].low, time: bars[i].time, idx: i });
+        swings.push({ price: bars[i].low, time: bars[i].time, idx: i, kind: 'L' });
+      }
     }
     let struct = 'RNG';
     if (swH.length >= 2 && swL.length >= 2) {
@@ -973,26 +1184,101 @@ function buildMultiTimeframeDigest(
       struct = hUp && lUp ? 'HH/HL' : !hUp && !lUp ? 'LH/LL' : hUp ? 'HH/LL' : 'LH/HL';
     }
 
-    const latestH = swH.length > 0 ? swH[swH.length - 1] : { price: gH, time: bars[bn - 1].time };
-    const latestL = swL.length > 0 ? swL[swL.length - 1] : { price: gL, time: bars[bn - 1].time };
+    let lastBreakTag = '';
+    if (swings.length >= 3) {
+      let lt: 'bull' | 'bear' | null = null;
+      let actH: { price: number; time: number } | null = null;
+      let actL: { price: number; time: number } | null = null;
+      let sPtr = 0;
+      for (let i = 0; i < bn; i++) {
+        while (sPtr < swings.length && swings[sPtr].idx < i) {
+          if (swings[sPtr].kind === 'H') actH = swings[sPtr];
+          else actL = swings[sPtr];
+          sPtr++;
+        }
+        const bar = bars[i];
+        if (actH && bar.close > actH.price) {
+          lastBreakTag = ` ${lt === 'bear' ? 'CHoCH' : 'BOS'}+@${actH.price.toFixed(dec)}(t=${bar.time})`;
+          lt = 'bull';
+          actH = null;
+        } else if (actL && bar.close < actL.price) {
+          lastBreakTag = ` ${lt === 'bull' ? 'CHoCH' : 'BOS'}-@${actL.price.toFixed(dec)}(t=${bar.time})`;
+          lt = 'bear';
+          actL = null;
+        }
+      }
+    }
+
+    const latestH = swH.length > 0 ? swH[swH.length - 1] : { price: gH, time: bars[bn - 1].time, idx: bn - 1 };
+    const latestL = swL.length > 0 ? swL[swL.length - 1] : { price: gL, time: bars[bn - 1].time, idx: bn - 1 };
     const tfLow = Math.min(latestL.price, latestH.price);
     const tfHigh = Math.max(latestL.price, latestH.price);
     const tfSpan = Math.max(1e-9, tfHigh - tfLow);
     const tfPosPct = Math.min(100, Math.max(0, ((effectiveLivePrice - tfLow) / tfSpan) * 100));
     const tfPdTag = tfPosPct >= 55 ? `PREM ${tfPosPct.toFixed(0)}%` : tfPosPct <= 45 ? `DISC ${tfPosPct.toFixed(0)}%` : `EQ ${tfPosPct.toFixed(0)}%`;
 
-    // Quick nearest fresh FVG or active IFVG on this TF with timestamp anchor
+    // Nearest unmitigated Order Block across full TF history
+    let keyOb = '';
+    let bestObDist = Infinity;
+    for (let i = Math.max(1, bn - 220); i < bn - 3; i++) {
+      const obBar = bars[i];
+      let isBullDisp = false;
+      let isBearDisp = false;
+      for (let k = 1; k <= 3; k++) {
+        const imp = bars[i + k];
+        const body = imp.close - imp.open;
+        if (Math.abs(body) >= Math.max(avgB * 1.5, avgR * 0.8)) {
+          if (body > 0 && obBar.close < obBar.open && imp.close > obBar.high) isBullDisp = true;
+          if (body < 0 && obBar.close > obBar.open && imp.close < obBar.low) isBearDisp = true;
+        }
+      }
+      if (isBullDisp) {
+        let broken = false;
+        for (let j = i + 3; j < bn; j++) {
+          if (bars[j].close < obBar.low) {
+            broken = true;
+            break;
+          }
+        }
+        if (!broken) {
+          const mid = (obBar.high + obBar.low) / 2;
+          const dist = Math.abs(effectiveLivePrice - mid);
+          if (dist < bestObDist) {
+            bestObDist = dist;
+            keyOb = ` | BullOB[${obBar.low.toFixed(dec)}-${obBar.high.toFixed(dec)},t=${obBar.time}]`;
+          }
+        }
+      } else if (isBearDisp) {
+        let broken = false;
+        for (let j = i + 3; j < bn; j++) {
+          if (bars[j].close > obBar.high) {
+            broken = true;
+            break;
+          }
+        }
+        if (!broken) {
+          const mid = (obBar.high + obBar.low) / 2;
+          const dist = Math.abs(effectiveLivePrice - mid);
+          if (dist < bestObDist) {
+            bestObDist = dist;
+            keyOb = ` | BearOB[${obBar.low.toFixed(dec)}-${obBar.high.toFixed(dec)},t=${obBar.time}]`;
+          }
+        }
+      }
+    }
+
+    // Nearest fresh FVG or active IFVG with timestamp anchor
     let keyZone = '';
-    const tfIfvgs = scanActiveIfvgs(bars, avgR, effectiveLivePrice, 120);
+    const tfIfvgs = scanActiveIfvgs(bars, avgR, effectiveLivePrice, 160);
     if (tfIfvgs.length > 0) {
       tfIfvgs.sort((a, b) => a.distance - b.distance);
       const topIfvg = tfIfvgs[0];
       keyZone = ` | ${topIfvg.kind}[${topIfvg.bottom.toFixed(dec)}-${topIfvg.top.toFixed(dec)},t=${topIfvg.formTime}]`;
     } else {
-      for (let i = bn - 2; i >= Math.max(2, bn - 80); i--) {
+      for (let i = bn - 2; i >= Math.max(2, bn - 140); i--) {
         const c0 = bars[i - 2];
         const c2 = bars[i];
-        if (c2.low > c0.high && c2.low - c0.high >= avgR * 0.25) {
+        if (c2.low > c0.high && c2.low - c0.high >= avgR * 0.22) {
           let filled = false;
           for (let j = i + 1; j < bn; j++) {
             if (bars[j].low <= c0.high) {
@@ -1005,7 +1291,7 @@ function buildMultiTimeframeDigest(
             break;
           }
         }
-        if (c2.high < c0.low && c0.low - c2.high >= avgR * 0.25) {
+        if (c2.high < c0.low && c0.low - c2.high >= avgR * 0.22) {
           let filled = false;
           for (let j = i + 1; j < bn; j++) {
             if (bars[j].high >= c0.low) {
@@ -1021,12 +1307,22 @@ function buildMultiTimeframeDigest(
       }
     }
 
+    const ema200Tag =
+      ema200 !== null
+        ? lastC >= ema200
+          ? ` EMA200=${ema200.toFixed(dec)}(ATAS)`
+          : ` EMA200=${ema200.toFixed(dec)}(BAWAH)`
+        : '';
+
+    const atrPct = effectiveLivePrice > 0 ? ((avgR / effectiveLivePrice) * 100).toFixed(2) : '0.00';
     lines.push(
-      `• [${meta.label} · ${bn}b/${sourceTag}] Bias=${bias} Struct=${struct} PD=${tfPdTag} SwH=${latestH.price.toFixed(dec)}(t=${latestH.time}) SwL=${latestL.price.toFixed(dec)}(t=${latestL.time})${keyZone}`
+      `• [${meta.label} · ${bn}b/${sourceTag} · ${formatShortIdDateTime(bars[0].time)}–${formatShortIdDateTime(bars[bn - 1].time)}] Bias=${bias} Struct=${struct}${lastBreakTag} PD=${tfPdTag} ATR=${avgR.toFixed(dec)}(${atrPct}%)${ema200Tag} | BSL/SwH=${latestH.price.toFixed(dec)}(t=${latestH.time}) SSL/SwL=${latestL.price.toFixed(dec)}(t=${latestL.time})${keyOb}${keyZone}`
     );
   }
 
   const htfTotal = htfBullCount + htfBearCount;
+  const fmtCluster = (b: number, s: number) =>
+    b + s === 0 ? '-' : b > s ? `BULL(${b}B-${s}S)` : s > b ? `BEAR(${b}B-${s}S)` : `MIX(${b}B-${s}S)`;
   const htfConsensusLabel =
     htfTotal === 0
       ? 'Hanya TF aktif'
@@ -1037,7 +1333,7 @@ function buildMultiTimeframeDigest(
           : `NETRAL/CAMPURAN (${htfBullCount}B-${htfBearCount}S)`;
   const summaryLine =
     lines.length > 0
-      ? `Konsensus MTF: All ${bullCount}B-${bearCount}S | HTF (H1+): ${htfConsensusLabel}`
+      ? `Konsensus ALL MTF (${lines.length + 1} TF): All ${bullCount}B-${bearCount}S | HTF(4H/D/W)=${fmtCluster(htfBullCount, htfBearCount)} | ITF(15m-1h)=${fmtCluster(itfBullCount, itfBearCount)} | LTF(1m-5m)=${fmtCluster(ltfBullCount, ltfBearCount)}`
       : 'Konsensus MTF: Hanya timeframe aktif tersimpan di cache.';
 
   return {
@@ -1577,7 +1873,8 @@ export class AiChatService {
   public buildUniversalMarketPrompt(
     userMessage: string,
     context: AppMarketContext,
-    history: ChatMessage[] = []
+    history: ChatMessage[] = [],
+    hydratedByGran?: Map<number, Candle[]>
   ): string {
     const {
       currentSymbol,
@@ -1594,7 +1891,11 @@ export class AiChatService {
     // Always analyze the deepest continuous candle history available for this symbol/timeframe
     let candles: Candle[] = Array.isArray(contextCandles) ? contextCandles : [];
     try {
-      const cachedFull = loadCandlesCache(currentSymbol.id, granularity);
+      const hydratedActive = hydratedByGran?.get(granularity);
+      const cachedFull =
+        hydratedActive && hydratedActive.length > candles.length
+          ? hydratedActive
+          : loadCandlesCache(currentSymbol.id, granularity);
       if (cachedFull && cachedFull.length > candles.length) {
         const lastCtxTime = candles[candles.length - 1]?.time || 0;
         const lastCacheTime = cachedFull[cachedFull.length - 1]?.time || 0;
@@ -1705,7 +2006,8 @@ export class AiChatService {
       granularity,
       candles || [],
       dec,
-      effectiveLivePrice
+      effectiveLivePrice,
+      hydratedByGran
     );
     const sessionExtremes = historyDigest.sessionExtremes;
     const candleSummary = historyDigest.candleSummary;
@@ -2987,19 +3289,70 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     const activeIndicatorCount = inv.activeList.length;
     const tfLabel = humanTf(undefined, context.granularity);
 
-    emit({
-      stage: 'SCAN',
-      level: 'info',
-      message: `Memindai data pasar ${symCode} (${tfLabel})`,
-      detail: `${candleCount} candle • ${activeIndicatorCount} indikator aktif`,
-      meta: {
-        candleCount,
-        indicatorCount: activeIndicatorCount,
-      },
-    });
+    const cleanedMsgQuick = (userMessage || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[!?.,;:]+$/g, '')
+      .replace(/\s+/g, ' ');
+    const isGreetingQuick =
+      cleanedMsgQuick.length > 0 &&
+      cleanedMsgQuick.length <= 28 &&
+      /^(halo|hallo|hai|hi|hey|yo|p|ping|tes|test|oke|ok|siap|pagi|siang|sore|malam|selamat\s+(?:pagi|siang|sore|malam)|assalamu['’]?alaikum|apa\s+kabar|lagi\s+apa|gimana\s+kabar)$/i.test(
+        cleanedMsgQuick
+      );
+    const isPureDrawingEditQuick =
+      isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage);
+
+    let hydratedByGran: Map<number, Candle[]> | undefined;
+    let totalMtfBars = candleCount;
+    let totalMtfCount = 1;
+    if (!isGreetingQuick && !isPureDrawingEditQuick) {
+      emit({
+        stage: 'SCAN',
+        level: 'info',
+        replaceKey: 'mtf-hydrate',
+        message: `Menyinkronkan histori candle semua timeframe ${symCode} (1m–1w)...`,
+        detail: `TF aktif ${tfLabel} (${candleCount} bar) • ${activeIndicatorCount} indikator aktif`,
+        meta: {
+          candleCount,
+          indicatorCount: activeIndicatorCount,
+        },
+      });
+      const hydrated = await hydrateAllTimeframesHistory(
+        context.currentSymbol,
+        context.granularity,
+        Array.isArray(context.candles) ? context.candles : [],
+        signal
+      );
+      hydratedByGran = hydrated.byGran;
+      totalMtfBars = hydrated.totalBars || candleCount;
+      totalMtfCount = Math.max(1, hydrated.byGran.size);
+      emit({
+        stage: 'SCAN',
+        level: 'success',
+        replaceKey: 'mtf-hydrate',
+        message: `Histori ${totalMtfCount} timeframe siap (${totalMtfBars.toLocaleString('id-ID')} candle total)`,
+        detail: `${hydrated.fetchedCount > 0 ? `${hydrated.fetchedCount} TF baru disinkronkan • ` : 'Dari cache lokal lengkap • '}${activeIndicatorCount} indikator aktif`,
+        meta: {
+          candleCount: totalMtfBars,
+          indicatorCount: activeIndicatorCount,
+        },
+      });
+    } else {
+      emit({
+        stage: 'SCAN',
+        level: 'info',
+        message: `Memindai data pasar ${symCode} (${tfLabel})`,
+        detail: `${candleCount} candle • ${activeIndicatorCount} indikator aktif`,
+        meta: {
+          candleCount,
+          indicatorCount: activeIndicatorCount,
+        },
+      });
+    }
 
     const promptBuildStart = Date.now();
-    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
+    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history, hydratedByGran);
     const promptBuildMs = Math.max(1, Date.now() - promptBuildStart);
     const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
 

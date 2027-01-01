@@ -8,6 +8,9 @@ export interface AiDrawingAnimationItem {
   durationMs: number;
   shortLabel: string;
   accentColor: string;
+  stepIndex: number;
+  totalSteps: number;
+  phaseLabel: string;
 }
 
 export interface AiDrawingAnimationState {
@@ -564,21 +567,144 @@ function deriveSandboxShapeLabel(kind: string, label?: string): string {
   }
 }
 
+function getMappingPhaseMeta(toolId?: string): { order: number; label: string } {
+  switch (toolId) {
+    case 'vertical':
+    case 'date_range':
+    case 'parallel_channel':
+    case 'disjoint_channel':
+    case 'flat_top_bottom':
+    case 'regression_trend':
+    case 'pitchfork':
+    case 'schiff_pitchfork':
+    case 'modified_schiff_pitchfork':
+    case 'inside_pitchfork':
+    case 'anchored_vwap':
+    case 'fixed_range_vp':
+    case 'anchored_vp':
+      return { order: 1, label: 'Frame' };
+    case 'polyline':
+    case 'trendline':
+    case 'ray':
+    case 'extended_line':
+    case 'trend_angle':
+    case 'info_line':
+      return { order: 2, label: 'Struktur' };
+    case 'horizontal':
+    case 'horizontal_ray':
+    case 'cross_line':
+      return { order: 3, label: 'Level' };
+    case 'rectangle':
+    case 'rotated_rectangle':
+    case 'gann_box':
+    case 'gann_square':
+    case 'gann_square_fixed':
+    case 'price_range':
+    case 'date_price_range':
+      return { order: 4, label: 'Zona' };
+    case 'fib_retracement':
+    case 'fib_extension':
+    case 'fib_channel':
+    case 'fib_timezone':
+    case 'fib_speed_fan':
+    case 'fib_trend_time':
+    case 'fib_circles':
+    case 'fib_spiral':
+    case 'fib_arcs':
+    case 'fib_wedge':
+    case 'pitchfan':
+    case 'gann_fan':
+    case 'xabcd':
+    case 'cypher':
+    case 'abcd':
+    case 'three_drives':
+    case 'head_shoulders':
+    case 'triangle_pattern':
+    case 'elliott_impulse':
+    case 'elliott_correction':
+    case 'elliott_triangle':
+    case 'elliott_double_combo':
+    case 'elliott_triple_combo':
+    case 'cyclic_lines':
+    case 'time_cycles':
+    case 'sine_line':
+    case 'circle':
+    case 'ellipse':
+    case 'triangle':
+    case 'arc':
+    case 'curve':
+    case 'double_curve':
+      return { order: 5, label: 'Fib & Pola' };
+    case 'arrow':
+    case 'arrow_marker':
+    case 'arrow_up':
+    case 'arrow_down':
+    case 'path':
+    case 'forecast':
+    case 'bars_pattern':
+    case 'ghost_feed':
+    case 'projection':
+      return { order: 6, label: 'Proyeksi' };
+    case 'text':
+    case 'anchored_text':
+    case 'note':
+    case 'price_note':
+    case 'callout':
+    case 'comment':
+    case 'price_label':
+    case 'pin':
+    case 'flag':
+    case 'signpost':
+      return { order: 7, label: 'Label' };
+    case 'long_position':
+    case 'short_position':
+      return { order: 8, label: 'Setup RR' };
+    case 'table':
+      return { order: 9, label: 'Ringkas' };
+    case 'ai_sandbox':
+      return { order: 4, label: 'Diagram' };
+    default:
+      return { order: 5, label: 'Gambar' };
+  }
+}
+
 /**
- * Builds a calm, strictly sequential drawing timeline — ZERO overlapping strokes —
- * so the AI sketches slowly one tool (and one sandbox shape) at a time like a human trader.
+ * Orders AI drawing strokes in authentic manual-trader mapping sequence:
+ * Frame/Channels -> Structure/Trendlines/Polyline -> Key Levels -> Zones/OB/FVG ->
+ * Fib & Patterns -> Projection Arrows -> Labels/Annotations -> RR Box -> Summary Table.
+ */
+export function sortStrokesForManualMappingOrder(strokes: PenStroke[]): PenStroke[] {
+  return [...strokes]
+    .map((stroke, originalIdx) => ({
+      stroke,
+      originalIdx,
+      order: getMappingPhaseMeta(stroke.toolId).order,
+    }))
+    .sort((a, b) => (a.order !== b.order ? a.order - b.order : a.originalIdx - b.originalIdx))
+    .map((entry) => entry.stroke);
+}
+
+/**
+ * Builds a calm, strictly sequential manual-mapping timeline — ZERO overlapping strokes —
+ * so the AI sketches carefully one tool (and one sandbox shape) at a time like a pro trader.
  */
 export function createAiDrawingAnimationState(
   symbolId: string,
   strokes: PenStroke[],
   nowMs: number = performance.now()
 ): AiDrawingAnimationState {
-  const items: AiDrawingAnimationItem[] = [];
-  let cursorMs = 120; // brief breath before the pen touches the chart
+  const orderedStrokes = sortStrokesForManualMappingOrder(strokes);
+  const rawItems: Array<Omit<AiDrawingAnimationItem, 'stepIndex' | 'totalSteps'>> = [];
+  let cursorMs = 160; // gentle breath before the pen touches the chart
 
-  const globalScale = strokes.length > 6 ? Math.max(0.24, Math.min(0.85, 6 / strokes.length)) : 1.0;
+  // Keep methodical detail even for complex multi-tool mappings (never rush below ~0.46x)
+  const globalScale =
+    orderedStrokes.length > 8
+      ? Math.max(0.46, Math.min(0.88, 7.5 / orderedStrokes.length))
+      : 1.0;
 
-  for (const stroke of strokes) {
+  for (const stroke of orderedStrokes) {
+    const phaseMeta = getMappingPhaseMeta(stroke.toolId);
     if (
       stroke.toolId === 'ai_sandbox' &&
       Array.isArray(stroke.sandboxShapes) &&
@@ -586,7 +712,7 @@ export function createAiDrawingAnimationState(
     ) {
       const shapeCount = stroke.sandboxShapes.length;
       const scaleFactor =
-        globalScale * (shapeCount > 8 ? 0.72 : shapeCount > 5 ? 0.85 : 1.0);
+        globalScale * (shapeCount > 10 ? 0.72 : shapeCount > 6 ? 0.85 : 1.0);
 
       for (let i = 0; i < shapeCount; i++) {
         const sh = stroke.sandboxShapes[i];
@@ -597,47 +723,79 @@ export function createAiDrawingAnimationState(
           kind === 'polygon' ||
           kind === 'circle' ||
           kind === 'ellipse'
-            ? 1080
+            ? 1050
             : kind === 'text' || kind === 'badge' || kind === 'callout'
-              ? 620
+              ? 640
               : kind === 'polyline'
-                ? 1150
-                : 920;
-        const durationMs = Math.max(180, Math.round(baseDur * scaleFactor));
-        const pauseAfterMs = Math.max(60, Math.round((kind === 'text' || kind === 'badge' ? 240 : 340) * scaleFactor));
+                ? 1180
+                : 900;
+        const durationMs = Math.max(300, Math.round(baseDur * scaleFactor));
+        const pauseAfterMs = Math.max(
+          110,
+          Math.round((kind === 'text' || kind === 'badge' ? 260 : 340) * scaleFactor)
+        );
 
-        items.push({
+        rawItems.push({
           stroke,
           sandboxShapeIndex: i,
           startDelayMs: cursorMs,
           durationMs,
           shortLabel: deriveSandboxShapeLabel(kind, sh?.label),
           accentColor: sh?.color || stroke.color || '#089981',
+          phaseLabel: phaseMeta.label,
         });
         cursorMs += durationMs + pauseAfterMs;
       }
       continue;
     }
 
-    const isComplex =
-      stroke.toolId === 'long_position' ||
-      stroke.toolId === 'short_position' ||
+    const ptCount = stroke.points?.length || 1;
+    const isPositionBox = stroke.toolId === 'long_position' || stroke.toolId === 'short_position';
+    const isMultiPattern = ptCount >= 3;
+    const isZoneOrFib =
       stroke.toolId === 'fib_retracement' ||
+      stroke.toolId === 'fib_extension' ||
       stroke.toolId === 'rectangle' ||
+      stroke.toolId === 'gann_box' ||
       stroke.toolId === 'parallel_channel' ||
-      (stroke.points && stroke.points.length >= 3);
-    const durationMs = Math.max(220, Math.round((isComplex ? 1320 : 1020) * globalScale));
-    const pauseAfterMs = Math.max(70, Math.round(420 * globalScale));
+      stroke.toolId === 'price_range' ||
+      stroke.toolId === 'date_price_range';
+    const isLabel =
+      stroke.toolId === 'text' ||
+      stroke.toolId === 'anchored_text' ||
+      stroke.toolId === 'note' ||
+      stroke.toolId === 'price_label' ||
+      stroke.toolId === 'callout';
 
-    items.push({
+    const baseDur = isPositionBox
+      ? 1480
+      : isMultiPattern
+        ? Math.min(1850, 920 + ptCount * 180)
+        : isZoneOrFib
+          ? 1260
+          : isLabel
+            ? 680
+            : 960;
+    const durationMs = Math.max(isLabel ? 320 : 480, Math.round(baseDur * globalScale));
+    const pauseAfterMs = Math.max(140, Math.round((isPositionBox ? 520 : isLabel ? 260 : 380) * globalScale));
+
+    rawItems.push({
       stroke,
       startDelayMs: cursorMs,
       durationMs,
       shortLabel: deriveShortToolLabel(stroke),
       accentColor: stroke.color || '#089981',
+      phaseLabel: phaseMeta.label,
     });
     cursorMs += durationMs + pauseAfterMs;
   }
+
+  const totalSteps = rawItems.length;
+  const items: AiDrawingAnimationItem[] = rawItems.map((it, idx) => ({
+    ...it,
+    stepIndex: idx + 1,
+    totalSteps,
+  }));
 
   const lastEnd =
     items.length > 0
@@ -649,7 +807,7 @@ export function createAiDrawingAnimationState(
     symbolId,
     startedAtMs: nowMs,
     totalDurationMs: lastEnd,
-    fadeOutMs: 650,
+    fadeOutMs: 750,
     items,
   };
 }
@@ -931,6 +1089,7 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
   let cursorAngle = 0;
   let cursorColor = anim.items[0]?.accentColor || '#089981';
   let cursorLabel = 'AI';
+  let activeStepBadge = '';
 
   let lastFinishedIdx = -1;
   let activeIdx = -1;
@@ -945,7 +1104,22 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     }
   }
 
-  // Draw subtle glowing trace edge for the active tool/shape being sketched
+  const drawAnchorSnapDot = (ax: number, ay: number, col: string, ringAlpha: number) => {
+    ctx.save();
+    ctx.globalAlpha = ringAlpha * fadeAlpha;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(ax, ay, 5.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(ax, ay, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  // Draw subtle glowing trace edge, magnet crosshair & anchor snap rings for the active tool/shape
   if (activeIdx >= 0) {
     const item = anim.items[activeIdx];
     const anchor = itemAnchors[activeIdx];
@@ -953,21 +1127,66 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     const t = easeInOutCubic(rawT);
     cursorColor = item.accentColor;
     cursorLabel = item.shortLabel;
+    activeStepBadge = `${item.stepIndex}/${item.totalSteps} · ${item.phaseLabel}`;
 
-    if (anchor) {
+    // Multi-point vertex-by-vertex traversal for native polyline/pattern/channel/harmonic/elliott tools
+    const s = item.stroke;
+    let multiPts: Array<{ x: number; y: number }> | null = null;
+    if (typeof item.sandboxShapeIndex !== 'number' && s.points && s.points.length >= 3) {
+      const resolved: Array<{ x: number; y: number }> = [];
+      for (let pi = 0; pi < s.points.length; pi++) {
+        const pt = resolvePointScreen(s, pi);
+        if (pt) resolved.push({ x: clampX(pt.x), y: clampY(pt.y) });
+      }
+      if (resolved.length >= 3) multiPts = resolved;
+    }
+
+    if (multiPts) {
+      const segCount = multiPts.length - 1;
+      const scaled = Math.min(segCount, Math.max(0, t * segCount));
+      const segIdx = Math.min(segCount - 1, Math.floor(scaled));
+      const localT = scaled - segIdx;
+      const pA = multiPts[segIdx];
+      const pB = multiPts[segIdx + 1];
+      cursorX = pA.x + (pB.x - pA.x) * localT;
+      cursorY = pA.y + (pB.y - pA.y) * localT;
+      cursorAngle = Math.atan2(pB.y - pA.y, pB.x - pA.x);
+
+      // Draw anchor snap dots for every reached vertex + active trail segment
+      for (let pi = 0; pi <= segIdx; pi++) {
+        drawAnchorSnapDot(multiPts[pi].x, multiPts[pi].y, item.accentColor, 0.72);
+      }
+      ctx.save();
+      ctx.strokeStyle = item.accentColor;
+      ctx.shadowColor = item.accentColor;
+      ctx.shadowBlur = 7;
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.85 * fadeAlpha;
+      ctx.beginPath();
+      ctx.moveTo(pA.x, pA.y);
+      ctx.lineTo(cursorX, cursorY);
+      ctx.stroke();
+      ctx.restore();
+    } else if (anchor) {
       const tipX = anchor.x0 + (anchor.x1 - anchor.x0) * t;
       const tipY = anchor.y0 + (anchor.y1 - anchor.y0) * t;
       cursorX = tipX;
       cursorY = anchor.isBox ? (anchor.y0 + anchor.y1) / 2 : tipY;
       cursorAngle = Math.atan2(anchor.y1 - anchor.y0, anchor.x1 - anchor.x0);
 
+      // Origin anchor snap ring
+      drawAnchorSnapDot(anchor.x0, anchor.y0, item.accentColor, 0.78);
+      if (t > 0.9 && !anchor.isPoint) {
+        drawAnchorSnapDot(anchor.x1, anchor.y1, item.accentColor, 0.75);
+      }
+
       if (!anchor.isPoint) {
         ctx.save();
         ctx.strokeStyle = item.accentColor;
         ctx.shadowColor = item.accentColor;
         ctx.shadowBlur = 6;
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = 0.78 * fadeAlpha;
+        ctx.lineWidth = 1.15;
+        ctx.globalAlpha = 0.82 * fadeAlpha;
         if (anchor.isBox) {
           const yTop = Math.min(anchor.y0, anchor.y1);
           const yBot = Math.max(anchor.y0, anchor.y1);
@@ -976,7 +1195,7 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
           ctx.lineTo(tipX, yBot);
           ctx.stroke();
         } else {
-          const tailT = Math.max(0, t - 0.3);
+          const tailT = Math.max(0, t - 0.32);
           ctx.beginPath();
           ctx.moveTo(
             anchor.x0 + (anchor.x1 - anchor.x0) * tailT,
@@ -987,14 +1206,30 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
         }
         ctx.restore();
       }
+    }
+
+    if (cursorX !== null && cursorY !== null) {
+      // Subtle magnet crosshair guide lines simulating manual precision placement
+      ctx.save();
+      ctx.strokeStyle = item.accentColor;
+      ctx.globalAlpha = 0.22 * fadeAlpha;
+      ctx.lineWidth = 0.85;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(cursorX, 0);
+      ctx.lineTo(cursorX, chartDrawHeight);
+      ctx.moveTo(0, cursorY);
+      ctx.lineTo(chartDrawWidth, cursorY);
+      ctx.stroke();
+      ctx.restore();
 
       // Emit tasteful gentle spark particles along the pen tip
-      if (particles.length < 22 && Math.random() < 0.45) {
+      if (particles.length < 24 && Math.random() < 0.42) {
         particles.push({
           x: cursorX,
           y: cursorY,
           vx: (Math.random() - 0.5) * 1.1,
-          vy: -0.4 - Math.random() * 0.9,
+          vy: -0.35 - Math.random() * 0.85,
           life: 0,
           maxLife: 320 + Math.random() * 240,
           color: item.accentColor,
@@ -1013,6 +1248,7 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     const gt = easeInOutCubic((elapsedTotal - prevEnd) / gapDur);
     cursorColor = toItem.accentColor;
     cursorLabel = toItem.shortLabel;
+    activeStepBadge = `${toItem.stepIndex}/${toItem.totalSteps} · ${toItem.phaseLabel}`;
     if (fromAnchor && toAnchor) {
       const fx = fromAnchor.x1;
       const fy = fromAnchor.isBox ? (fromAnchor.y0 + fromAnchor.y1) / 2 : fromAnchor.y1;
@@ -1024,18 +1260,23 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     }
   } else if (lastFinishedIdx < 0 && anim.items.length > 0) {
     // Initial gentle hover right at the first anchor before drawing begins
+    const firstItem = anim.items[0];
     const firstAnchor = itemAnchors[0];
-    cursorColor = anim.items[0].accentColor;
-    cursorLabel = anim.items[0].shortLabel;
+    cursorColor = firstItem.accentColor;
+    cursorLabel = firstItem.shortLabel;
+    activeStepBadge = `${firstItem.stepIndex}/${firstItem.totalSteps} · ${firstItem.phaseLabel}`;
     if (firstAnchor) {
       cursorX = firstAnchor.x0;
       cursorY = firstAnchor.isBox ? (firstAnchor.y0 + firstAnchor.y1) / 2 : firstAnchor.y0;
+      drawAnchorSnapDot(cursorX, cursorY, cursorColor, 0.72);
     }
   } else if (lastFinishedIdx >= 0) {
     // Hold gently at final tip while fading out
+    const lastItem = anim.items[lastFinishedIdx];
     const lastAnchor = itemAnchors[lastFinishedIdx];
-    cursorColor = anim.items[lastFinishedIdx].accentColor;
-    cursorLabel = anim.items[lastFinishedIdx].shortLabel;
+    cursorColor = lastItem.accentColor;
+    cursorLabel = 'Selesai';
+    activeStepBadge = `${lastItem.totalSteps}/${lastItem.totalSteps}`;
     if (lastAnchor) {
       cursorX = lastAnchor.x1;
       cursorY = lastAnchor.isBox ? (lastAnchor.y0 + lastAnchor.y1) / 2 : lastAnchor.y1;
@@ -1043,17 +1284,18 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
   }
 
   if (cursorX !== null && cursorY !== null) {
+    const coreLabel = activeStepBadge ? `${activeStepBadge} · ${cursorLabel}` : cursorLabel;
     const displayLabel =
       cameraActionLabel && cameraActionLabel !== 'Overview'
         ? cameraActionLabel === 'Geser Kiri' ||
           cameraActionLabel === 'Geser Kanan' ||
           cameraActionLabel === 'Zoom In' ||
           cameraActionLabel === 'Zoom Out'
-          ? `${cameraActionLabel} · ${cursorLabel}`
-          : cursorLabel
+          ? `${cameraActionLabel} · ${coreLabel}`
+          : coreLabel
         : cameraActionLabel === 'Overview' && isFadingOut
-          ? 'Overview'
-          : cursorLabel;
+          ? `Overview · ${cursorLabel}`
+          : coreLabel;
     drawAiCursorPointer(
       ctx,
       cursorX,
