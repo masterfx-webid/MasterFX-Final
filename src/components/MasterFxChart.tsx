@@ -10224,8 +10224,48 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             }
             if (sh.kind === 'zone' || sh.kind === 'rect') {
               const xMin = Math.min(p0.x, pLast.x);
-              const xMax = Math.max(p0.x, pLast.x);
+              let xMax = Math.max(p0.x, pLast.x);
+              if (sh.extendRight !== false && !stroke.aiManuallyBounded && stroke.extendBarsForward !== 0) {
+                const forwardX = getAiForwardBarX(stroke, chart);
+                if (forwardX !== null && Number.isFinite(forwardX) && forwardX > xMax) {
+                  xMax = forwardX;
+                }
+              }
               return { x0: xMin, y0: p0.y, x1: xMax, y1: pLast.y, isBox: true };
+            }
+            if ((sh.kind === 'polyline' || sh.kind === 'polygon') && sh.points.length >= 2) {
+              const pathPoints: Array<{ x: number; y: number }> = [];
+              for (const pt of sh.points) {
+                const resolved = resolveAnchorPt(pt);
+                if (resolved) pathPoints.push({ x: resolved.x, y: resolved.y });
+              }
+              if (pathPoints.length >= 2) {
+                return {
+                  x0: pathPoints[0].x,
+                  y0: pathPoints[0].y,
+                  x1: pathPoints[pathPoints.length - 1].x,
+                  y1: pathPoints[pathPoints.length - 1].y,
+                  isBox: false,
+                  pathPoints,
+                };
+              }
+            }
+            if ((sh.kind === 'circle' || sh.kind === 'ellipse') && sh.points.length >= 2) {
+              const rx =
+                sh.kind === 'circle'
+                  ? Math.max(8, Math.hypot(pLast.x - p0.x, pLast.y - p0.y))
+                  : Math.max(8, Math.abs(pLast.x - p0.x) / 2);
+              const ry = sh.kind === 'circle' ? rx : Math.max(8, Math.abs(pLast.y - p0.y) / 2);
+              const cx = sh.kind === 'circle' ? p0.x : (p0.x + pLast.x) / 2;
+              const cy = sh.kind === 'circle' ? p0.y : (p0.y + pLast.y) / 2;
+              return {
+                x0: cx,
+                y0: cy - ry,
+                x1: cx,
+                y1: cy - ry,
+                isBox: false,
+                ellipse: { cx, cy, rx, ry },
+              };
             }
             if (sh.kind === 'ray' || sh.extendRight) {
               const dx = pLast.x - p0.x;
