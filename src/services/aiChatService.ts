@@ -3099,7 +3099,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       stage: 'DISPATCH',
       level: 'info',
       message: `Menghubungkan ke ${providerLabel} (${selectedModel})`,
-      detail: 'Streaming live • tanpa batas waktu',
+      detail: 'POST /v1/chat/completions • respons JSON stabil',
       meta: {
         provider: activeProvider,
         model: selectedModel,
@@ -3111,7 +3111,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         method: 'POST',
         headers: aiConfigService.getRequestHeaders({
           'X-MasterFX-AI-Provider': activeProvider,
-          Accept: 'text/event-stream, application/json',
+          Accept: 'application/json',
         }),
         credentials: 'include',
         body: JSON.stringify({
@@ -3121,7 +3121,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           analysisType: activeProvider,
           aiProvider: activeProvider,
           xemaruxModel: selectedModel,
-          stream: true,
+          stream: false,
         }),
         signal: controller.signal,
       });
@@ -3132,6 +3132,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       let effectiveStatus = resp.status;
       let effectiveOk = resp.ok;
       let sseClosedPrematurely = false;
+      let sseReadErrorDetail = '';
 
       if (resp.ok && contentType.includes('text/event-stream') && resp.body) {
         const reader = resp.body.getReader();
@@ -3208,6 +3209,11 @@ ${buildAiChartDrawPromptInstruction(true)}`;
             throw createAbortError();
           }
           sseClosedPrematurely = true;
+          sseReadErrorDetail = String(readErr?.message || '')
+            .replace(/Bearer\s+\S+/gi, 'Bearer [hidden]')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 120);
         } finally {
           try {
             reader.releaseLock();
@@ -3245,7 +3251,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
               : effectiveStatus === 401
                 ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
                 : sseClosedPrematurely
-                  ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus}). Silakan coba lagi.`
+                  ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus}${sseReadErrorDetail ? `: ${sseReadErrorDetail}` : ''}). Silakan coba lagi.`
                   : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}).`)
         );
       }
@@ -3382,8 +3388,8 @@ export function isDegenerateAiResponse(raw: string): boolean {
   }
   const letters = text.match(/\p{L}/gu) || [];
   if (letters.length === 0) return true;
-  if (text.length < 8) return true;
-  if (letters.length < 5) return true;
+  if (text.length < 3) return true;
+  if (letters.length < 2) return true;
   return false;
 }
 

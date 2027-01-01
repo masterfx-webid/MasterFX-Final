@@ -20,8 +20,8 @@ export function isDegenerateAiResponse(raw: string): boolean {
   }
   const letters = text.match(/\p{L}/gu) || [];
   if (letters.length === 0) return true;
-  if (text.length < 8) return true;
-  if (letters.length < 5) return true;
+  if (text.length < 3) return true;
+  if (letters.length < 2) return true;
   return false;
 }
 
@@ -333,7 +333,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
         requestedXemaruxModelParam =
           typeof body?.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
-        if (body?.stream === true) wantStream = true;
+        if (typeof body?.stream === 'boolean') wantStream = body.stream;
       } catch {
         // Fallback to query params
       }
@@ -355,7 +355,11 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     // Real-time SSE mode: streams live web scraping, model dispatch, and tokens
     if (wantStream) {
       const abortCtrl = new AbortController();
-      const onReqAbort = () => abortCtrl.abort();
+      let clientCancelled = false;
+      const onReqAbort = () => {
+        clientCancelled = true;
+        abortCtrl.abort();
+      };
       req.signal?.addEventListener('abort', onReqAbort, { once: true });
       let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
       const clearKeepAlive = () => {
@@ -393,6 +397,13 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
             }
           };
 
+          // Flush immediate SSE comment so proxies establish chunked streaming cleanly
+          try {
+            controller.enqueue(sseEncoder.encode(': connected\n\n'));
+          } catch {
+            closed = true;
+          }
+
           keepAliveTimer = setInterval(() => {
             if (closed) {
               clearKeepAlive();
@@ -404,7 +415,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               closed = true;
               clearKeepAlive();
             }
-          }, 10_000);
+          }, 5_000);
 
           (async () => {
             try {
@@ -471,6 +482,14 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               }
 
               if (abortCtrl.signal.aborted) {
+                if (!clientCancelled) {
+                  sendEvent('error', {
+                    status: 'error',
+                    httpStatus: 502,
+                    provider: 'xemarux',
+                    message: 'Koneksi ke server AI terputus sebelum permintaan dikirim ke XemaruX.',
+                  });
+                }
                 closeStream();
                 return;
               }
@@ -550,7 +569,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               });
               closeStream();
             } finally {
-              if (!closed && !terminalSent && !abortCtrl.signal.aborted) {
+              if (!closed && !terminalSent && !clientCancelled) {
                 sendEvent('error', {
                   status: 'error',
                   httpStatus: 502,
@@ -563,6 +582,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
           })();
         },
         cancel() {
+          clientCancelled = true;
           clearKeepAlive();
           abortCtrl.abort();
           req.signal?.removeEventListener('abort', onReqAbort);
@@ -574,7 +594,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         headers: {
           ...corsHeadersForRequest(req, 'text/event-stream; charset=utf-8'),
           'Cache-Control': 'no-cache, no-transform',
-          'Content-Encoding': 'identity',
           'X-Accel-Buffering': 'no',
         },
       });

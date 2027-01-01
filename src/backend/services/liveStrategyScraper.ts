@@ -539,7 +539,11 @@ function scoreTextRelevance(
 export function shouldRunLiveStrategyResearch(userMessage: string): boolean {
   const msg = String(userMessage || '').trim();
   if (msg.length < 5) return false;
-  if (/^(halo|hai|hi|hello|pagi|siang|sore|malam|tes|test|ok|oke|siap|makasih|terima kasih|thanks|thank you)\b[!.\s]*$/i.test(msg)) {
+  if (
+    /^(?:h[ae]+l+o+w?|hai+|hay+|hey+|hy+|hi+|p|ping|pagi|siang|sore|malam|selamat\s+(?:pagi|siang|sore|malam)|apa\s+kabar|ass?alamu'?alaikum|salam|tes|test|testing|ok|oke|okay|siap|sip|makasi+h?|terima\s+kasih|thanks|thank\s+you|thx|ty)\b[!.,?\s]*$/i.test(
+      msg
+    )
+  ) {
     return false;
   }
   if (/^(hapus|clear|bersihkan|reset|tutup|close|buka|open)\s+(chart|gambar|semua|drawing|menu|panel)?\s*$/i.test(msg)) {

@@ -2446,10 +2446,14 @@ async function callXemaruxCompletionOnce(params: {
     };
   } finally {
     if (timer) clearTimeout(timer);
-    parentSignal?.removeEventListener('abort', onAbort);
   }
 
+  const cleanupParentAbort = () => {
+    parentSignal?.removeEventListener('abort', onAbort);
+  };
+
   if (res.status === 401) {
+    cleanupParentAbort();
     return {
       ok: false,
       status: 401,
@@ -2458,6 +2462,7 @@ async function callXemaruxCompletionOnce(params: {
     };
   }
   if (res.status === 402) {
+    cleanupParentAbort();
     return {
       ok: false,
       status: 402,
@@ -2467,6 +2472,7 @@ async function callXemaruxCompletionOnce(params: {
   }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    cleanupParentAbort();
     const errMsg = extractUpstreamErrorMessage(errText, res.status);
     return {
       ok: false,
@@ -2499,6 +2505,8 @@ async function callXemaruxCompletionOnce(params: {
       status: 502,
       error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
     };
+  } finally {
+    cleanupParentAbort();
   }
 
   if (parsed.errorMessage && !parsed.text.trim()) {
