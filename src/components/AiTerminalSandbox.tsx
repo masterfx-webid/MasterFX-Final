@@ -116,13 +116,17 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
     stickToBottomRef.current = distanceFromBottom < 48;
   };
 
-  // Auto-scroll to bottom when new output arrives if user is near bottom
+  // Auto-scroll to bottom when new output arrives (and always reveal terminal errors)
   useEffect(() => {
-    if (!stickToBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [runs.length, totalEventCount, lastRun?.status]);
+    const isTerminalError = lastRun?.status === 'error';
+    if (!stickToBottomRef.current && !isTerminalError) return;
+    const raf = window.requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [runs.length, totalEventCount, lastRun?.status, lastRun?.errorMessage]);
 
   // Scroll to bottom on initial mount
   useEffect(() => {
@@ -136,7 +140,7 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
       ref={scrollRef}
       onScroll={handleScroll}
       aria-label="Output terminal AI"
-      className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden px-3.5 sm:px-4 pt-1 pb-3 font-mono-num text-[11px] sm:text-[11.5px] leading-[1.6] text-[#131722] dark:text-[#e5e5e5] select-text"
+      className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden px-3.5 sm:px-4 pt-1 pb-5 font-mono-num text-[11px] sm:text-[11.5px] leading-[1.6] text-[#131722] dark:text-[#e5e5e5] select-text"
     >
       {runs.length === 0 ? (
         <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center px-3">

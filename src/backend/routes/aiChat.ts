@@ -419,6 +419,17 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
           (async () => {
             try {
+              if (!hasXemaruxSessionHint(req)) {
+                sendEvent('error', {
+                  status: 'error',
+                  httpStatus: 401,
+                  provider: 'xemarux',
+                  message: 'Belum login XemaruX. Buka Pengaturan AI lalu masukkan API key Anda.',
+                });
+                closeStream();
+                return;
+              }
+
               let liveResearch: LiveStrategyResearchResult | null = null;
               if (shouldRunLiveStrategyResearch(researchTarget)) {
                 sendEvent('trace', {
@@ -600,6 +611,25 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     }
 
     // Standard JSON mode (backward compatible)
+    const reqStartMs = Date.now();
+    if (!hasXemaruxSessionHint(req)) {
+      console.warn('[AI Chat] 401 missing session hint (json)');
+      return new Response(
+        JSON.stringify({
+          status: 'error',
+          provider: 'xemarux',
+          message: 'Belum login XemaruX. Buka Pengaturan AI lalu masukkan API key Anda.',
+        }),
+        {
+          status: 401,
+          headers: {
+            ...corsHeadersForRequest(req, 'application/json; charset=utf-8'),
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+          },
+        }
+      );
+    }
+
     let liveResearch: LiveStrategyResearchResult | null = null;
     if (shouldRunLiveStrategyResearch(researchTarget)) {
       try {
@@ -622,6 +652,9 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     if (!aiRes.ok) {
       const fail = aiRes as ActiveAiFailure;
+      console.warn(
+        `[AI Chat] failed status=${fail.status} model=${requestedXemaruxModelParam || 'default'} elapsedMs=${Date.now() - reqStartMs}`
+      );
       const errHeaders: Record<string, string> = fail.setCookieHeader
         ? { 'Set-Cookie': fail.setCookieHeader }
         : {};

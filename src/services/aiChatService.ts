@@ -3236,24 +3236,53 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           sseClosedPrematurely = true;
         }
       } else {
-        data = await resp.json().catch(() => ({}));
+        const rawBody = await resp.text().catch(() => '');
+        if (rawBody) {
+          try {
+            data = JSON.parse(rawBody);
+          } catch {
+            const plainSnippet = rawBody
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 120);
+            data = resp.ok
+              ? {
+                  status: 'error',
+                  message: resp.redirected
+                    ? 'Sesi pratinjau aplikasi berakhir atau dialihkan. Muat ulang halaman lalu coba lagi.'
+                    : `Server mengirim respons non-JSON (${contentType || 'unknown'}, HTTP ${effectiveStatus}).`,
+                }
+              : {
+                  status: 'error',
+                  message:
+                    plainSnippet && !/<!doctype|<html/i.test(rawBody)
+                      ? `${plainSnippet} (HTTP ${effectiveStatus})`
+                      : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}${contentType.includes('html') ? ', respons HTML dari server/proxy' : ''}).`,
+                };
+          }
+        } else {
+          data = {};
+        }
       }
 
       if (!effectiveOk || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
         if (effectiveStatus === 401) {
           void aiConfigService.refreshXemaruxStatus();
         }
-        throw new Error(
-          data?.error ||
-            data?.message ||
-            (effectiveStatus === 402
-              ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
-              : effectiveStatus === 401
-                ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
-                : sseClosedPrematurely
-                  ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus}${sseReadErrorDetail ? `: ${sseReadErrorDetail}` : ''}). Silakan coba lagi.`
-                  : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}).`)
-        );
+        const rawServerMsg = String(data?.error || data?.message || '').trim();
+        const finalErrorMsg = rawServerMsg
+          ? /\bHTTP\s+\d{3}\b/i.test(rawServerMsg) || effectiveStatus < 400
+            ? rawServerMsg
+            : `${rawServerMsg} (HTTP ${effectiveStatus})`
+          : effectiveStatus === 402
+            ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com. (HTTP 402)'
+            : effectiveStatus === 401
+              ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI. (HTTP 401)`
+              : sseClosedPrematurely
+                ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus}${sseReadErrorDetail ? `: ${sseReadErrorDetail}` : ''}). Silakan coba lagi.`
+                : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}).`;
+        throw new Error(finalErrorMsg);
       }
 
       const resolvedModel = String(data.model || selectedModel);
@@ -3368,6 +3397,17 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       };
       aiResponseCache.set(cacheKey, { data: xrxSuccess, time: Date.now() });
       return xrxSuccess;
+    } catch (err: any) {
+      if (signal?.aborted || controller.signal.aborted || err?.name === 'AbortError') {
+        throw err;
+      }
+      const rawMsg = String(err?.message || '').trim();
+      if (/^failed to fetch$/i.test(rawMsg) || /networkerror|load failed/i.test(rawMsg)) {
+        throw new Error(
+          'Koneksi ke server aplikasi gagal atau sesi pratinjau perlu dimuat ulang. Coba muat ulang halaman lalu kirim kembali.'
+        );
+      }
+      throw err;
     } finally {
       if (signal) {
         signal.removeEventListener('abort', onParentAbort);

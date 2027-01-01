@@ -187,6 +187,23 @@ async function startServer() {
   }
 
   app.use(express.json({ limit: '2mb' }));
+  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!err) return next();
+    const isPayloadTooLarge = err?.type === 'entity.too.large' || err?.status === 413;
+    const isBadJson = err instanceof SyntaxError && (err as any)?.status === 400;
+    if (isPayloadTooLarge || isBadJson) {
+      if (req.path === '/api/ai/chat') {
+        console.warn(`[AI Chat] Rejected body: status=${isPayloadTooLarge ? 413 : 400}`);
+      }
+      return res.status(isPayloadTooLarge ? 413 : 400).json({
+        status: 'error',
+        message: isPayloadTooLarge
+          ? 'Ukuran data permintaan terlalu besar untuk diproses server.'
+          : 'Format permintaan JSON tidak valid.',
+      });
+    }
+    return next(err);
+  });
 
   // Health check endpoint
   app.get(['/healthz', '/health'], (_req, res) => {
