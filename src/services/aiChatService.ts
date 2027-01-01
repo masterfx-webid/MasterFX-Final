@@ -2756,7 +2756,7 @@ ${statsStr}`;
 
 IDENTITAS & ATURAN WAJIB:
 Anda adalah MENTOR TRADING MASTERFX senior Indonesia yang serba bisa & kreatif (BUKAN bot kaku). Gunakan panggilan "${traderCallName}" secara natural (tidak harus selalu di kata pertama setiap jawaban). Jawab dalam BAHASA INDONESIA mengalir & nyaman dibaca maupun untuk suara TTS.
-- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/sketsa/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram), LANGSUNG gambar di kanvas chart menggunakan alat resmi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox". Jika pengguna meminta membuat kode (HTML, SVG, CSS, JS, TS, Python, Pine Script, MQL4/MQL5, dll.), LANGSUNG tulis kodenya secara lengkap & rapi. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"!
+- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK & DILARANG MENAMBAH PRESET): Gambar 100% HANYA objek/konsep yang diminta pengguna — DILARANG menambahkan latar, pemandangan, langit, matahari, gunung, bangunan, atau hiasan apa pun yang tidak diperintahkan! Jika tidak ada alat gambar native yang sesuai untuk objek yang diminta, WAJIB gunakan alat "brush" (kuas) secara profesional dengan lapisan warna harmonis, arsiran/hatching terarah, transparansi ("opacity": 0.08–1.0), variasi ketebalan ("width": 1–24), bayangan, highlight, dan kontur halus. JANGAN mengganti perintah gambar dengan output kode (HTML/SVG/JS/dll.) kecuali pengguna secara eksplisit meminta kode program!
 - Gunakan DATA REAL-TIME TERMINAL di bawah ini sebagai fakta akurat, pilih hanya data yang relevan dengan pertanyaan (jangan membeberkan semua angka bila tidak ditanyakan).
 ${intentRule}
 ${antiRepetitionRule}
@@ -2817,13 +2817,18 @@ ${appMenuGuideSection}`;
 
     const tradingKeywordRegex =
       /\b(ob|order\s*block|fvg|ifvg|bos|choch|mss|smc|ict|fib\w*|gann|harmonic|elliott|trend\s*line|channel|pitchfork|support|resistance|snr|supply|demand|likuiditas|liquidity|bsl|ssl|sweep|entry|buy|sell|long|short|tp|sl|rr|r\s*:\s*r|risk|setup|sinyal|signal|mapping|pair|candle|timeframe|mtf|chart\s+trading|xau\w*|eur\w*|gbp\w*|jpy\w*|usd\w*|btc\w*|eth\w*|gold|forex|crypto|bbma|vwap|volume\s+profile|killzone|session|pola\s+harga|head\s+(?:and\s+)?shoulders|cypher|abcd|three\s+drives|eqh|eql|premium|discount|imbalance)\b/i;
-    const isGeneralCodeRequest =
-      /\b(koding|coding|kode|code|script|skrip|program|fungsi|function|html|css|svg|javascript|typescript|python|pine\s*script|mql4|mql5|react|canvas|sql|regex|api|endpoint|komponen|component)\b/i.test(
-        userMessage
-      ) ||
-      /\b(?:buat|tulis|bikin)\w*\s+(?:kode|code|script|skrip|program|html|css|svg|js|ts|python|pine\s*script|mql4|mql5|ea|indikator|aplikasi|website|fungsi|bot)\b/i.test(
+    const negatesCodeRequest =
+      /\b(?:jangan|tanpa|tidak|bukan|gak|nggak|stop)\s+(?:buat|bikin|tulis|kirim|pakai|gunakan|generate)?\s*(?:kode|code|html|svg|script|skrip)\b/i.test(
         userMessage
       );
+    const isGeneralCodeRequest =
+      !negatesCodeRequest &&
+      (/\b(koding|coding|kode|code|script|skrip|program|fungsi|function|html|css|svg|javascript|typescript|python|pine\s*script|mql4|mql5|react|canvas|sql|regex|api|endpoint|komponen|component)\b/i.test(
+        userMessage
+      ) ||
+        /\b(?:buat|tulis|bikin)\w*\s+(?:kode|code|script|skrip|program|html|css|svg|js|ts|python|pine\s*script|mql4|mql5|ea|indikator|aplikasi|website|fungsi|bot)\b/i.test(
+          userMessage
+        ));
     const hasTradingContextWords = tradingKeywordRegex.test(userMessage);
     const isChartDrawOrEdit =
       isExplicitChartDrawRequest(userMessage) || isExplicitChartEditRequest(userMessage);
@@ -2832,7 +2837,7 @@ ${appMenuGuideSection}`;
     const isPureChartEdit =
       isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage) && hasExistingDrawings;
 
-    // Fast-path 1: Creative / freehand illustration on the chart canvas (joglo, landscape, animal, logo, etc.)
+    // Fast-path 1: Freehand / custom object drawing directly on the chart canvas (zero hardcoded presets!)
     if (isCreativeDrawRequest) {
       const bounds = buildCreativeDrawCanvasBounds(candles, dec);
       const bLeft = bounds ? bounds.barLeft : -44;
@@ -2845,48 +2850,31 @@ ${appMenuGuideSection}`;
       const reservedHist =
         historySection.length > 1600 ? `\n...${historySection.slice(-1595)}` : historySection;
 
-      return `TUGAS GAMBAR KREATIF LANGSUNG DI KANVAS CHART (${symCode} ${tfLabel}):
+      return `TUGAS GAMBAR LANGSUNG DI KANVAS CHART (${symCode} ${tfLabel}):
 Permintaan ${traderCallName}: "${userMessage}"${reservedHist}
 
-ATURAN WAJIB (DILARANG MENOLAK!):
-- LANGSUNG gambar permintaan di atas secara visual, detail, proporsional, dan rapi langsung di atas kanvas chart!
-- DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual".
-- JANGAN mengganti gambar dengan ASCII art teks — WAJIB keluarkan blok \`\`\`chart-draw [...]\`\`\` yang valid!
+ATURAN WAJIB (100% SESUAI PERINTAH — TANPA PRESET BAWAAN!):
+- Gambar HANYA objek/subjek yang tertulis di permintaan "${userMessage}" secara presisi, proporsional, dan rapi langsung di atas kanvas chart.
+- DILARANG keras menambahkan elemen latar atau hiasan yang TIDAK diminta (mis. kotak background, langit, matahari, awan, gunung, tanah, rumput, bangunan, pohon, atau bingkai tambahan)!
+- DILARANG menulis kode (HTML, SVG, CSS, JS, dll.) dan DILARANG membuat ASCII art teks — langsung gambar di chart lewat tepat 1 blok \`\`\`chart-draw [...]\`\`\`.
 - Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.
 
-KOORDINAT KANVAS CHART YANG TERLIHAT SAAT INI (WAJIB pakai angka di dalam rentang ini agar pas di tengah layar!):
-- Rentang sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight} (bar negatif berada di atas area chart yang terlihat).
-- Rentang sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
-- Urutkan elemen "shapes" dari LAPISAN BELAKANG ke DEPAN (langit/gunung/awan/matahari → tanah/rumput → bangunan/dinding/tiang → atap/detail/pintu/jendela → pohon/semak/jalan/bunga → teks judul opsional).
+KOORDINAT KANVAS CHART YANG TERLIHAT SAAT INI (pusatkan gambar di dalam rentang ini):
+- Sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight}.
+- Sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
 
-ALAT GAMBAR BEBAS & KREATIF YANG TERSEDIA:
-1. "tool": "ai_sandbox" (DIREKOMENDASIKAN untuk ilustrasi kaya warna & berlapis — boleh 1 objek berisi hingga 80 shapes!):
-   Jenis shape:
-   - "polygon": {"kind":"polygon","fillColor":"#64748b","fillOpacity":0.8,"color":"#334155","showBorder":true,"width":1.2,"smooth":false,"pts":[{"bar":...,"price":...},...]} (tutup otomatis; pakai "smooth":true untuk bukit/awan/daun!)
-   - "polyline": {"kind":"polyline","color":"#5c3a21","width":2,"smooth":true,"pts":[{"bar":...,"price":...},...]} (garis kontur/atap melengkung/jalan/sungai)
-   - "rect": {"kind":"rect","extendRight":false,"fillColor":"#d6c29f","fillOpacity":0.92,"color":"#6b4423","showBorder":true,"width":1.4,"bar1":...,"price1":...,"bar2":...,"price2":...} (WAJIB "extendRight":false agar tidak memanjang ke kanan!)
-   - "circle": {"kind":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 = titik pusat, jarak ke bar2/price2 = jari-jari)
-   - "ellipse": {"kind":"ellipse","fillColor":"#16a34a","fillOpacity":0.88,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 s.d. bar2/price2 = kotak pembatas)
-   - "line": {"kind":"line","color":"#5c3a21","width":2,"bar1":...,"price1":...,"bar2":...,"price2":...}
-   - "text": {"kind":"text","label":"...","textColor":"#78350f","fontSize":11,"bar":...,"price":...} (teks polos tanpa bingkai belakang)
-2. Alat kuas & geometri resmi aplikasi (juga boleh dipakai berdampingan atau berdiri sendiri):
-   - "brush" (goresan kuas bebas halus dengan "pts":[...], "color":"#...", "width":2.5), "path", "polyline", "rectangle" (dengan "extendRight":false), "triangle" (3 pts), "circle", "ellipse", "arc" (3 pts), "curve", "double_curve".
+PEMILIHAN ALAT GAMBAR (UTAMAKAN ALAT KUAS JIKA TIDAK ADA ALAT NATIVE YANG SESUAI):
+1. Jika tidak ada alat native yang cocok secara langsung untuk objek "${userMessage}", WAJIB gunakan **"tool": "brush"** (kuas profesional) dengan teknik melukis berlapis:
+   - Lapisan dasar/warna isi: goresan kuas lebar semi-transparan ("width": 8–22, "opacity": 0.14–0.42, warna hex alami yang sesuai objek).
+   - Lapisan bayangan & arsiran/hatching: deretan goresan sejajar/silang rapat ("width": 1–3, "opacity": 0.28–0.65, nada lebih gelap untuk memberi volume 3D & kedalaman).
+   - Lapisan midtone & gradasi: sapuan kuas menengah ("width": 4–10, "opacity": 0.25–0.55) menyatukan transisi warna.
+   - Lapisan highlight/cahaya: goresan tipis warna terang ("width": 1.2–4, "opacity": 0.45–0.85) pada sisi yang terkena cahaya.
+   - Lapisan garis kontur/detail akhir: goresan tajam halus ("width": 1–3, "opacity": 0.85–1.0) membentuk siluet & detail khas objek.
+   - Setiap elemen "brush" memakai format: {"tool":"brush","color":"#hex","width":number,"opacity":number,"pts":[{"bar":...,"price":...},{"bar":...,"price":...},...]}.
+   - Boleh menyusun puluhan hingga 200+ goresan "brush" teratur dari belakang ke depan agar hasil terlihat artistik, halus, & profesional!
+2. Boleh memadukan alat native bila memang presisi & relevan dengan objek yang diminta: "polyline", "curve", "double_curve", "arc", "circle", "ellipse", "triangle", "rectangle" (wajib "extendRight":false), "path".
 
-CONTOH STRUKTUR JSON RINGKAS:
-\`\`\`chart-draw
-[
-  {
-    "tool": "ai_sandbox",
-    "label": "Ilustrasi Joglo",
-    "extendRight": false,
-    "shapes": [
-      {"kind":"rect","extendRight":false,"fillColor":"#bae6fd","fillOpacity":0.35,"showBorder":false,"bar1":${bLeft},"price1":${pMid},"bar2":${bRight},"price2":${pTop}},
-      {"kind":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":${Math.round(bLeft + (bRight - bLeft) * 0.2)},"price1":${Number((pBottom + (pTop - pBottom) * 0.82).toFixed(dec))},"bar2":${Math.round(bLeft + (bRight - bLeft) * 0.25)},"price2":${Number((pBottom + (pTop - pBottom) * 0.86).toFixed(dec))}}
-    ]
-  }
-]
-\`\`\`
-Buat komposisi selengkap, seindah, dan semirip mungkin dengan "${userMessage}" memakai banyak shapes warna alami yang harmonis!`;
+Susun komposisi goresan kuas dan/atau bentuk yang murni menggambarkan "${userMessage}" dengan palet warna harmonis, proporsi akurat, serta arsiran dan kontras profesional!`;
     }
 
     // Fast-path 2: General / trading code generation without refusal or bloated market context

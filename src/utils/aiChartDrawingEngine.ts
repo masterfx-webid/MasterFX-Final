@@ -443,7 +443,7 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  * ANCHOR CANDLE ASAL AKURAT: Setiap swing, BOS/CHoCH, OB, FVG, IFVG, Supply/Demand, Fib, atau Channel WAJIB memakai \`"time1"\` (unix detik asli) dan/atau \`"bar1"\` dari data Full-History di atas. Untuk garis/zona historis yang sudah selesai/ter-mitigasi atau garis break struktur, WAJIB set \`"extendRight":false\`.`,
     `  * GAYA VISUAL HARMONIS TEMA CANDLE: Semua garis tipis \`"width":1\`. Semua zona/box \`"showBorder":false\` dengan fill transparan halus (\`"fillOpacity":0.09-0.14\`). Gunakan \`"tone"\` (\`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`) atau warna kontras bersih sesuai arah struktur.`,
     `  * KONSISTENSI DATA: Active Dealing Range (swing leg terakhir) ≠ All-Time range. HTF Bias & label struktur WAJIB selaras 100% dengan data real-time & MTF. Dilarang membuat garis diagonal acak atau teks melayang tanpa anchor candle.`,
-    `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai "ai_sandbox" ("polygon", "polyline", "rect" dengan "extendRight":false, "circle", "ellipse", "line", "text", "smooth":true, warna hex nyata, "fillOpacity":0.45-0.95) dan/atau alat resmi.`,
+    `- GAMBAR BEBAS & AKURAT SESUAI PERINTAH (DILARANG MENOLAK & DILARANG MENAMBAH PRESET): Gambar 100% HANYA objek/hal yang diminta pengguna — DILARANG menambahkan pemandangan, langit, matahari, gunung, bangunan, latar, atau hiasan apa pun yang tidak diperintahkan! Jika tidak ada alat gambar native yang cocok untuk objek yang diminta, WAJIB gunakan alat \`"tool":"brush"\` (kuas) secara profesional: lapis beberapa goresan dengan variasi \`"width":1–24\`, \`"opacity":0.08–1.0\`, warna hex harmonis, sapuan dasar transparan, arsiran/hatching terarah, bayangan, highlight, dan kontur halus. JANGAN membalas dengan kode HTML/SVG/JS kecuali pengguna eksplisit meminta kode.`,
     editHint,
   ]
     .filter(Boolean)
@@ -486,8 +486,8 @@ export interface CreativeDrawCanvasBounds {
 
 /**
  * Computes clean visible chart canvas coordinates (bar offsets & price range)
- * so the AI can compose creative/freehand illustrations (joglo, landscape, logo, diagram)
- * neatly centered inside the viewport without distorting the chart scale.
+ * so the AI can draw strictly what the user requested neatly centered inside
+ * the viewport without distorting the chart scale.
  */
 export function buildCreativeDrawCanvasBounds(
   candles: Candle[],
@@ -2271,10 +2271,17 @@ function convertCommandToPenStroke(
         toolId === 'triangle' ||
         toolId === 'circle' ||
         toolId === 'ellipse';
+      const isBrushLike = toolId === 'brush' || toolId === 'highlighter';
       const resolvedMultiWidth =
         isFreehandOrShape && typeof cmd.width === 'number' && Number.isFinite(cmd.width)
-          ? Math.max(0.5, Math.min(8, cmd.width))
+          ? Math.max(0.5, Math.min(isBrushLike ? 24 : 8, cmd.width))
           : 1;
+      const rawMultiOpacity =
+        typeof cmd.opacity === 'number'
+          ? cmd.opacity
+          : typeof (cmd as { lineOpacity?: number }).lineOpacity === 'number'
+            ? (cmd as { lineOpacity?: number }).lineOpacity
+            : undefined;
       return {
         id: makeStrokeId(symbolId, toolId, idx),
         type: toolMeta.baseType,
@@ -2282,12 +2289,15 @@ function convertCommandToPenStroke(
         color,
         width: resolvedMultiWidth,
         lineStyle: cmd.style ? lineStyle : 'SOLID',
-        lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.94,
+        lineOpacity:
+          typeof rawMultiOpacity === 'number' && Number.isFinite(rawMultiOpacity)
+            ? Math.max(0.04, Math.min(1, rawMultiOpacity))
+            : 0.94,
         fillEnabled: cmd.fillEnabled !== false,
         fillColor,
         fillOpacity:
           typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0
-            ? Math.max(0.06, Math.min(0.98, cmd.fillOpacity))
+            ? Math.max(0.04, Math.min(0.98, cmd.fillOpacity))
             : isDark
               ? 0.18
               : 0.15,
@@ -2425,10 +2435,17 @@ function convertCommandToPenStroke(
     toolId === 'highlighter' ||
     toolId === 'path' ||
     toolId === 'polyline';
+  const isBrushLike2Pt = toolId === 'brush' || toolId === 'highlighter';
   const resolved2PtWidth =
     isCreative2Pt && typeof cmd.width === 'number' && Number.isFinite(cmd.width)
-      ? Math.max(0.5, Math.min(8, cmd.width))
+      ? Math.max(0.5, Math.min(isBrushLike2Pt ? 24 : 8, cmd.width))
       : 1;
+  const raw2PtOpacity =
+    typeof cmd.opacity === 'number'
+      ? cmd.opacity
+      : typeof (cmd as { lineOpacity?: number }).lineOpacity === 'number'
+        ? (cmd as { lineOpacity?: number }).lineOpacity
+        : undefined;
 
   return {
     id: makeStrokeId(symbolId, toolId, idx),
@@ -2438,12 +2455,15 @@ function convertCommandToPenStroke(
     color,
     width: resolved2PtWidth,
     lineStyle: cmd.style ? lineStyle : 'SOLID',
-    lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.94,
+    lineOpacity:
+      typeof raw2PtOpacity === 'number' && Number.isFinite(raw2PtOpacity)
+        ? Math.max(0.04, Math.min(1, raw2PtOpacity))
+        : 0.94,
     fillEnabled: cmd.fillEnabled !== false,
     fillColor,
     fillOpacity:
       typeof cmd.fillOpacity === 'number' && cmd.fillOpacity > 0
-        ? Math.max(0.06, Math.min(0.98, cmd.fillOpacity))
+        ? Math.max(0.04, Math.min(0.98, cmd.fillOpacity))
         : effectiveDark
           ? 0.16
           : 0.13,
@@ -2521,7 +2541,7 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
       effectivePalette.isDark,
       effectivePalette
     );
-    if (converted && strokes.length < 200) {
+    if (converted && strokes.length < 300) {
       strokes.push(converted);
       const lbl = cmd.label || converted.labelText || converted.toolId || 'Gambar AI';
       if (lbl) summaryLabels.push(lbl);
