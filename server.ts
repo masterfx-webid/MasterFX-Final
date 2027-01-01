@@ -153,6 +153,7 @@ async function startServer() {
 
   // Environment object populated from process.env
   const env: Env = {
+    ZROUTER_SESSION_SECRET: process.env.ZROUTER_SESSION_SECRET,
     AI_SESSION_SECRET: process.env.AI_SESSION_SECRET,
     JOURNAL_SESSION_SECRET: process.env.JOURNAL_SESSION_SECRET,
     VPS_CREDENTIAL_SECRET: process.env.VPS_CREDENTIAL_SECRET,

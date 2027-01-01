@@ -22,13 +22,13 @@ import {
   AI_MODEL_READY_MESSAGE,
   AI_MODEL_UNREACHABLE_MESSAGE,
   AiConfigState,
-  formatXemaruxTokens,
-  XEMARUX_CONSOLE_URL,
-  XEMARUX_DEFAULT_MODEL,
-  XemaruxModelMeta,
-  XemaruxUsageReport,
+  formatZrouterTokens,
+  ZROUTER_CONSOLE_URL,
+  ZROUTER_DEFAULT_MODEL,
+  ZrouterModelMeta,
+  ZrouterUsageReport,
 } from '../services/aiConfigService';
-import { AiBrandIcon, XemaruxBrandIcon } from './AiBrandIcon';
+import { AiBrandIcon, ZrouterBrandIcon } from './AiBrandIcon';
 
 function toLocalDateInput(date: Date): string {
   const y = date.getFullYear();
@@ -56,24 +56,24 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isAutoSyncingModels, setIsAutoSyncingModels] = useState<boolean>(false);
   const defaultRange = useMemo(() => getDefaultUsageRange(), []);
-  const [xemaruxKeyInput, setXemaruxKeyInput] = useState<string>('');
-  const [showXemaruxKey, setShowXemaruxKey] = useState<boolean>(false);
-  const [isXemaruxLoggingIn, setIsXemaruxLoggingIn] = useState<boolean>(false);
-  const [isRefreshingXemarux, setIsRefreshingXemarux] = useState<boolean>(false);
-  const [xemaruxSearch, setXemaruxSearch] = useState<string>('');
-  const [xemaruxFilter, setXemaruxFilter] = useState<string>('ALL');
-  const [xemaruxSince, setXemaruxSince] = useState<string>(defaultRange.since);
-  const [xemaruxUntil, setXemaruxUntil] = useState<string>(defaultRange.until);
-  const [xemaruxUsageReport, setXemaruxUsageReport] = useState<XemaruxUsageReport | null>(null);
-  const [xemaruxUsageLoading, setXemaruxUsageLoading] = useState<boolean>(false);
-  const [xemaruxUsageError, setXemaruxUsageError] = useState<string | null>(null);
+  const [zrouterKeyInput, setZrouterKeyInput] = useState<string>('');
+  const [showZrouterKey, setShowZrouterKey] = useState<boolean>(false);
+  const [isZrouterLoggingIn, setIsZrouterLoggingIn] = useState<boolean>(false);
+  const [isRefreshingZrouter, setIsRefreshingZrouter] = useState<boolean>(false);
+  const [zrouterSearch, setZrouterSearch] = useState<string>('');
+  const [zrouterFilter, setZrouterFilter] = useState<string>('ALL');
+  const [zrouterSince, setZrouterSince] = useState<string>(defaultRange.since);
+  const [zrouterUntil, setZrouterUntil] = useState<string>(defaultRange.until);
+  const [zrouterUsageReport, setZrouterUsageReport] = useState<ZrouterUsageReport | null>(null);
+  const [zrouterUsageLoading, setZrouterUsageLoading] = useState<boolean>(false);
+  const [zrouterUsageError, setZrouterUsageError] = useState<string | null>(null);
   const [modelHealth, setModelHealth] = useState<
     Record<string, { status: 'checking' | 'ok' | 'error'; latencyMs?: number }>
   >({});
 
-  const xemaruxModels = useMemo(
-    () => aiState.xemaruxModels || [],
-    [aiState.xemaruxModels]
+  const zrouterModels = useMemo(
+    () => aiState.zrouterModels || [],
+    [aiState.zrouterModels]
   );
 
   useEffect(() => {
@@ -83,14 +83,14 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     return unsub;
   }, []);
 
-  // Automatically sync XemaruX session/catalog whenever opened
+  // Automatically sync zrouter.dev session/catalog whenever opened
   useEffect(() => {
     if (!isOpen) return;
 
-    void aiConfigService.restoreXemaruxSession();
+    void aiConfigService.restoreZrouterSession();
     const intervalId = window.setInterval(() => {
-      if (aiConfigService.getState().xemaruxConnected) {
-        void aiConfigService.fetchXemaruxModels(false);
+      if (aiConfigService.getState().zrouterConnected) {
+        void aiConfigService.fetchZrouterModels(false);
       }
     }, 5 * 60_000);
 
@@ -99,27 +99,27 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     };
   }, [isOpen]);
 
-  const loadXemaruxUsageReport = useCallback(async (since: string, until: string) => {
-    if (!aiConfigService.getState().xemaruxConnected) return;
-    setXemaruxUsageLoading(true);
-    setXemaruxUsageError(null);
+  const loadZrouterUsageReport = useCallback(async (since: string, until: string) => {
+    if (!aiConfigService.getState().zrouterConnected) return;
+    setZrouterUsageLoading(true);
+    setZrouterUsageError(null);
     try {
-      const res = await aiConfigService.fetchXemaruxUsage(since, until);
+      const res = await aiConfigService.fetchZrouterUsage(since, until);
       if (!res.ok || !res.report) {
-        setXemaruxUsageError(res.error || 'Gagal memuat data pemakaian XemaruX.');
+        setZrouterUsageError(res.error || 'Gagal memuat data pemakaian zrouter.dev.');
         return;
       }
-      setXemaruxUsageReport(res.report);
+      setZrouterUsageReport(res.report);
     } finally {
-      setXemaruxUsageLoading(false);
+      setZrouterUsageLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!isOpen || !aiState.xemaruxConnected) return;
-    void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil);
+    if (!isOpen || !aiState.zrouterConnected) return;
+    void loadZrouterUsageReport(zrouterSince, zrouterUntil);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, aiState.xemaruxConnected]);
+  }, [isOpen, aiState.zrouterConnected]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -134,115 +134,113 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [isOpen, onClose]);
 
-  const handleManualSyncXemarux = async () => {
+  const handleManualSyncZrouter = async () => {
     setErrorMsg(null);
     setSuccessMsg(null);
     setIsAutoSyncingModels(true);
     try {
-      const models = await aiConfigService.fetchXemaruxModels(true);
-      if (aiConfigService.getState().xemaruxConnected) {
-        const stRes = await aiConfigService.refreshXemaruxStatus();
-        void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil);
+      const models = await aiConfigService.fetchZrouterModels(true);
+      if (aiConfigService.getState().zrouterConnected) {
+        const stRes = await aiConfigService.refreshZrouterStatus();
+        void loadZrouterUsageReport(zrouterSince, zrouterUntil);
         if (!stRes.ok && stRes.error) {
           setErrorMsg(stRes.error);
           return;
         }
       }
-      setSuccessMsg(`Katalog XemaruX disinkronkan: ${models.length} model aktif tersedia.`);
+      setSuccessMsg(`Katalog zrouter.dev disinkronkan: ${models.length} model aktif tersedia.`);
     } finally {
       setIsAutoSyncingModels(false);
     }
   };
 
-  const handleXemaruxLogin = async (e: React.FormEvent) => {
+  const handleZrouterLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
-    const key = xemaruxKeyInput.trim();
+    const key = zrouterKeyInput.trim();
     if (!key) {
-      setErrorMsg('Masukkan API key XemaruX (contoh: sk-xrx-... atau sk-...) terlebih dahulu.');
+      setErrorMsg('Masukkan API key zrouter.dev (contoh: zr_...) terlebih dahulu.');
       return;
     }
-    setIsXemaruxLoggingIn(true);
+    setIsZrouterLoggingIn(true);
     try {
-      const res = await aiConfigService.loginXemarux(key);
+      const res = await aiConfigService.loginZrouter(key);
       if (!res.ok) {
-        setErrorMsg(res.error || 'Login XemaruX gagal.');
+        setErrorMsg(res.error || 'Login zrouter.dev gagal.');
         return;
       }
-      setXemaruxKeyInput('');
-      setShowXemaruxKey(false);
+      setZrouterKeyInput('');
+      setShowZrouterKey(false);
       const countText =
-        res.models && res.models.length > 0 ? ` ${res.models.length} model aktif sesuai paket.` : '';
-      setSuccessMsg(`Berhasil masuk ke XemaruX AI.${countText}`);
-      void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil);
+        res.models && res.models.length > 0 ? ` ${res.models.length} model aktif tersedia.` : '';
+      setSuccessMsg(`Berhasil masuk ke zrouter.dev.${countText}`);
+      void loadZrouterUsageReport(zrouterSince, zrouterUntil);
     } finally {
-      setIsXemaruxLoggingIn(false);
+      setIsZrouterLoggingIn(false);
     }
   };
 
-  const handleRefreshXemaruxStatus = async () => {
+  const handleRefreshZrouterStatus = async () => {
     setErrorMsg(null);
     setSuccessMsg(null);
-    setIsRefreshingXemarux(true);
+    setIsRefreshingZrouter(true);
     try {
-      const res = await aiConfigService.refreshXemaruxStatus();
-      void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil);
+      const res = await aiConfigService.refreshZrouterStatus();
+      void loadZrouterUsageReport(zrouterSince, zrouterUntil);
       if (!res.ok) {
-        setErrorMsg(res.error || 'Gagal menyegarkan status akun XemaruX.');
+        setErrorMsg(res.error || 'Gagal menyegarkan status akun zrouter.dev.');
         return;
       }
       const acc = res.account;
       const detail =
-        acc?.tokens !== null && acc?.tokens !== undefined
-          ? `${formatXemaruxTokens(acc.tokens)} token`
+        acc?.tokens !== null && acc?.tokens !== undefined && acc.tokens > 0
+          ? `${formatZrouterTokens(acc.tokens)} token`
           : acc?.balanceUsd !== null && acc?.balanceUsd !== undefined
             ? `$${acc.balanceUsd.toFixed(2)}`
-            : acc?.rupiah !== null && acc?.rupiah !== undefined
-              ? `Rp ${Math.round(acc.rupiah).toLocaleString('id-ID')}`
-              : 'Akun aktif';
-      setSuccessMsg(`Status XemaruX diperbarui: ${detail}.`);
+            : 'Akun aktif';
+      setSuccessMsg(`Status zrouter.dev diperbarui: ${detail}.`);
     } finally {
-      setIsRefreshingXemarux(false);
+      setIsRefreshingZrouter(false);
     }
   };
 
-  const handleApplyXemaruxUsagePreset = (days: number) => {
+  const handleApplyZrouterUsagePreset = (days: number) => {
     const end = new Date();
     const start = new Date(end);
     start.setDate(start.getDate() - (days - 1));
     const nextSince = toLocalDateInput(start);
     const nextUntil = toLocalDateInput(end);
-    setXemaruxSince(nextSince);
-    setXemaruxUntil(nextUntil);
-    void loadXemaruxUsageReport(nextSince, nextUntil);
+    setZrouterSince(nextSince);
+    setZrouterUntil(nextUntil);
+    void loadZrouterUsageReport(nextSince, nextUntil);
   };
 
-  const handleSelectXemaruxModel = async (model: XemaruxModelMeta) => {
+  const handleSelectZrouterModel = async (model: ZrouterModelMeta) => {
     setErrorMsg(null);
     setSuccessMsg(null);
-    aiConfigService.setXemaruxModel(model.id);
-    const key = `xemarux:${model.id}`;
+    aiConfigService.setZrouterModel(model.id);
+    const key = `zrouter:${model.id}`;
     setModelHealth((prev) => ({ ...prev, [key]: { status: 'checking' } }));
-    const check = await aiConfigService.checkXemaruxModelHealth(model.id);
+    const check = await aiConfigService.checkZrouterModelHealth(model.id);
     setModelHealth((prev) => ({
       ...prev,
       [key]: { status: check.ok ? 'ok' : 'error', latencyMs: check.latencyMs },
     }));
     if (check.ok) {
-      setSuccessMsg(`Model XemaruX aktif: ${model.name} (${AI_MODEL_READY_MESSAGE}).`);
+      setSuccessMsg(`Model zrouter.dev aktif: ${model.name} (${AI_MODEL_READY_MESSAGE}).`);
     } else {
-      setErrorMsg(`Model ${model.name} tidak tersedia untuk paket/API key Anda.`);
+      setErrorMsg(`Model ${model.name} tidak tersedia untuk akun/API key Anda.`);
     }
   };
 
-  const handleLogoutXemarux = async () => {
+  const handleLogoutZrouter = async () => {
     setErrorMsg(null);
     setSuccessMsg(null);
-    setXemaruxUsageReport(null);
-    setXemaruxUsageError(null);
-    await aiConfigService.logoutXemarux();
-    setSuccessMsg('Berhasil keluar dari XemaruX AI.');
+    setZrouterUsageReport(null);
+    setZrouterUsageError(null);
+    await aiConfigService.logoutZrouter();
+    setSuccessMsg('Berhasil keluar dari zrouter.dev.');
   };
 
   const formatContextLimit = (num: number): string => {
@@ -252,28 +250,28 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
     return `${num} ctx`;
   };
 
-  const activeXemaruxModelObj: XemaruxModelMeta | undefined = useMemo(
+  const activeZrouterModelObj: ZrouterModelMeta | undefined = useMemo(
     () =>
-      xemaruxModels.find((m) => m.id === (aiState.xemaruxModel || XEMARUX_DEFAULT_MODEL)) ||
-      xemaruxModels[0],
-    [xemaruxModels, aiState.xemaruxModel]
+      zrouterModels.find((m) => m.id === (aiState.zrouterModel || ZROUTER_DEFAULT_MODEL)) ||
+      zrouterModels[0],
+    [zrouterModels, aiState.zrouterModel]
   );
 
-  const xemaruxFilterGroups = useMemo(() => {
+  const zrouterFilterGroups = useMemo(() => {
     const vendors = new Map<string, number>();
     let flagshipCount = 0;
     let balancedCount = 0;
     let fastCount = 0;
-    for (const m of xemaruxModels) {
+    for (const m of zrouterModels) {
       const t = String(m.tier || '').toLowerCase();
       if (t === 'flagship') flagshipCount++;
       if (t === 'balanced') balancedCount++;
       if (t === 'fast') fastCount++;
-      const v = (m.vendor || 'XemaruX').trim();
+      const v = (m.vendor || 'ZRouter').trim();
       vendors.set(v, (vendors.get(v) || 0) + 1);
     }
     const tierTabs: Array<{ id: string; label: string; brand: string }> = [
-      { id: 'ALL', label: `Semua (${xemaruxModels.length})`, brand: 'all' },
+      { id: 'ALL', label: `Semua (${zrouterModels.length})`, brand: 'all' },
     ];
     if (flagshipCount > 0) {
       tierTabs.push({ id: 'tier:flagship', label: `Flagship (${flagshipCount})`, brand: 'flagship' });
@@ -291,23 +289,23 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
         vendorTabs.push({ id: `vendor:${vendor}`, label: `${vendor} (${count})`, brand: vendor });
       });
     return { tierTabs, vendorTabs };
-  }, [xemaruxModels]);
+  }, [zrouterModels]);
 
-  const filteredXemaruxModels = useMemo(() => {
-    const q = xemaruxSearch.trim().toLowerCase();
-    return xemaruxModels.filter((m) => {
-      if (xemaruxFilter === 'tier:flagship' && String(m.tier || '').toLowerCase() !== 'flagship') {
+  const filteredZrouterModels = useMemo(() => {
+    const q = zrouterSearch.trim().toLowerCase();
+    return zrouterModels.filter((m) => {
+      if (zrouterFilter === 'tier:flagship' && String(m.tier || '').toLowerCase() !== 'flagship') {
         return false;
       }
-      if (xemaruxFilter === 'tier:balanced' && String(m.tier || '').toLowerCase() !== 'balanced') {
+      if (zrouterFilter === 'tier:balanced' && String(m.tier || '').toLowerCase() !== 'balanced') {
         return false;
       }
-      if (xemaruxFilter === 'tier:fast' && String(m.tier || '').toLowerCase() !== 'fast') {
+      if (zrouterFilter === 'tier:fast' && String(m.tier || '').toLowerCase() !== 'fast') {
         return false;
       }
-      if (xemaruxFilter.startsWith('vendor:')) {
-        const target = xemaruxFilter.slice('vendor:'.length);
-        if ((m.vendor || 'XemaruX').trim() !== target) return false;
+      if (zrouterFilter.startsWith('vendor:')) {
+        const target = zrouterFilter.slice('vendor:'.length);
+        if ((m.vendor || 'ZRouter').trim() !== target) return false;
       }
       if (!q) return true;
       return (
@@ -317,36 +315,38 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
         (m.blurb || '').toLowerCase().includes(q)
       );
     });
-  }, [xemaruxModels, xemaruxSearch, xemaruxFilter]);
+  }, [zrouterModels, zrouterSearch, zrouterFilter]);
 
-  const xemaruxSyncTimeLabel = useMemo(() => {
-    if (!aiState.xemaruxCatalogFetchedAt) return null;
+  const zrouterSyncTimeLabel = useMemo(() => {
+    if (!aiState.zrouterCatalogFetchedAt) return null;
     try {
-      return new Date(aiState.xemaruxCatalogFetchedAt).toLocaleTimeString('id-ID', {
+      return new Date(aiState.zrouterCatalogFetchedAt).toLocaleTimeString('id-ID', {
         hour: '2-digit',
         minute: '2-digit',
       });
     } catch {
       return null;
     }
-  }, [aiState.xemaruxCatalogFetchedAt]);
+  }, [aiState.zrouterCatalogFetchedAt]);
 
-  const xemaruxPrimaryHeadline = useMemo(() => {
-    const acc = aiState.xemaruxAccount;
+  const zrouterPrimaryHeadline = useMemo(() => {
+    const acc = aiState.zrouterAccount;
     if (!acc) return 'Akun Terhubung';
-    if (typeof acc.tokens === 'number' && Number.isFinite(acc.tokens)) {
-      return `${formatXemaruxTokens(acc.tokens)} token`;
+    if (typeof acc.tokens === 'number' && Number.isFinite(acc.tokens) && acc.tokens > 0) {
+      return `${formatZrouterTokens(acc.tokens)} token`;
     }
     if (typeof acc.balanceUsd === 'number' && Number.isFinite(acc.balanceUsd)) {
       return `$${acc.balanceUsd.toFixed(2)}`;
     }
-    if (typeof acc.rupiah === 'number' && Number.isFinite(acc.rupiah)) {
-      return `Rp ${Math.round(acc.rupiah).toLocaleString('id-ID')}`;
-    }
     if (acc.plan) return acc.plan;
-    if (acc.username) return acc.username;
     return 'Akun Terhubung';
-  }, [aiState.xemaruxAccount]);
+  }, [aiState.zrouterAccount]);
+
+  const activeTokenPlansCount = useMemo(() => {
+    const plans = aiState.zrouterAccount?.tokenPlans;
+    if (!Array.isArray(plans)) return 0;
+    return plans.filter((p) => p.status === 'active' && p.remainingTokens > 0).length;
+  }, [aiState.zrouterAccount]);
 
   const renderConnectionStatus = (
     entry?: { status: 'checking' | 'ok' | 'error'; latencyMs?: number },
@@ -391,16 +391,16 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
   };
 
   const planBadgeLabel = useMemo(() => {
-    const acc = aiState.xemaruxAccount;
+    const acc = aiState.zrouterAccount;
     if (!acc) return null;
-    if (acc.planType === 'unlimited') return 'Unlimited';
+    if (acc.planType === 'hybrid') return 'Token Plan + PAYG';
+    if (acc.planType === 'token') return `Token Plan (${activeTokenPlansCount || 1})`;
+    if (acc.planType === 'payg') return 'Pay-As-You-Go';
     if (acc.plan) return acc.plan;
-    if (acc.planType === 'token' || acc.hasPaid) return 'Pay-As-You-Go';
-    if (acc.planType === 'free') return 'Gratis';
     return null;
-  }, [aiState.xemaruxAccount]);
+  }, [aiState.zrouterAccount, activeTokenPlansCount]);
 
-  const rawTotal = aiState.xemaruxRawTotalModels || xemaruxModels.length;
+  const rawTotal = aiState.zrouterRawTotalModels || zrouterModels.length;
 
   return (
     <motion.div
@@ -429,7 +429,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             </button>
             <div className="min-w-0 text-left">
               <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5">
-                XEMARUX AI
+                ZROUTER AI
               </span>
               <h1 className="text-[13.5px] sm:text-[15px] font-black font-sans tracking-tight text-[#131722] dark:text-[#e5e5e5] uppercase leading-tight whitespace-nowrap">
                 PENGATURAN AI
@@ -442,7 +442,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             type="button"
             id="btn_sync_ai_models"
             disabled={isAutoSyncingModels}
-            onClick={() => void handleManualSyncXemarux()}
+            onClick={() => void handleManualSyncZrouter()}
             aria-label={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
             title={isAutoSyncingModels ? 'Mengecek model AI' : 'Sinkron model AI'}
             className="relative h-[50px] px-4 rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center gap-1.5 text-xs font-bold text-[#131722] dark:text-[#e5e5e5] transition-all cursor-pointer active:scale-95 shrink-0 disabled:opacity-70"
@@ -487,69 +487,69 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             </div>
           )}
 
-          {/* XemaruX Login / Account & Balance Card */}
-          {!aiState.xemaruxConnected ? (
-            <section id="section_xemarux_login" className="fintech-card rounded-2xl p-4 sm:p-5">
+          {/* zrouter.dev Login / Account & Balance Card */}
+          {!aiState.zrouterConnected ? (
+            <section id="section_zrouter_login" className="fintech-card rounded-2xl p-4 sm:p-5">
               <div className="flex items-start gap-3 mb-4">
-                <XemaruxBrandIcon className="w-10 h-10 shrink-0 rounded-xl" />
+                <ZrouterBrandIcon className="w-10 h-10 shrink-0 rounded-xl" />
                 <div className="min-w-0 flex-1">
                   <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
-                    Hubungkan Akun XemaruX AI
+                    Hubungkan Akun zrouter.dev
                   </h2>
                   <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-1 leading-relaxed">
-                    Masukkan API key <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">sk-...</span> untuk mengakses model yang tersedia pada paket XemaruX Anda dan memantau pemakaian secara real-time.
+                    Masukkan API key <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">zr_...</span> untuk mengakses model zrouter.dev (kode, mapping chart, dan analisa) serta memantau pemakaian secara real-time.
                   </p>
                 </div>
               </div>
 
-              <form onSubmit={(e) => void handleXemaruxLogin(e)} className="space-y-3">
+              <form onSubmit={(e) => void handleZrouterLogin(e)} className="space-y-3">
                 <div className="relative">
                   <input
-                    id="input_xemarux_api_key"
-                    type={showXemaruxKey ? 'text' : 'password'}
-                    value={xemaruxKeyInput}
-                    onChange={(e) => setXemaruxKeyInput(e.target.value)}
+                    id="input_zrouter_api_key"
+                    type={showZrouterKey ? 'text' : 'password'}
+                    value={zrouterKeyInput}
+                    onChange={(e) => setZrouterKeyInput(e.target.value)}
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="sk-xrx-... / sk-xxxxxxxxxxxxxxxx"
+                    placeholder="zr_xxxxxxxx_xxxxxxxxxxxxxxxx"
                     className="w-full h-11 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-3.5 pr-11 rounded-xl text-[13px] font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
                   />
                   <button
                     type="button"
-                    onClick={() => setShowXemaruxKey((prev) => !prev)}
-                    aria-label={showXemaruxKey ? 'Sembunyikan API key' : 'Tampilkan API key'}
+                    onClick={() => setShowZrouterKey((prev) => !prev)}
+                    aria-label={showZrouterKey ? 'Sembunyikan API key' : 'Tampilkan API key'}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
                   >
-                    {showXemaruxKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    {showZrouterKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
-                    id="btn_xemarux_login"
-                    disabled={isXemaruxLoggingIn}
+                    id="btn_zrouter_login"
+                    disabled={isZrouterLoggingIn}
                     className="flex-1 min-w-0 h-11 px-4 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer disabled:opacity-65"
                   >
-                    {isXemaruxLoggingIn ? (
+                    {isZrouterLoggingIn ? (
                       <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                     ) : (
                       <KeyRound className="w-4 h-4 shrink-0" />
                     )}
-                    <span>{isXemaruxLoggingIn ? 'Memverifikasi...' : 'Masuk & Cek Akun'}</span>
+                    <span>{isZrouterLoggingIn ? 'Memverifikasi...' : 'Masuk & Cek Akun'}</span>
                   </button>
 
                   <a
-                    id="link_xemarux_console"
-                    href={XEMARUX_CONSOLE_URL}
+                    id="link_zrouter_console"
+                    href={ZROUTER_CONSOLE_URL}
                     target="_blank"
                     rel="noopener noreferrer"
-                    title="Buka xemarux.com"
-                    aria-label="Buka xemarux.com"
+                    title="Buka zrouter.dev"
+                    aria-label="Buka zrouter.dev"
                     className="h-11 px-3.5 sm:px-4 rounded-xl border border-[#ea580c]/30 bg-[#fff7ed] dark:bg-[#2a2018] hover:border-[#ea580c]/60 text-[#ea580c] dark:text-[#fb923c] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
                   >
-                    <XemaruxBrandIcon className="w-4 h-4 shrink-0" />
-                    <span>xemarux.com</span>
+                    <ZrouterBrandIcon className="w-4 h-4 shrink-0" />
+                    <span>zrouter.dev</span>
                     <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                   </a>
                 </div>
@@ -564,10 +564,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
             </section>
           ) : (
             <>
-              <section id="section_xemarux_account" className="fintech-card rounded-2xl p-4 sm:p-5">
+              <section id="section_zrouter_account" className="fintech-card rounded-2xl p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-                    <XemaruxBrandIcon className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 rounded-xl" />
+                    <ZrouterBrandIcon className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 rounded-xl" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 mb-0.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#3f8f5a] dark:bg-[#6ec089] shrink-0" />
@@ -576,10 +576,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         </span>
                       </div>
                       <h2
-                        title={xemaruxPrimaryHeadline}
+                        title={zrouterPrimaryHeadline}
                         className="text-[15px] sm:text-xl font-extrabold font-mono-num tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight whitespace-nowrap"
                       >
-                        {xemaruxPrimaryHeadline}
+                        {zrouterPrimaryHeadline}
                       </h2>
                     </div>
                   </div>
@@ -587,20 +587,20 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      id="btn_refresh_xemarux_status"
-                      disabled={isRefreshingXemarux}
-                      onClick={() => void handleRefreshXemaruxStatus()}
-                      title="Cek Status XemaruX"
-                      aria-label="Cek Status XemaruX"
+                      id="btn_refresh_zrouter_status"
+                      disabled={isRefreshingZrouter}
+                      onClick={() => void handleRefreshZrouterStatus()}
+                      title="Cek Status zrouter.dev"
+                      aria-label="Cek Status zrouter.dev"
                       className="h-9 px-2.5 sm:px-3 rounded-xl fintech-pill-inactive text-xs font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-60"
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] ${isRefreshingXemarux ? 'animate-spin' : ''}`} />
+                      <RefreshCw className={`w-3.5 h-3.5 text-[#ea580c] dark:text-[#fb923c] ${isRefreshingZrouter ? 'animate-spin' : ''}`} />
                       <span className="hidden sm:inline whitespace-nowrap">Refresh</span>
                     </button>
                     <button
                       type="button"
-                      id="btn_xemarux_logout"
-                      onClick={() => void handleLogoutXemarux()}
+                      id="btn_zrouter_logout"
+                      onClick={() => void handleLogoutZrouter()}
                       className="h-9 px-2.5 sm:px-3 rounded-xl border border-[#e5e5e5] dark:border-[#363a45] bg-[#f5f5f5] dark:bg-[#2a2e39] hover:border-[#b04b36]/50 text-xs font-bold text-[#b04b36] dark:text-[#f29d89] flex items-center gap-1 sm:gap-1.5 cursor-pointer active:scale-95"
                     >
                       <LogOut className="w-3.5 h-3.5 shrink-0" />
@@ -616,38 +616,29 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       API Key
                     </span>
                     <span className="block text-xs font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] break-all">
-                      {aiState.xemaruxMaskedKey || 'sk-xrx-••••'}
+                      {aiState.zrouterMaskedKey || 'zr_••••'}
                     </span>
                   </div>
 
                   <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 min-w-0">
                     <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
-                      Saldo / Kuota
+                      Saldo PAYG
                     </span>
                     <span className="block text-xs font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] truncate">
-                      {aiState.xemaruxAccount?.balanceUsd !== null && aiState.xemaruxAccount?.balanceUsd !== undefined
-                        ? `$${aiState.xemaruxAccount.balanceUsd.toFixed(2)}`
-                        : aiState.xemaruxAccount?.tokens !== null && aiState.xemaruxAccount?.tokens !== undefined
-                          ? `${formatXemaruxTokens(aiState.xemaruxAccount.tokens)} token`
-                          : aiState.xemaruxAccount?.rupiah !== null && aiState.xemaruxAccount?.rupiah !== undefined
-                            ? `Rp ${Math.round(aiState.xemaruxAccount.rupiah).toLocaleString('id-ID')}`
-                            : 'Aktif'}
+                      {aiState.zrouterAccount?.balanceUsd !== null && aiState.zrouterAccount?.balanceUsd !== undefined
+                        ? `$${aiState.zrouterAccount.balanceUsd.toFixed(2)} ${aiState.zrouterAccount.currency || 'USD'}`
+                        : 'Aktif'}
                     </span>
                   </div>
 
                   <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2.5 min-w-0">
                     <span className="block text-[10.5px] font-semibold text-[#737373] dark:text-[#8a8a8a] mb-0.5">
-                      {aiState.xemaruxAccount?.rupiah !== null && aiState.xemaruxAccount?.rupiah !== undefined
-                        ? 'Estimasi Rupiah'
-                        : 'Akun / Paket'}
+                      Token Plan Aktif
                     </span>
                     <span className="block text-xs font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] truncate">
-                      {aiState.xemaruxAccount?.rupiah !== null && aiState.xemaruxAccount?.rupiah !== undefined
-                        ? `Rp ${Math.round(aiState.xemaruxAccount.rupiah).toLocaleString('id-ID')}`
-                        : aiState.xemaruxAccount?.username ||
-                          aiState.xemaruxAccount?.plan ||
-                          aiState.xemaruxAccount?.email ||
-                          'XemaruX AI'}
+                      {activeTokenPlansCount > 0
+                        ? `${activeTokenPlansCount} paket · ${formatZrouterTokens(aiState.zrouterAccount?.tokens || 0)}`
+                        : aiState.zrouterAccount?.plan || 'Pay-As-You-Go'}
                     </span>
                   </div>
 
@@ -656,30 +647,30 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       Model Aktif
                     </span>
                     <span className="block text-xs font-bold text-[#ea580c] dark:text-[#fb923c] leading-snug truncate">
-                      {activeXemaruxModelObj?.name || aiState.xemaruxModel}
+                      {activeZrouterModelObj?.name || aiState.zrouterModel}
                     </span>
                   </div>
                 </div>
                 <div className="mt-3 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] flex items-center justify-between gap-2">
                   <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed whitespace-nowrap">
-                    Gateway ai.xemarux.com{planBadgeLabel ? ` · ${planBadgeLabel}` : ''}
+                    Gateway api.zrouter.dev{planBadgeLabel ? ` · ${planBadgeLabel}` : ''}
                   </p>
                   <a
-                    id="link_xemarux_console_account"
-                    href={XEMARUX_CONSOLE_URL}
+                    id="link_zrouter_console_account"
+                    href={ZROUTER_CONSOLE_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#ea580c] dark:text-[#fb923c] hover:underline whitespace-nowrap shrink-0"
                   >
-                    <XemaruxBrandIcon className="w-4 h-4 shrink-0" />
-                    <span>xemarux.com</span>
+                    <ZrouterBrandIcon className="w-4 h-4 shrink-0" />
+                    <span>zrouter.dev</span>
                     <ExternalLink className="w-3 h-3 shrink-0" />
                   </a>
                 </div>
               </section>
 
-              {/* Statistik Pemakaian XemaruX */}
-              <section id="section_xemarux_usage" className="fintech-card rounded-2xl p-4 sm:p-5">
+              {/* Statistik Pemakaian zrouter.dev */}
+              <section id="section_zrouter_usage" className="fintech-card rounded-2xl p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-2.5 pb-3 mb-3.5 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="w-8 h-8 rounded-lg bg-[#fff7ed] dark:bg-[#2a2018] border border-[#ea580c]/25 flex items-center justify-center shrink-0">
@@ -690,21 +681,21 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         Statistik Pemakaian
                       </h2>
                       <p className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-tight mt-0.5 truncate">
-                        {xemaruxUsageReport?.source === 'live'
-                          ? 'Sinkron dari ai.xemarux.com'
+                        {zrouterUsageReport?.source === 'live'
+                          ? 'Sinkron dari api.zrouter.dev'
                           : 'Statistik pemakaian sesi aktif'}
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    id="btn_refresh_xemarux_usage"
-                    disabled={xemaruxUsageLoading}
-                    onClick={() => void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil)}
+                    id="btn_refresh_zrouter_usage"
+                    disabled={zrouterUsageLoading}
+                    onClick={() => void loadZrouterUsageReport(zrouterSince, zrouterUntil)}
                     className="h-8 px-2.5 rounded-lg fintech-pill-inactive text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] hover:border-[#ea580c]/50 flex items-center gap-1 cursor-pointer active:scale-95 shrink-0 disabled:opacity-60"
                   >
-                    <RefreshCw className={`w-3 h-3 text-[#ea580c] dark:text-[#fb923c] ${xemaruxUsageLoading ? 'animate-spin' : ''}`} />
-                    <span className="whitespace-nowrap">{xemaruxUsageLoading ? 'Memuat' : 'Muat'}</span>
+                    <RefreshCw className={`w-3 h-3 text-[#ea580c] dark:text-[#fb923c] ${zrouterUsageLoading ? 'animate-spin' : ''}`} />
+                    <span className="whitespace-nowrap">{zrouterUsageLoading ? 'Memuat' : 'Muat'}</span>
                   </button>
                 </div>
 
@@ -717,9 +708,9 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       </span>
                       <input
                         type="date"
-                        value={xemaruxSince}
-                        max={xemaruxUntil}
-                        onChange={(e) => setXemaruxSince(e.target.value)}
+                        value={zrouterSince}
+                        max={zrouterUntil}
+                        onChange={(e) => setZrouterSince(e.target.value)}
                         className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none"
                       />
                     </label>
@@ -729,10 +720,10 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                       </span>
                       <input
                         type="date"
-                        value={xemaruxUntil}
-                        min={xemaruxSince}
+                        value={zrouterUntil}
+                        min={zrouterSince}
                         max={defaultRange.maxDate}
-                        onChange={(e) => setXemaruxUntil(e.target.value)}
+                        onChange={(e) => setZrouterUntil(e.target.value)}
                         className="w-full h-9 px-2.5 rounded-xl fintech-input text-xs font-mono-num text-[#131722] dark:text-[#e5e5e5] outline-none"
                       />
                     </label>
@@ -741,18 +732,18 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   <div className="grid grid-cols-4 gap-2">
                     <button
                       type="button"
-                      disabled={xemaruxUsageLoading}
-                      onClick={() => void loadXemaruxUsageReport(xemaruxSince, xemaruxUntil)}
+                      disabled={zrouterUsageLoading}
+                      onClick={() => void loadZrouterUsageReport(zrouterSince, zrouterUntil)}
                       className="h-9 px-2 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-[#ffffff] text-[11px] font-bold cursor-pointer active:scale-[0.97] disabled:opacity-60 whitespace-nowrap flex items-center justify-center"
                     >
-                      {xemaruxUsageLoading ? 'Memuat...' : 'Tampilkan'}
+                      {zrouterUsageLoading ? 'Memuat...' : 'Tampilkan'}
                     </button>
                     {[7, 30, 90].map((days) => (
                       <button
                         key={days}
                         type="button"
-                        disabled={xemaruxUsageLoading}
-                        onClick={() => handleApplyXemaruxUsagePreset(days)}
+                        disabled={zrouterUsageLoading}
+                        onClick={() => handleApplyZrouterUsagePreset(days)}
                         className="h-9 px-2 rounded-xl bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#ea580c]/50 text-[11px] font-bold text-[#404040] dark:text-[#e5e5e5] cursor-pointer active:scale-[0.97] disabled:opacity-60 whitespace-nowrap flex items-center justify-center"
                       >
                         {days} hari
@@ -766,39 +757,39 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
                     <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Request</span>
                     <span className="block text-xs font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                      {(xemaruxUsageReport?.totals.requests || 0).toLocaleString('id-ID')}×
+                      {(zrouterUsageReport?.totals.requests || 0).toLocaleString('id-ID')}×
                     </span>
                   </div>
                   <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
                     <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Input</span>
                     <span className="block text-xs font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                      {(xemaruxUsageReport?.totals.prompt_tokens || 0).toLocaleString('id-ID')}
+                      {(zrouterUsageReport?.totals.prompt_tokens || 0).toLocaleString('id-ID')}
                     </span>
                   </div>
                   <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
                     <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Output</span>
                     <span className="block text-xs font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                      {(xemaruxUsageReport?.totals.completion_tokens || 0).toLocaleString('id-ID')}
+                      {(zrouterUsageReport?.totals.completion_tokens || 0).toLocaleString('id-ID')}
                     </span>
                   </div>
                   <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#252936] border border-[#ebebeb] dark:border-[#323646] px-3 py-2">
                     <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#8a8a8a]">Total Token</span>
                     <span className="block text-xs font-extrabold font-mono-num text-[#ea580c] dark:text-[#fb923c] mt-0.5">
-                      {(xemaruxUsageReport?.totals.total_tokens || 0).toLocaleString('id-ID')}
+                      {(zrouterUsageReport?.totals.total_tokens || 0).toLocaleString('id-ID')}
                     </span>
                   </div>
                 </div>
 
-                {xemaruxUsageError ? (
+                {zrouterUsageError ? (
                   <div className="rounded-xl px-3 py-2.5 bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363a45] text-xs font-semibold text-[#b04b36] dark:text-[#f29d89]">
-                    {xemaruxUsageError}
+                    {zrouterUsageError}
                   </div>
-                ) : xemaruxUsageLoading && !xemaruxUsageReport ? (
+                ) : zrouterUsageLoading && !zrouterUsageReport ? (
                   <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#737373] dark:text-[#8a8a8a]">
                     <Loader2 className="w-4 h-4 animate-spin text-[#ea580c]" />
                     <span>Memuat data pemakaian...</span>
                   </div>
-                ) : !xemaruxUsageReport || xemaruxUsageReport.rows.length === 0 ? (
+                ) : !zrouterUsageReport || zrouterUsageReport.rows.length === 0 ? (
                   <div className="py-5 px-3 text-center rounded-xl border border-dashed border-[#e5e5e5] dark:border-[#363a45]">
                     <p className="text-xs font-medium text-[#737373] dark:text-[#8a8a8a]">
                       Tidak ada pemakaian pada rentang tanggal ini.
@@ -817,7 +808,7 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#f0f0f0] dark:divide-[#2a2e39]">
-                        {xemaruxUsageReport.rows.map((row, idx) => (
+                        {zrouterUsageReport.rows.map((row, idx) => (
                           <tr key={`${row.model}-${idx}`} className="text-[#131722] dark:text-[#e5e5e5]">
                             <td className="px-2.5 py-2 font-semibold whitespace-nowrap">
                               {row.model}
@@ -841,25 +832,25 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   </div>
                 )}
 
-                {xemaruxUsageReport?.note && (
+                {zrouterUsageReport?.note && (
                   <p className="mt-2.5 text-[10.5px] text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
-                    {xemaruxUsageReport.note}
+                    {zrouterUsageReport.note}
                   </p>
                 )}
               </section>
 
-              {/* XemaruX Model Catalog & Picker — filtered to active & plan-eligible usable models */}
-              <section id="section_xemarux_models" className="fintech-card rounded-2xl p-4 sm:p-5">
+              {/* zrouter.dev Model Catalog & Picker */}
+              <section id="section_zrouter_models" className="fintech-card rounded-2xl p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 border-b border-[#e5e5e5] dark:border-[#2a2e39]">
                   <div className="min-w-0">
                     <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
-                      Pilih Model XemaruX AI
+                      Pilih Model zrouter.dev
                     </h2>
                     <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-0.5">
-                      {xemaruxModels.length} model aktif sesuai paket
-                      {rawTotal > xemaruxModels.length ? ` (dari ${rawTotal})` : ''}
+                      {zrouterModels.length} model aktif tersedia
+                      {rawTotal > zrouterModels.length ? ` (dari ${rawTotal})` : ''}
                       <span aria-hidden="true"> · </span>
-                      {xemaruxSyncTimeLabel ? `Sinkron ${xemaruxSyncTimeLabel}` : 'Katalog ai.xemarux.com'}
+                      {zrouterSyncTimeLabel ? `Sinkron ${zrouterSyncTimeLabel}` : 'Katalog api.zrouter.dev'}
                     </p>
                   </div>
                 </div>
@@ -869,16 +860,16 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     <Search className="w-4 h-4 text-[#737373] dark:text-[#8a8a8a] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
-                      id="input_search_xemarux_models"
-                      value={xemaruxSearch}
-                      onChange={(e) => setXemaruxSearch(e.target.value)}
-                      placeholder="Cari model atau vendor XemaruX..."
+                      id="input_search_zrouter_models"
+                      value={zrouterSearch}
+                      onChange={(e) => setZrouterSearch(e.target.value)}
+                      placeholder="Cari model atau vendor zrouter.dev..."
                       className="w-full h-10 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-9 pr-9 rounded-xl text-[13px] text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
                     />
-                    {xemaruxSearch && (
+                    {zrouterSearch && (
                       <button
                         type="button"
-                        onClick={() => setXemaruxSearch('')}
+                        onClick={() => setZrouterSearch('')}
                         aria-label="Hapus pencarian"
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#737373] hover:text-[#131722] dark:hover:text-[#e5e5e5] cursor-pointer"
                       >
@@ -887,19 +878,19 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     )}
                   </div>
 
-                  {xemaruxFilterGroups.tierTabs.length > 1 && (
+                  {zrouterFilterGroups.tierTabs.length > 1 && (
                     <div className="space-y-2">
                       <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         Filter &amp; Tier
                       </span>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {xemaruxFilterGroups.tierTabs.map((tab) => {
-                          const active = xemaruxFilter === tab.id;
+                        {zrouterFilterGroups.tierTabs.map((tab) => {
+                          const active = zrouterFilter === tab.id;
                           return (
                             <button
                               key={tab.id}
                               type="button"
-                              onClick={() => setXemaruxFilter(tab.id)}
+                              onClick={() => setZrouterFilter(tab.id)}
                               className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
                                 active
                                   ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
@@ -915,19 +906,19 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                     </div>
                   )}
 
-                  {xemaruxFilterGroups.vendorTabs.length > 1 && (
+                  {zrouterFilterGroups.vendorTabs.length > 1 && (
                     <div className="space-y-2 pt-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                       <span className="block text-[11px] font-semibold text-[#737373] dark:text-[#8a8a8a]">
                         Penyedia Model
                       </span>
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-                        {xemaruxFilterGroups.vendorTabs.map((tab) => {
-                          const active = xemaruxFilter === tab.id;
+                        {zrouterFilterGroups.vendorTabs.map((tab) => {
+                          const active = zrouterFilter === tab.id;
                           return (
                             <button
                               key={tab.id}
                               type="button"
-                              onClick={() => setXemaruxFilter(tab.id)}
+                              onClick={() => setZrouterFilter(tab.id)}
                               className={`h-9 px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap border inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
                                 active
                                   ? 'bg-[#ea580c] border-[#ea580c] text-[#ffffff]'
@@ -944,50 +935,52 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                   )}
                 </div>
 
-                {xemaruxModels.length === 0 ? (
+                {zrouterModels.length === 0 ? (
                   <div className="py-8 px-4 text-center space-y-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                     <p className="text-xs font-medium text-[#404040] dark:text-[#8a8a8a]">
-                      Belum ada model aktif yang cocok dengan paket Anda. Tekan Sinkron untuk memuat ulang katalog.
+                      Belum ada model aktif yang dimuat. Tekan Sinkron untuk memuat ulang katalog dari api.zrouter.dev.
                     </p>
                     <button
                       type="button"
-                      onClick={() => void handleManualSyncXemarux()}
+                      onClick={() => void handleManualSyncZrouter()}
                       className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 cursor-pointer"
                     >
-                      Muat Katalog XemaruX
+                      Muat Katalog zrouter.dev
                     </button>
                   </div>
-                ) : filteredXemaruxModels.length === 0 ? (
+                ) : filteredZrouterModels.length === 0 ? (
                   <div className="py-8 px-4 text-center space-y-3 border-t border-[#f0f0f0] dark:border-[#2a2e39]">
                     <p className="text-xs font-medium text-[#404040] dark:text-[#8a8a8a]">
-                      Tidak ada model XemaruX yang cocok dengan pencarian ini.
+                      Tidak ada model zrouter.dev yang cocok dengan pencarian ini.
                     </p>
                     <button
                       type="button"
                       onClick={() => {
-                        setXemaruxSearch('');
-                        setXemaruxFilter('ALL');
+                        setZrouterSearch('');
+                        setZrouterFilter('ALL');
                       }}
                       className="h-9 px-4 rounded-lg fintech-pill-inactive text-xs font-semibold text-[#ea580c] dark:text-[#fb923c] hover:border-[#ea580c]/50 cursor-pointer"
                     >
-                      Tampilkan Semua ({xemaruxModels.length})
+                      Tampilkan Semua ({zrouterModels.length})
                     </button>
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {filteredXemaruxModels.map((m) => {
-                      const isSelected = (aiState.xemaruxModel || XEMARUX_DEFAULT_MODEL) === m.id;
+                    {filteredZrouterModels.map((m) => {
+                      const isSelected = (aiState.zrouterModel || ZROUTER_DEFAULT_MODEL) === m.id;
                       const ctxLabel = formatContextLimit(m.maxInput);
-                      const checkState = modelHealth[`xemarux:${m.id}`];
+                      const checkState = modelHealth[`zrouter:${m.id}`];
                       return (
                         <button
                           key={m.id}
                           type="button"
-                          onClick={() => void handleSelectXemaruxModel(m)}
+                          onClick={() => void handleSelectZrouterModel(m)}
                           className={`w-full rounded-2xl border p-3.5 text-left transition-all active:scale-[0.988] cursor-pointer flex flex-col gap-2.5 ${
                             isSelected
                               ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#ea580c]'
-                              : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
+                              : m.hasTokenPlan
+                                ? 'bg-[#ffffff] dark:bg-[#1e222d] border-[#2f6b43]/40 hover:border-[#2f6b43]/70'
+                                : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2a2e39] hover:border-[#d4d4d4] dark:hover:border-[#404040]'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2.5 w-full">
@@ -1022,12 +1015,18 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                           <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 pt-2.5 border-t border-[#f0f0f0] dark:border-[#2a2e39] w-full text-[11px] text-[#737373] dark:text-[#8a8a8a]">
                             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                               <span className="font-semibold text-[#c2541a] dark:text-[#fb923c] whitespace-nowrap">
-                                {m.vendor || 'XemaruX'}
+                                {m.vendor || 'ZRouter'}
                               </span>
                               {m.tier && (
                                 <>
                                   <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
                                   <span className="capitalize whitespace-nowrap">{m.tier}</span>
+                                </>
+                              )}
+                              {typeof m.rank === 'number' && m.rank > 0 && (
+                                <>
+                                  <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                                  <span className="font-mono-num whitespace-nowrap">#{m.rank}</span>
                                 </>
                               )}
                               {ctxLabel && (
@@ -1036,7 +1035,15 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                                   <span className="font-mono-num whitespace-nowrap">{ctxLabel}</span>
                                 </>
                               )}
-                              {m.free && (
+                              {m.hasTokenPlan && typeof m.remainingTokens === 'number' && m.remainingTokens > 0 && (
+                                <>
+                                  <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
+                                  <span className="font-semibold font-mono-num text-[#2f6b43] dark:text-[#6ec089] whitespace-nowrap">
+                                    Token Plan: {formatZrouterTokens(m.remainingTokens)}
+                                  </span>
+                                </>
+                              )}
+                              {m.free && !m.hasTokenPlan && (
                                 <>
                                   <span aria-hidden="true" className="text-[#d4d4d4] dark:text-[#404040]">·</span>
                                   <span className="font-semibold text-[#2f6b43] dark:text-[#6ec089] whitespace-nowrap">Gratis</span>

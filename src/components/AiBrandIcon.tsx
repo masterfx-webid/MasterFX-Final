@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 
 export type AiBrandKey =
-  | 'xemarux'
+  | 'zrouter'
   | 'google'
   | 'openai'
   | 'anthropic'
@@ -64,7 +64,7 @@ export function resolveAiBrandKey(input?: string | null): AiBrandKey {
   const raw = String(input || '').trim().toLowerCase();
   if (!raw) return 'chat';
 
-  if (raw === 'xemarux' || raw.includes('xemarux')) return 'xemarux';
+  if (raw === 'zrouter' || raw.includes('zrouter')) return 'zrouter';
   if (raw === 'all' || raw === 'semua') return 'all';
   if (raw === 'discount' || raw === 'diskon') return 'discount';
   if (raw === 'media' || raw === 'billing:media') return 'media';
@@ -114,41 +114,28 @@ interface AiBrandIconProps {
   inverted?: boolean;
 }
 
-export const XemaruxBrandIcon: React.FC<{ className?: string; inverted?: boolean }> = ({
+export const ZrouterBrandIcon: React.FC<{ className?: string; inverted?: boolean }> = ({
   className = 'w-4 h-4',
   inverted = false,
 }) => {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 32 32"
+      viewBox="0 0 64 64"
       fill="none"
       className={`${className} shrink-0`}
       aria-hidden="true"
     >
       <rect
-        width="32"
-        height="32"
-        rx="8"
-        fill="#0B0D11"
-        stroke={inverted ? 'rgba(255,255,255,0.28)' : 'none'}
-        strokeWidth={inverted ? '1.5' : '0'}
+        width="64"
+        height="64"
+        rx="16"
+        fill={inverted ? 'rgba(255,255,255,0.14)' : '#EFF5FF'}
+        stroke={inverted ? 'rgba(255,255,255,0.28)' : 'rgba(23,105,224,0.22)'}
+        strokeWidth="2"
       />
-      <path
-        d="M7 8L15 16L7 24"
-        stroke="#10B981"
-        strokeWidth="3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M25 8L17 16L25 24"
-        stroke="#00FF88"
-        strokeWidth="3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="16" cy="16" r="3" fill="#10B981" />
+      <path d="M12 12H52L40 30H12Z" fill={inverted ? '#FFFFFF' : '#1769E0'} />
+      <path d="M24 34H52V52H12Z" fill={inverted ? '#FFFFFF' : '#1769E0'} opacity="0.55" />
     </svg>
   );
 };
@@ -162,8 +149,8 @@ export const AiBrandIcon: React.FC<AiBrandIconProps> = ({
   const cls = `${className} shrink-0`;
 
   switch (key) {
-    case 'xemarux':
-      return <XemaruxBrandIcon className={className} inverted={inverted} />;
+    case 'zrouter':
+      return <ZrouterBrandIcon className={className} inverted={inverted} />;
     case 'all':
       return <LayoutGrid className={`${cls} ${inverted ? 'text-[#ffffff]' : 'text-[#ea580c] dark:text-[#fb923c]'}`} />;
     case 'featured':

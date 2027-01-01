@@ -1,15 +1,15 @@
-export const XEMARUX_CONSOLE_URL = 'https://xemarux.com';
-export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-4.5';
+export const ZROUTER_CONSOLE_URL = 'https://zrouter.dev';
+export const ZROUTER_DEFAULT_MODEL = 'deepseek-v4.1-flash';
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
-export type AiEngineProvider = 'xemarux';
+export type AiEngineProvider = 'zrouter';
 
 /**
  * Formats a token count in Indonesian locale:
  * miliar / juta / ribu
  */
-export function formatXemaruxTokens(tokens: number): string {
+export function formatZrouterTokens(tokens: number): string {
   const t = Number(tokens) || 0;
   const sign = t < 0 ? '−' : '';
   const abs = Math.abs(t);
@@ -23,7 +23,16 @@ export function formatXemaruxTokens(tokens: number): string {
   return `${sign}${Math.round(abs).toLocaleString('id-ID')}`;
 }
 
-export interface XemaruxModelMeta {
+export interface ZrouterTokenPlanInfo {
+  model: string;
+  purchasedTokens: number;
+  usedTokens: number;
+  remainingTokens: number;
+  lockedBonusTokens?: number;
+  status: string;
+}
+
+export interface ZrouterModelMeta {
   id: string;
   name: string;
   vendor: string;
@@ -35,27 +44,27 @@ export interface XemaruxModelMeta {
   maxOutput: number;
   free: boolean;
   blurb: string;
-  plans?: string[];
-  minPlan?: string;
+  rank?: number;
+  hasTokenPlan?: boolean;
+  remainingTokens?: number;
 }
 
-export interface XemaruxAccountInfo {
+export interface ZrouterAccountInfo {
   balanceUsd: number | null;
-  rupiah: number | null;
+  currency: string;
   tokens: number | null;
   usedTokens: number | null;
   limitTokens: number | null;
-  rateRp: number | null;
   plan: string;
-  planType?: 'free' | 'token' | 'unlimited' | 'unknown';
+  planType?: 'free' | 'token' | 'payg' | 'hybrid' | 'unknown';
   email: string;
   username: string;
   hasPaid: boolean;
-  allowedModels?: string[];
+  tokenPlans?: ZrouterTokenPlanInfo[];
   checkedAt: number;
 }
 
-export interface XemaruxUsageRow {
+export interface ZrouterUsageRow {
   model: string;
   resolved: string;
   requests: number;
@@ -64,12 +73,12 @@ export interface XemaruxUsageRow {
   cost_usd: number;
 }
 
-export interface XemaruxUsageReport {
+export interface ZrouterUsageReport {
   source: 'live' | 'session';
   note: string | null;
   since: string;
   until: string;
-  rows: XemaruxUsageRow[];
+  rows: ZrouterUsageRow[];
   totals: {
     requests: number;
     prompt_tokens: number;
@@ -92,23 +101,23 @@ const UI_PREF_STORAGE_KEY = 'masterfx_ai_engine_pref_v1';
 export interface AiConfigState {
   provider: AiEngineProvider;
   modelHealth: Record<string, ModelHealthEntry>;
-  xemaruxModel: string;
-  xemaruxModels: XemaruxModelMeta[];
-  xemaruxRawTotalModels: number;
-  xemaruxCatalogSource: 'live' | 'cache' | 'fallback';
-  xemaruxCatalogFetchedAt: number | null;
-  xemaruxConnected: boolean;
-  xemaruxMaskedKey: string | null;
-  xemaruxAccount: XemaruxAccountInfo | null;
+  zrouterModel: string;
+  zrouterModels: ZrouterModelMeta[];
+  zrouterRawTotalModels: number;
+  zrouterCatalogSource: 'live' | 'cache' | 'fallback';
+  zrouterCatalogFetchedAt: number | null;
+  zrouterConnected: boolean;
+  zrouterMaskedKey: string | null;
+  zrouterAccount: ZrouterAccountInfo | null;
 }
 
 function loadAiPrefs(): {
   provider: AiEngineProvider;
-  xemaruxModel: string;
+  zrouterModel: string;
 } {
   const defaults = {
-    provider: 'xemarux' as AiEngineProvider,
-    xemaruxModel: XEMARUX_DEFAULT_MODEL,
+    provider: 'zrouter' as AiEngineProvider,
+    zrouterModel: ZROUTER_DEFAULT_MODEL,
   };
   if (typeof window === 'undefined') return defaults;
   try {
@@ -116,15 +125,15 @@ function loadAiPrefs(): {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
     const loaded = {
-      provider: 'xemarux' as AiEngineProvider,
-      xemaruxModel:
-        typeof parsed?.xemaruxModel === 'string' && parsed.xemaruxModel.trim()
-          ? parsed.xemaruxModel.trim()
-          : XEMARUX_DEFAULT_MODEL,
+      provider: 'zrouter' as AiEngineProvider,
+      zrouterModel:
+        typeof parsed?.zrouterModel === 'string' && parsed.zrouterModel.trim()
+          ? parsed.zrouterModel.trim()
+          : ZROUTER_DEFAULT_MODEL,
     };
     if (
-      parsed?.provider !== 'xemarux' ||
-      Object.keys(parsed || {}).some((key) => key !== 'provider' && key !== 'xemaruxModel')
+      parsed?.provider !== 'zrouter' ||
+      Object.keys(parsed || {}).some((key) => key !== 'provider' && key !== 'zrouterModel')
     ) {
       persistAiPrefs(loaded);
     }
@@ -136,15 +145,15 @@ function loadAiPrefs(): {
 
 function persistAiPrefs(prefs: {
   provider: AiEngineProvider;
-  xemaruxModel: string;
+  zrouterModel: string;
 }) {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(
       UI_PREF_STORAGE_KEY,
       JSON.stringify({
-        provider: 'xemarux',
-        xemaruxModel: prefs.xemaruxModel,
+        provider: 'zrouter',
+        zrouterModel: prefs.zrouterModel,
       })
     );
   } catch {
@@ -159,27 +168,27 @@ class AiConfigService {
   private listeners = new Set<Listener>();
   // Opaque encrypted session token kept strictly in JS memory (never written to localStorage/sessionStorage).
   // Long-lived persistence across refreshes & Workers isolates uses the server's HttpOnly AES-256-GCM cookie.
-  private xemaruxSessionToken: string | null = null;
-  private xemaruxCatalogPromise: Promise<XemaruxModelMeta[]> | null = null;
-  private xemaruxRestorePromise: Promise<boolean> | null = null;
+  private zrouterSessionToken: string | null = null;
+  private zrouterCatalogPromise: Promise<ZrouterModelMeta[]> | null = null;
+  private zrouterRestorePromise: Promise<boolean> | null = null;
 
   constructor() {
     const prefs = loadAiPrefs();
     this.state = {
-      provider: 'xemarux',
+      provider: 'zrouter',
       modelHealth: {},
-      xemaruxModel: prefs.xemaruxModel,
-      xemaruxModels: [],
-      xemaruxRawTotalModels: 0,
-      xemaruxCatalogSource: 'fallback',
-      xemaruxCatalogFetchedAt: null,
-      xemaruxConnected: false,
-      xemaruxMaskedKey: null,
-      xemaruxAccount: null,
+      zrouterModel: prefs.zrouterModel,
+      zrouterModels: [],
+      zrouterRawTotalModels: 0,
+      zrouterCatalogSource: 'fallback',
+      zrouterCatalogFetchedAt: null,
+      zrouterConnected: false,
+      zrouterMaskedKey: null,
+      zrouterAccount: null,
     };
 
     if (typeof window !== 'undefined') {
-      void this.restoreXemaruxSession();
+      void this.restoreZrouterSession();
     }
   }
 
@@ -188,7 +197,7 @@ class AiConfigService {
   }
 
   public hasActiveAiSession(): boolean {
-    return Boolean(this.state.xemaruxConnected);
+    return Boolean(this.state.zrouterConnected);
   }
 
   public getActiveProviderAndModel(): {
@@ -197,9 +206,9 @@ class AiConfigService {
     connected: boolean;
   } {
     return {
-      provider: 'xemarux',
-      model: this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL,
-      connected: Boolean(this.state.xemaruxConnected),
+      provider: 'zrouter',
+      model: this.state.zrouterModel || ZROUTER_DEFAULT_MODEL,
+      connected: Boolean(this.state.zrouterConnected),
     };
   }
 
@@ -236,58 +245,58 @@ class AiConfigService {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'X-Requested-With': 'MasterFX',
-      'X-MasterFX-AI-Provider': 'xemarux',
-      'X-Xemarux-Model': this.state.xemaruxModel || XEMARUX_DEFAULT_MODEL,
+      'X-MasterFX-AI-Provider': 'zrouter',
+      'X-Zrouter-Model': this.state.zrouterModel || ZROUTER_DEFAULT_MODEL,
       ...extra,
     };
-    if (this.xemaruxSessionToken) {
-      headers['X-Xemarux-Session'] = this.xemaruxSessionToken;
+    if (this.zrouterSessionToken) {
+      headers['X-Zrouter-Session'] = this.zrouterSessionToken;
     }
     return headers;
   }
 
   public setProvider(_provider: AiEngineProvider): AiConfigState {
     persistAiPrefs({
-      provider: 'xemarux',
-      xemaruxModel: this.state.xemaruxModel,
+      provider: 'zrouter',
+      zrouterModel: this.state.zrouterModel,
     });
-    if (this.state.provider !== 'xemarux') {
-      this.state = { ...this.state, provider: 'xemarux' };
+    if (this.state.provider !== 'zrouter') {
+      this.state = { ...this.state, provider: 'zrouter' };
       this.emit();
     }
     return this.state;
   }
 
-  public setXemaruxModel(modelId: string): { ok: boolean; state: AiConfigState } {
-    const clean = (modelId || '').trim() || XEMARUX_DEFAULT_MODEL;
+  public setZrouterModel(modelId: string): { ok: boolean; state: AiConfigState } {
+    const clean = (modelId || '').trim() || ZROUTER_DEFAULT_MODEL;
     persistAiPrefs({
-      provider: 'xemarux',
-      xemaruxModel: clean,
+      provider: 'zrouter',
+      zrouterModel: clean,
     });
     this.state = {
       ...this.state,
-      xemaruxModel: clean,
+      zrouterModel: clean,
     };
     this.emit();
     return { ok: true, state: this.state };
   }
 
-  public applyXemaruxSessionToken(token: string | null | undefined) {
-    if (typeof token === 'string' && token.startsWith('xrx1.')) {
-      this.xemaruxSessionToken = token;
+  public applyZrouterSessionToken(token: string | null | undefined) {
+    if (typeof token === 'string' && token.startsWith('zr1.')) {
+      this.zrouterSessionToken = token;
     }
   }
 
-  public applyXemaruxAccount(account: XemaruxAccountInfo | null | undefined) {
+  public applyZrouterAccount(account: ZrouterAccountInfo | null | undefined) {
     if (!account || typeof account !== 'object') return;
     this.state = {
       ...this.state,
-      xemaruxAccount: account,
+      zrouterAccount: account,
     };
     this.emit();
   }
 
-  public recordXemaruxCompletionMetadata(params: {
+  public recordZrouterCompletionMetadata(params: {
     model: string;
     latencyMs?: number;
     switchToModel?: boolean;
@@ -295,7 +304,7 @@ class AiConfigService {
     const modelId = (params.model || '').trim();
     if (!modelId) return;
     const nextHealth = { ...this.state.modelHealth };
-    nextHealth[`xemarux:${modelId}`] = {
+    nextHealth[`zrouter:${modelId}`] = {
       status: 'ok',
       latencyMs: params.latencyMs,
       checkedAt: Date.now(),
@@ -304,89 +313,91 @@ class AiConfigService {
     this.state = {
       ...this.state,
       modelHealth: nextHealth,
-      ...(params.switchToModel ? { xemaruxModel: modelId } : {}),
+      ...(params.switchToModel ? { zrouterModel: modelId } : {}),
     };
     if (params.switchToModel) {
       persistAiPrefs({
-        provider: 'xemarux',
-        xemaruxModel: modelId,
+        provider: 'zrouter',
+        zrouterModel: modelId,
       });
     }
     this.emit();
   }
 
-  private pickNextXemaruxModel(models: XemaruxModelMeta[], current: string): string {
-    if (models.length === 0) return current || XEMARUX_DEFAULT_MODEL;
+  private pickNextZrouterModel(models: ZrouterModelMeta[], current: string): string {
+    if (models.length === 0) return current || ZROUTER_DEFAULT_MODEL;
     if (current && models.some((m) => m.id === current)) return current;
-    const balanced = models.find((m) => m.tier === 'balanced');
-    return (balanced || models[0]).id;
+    const withPlan = models.find((m) => m.hasTokenPlan);
+    if (withPlan) return withPlan.id;
+    const ranked = models.find((m) => typeof m.rank === 'number' && m.rank === 1);
+    return (ranked || models[0]).id;
   }
 
-  public async fetchXemaruxModels(forceRefresh = false): Promise<XemaruxModelMeta[]> {
-    if (this.xemaruxCatalogPromise && !forceRefresh) {
-      return this.xemaruxCatalogPromise;
+  public async fetchZrouterModels(forceRefresh = false): Promise<ZrouterModelMeta[]> {
+    if (this.zrouterCatalogPromise && !forceRefresh) {
+      return this.zrouterCatalogPromise;
     }
     const run = (async () => {
       try {
-        const res = await fetch(`/api/ai/xemarux/models${forceRefresh ? '?refresh=true' : ''}`, {
+        const res = await fetch(`/api/ai/zrouter/models${forceRefresh ? '?refresh=true' : ''}`, {
           method: 'GET',
           headers: this.getRequestHeaders(),
           credentials: 'include',
         });
         if (res.status === 401) {
-          this.xemaruxSessionToken = null;
+          this.zrouterSessionToken = null;
           this.state = {
             ...this.state,
-            xemaruxConnected: false,
-            xemaruxMaskedKey: null,
-            xemaruxAccount: null,
+            zrouterConnected: false,
+            zrouterMaskedKey: null,
+            zrouterAccount: null,
           };
           this.emit();
-          return this.state.xemaruxModels;
+          return this.state.zrouterModels;
         }
-        if (!res.ok) return this.state.xemaruxModels;
+        if (!res.ok) return this.state.zrouterModels;
         const data = await res.json();
-        const models: XemaruxModelMeta[] = Array.isArray(data?.models) ? data.models : [];
+        const models: ZrouterModelMeta[] = Array.isArray(data?.models) ? data.models : [];
         const rawTotal = Number(data?.rawTotalModels) || models.length;
-        const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
-        if (models.length > 0 && nextModel !== this.state.xemaruxModel) {
+        const nextModel = this.pickNextZrouterModel(models, this.state.zrouterModel);
+        if (models.length > 0 && nextModel !== this.state.zrouterModel) {
           persistAiPrefs({
-            provider: 'xemarux',
-            xemaruxModel: nextModel,
+            provider: 'zrouter',
+            zrouterModel: nextModel,
           });
         }
         this.state = {
           ...this.state,
-          xemaruxModel: nextModel,
-          xemaruxModels: models,
-          xemaruxRawTotalModels: rawTotal,
-          xemaruxCatalogSource:
+          zrouterModel: nextModel,
+          zrouterModels: models,
+          zrouterRawTotalModels: rawTotal,
+          zrouterCatalogSource:
             data?.source === 'live' ? 'live' : data?.source === 'cache' ? 'cache' : 'fallback',
-          xemaruxCatalogFetchedAt: Number(data?.fetchedAt) || Date.now(),
+          zrouterCatalogFetchedAt: Number(data?.fetchedAt) || Date.now(),
         };
         this.emit();
-        return this.state.xemaruxModels;
+        return this.state.zrouterModels;
       } catch {
-        return this.state.xemaruxModels;
+        return this.state.zrouterModels;
       }
     })().finally(() => {
-      if (this.xemaruxCatalogPromise === run) {
-        this.xemaruxCatalogPromise = null;
+      if (this.zrouterCatalogPromise === run) {
+        this.zrouterCatalogPromise = null;
       }
     });
-    this.xemaruxCatalogPromise = run;
+    this.zrouterCatalogPromise = run;
     return run;
   }
 
-  public async restoreXemaruxSession(): Promise<boolean> {
-    if (this.xemaruxRestorePromise) {
-      return this.xemaruxRestorePromise;
+  public async restoreZrouterSession(): Promise<boolean> {
+    if (this.zrouterRestorePromise) {
+      return this.zrouterRestorePromise;
     }
     const run = (async () => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 6000);
       try {
-        const res = await fetch('/api/ai/xemarux/status', {
+        const res = await fetch('/api/ai/zrouter/status', {
           method: 'GET',
           headers: this.getRequestHeaders(),
           credentials: 'include',
@@ -395,47 +406,47 @@ class AiConfigService {
         clearTimeout(timer);
         const data = await res.json().catch(() => ({}));
         if (res.status === 401 || data?.reason === 'invalid_key') {
-          this.xemaruxSessionToken = null;
-          if (this.state.xemaruxConnected) {
+          this.zrouterSessionToken = null;
+          if (this.state.zrouterConnected) {
             this.state = {
               ...this.state,
-              xemaruxConnected: false,
-              xemaruxMaskedKey: null,
-              xemaruxAccount: null,
-              xemaruxModels: [],
-              xemaruxRawTotalModels: 0,
+              zrouterConnected: false,
+              zrouterMaskedKey: null,
+              zrouterAccount: null,
+              zrouterModels: [],
+              zrouterRawTotalModels: 0,
             };
             this.emit();
           }
           return false;
         }
         if (data?.connected === true) {
-          this.applyXemaruxSessionToken(data?.sessionToken);
+          this.applyZrouterSessionToken(data?.sessionToken);
           const hasModelList = Array.isArray(data?.models);
-          const models: XemaruxModelMeta[] = hasModelList
+          const models: ZrouterModelMeta[] = hasModelList
             ? data.models
-            : this.state.xemaruxModels;
-          const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
-          if (models.length > 0 && nextModel !== this.state.xemaruxModel) {
+            : this.state.zrouterModels;
+          const nextModel = this.pickNextZrouterModel(models, this.state.zrouterModel);
+          if (models.length > 0 && nextModel !== this.state.zrouterModel) {
             persistAiPrefs({
-              provider: 'xemarux',
-              xemaruxModel: nextModel,
+              provider: 'zrouter',
+              zrouterModel: nextModel,
             });
           }
           this.state = {
             ...this.state,
-            provider: 'xemarux',
-            xemaruxConnected: true,
-            xemaruxMaskedKey: data?.maskedKey || this.state.xemaruxMaskedKey || 'sk-xrx-••••',
-            xemaruxAccount: data?.account || this.state.xemaruxAccount,
-            xemaruxModel: nextModel,
-            xemaruxModels: models,
-            xemaruxRawTotalModels:
+            provider: 'zrouter',
+            zrouterConnected: true,
+            zrouterMaskedKey: data?.maskedKey || this.state.zrouterMaskedKey || 'zr_••••',
+            zrouterAccount: data?.account || this.state.zrouterAccount,
+            zrouterModel: nextModel,
+            zrouterModels: models,
+            zrouterRawTotalModels:
               Number(data?.rawTotalModels) ||
-              (hasModelList ? models.length : this.state.xemaruxRawTotalModels),
+              (hasModelList ? models.length : this.state.zrouterRawTotalModels),
             ...(data?.catalogSource
               ? {
-                  xemaruxCatalogSource:
+                  zrouterCatalogSource:
                     data.catalogSource === 'live'
                       ? 'live'
                       : data.catalogSource === 'cache'
@@ -443,40 +454,40 @@ class AiConfigService {
                         : 'fallback',
                 }
               : {}),
-            ...(data?.catalogFetchedAt ? { xemaruxCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
+            ...(data?.catalogFetchedAt ? { zrouterCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
           };
           this.emit();
           if (!hasModelList) {
-            void this.fetchXemaruxModels(false);
+            void this.fetchZrouterModels(false);
           }
           return true;
         }
-        return this.state.xemaruxConnected;
+        return this.state.zrouterConnected;
       } catch {
         clearTimeout(timer);
-        return this.state.xemaruxConnected;
+        return this.state.zrouterConnected;
       }
     })().finally(() => {
-      if (this.xemaruxRestorePromise === run) {
-        this.xemaruxRestorePromise = null;
+      if (this.zrouterRestorePromise === run) {
+        this.zrouterRestorePromise = null;
       }
     });
-    this.xemaruxRestorePromise = run;
+    this.zrouterRestorePromise = run;
     return run;
   }
 
-  public async loginXemarux(apiKey: string): Promise<{
+  public async loginZrouter(apiKey: string): Promise<{
     ok: boolean;
     error?: string;
-    account?: XemaruxAccountInfo | null;
-    models?: XemaruxModelMeta[];
+    account?: ZrouterAccountInfo | null;
+    models?: ZrouterModelMeta[];
   }> {
     const cleanKey = (apiKey || '').trim();
     if (!cleanKey) {
-      return { ok: false, error: 'Masukkan API key XemaruX terlebih dahulu.' };
+      return { ok: false, error: 'Masukkan API key zrouter.dev (zr_...) terlebih dahulu.' };
     }
     try {
-      const res = await fetch('/api/ai/xemarux/login', {
+      const res = await fetch('/api/ai/zrouter/login', {
         method: 'POST',
         headers: this.getRequestHeaders(),
         credentials: 'include',
@@ -486,127 +497,127 @@ class AiConfigService {
       if (!res.ok || !data?.ok) {
         return {
           ok: false,
-          error: data?.error || data?.message || 'API key XemaruX gagal diverifikasi.',
+          error: data?.error || data?.message || 'API key zrouter.dev gagal diverifikasi.',
         };
       }
-      this.applyXemaruxSessionToken(data?.sessionToken);
-      const account: XemaruxAccountInfo | null = data?.account || null;
-      const models: XemaruxModelMeta[] = Array.isArray(data?.models) ? data.models : [];
-      const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
+      this.applyZrouterSessionToken(data?.sessionToken);
+      const account: ZrouterAccountInfo | null = data?.account || null;
+      const models: ZrouterModelMeta[] = Array.isArray(data?.models) ? data.models : [];
+      const nextModel = this.pickNextZrouterModel(models, this.state.zrouterModel);
       persistAiPrefs({
-        provider: 'xemarux',
-        xemaruxModel: nextModel,
+        provider: 'zrouter',
+        zrouterModel: nextModel,
       });
       this.state = {
         ...this.state,
-        provider: 'xemarux',
-        xemaruxConnected: true,
-        xemaruxMaskedKey: typeof data?.maskedKey === 'string' ? data.maskedKey : 'sk-xrx-••••',
-        xemaruxAccount: account,
-        xemaruxModel: nextModel,
-        xemaruxModels: models,
-        xemaruxRawTotalModels: Number(data?.rawTotalModels) || models.length,
-        xemaruxCatalogSource:
+        provider: 'zrouter',
+        zrouterConnected: true,
+        zrouterMaskedKey: typeof data?.maskedKey === 'string' ? data.maskedKey : 'zr_••••',
+        zrouterAccount: account,
+        zrouterModel: nextModel,
+        zrouterModels: models,
+        zrouterRawTotalModels: Number(data?.rawTotalModels) || models.length,
+        zrouterCatalogSource:
           data?.catalogSource === 'live' ? 'live' : data?.catalogSource === 'cache' ? 'cache' : 'fallback',
-        xemaruxCatalogFetchedAt: Number(data?.catalogFetchedAt) || Date.now(),
+        zrouterCatalogFetchedAt: Number(data?.catalogFetchedAt) || Date.now(),
       };
       this.emit();
       return { ok: true, account, models };
     } catch {
-      return { ok: false, error: 'Gagal terhubung ke server untuk login XemaruX.' };
+      return { ok: false, error: 'Gagal terhubung ke server untuk login zrouter.dev.' };
     }
   }
 
-  public async refreshXemaruxStatus(): Promise<{
+  public async refreshZrouterStatus(): Promise<{
     ok: boolean;
-    account?: XemaruxAccountInfo | null;
+    account?: ZrouterAccountInfo | null;
     error?: string;
   }> {
     try {
-      const res = await fetch('/api/ai/xemarux/status', {
+      const res = await fetch('/api/ai/zrouter/status', {
         method: 'GET',
         headers: this.getRequestHeaders(),
         credentials: 'include',
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401 || data?.reason === 'invalid_key') {
-        this.xemaruxSessionToken = null;
+        this.zrouterSessionToken = null;
         this.state = {
           ...this.state,
-          xemaruxConnected: false,
-          xemaruxMaskedKey: null,
-          xemaruxAccount: null,
-          xemaruxModels: [],
-          xemaruxRawTotalModels: 0,
+          zrouterConnected: false,
+          zrouterMaskedKey: null,
+          zrouterAccount: null,
+          zrouterModels: [],
+          zrouterRawTotalModels: 0,
         };
         this.emit();
         return {
           ok: false,
-          error: data?.error || data?.message || 'Sesi XemaruX berakhir. Silakan login ulang.',
+          error: data?.error || data?.message || 'Sesi zrouter.dev berakhir. Silakan login ulang.',
         };
       }
       if (data?.connected === false) {
         return {
           ok: false,
-          error: this.state.xemaruxConnected
-            ? 'Sesi XemaruX tidak ditemukan. Silakan masuk kembali.'
-            : 'Belum login XemaruX.',
+          error: this.state.zrouterConnected
+            ? 'Sesi zrouter.dev tidak ditemukan. Silakan masuk kembali.'
+            : 'Belum login zrouter.dev.',
         };
       }
-      this.applyXemaruxSessionToken(data?.sessionToken);
-      const account: XemaruxAccountInfo | null = data?.account || this.state.xemaruxAccount;
+      this.applyZrouterSessionToken(data?.sessionToken);
+      const account: ZrouterAccountInfo | null = data?.account || this.state.zrouterAccount;
       const hasModelList = Array.isArray(data?.models);
-      const models: XemaruxModelMeta[] = hasModelList
+      const models: ZrouterModelMeta[] = hasModelList
         ? data.models
-        : this.state.xemaruxModels;
-      const nextModel = this.pickNextXemaruxModel(models, this.state.xemaruxModel);
-      if (models.length > 0 && nextModel !== this.state.xemaruxModel) {
+        : this.state.zrouterModels;
+      const nextModel = this.pickNextZrouterModel(models, this.state.zrouterModel);
+      if (models.length > 0 && nextModel !== this.state.zrouterModel) {
         persistAiPrefs({
-          provider: 'xemarux',
-          xemaruxModel: nextModel,
+          provider: 'zrouter',
+          zrouterModel: nextModel,
         });
       }
       this.state = {
         ...this.state,
-        xemaruxConnected: true,
-        xemaruxMaskedKey: data?.maskedKey || this.state.xemaruxMaskedKey,
-        xemaruxAccount: account,
-        xemaruxModels: models,
-        xemaruxRawTotalModels:
+        zrouterConnected: true,
+        zrouterMaskedKey: data?.maskedKey || this.state.zrouterMaskedKey,
+        zrouterAccount: account,
+        zrouterModels: models,
+        zrouterRawTotalModels:
           Number(data?.rawTotalModels) ||
-          (hasModelList ? models.length : this.state.xemaruxRawTotalModels),
-        xemaruxModel: nextModel,
-        ...(data?.catalogFetchedAt ? { xemaruxCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
+          (hasModelList ? models.length : this.state.zrouterRawTotalModels),
+        zrouterModel: nextModel,
+        ...(data?.catalogFetchedAt ? { zrouterCatalogFetchedAt: Number(data.catalogFetchedAt) } : {}),
       };
       this.emit();
       return { ok: true, account };
     } catch {
-      return { ok: false, error: 'Gagal menyegarkan status akun XemaruX sementara.' };
+      return { ok: false, error: 'Gagal menyegarkan status akun zrouter.dev sementara.' };
     }
   }
 
-  public async fetchXemaruxUsage(
+  public async fetchZrouterUsage(
     since?: string,
     until?: string
-  ): Promise<{ ok: boolean; report?: XemaruxUsageReport; error?: string }> {
+  ): Promise<{ ok: boolean; report?: ZrouterUsageReport; error?: string }> {
     try {
       const qs = new URLSearchParams();
       if (since) qs.set('since', since);
       if (until) qs.set('until', until);
       const suffix = qs.toString() ? `?${qs.toString()}` : '';
-      const res = await fetch(`/api/ai/xemarux/usage${suffix}`, {
+      const res = await fetch(`/api/ai/zrouter/usage${suffix}`, {
         method: 'GET',
         headers: this.getRequestHeaders(),
         credentials: 'include',
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
-        return { ok: false, error: data?.error || data?.message || 'Sesi XemaruX berakhir. Silakan login ulang.' };
+        return { ok: false, error: data?.error || data?.message || 'Sesi zrouter.dev berakhir. Silakan login ulang.' };
       }
       if (!res.ok || data?.status !== true) {
-        return { ok: false, error: data?.error || data?.message || 'Gagal memuat laporan pemakaian XemaruX.' };
+        return { ok: false, error: data?.error || data?.message || 'Gagal memuat laporan pemakaian zrouter.dev.' };
       }
-      const report: XemaruxUsageReport = {
+      const report: ZrouterUsageReport = {
         source: data.source === 'live' ? 'live' : 'session',
         note: typeof data.note === 'string' && data.note.trim() ? data.note.trim() : null,
         since: String(data.since || since || ''),
@@ -623,14 +634,14 @@ class AiConfigService {
       };
       return { ok: true, report };
     } catch {
-      return { ok: false, error: 'Gagal memuat laporan pemakaian XemaruX dari server.' };
+      return { ok: false, error: 'Gagal memuat laporan pemakaian zrouter.dev dari server.' };
     }
   }
 
-  public async checkXemaruxModelHealth(
+  public async checkZrouterModelHealth(
     modelId: string
   ): Promise<{ ok: boolean; model: string; latencyMs?: number; message: string }> {
-    const key = `xemarux:${modelId}`;
+    const key = `zrouter:${modelId}`;
     this.setModelHealthEntry(key, {
       status: 'checking',
       message: 'Mengecek...',
@@ -638,7 +649,7 @@ class AiConfigService {
       checkedAt: Date.now(),
     });
     try {
-      const res = await fetch('/api/ai/xemarux/check-model', {
+      const res = await fetch('/api/ai/zrouter/check-model', {
         method: 'POST',
         headers: this.getRequestHeaders(),
         credentials: 'include',
@@ -665,21 +676,21 @@ class AiConfigService {
     }
   }
 
-  public async logoutXemarux(): Promise<void> {
-    const token = this.xemaruxSessionToken;
-    this.xemaruxSessionToken = null;
+  public async logoutZrouter(): Promise<void> {
+    const token = this.zrouterSessionToken;
+    this.zrouterSessionToken = null;
     persistAiPrefs({
-      provider: 'xemarux',
-      xemaruxModel: this.state.xemaruxModel,
+      provider: 'zrouter',
+      zrouterModel: this.state.zrouterModel,
     });
     this.state = {
       ...this.state,
-      provider: 'xemarux',
-      xemaruxConnected: false,
-      xemaruxMaskedKey: null,
-      xemaruxAccount: null,
-      xemaruxModels: [],
-      xemaruxRawTotalModels: 0,
+      provider: 'zrouter',
+      zrouterConnected: false,
+      zrouterMaskedKey: null,
+      zrouterAccount: null,
+      zrouterModels: [],
+      zrouterRawTotalModels: 0,
     };
     this.emit();
     try {
@@ -688,9 +699,9 @@ class AiConfigService {
         'X-Requested-With': 'MasterFX',
       };
       if (token) {
-        headers['X-Xemarux-Session'] = token;
+        headers['X-Zrouter-Session'] = token;
       }
-      await fetch('/api/ai/xemarux/logout', {
+      await fetch('/api/ai/zrouter/logout', {
         method: 'POST',
         headers,
         credentials: 'include',

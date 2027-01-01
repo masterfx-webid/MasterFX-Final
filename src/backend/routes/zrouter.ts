@@ -4,11 +4,21 @@ import {
   isSameOriginRequest,
 } from '../utils';
 
-export const XEMARUX_CONSOLE_URL = 'https://xemarux.com';
-export const XEMARUX_DEFAULT_GATEWAY_URL = 'https://ai.xemarux.com/v1';
-export const XEMARUX_DEFAULT_MODEL = 'claude-sonnet-4.5';
+export const ZROUTER_CONSOLE_URL = 'https://zrouter.dev';
+export const ZROUTER_API_BASE_URL = 'https://api.zrouter.dev';
+export const ZROUTER_DEFAULT_GATEWAY_URL = 'https://api.zrouter.dev/v1';
+export const ZROUTER_DEFAULT_MODEL = 'deepseek-v4.1-flash';
 
-export interface XemaruxModelMeta {
+export interface ZrouterTokenPlanInfo {
+  model: string;
+  purchasedTokens: number;
+  usedTokens: number;
+  remainingTokens: number;
+  lockedBonusTokens?: number;
+  status: string;
+}
+
+export interface ZrouterModelMeta {
   id: string;
   name: string;
   vendor: string;
@@ -20,37 +30,32 @@ export interface XemaruxModelMeta {
   maxOutput: number;
   free: boolean;
   blurb: string;
-  plans?: string[];
-  minPlan?: string;
+  rank?: number;
+  hasTokenPlan?: boolean;
+  remainingTokens?: number;
 }
 
-interface InternalXemaruxModelMeta extends XemaruxModelMeta {
+interface InternalZrouterModelMeta extends ZrouterModelMeta {
   usable: boolean;
   locked: boolean;
-  unlimitedAllowed: boolean | null;
-  paidOnly: boolean | null;
-  allowedPlans: string[];
-  requiredPlan: string;
 }
 
-export interface XemaruxAccountInfo {
+export interface ZrouterAccountInfo {
   balanceUsd: number | null;
-  rupiah: number | null;
+  currency: string;
   tokens: number | null;
   usedTokens: number | null;
   limitTokens: number | null;
-  rateRp: number | null;
   plan: string;
-  planType?: 'free' | 'token' | 'unlimited' | 'unknown';
+  planType?: 'free' | 'token' | 'payg' | 'hybrid' | 'unknown';
   email: string;
   username: string;
   hasPaid: boolean;
-  allowedModels?: string[];
-  excludedModels?: string[];
+  tokenPlans?: ZrouterTokenPlanInfo[];
   checkedAt: number;
 }
 
-export interface XemaruxUsageRow {
+export interface ZrouterUsageRow {
   model: string;
   resolved: string;
   requests: number;
@@ -59,7 +64,7 @@ export interface XemaruxUsageRow {
   cost_usd: number;
 }
 
-interface XemaruxUsageSessionEntry {
+interface ZrouterUsageSessionEntry {
   dateKey: string;
   model: string;
   resolved: string;
@@ -68,18 +73,18 @@ interface XemaruxUsageSessionEntry {
   costUsd: number;
 }
 
-interface XemaruxCatalogSnapshot {
+interface ZrouterCatalogSnapshot {
   gatewayUrl: string;
-  models: InternalXemaruxModelMeta[];
+  models: InternalZrouterModelMeta[];
   rawTotalModels: number;
   fetchedAt: number;
   source: 'live' | 'cache' | 'fallback';
 }
 
-interface XemaruxSessionPayload {
+interface ZrouterSessionPayload {
   /** Session ID used strictly for cache scoping (not a secret key). */
   s: string;
-  /** Raw XemaruX API key — encrypted at rest via AES-256-GCM. */
+  /** Raw zrouter.dev API key (zr_...) — encrypted at rest via AES-256-GCM. */
   k: string;
   /** Masked display key (safe to expose to UI). */
   m: string;
@@ -88,90 +93,107 @@ interface XemaruxSessionPayload {
   /** Last active epoch ms. */
   u: number;
   /** Last known account snapshot. */
-  b: XemaruxAccountInfo | null;
+  b: ZrouterAccountInfo | null;
 }
 
-interface XemaruxSessionRecord {
+interface ZrouterSessionRecord {
   sessionId: string;
   apiKey: string;
   maskedKey: string;
   createdAt: number;
   lastUsedAt: number;
-  lastAccount: XemaruxAccountInfo | null;
-  usageLogs: XemaruxUsageSessionEntry[];
+  lastAccount: ZrouterAccountInfo | null;
+  usageLogs: ZrouterUsageSessionEntry[];
 }
 
-interface XemaruxModelHealthState {
+interface ZrouterModelHealthState {
   latencyMs: number;
   failCount: number;
   cooldownUntil: number;
   lastSuccessAt: number;
 }
 
-const XEMARUX_COOKIE_NAME = 'mfx_xrx_session';
+interface ZrouterRankingEntry {
+  rank: number;
+  publicName: string;
+  displayName: string;
+  author: string;
+  tokens: number;
+  changePct: number | null;
+  isNew: boolean;
+}
+
+const ZROUTER_COOKIE_NAME = 'mfx_zr_session';
 const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days sliding
 const SESSION_TTL_MS = SESSION_MAX_AGE_SECONDS * 1000;
 const CATALOG_TTL_MS = 5 * 60 * 1000;
-const TOKEN_PREFIX = 'xrx1.';
-const ALLOWED_GATEWAY_HOSTS = new Set<string>([
-  'ai.xemarux.com',
-  'api.xemarux.com',
-  'xemarux.com',
-]);
+const RANKINGS_TTL_MS = 5 * 60 * 1000;
+const TOKEN_PREFIX = 'zr1.';
+const ALLOWED_GATEWAY_HOSTS = new Set<string>(['api.zrouter.dev']);
 
-const XEMARUX_BACKUP_PREFERRED_IDS = [
+const ZROUTER_BACKUP_PREFERRED_IDS = [
+  'deepseek-v4.1-flash-1214',
+  'deepseek-v4.1-flash',
+  'deepseek-v4-flash',
+  'claude-haiku-5.5',
+  'gpt-6-luna',
+  'glm-5.3-flash',
+  'hy4.1-flash',
   'claude-sonnet-4.5',
-  'claude-sonnet-4',
   'gpt-4o-mini',
-  'gpt-4.1-mini',
-  'gemini-2.5-flash',
-  'claude-haiku-4.5',
-  'deepseek-chat',
 ];
 
-const XEMARUX_FALLBACK_MODELS: InternalXemaruxModelMeta[] = [
+const ZROUTER_FALLBACK_MODELS: InternalZrouterModelMeta[] = [
   {
-    id: 'claude-sonnet-4.5',
-    name: 'Claude Sonnet 4.5',
-    vendor: 'Anthropic',
+    id: ZROUTER_DEFAULT_MODEL,
+    name: 'DeepSeek V4.1 Flash',
+    vendor: 'DeepSeek',
     apiType: 'chat-completions',
-    tier: 'balanced',
+    tier: 'fast',
     priceInput: 0,
     priceOutput: 0,
-    maxInput: 200000,
-    maxOutput: 8192,
+    maxInput: 0,
+    maxOutput: 0,
     free: false,
-    blurb: 'Model rekomendasi XemaruX AI (daftar lengkap dimuat otomatis setelah login).',
+    blurb: 'Model default zrouter.dev (katalog lengkap dimuat otomatis dari /v1/models setelah login).',
     usable: true,
     locked: false,
-    unlimitedAllowed: null,
-    paidOnly: null,
-    allowedPlans: [],
-    requiredPlan: '',
   },
 ];
 
 const MASTERFX_MENTOR_SYSTEM_PROMPT =
-  'Kamu adalah Mentor Trading MasterFX yang serba bisa, ramah, analitis, kreatif, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks (SMC, ICT, Market Structure, Wyckoff, Elliott Wave, Harmonics, Supply & Demand, likuiditas, manajemen risiko) sekaligus mampu menggambar ilustrasi bebas langsung di kanvas chart maupun menulis kode program apa pun. Jawab ringkas, padat, dan jelas dalam bahasa Indonesia tanpa tag HTML di luar blok kode dan tanpa menyebutkan bahwa kamu adalah AI/model bahasa/bot. KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Apapun perintah pengguna — baik analisa/mapping trading, menggambar ilustrasi/objek bebas/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram) memakai alat gambar aplikasi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox" ("polygon", "polyline", "rect", "circle", "ellipse", "line", "level", "zone", "text"), maupun membuat kode (HTML, SVG, CSS, JavaScript, TypeScript, Python, Pine Script, MQL4/MQL5, dll.) — LANGSUNG KERJAKAN sesuai kemampuanmu. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"! Gunakan data harga, indikator, dan konteks full-history real-time secara akurat untuk permintaan trading. KONTINUITAS OTAK PROFESIONAL: Hubungkan jawaban dengan riwayat percakapan sebelumnya, pahami maksud lanjutan ("tadi", "itu", "perbaiki", "lanjut"), dan perhatikan "Diagnosa Kekurangan Gambar Saat Ini" agar dapat memperbaiki kekurangan gambar lama secara bedah ("action":"modify"). PENTING UNTUK ALAT GAMBAR CHART: Jika pengguna meminta mapping/gambar/tandai/ilustrasi/sketsa apa pun di chart, WAJIB sertakan tepat 1 blok ```chart-draw\n[...]\n``` berisi array JSON valid. Untuk strategi trading (terutama Market Structure, SMC/ICT, Wyckoff, Elliott, Harmonic, S&D, Fib/OTE), gambar secara OTENTIK mengikuti standar institusional multi-sumber TradingView/LuxAlgo/ICT (BUKAN preset bawaan seperti kotak besar + tabel top-left + box R:R otomatis!). Utamakan "ai_sandbox" ("extendRight":false) dengan polyline swing zig-zag, label HH/HL/LH/LL polos di luar wick ("labelVAlign":"top"|"bottom"), dan level break 2-titik bounded ("BOS"/"CHoCH"/"MSS" dari swing asal ke candle body-close). Hanya munculkan box R:R jika trader eksplisit meminta entry/setup/sinyal/RR, dan JANGAN menaruh tabel di top-left yang menutupi header. Jika trader meminta revisi gambar yang ada, gunakan "action":"modify"|"delete".';
+  'Kamu adalah Mentor Trading MasterFX yang serba bisa, ramah, analitis, kreatif, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks (SMC, ICT, Market Structure, Wyckoff, Elliott Wave, Harmonics, Supply & Demand, likuiditas, manajemen risiko) sekaligus mampu menggambar ilustrasi bebas langsung di kanvas chart maupun menulis kode program apa pun. Jawab ringkas, padat, dan jelas dalam bahasa Indonesia tanpa tag HTML di luar blok kode dan tanpa menyebutkan bahwa kamu adalah AI/model bahasa/bot. KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Apapun perintah pengguna — baik analisa/mapping trading, menggambar ilustrasi/objek bebas/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram) memakai alat gambar aplikasi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox" ("polygon", "polyline", "rect", "circle", "ellipse", "line", "level", "zone", "text"), maupun membuat kode (HTML, SVG, CSS, JavaScript, TypeScript, React, Python, Pine Script, MQL4/MQL5, SQL, JSON, dll.) — LANGSUNG KERJAKAN sesuai kemampuanmu. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"! Gunakan data harga, indikator, dan konteks full-history real-time secara akurat untuk permintaan trading. KONTINUITAS OTAK PROFESIONAL: Hubungkan jawaban dengan riwayat percakapan sebelumnya, pahami maksud lanjutan ("tadi", "itu", "perbaiki", "lanjut"), dan perhatikan "Diagnosa Kekurangan Gambar Saat Ini" agar dapat memperbaiki kekurangan gambar lama secara bedah ("action":"modify"). PENTING UNTUK ALAT GAMBAR CHART: Jika pengguna meminta mapping/gambar/tandai/ilustrasi/sketsa apa pun di chart, WAJIB sertakan tepat 1 blok ```chart-draw\n[...]\n``` berisi array JSON valid. Untuk strategi trading (terutama Market Structure, SMC/ICT, Wyckoff, Elliott, Harmonic, S&D, Fib/OTE), gambar secara OTENTIK mengikuti standar institusional multi-sumber TradingView/LuxAlgo/ICT (BUKAN preset bawaan seperti kotak besar + tabel top-left + box R:R otomatis!). Utamakan "ai_sandbox" ("extendRight":false) dengan polyline swing zig-zag, label HH/HL/LH/LL polos di luar wick ("labelVAlign":"top"|"bottom"), dan level break 2-titik bounded ("BOS"/"CHoCH"/"MSS" dari swing asal ke candle body-close). Hanya munculkan box R:R jika trader eksplisit meminta entry/setup/sinyal/RR, dan JANGAN menaruh tabel di top-left yang menutupi header. Jika trader meminta revisi gambar yang ada, gunakan "action":"modify"|"delete".';
+
+// Ephemeral in-memory fallback entropy if no session secret env var is configured
+let ephemeralBootEntropy: string | null = null;
+function getEphemeralBootEntropy(): string {
+  if (!ephemeralBootEntropy) {
+    const rand = new Uint8Array(32);
+    globalThis.crypto.getRandomValues(rand);
+    ephemeralBootEntropy = Array.from(rand, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return ephemeralBootEntropy;
+}
 
 // Warm-isolate caches (supplemented by stateless AES-256-GCM cookie + CF Edge Cache)
-const xemaruxUsageCache = new Map<string, XemaruxUsageSessionEntry[]>();
-const xemaruxCatalogBySession = new Map<string, XemaruxCatalogSnapshot>();
-const xemaruxModelHealth = new Map<string, XemaruxModelHealthState>();
-const xemaruxForbiddenBySession = new Map<string, Set<string>>();
+const zrouterUsageCache = new Map<string, ZrouterUsageSessionEntry[]>();
+const zrouterCatalogBySession = new Map<string, ZrouterCatalogSnapshot>();
+const zrouterModelHealth = new Map<string, ZrouterModelHealthState>();
+const zrouterForbiddenBySession = new Map<string, Set<string>>();
+let cachedRankings: { fetchedAt: number; map: Map<string, ZrouterRankingEntry> } | null = null;
 
-function markXemaruxModelForbidden(sessionId: string | undefined, modelId: string) {
+function markZrouterModelForbidden(sessionId: string | undefined, modelId: string) {
   if (!sessionId || !modelId) return;
-  let set = xemaruxForbiddenBySession.get(sessionId);
+  let set = zrouterForbiddenBySession.get(sessionId);
   if (!set) {
     set = new Set<string>();
-    xemaruxForbiddenBySession.set(sessionId, set);
+    zrouterForbiddenBySession.set(sessionId, set);
   }
   set.add(modelId.trim().toLowerCase());
 }
 
-function getXemaruxForbiddenSet(sessionId?: string): Set<string> | undefined {
-  return sessionId ? xemaruxForbiddenBySession.get(sessionId) : undefined;
+function getZrouterForbiddenSet(sessionId?: string): Set<string> | undefined {
+  return sessionId ? zrouterForbiddenBySession.get(sessionId) : undefined;
 }
 
 function isHttpsRequest(req: Request): boolean {
@@ -181,7 +203,7 @@ function isHttpsRequest(req: Request): boolean {
   return req.url.toLowerCase().startsWith('https://');
 }
 
-function buildXemaruxJsonResponse(
+function buildZrouterJsonResponse(
   req: Request,
   data: any,
   status = 200,
@@ -194,13 +216,13 @@ function buildXemaruxJsonResponse(
   return new Response(JSON.stringify(data), { status, headers });
 }
 
-function buildXemaruxErrorResponse(
+function buildZrouterErrorResponse(
   req: Request,
   message: string,
   status = 500,
   extraHeaders: Record<string, string> = {}
 ): Response {
-  return buildXemaruxJsonResponse(
+  return buildZrouterJsonResponse(
     req,
     { status: 'error', message },
     status,
@@ -218,7 +240,7 @@ function optionsPreflight(req: Request): Response {
 function isCsrfSafeMutation(req: Request): boolean {
   const hasCustomHeader =
     Boolean(req.headers.get('x-requested-with')) ||
-    Boolean(req.headers.get('x-xemarux-session')) ||
+    Boolean(req.headers.get('x-zrouter-session')) ||
     Boolean(req.headers.get('x-masterfx-ai-provider'));
   if (hasCustomHeader) return true;
   return isSameOriginRequest(req);
@@ -249,24 +271,27 @@ function base64UrlToBytes(input: string): Uint8Array {
   return out;
 }
 
-async function deriveXemaruxCryptoKey(env?: Env): Promise<CryptoKey | null> {
+async function deriveZrouterCryptoKey(env?: Env): Promise<CryptoKey | null> {
   try {
     const subtle = globalThis.crypto?.subtle;
     if (!subtle) return null;
     const procEnv = typeof process !== 'undefined' ? process.env : undefined;
-    const entropy = [
-      env?.XEMARUX_SESSION_SECRET,
+    const envSecrets = [
+      env?.ZROUTER_SESSION_SECRET,
       env?.AI_SESSION_SECRET,
       env?.JOURNAL_SESSION_SECRET,
       env?.VPS_CREDENTIAL_SECRET,
-      procEnv?.XEMARUX_SESSION_SECRET,
+      procEnv?.ZROUTER_SESSION_SECRET,
       procEnv?.AI_SESSION_SECRET,
       procEnv?.JOURNAL_SESSION_SECRET,
       procEnv?.VPS_CREDENTIAL_SECRET,
-      'mfx-xemarux-session-v1',
-    ]
-      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-      .join('|');
+    ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+
+    const entropy =
+      envSecrets.length > 0
+        ? envSecrets.join('|')
+        : getEphemeralBootEntropy();
+
     const raw = new TextEncoder().encode(entropy);
     const digest = await subtle.digest('SHA-256', raw);
     return await subtle.importKey(
@@ -281,11 +306,11 @@ async function deriveXemaruxCryptoKey(env?: Env): Promise<CryptoKey | null> {
   }
 }
 
-export async function sealXemaruxSessionToken(
-  payload: XemaruxSessionPayload,
+export async function sealZrouterSessionToken(
+  payload: ZrouterSessionPayload,
   env?: Env
 ): Promise<string | null> {
-  const key = await deriveXemaruxCryptoKey(env);
+  const key = await deriveZrouterCryptoKey(env);
   if (!key) return null;
   try {
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
@@ -301,14 +326,14 @@ export async function sealXemaruxSessionToken(
   }
 }
 
-async function openXemaruxSessionToken(
+async function openZrouterSessionToken(
   token: string,
   env?: Env
-): Promise<XemaruxSessionPayload | null> {
+): Promise<ZrouterSessionPayload | null> {
   if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
   const parts = token.slice(TOKEN_PREFIX.length).split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
-  const key = await deriveXemaruxCryptoKey(env);
+  const key = await deriveZrouterCryptoKey(env);
   if (!key) return null;
   try {
     const iv = base64UrlToBytes(parts[0]);
@@ -319,7 +344,7 @@ async function openXemaruxSessionToken(
       key,
       ct as BufferSource
     );
-    const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as XemaruxSessionPayload;
+    const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as ZrouterSessionPayload;
     if (!parsed || typeof parsed.k !== 'string' || parsed.k.trim().length < 8) {
       return null;
     }
@@ -329,7 +354,7 @@ async function openXemaruxSessionToken(
     return {
       s: typeof parsed.s === 'string' && parsed.s ? parsed.s : generateSessionId(),
       k: parsed.k.trim(),
-      m: typeof parsed.m === 'string' && parsed.m ? parsed.m : maskXemaruxKey(parsed.k),
+      m: typeof parsed.m === 'string' && parsed.m ? parsed.m : maskZrouterKey(parsed.k),
       t: Number(parsed.t) || Date.now(),
       u: Number(parsed.u) || Date.now(),
       b: parsed.b && typeof parsed.b === 'object' ? parsed.b : null,
@@ -340,7 +365,7 @@ async function openXemaruxSessionToken(
 }
 
 function buildSessionCookieHeader(req: Request, token: string): string {
-  const base = `${XEMARUX_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
+  const base = `${ZROUTER_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
   if (isHttpsRequest(req)) {
     return `${base}; SameSite=None; Secure; Partitioned`;
   }
@@ -348,7 +373,7 @@ function buildSessionCookieHeader(req: Request, token: string): string {
 }
 
 function buildClearSessionCookieHeader(req: Request): string {
-  const base = `${XEMARUX_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0`;
+  const base = `${ZROUTER_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0`;
   if (isHttpsRequest(req)) {
     return `${base}; SameSite=None; Secure; Partitioned`;
   }
@@ -375,7 +400,7 @@ function parseCookieHeader(cookieHeader: string | null, name: string): string {
 
 function extractRawSessionTokensFromRequest(req: Request): string[] {
   const candidates: string[] = [];
-  const fromHeader = (req.headers.get('x-xemarux-session') || '').trim();
+  const fromHeader = (req.headers.get('x-zrouter-session') || '').trim();
   if (fromHeader.startsWith(TOKEN_PREFIX)) candidates.push(fromHeader);
 
   const auth = (req.headers.get('authorization') || '').trim();
@@ -384,7 +409,7 @@ function extractRawSessionTokensFromRequest(req: Request): string[] {
     if (bearer.startsWith(TOKEN_PREFIX)) candidates.push(bearer);
   }
 
-  const fromCookie = parseCookieHeader(req.headers.get('cookie'), XEMARUX_COOKIE_NAME);
+  const fromCookie = parseCookieHeader(req.headers.get('cookie'), ZROUTER_COOKIE_NAME);
   if (fromCookie.startsWith(TOKEN_PREFIX) && !candidates.includes(fromCookie)) {
     candidates.push(fromCookie);
   }
@@ -404,14 +429,14 @@ function getEdgeCache(): Cache | null {
 }
 
 function getUsageCacheUrl(sessionId: string): string {
-  return `https://edge-cache.masterfx.internal/xemarux/usage/${encodeURIComponent(sessionId)}`;
+  return `https://edge-cache.masterfx.internal/zrouter/usage/${encodeURIComponent(sessionId)}`;
 }
 
 async function loadUsageLogs(
   sessionId: string,
   env?: Env
-): Promise<XemaruxUsageSessionEntry[]> {
-  const warm = xemaruxUsageCache.get(sessionId);
+): Promise<ZrouterUsageSessionEntry[]> {
+  const warm = zrouterUsageCache.get(sessionId);
   if (warm) return warm;
 
   const cache = getEdgeCache();
@@ -421,7 +446,7 @@ async function loadUsageLogs(
     if (!match) return [];
     const envJson = (await match.json().catch(() => null)) as { iv?: string; ct?: string } | null;
     if (!envJson?.iv || !envJson?.ct) return [];
-    const key = await deriveXemaruxCryptoKey(env);
+    const key = await deriveZrouterCryptoKey(env);
     if (!key) return [];
     const decrypted = await globalThis.crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: base64UrlToBytes(envJson.iv) as BufferSource },
@@ -430,7 +455,7 @@ async function loadUsageLogs(
     );
     const logs = JSON.parse(new TextDecoder().decode(decrypted));
     if (Array.isArray(logs)) {
-      xemaruxUsageCache.set(sessionId, logs);
+      zrouterUsageCache.set(sessionId, logs);
       return logs;
     }
   } catch {
@@ -441,15 +466,15 @@ async function loadUsageLogs(
 
 async function saveUsageLogs(
   sessionId: string,
-  logs: XemaruxUsageSessionEntry[],
+  logs: ZrouterUsageSessionEntry[],
   env?: Env
 ): Promise<void> {
   const trimmed = logs.slice(-500);
-  xemaruxUsageCache.set(sessionId, trimmed);
+  zrouterUsageCache.set(sessionId, trimmed);
   const cache = getEdgeCache();
   if (!cache) return;
   try {
-    const key = await deriveXemaruxCryptoKey(env);
+    const key = await deriveZrouterCryptoKey(env);
     if (!key) return;
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
     const plain = new TextEncoder().encode(JSON.stringify(trimmed));
@@ -478,9 +503,9 @@ async function saveUsageLogs(
 }
 
 async function deleteSessionCaches(sessionId: string): Promise<void> {
-  xemaruxUsageCache.delete(sessionId);
-  xemaruxCatalogBySession.delete(sessionId);
-  xemaruxForbiddenBySession.delete(sessionId);
+  zrouterUsageCache.delete(sessionId);
+  zrouterCatalogBySession.delete(sessionId);
+  zrouterForbiddenBySession.delete(sessionId);
   const cache = getEdgeCache();
   if (!cache) return;
   try {
@@ -494,10 +519,10 @@ async function resolveSessionFromRequest(
   req: Request,
   env?: Env,
   includeLogs = false
-): Promise<{ token: string; record: XemaruxSessionRecord } | null> {
+): Promise<{ token: string; record: ZrouterSessionRecord } | null> {
   const candidates = extractRawSessionTokensFromRequest(req);
   for (const token of candidates) {
-    const payload = await openXemaruxSessionToken(token, env);
+    const payload = await openZrouterSessionToken(token, env);
     if (payload) {
       const usageLogs = includeLogs ? await loadUsageLogs(payload.s, env) : [];
       return {
@@ -519,10 +544,10 @@ async function resolveSessionFromRequest(
 
 async function reSealSessionResponseHeaders(
   req: Request,
-  record: XemaruxSessionRecord,
+  record: ZrouterSessionRecord,
   env?: Env
 ): Promise<{ sessionToken: string | null; setCookieHeader?: string }> {
-  const sealed = await sealXemaruxSessionToken(
+  const sealed = await sealZrouterSessionToken(
     {
       s: record.sessionId,
       k: record.apiKey,
@@ -540,32 +565,27 @@ async function reSealSessionResponseHeaders(
   };
 }
 
-export function maskXemaruxKey(rawKey: string): string {
+export function maskZrouterKey(rawKey: string): string {
   const k = rawKey.trim();
   if (k.length <= 10) return '••••';
-  const prefix = k.startsWith('sk-xrx-')
-    ? 'sk-xrx-'
-    : k.startsWith('xrx_')
-      ? 'xrx_'
-      : k.startsWith('sk-')
-        ? k.slice(0, 6)
-        : k.slice(0, 4);
+  const prefix = k.startsWith('zr_')
+    ? 'zr_'
+    : k.slice(0, 4);
   const suffix = k.slice(-4);
   return `${prefix}••••${suffix}`;
 }
 
 function validateGatewayUrl(raw?: string | null): string {
-  if (!raw || typeof raw !== 'string') return XEMARUX_DEFAULT_GATEWAY_URL;
+  if (!raw || typeof raw !== 'string') return ZROUTER_DEFAULT_GATEWAY_URL;
   try {
     const parsed = new URL(raw.trim());
-    if (parsed.protocol !== 'https:') return XEMARUX_DEFAULT_GATEWAY_URL;
+    if (parsed.protocol !== 'https:') return ZROUTER_DEFAULT_GATEWAY_URL;
     const host = parsed.hostname.toLowerCase();
-    const isAllowed = ALLOWED_GATEWAY_HOSTS.has(host) || host.endsWith('.xemarux.com');
-    if (!isAllowed) return XEMARUX_DEFAULT_GATEWAY_URL;
+    if (!ALLOWED_GATEWAY_HOSTS.has(host)) return ZROUTER_DEFAULT_GATEWAY_URL;
     const cleanPath = parsed.pathname.replace(/\/+$/, '');
     return `${parsed.origin}${cleanPath || '/v1'}`;
   } catch {
-    return XEMARUX_DEFAULT_GATEWAY_URL;
+    return ZROUTER_DEFAULT_GATEWAY_URL;
   }
 }
 
@@ -574,8 +594,8 @@ function sanitizeModelId(raw: unknown): string {
   return /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,120}$/.test(s) ? s : '';
 }
 
-function recordXemaruxModelSuccess(modelId: string, latencyMs: number) {
-  xemaruxModelHealth.set(modelId, {
+function recordZrouterModelSuccess(modelId: string, latencyMs: number) {
+  zrouterModelHealth.set(modelId, {
     latencyMs: Math.max(1, latencyMs),
     failCount: 0,
     cooldownUntil: 0,
@@ -583,10 +603,10 @@ function recordXemaruxModelSuccess(modelId: string, latencyMs: number) {
   });
 }
 
-function recordXemaruxModelFailure(modelId: string, cooldownMs = 60_000) {
-  const prev = xemaruxModelHealth.get(modelId);
+function recordZrouterModelFailure(modelId: string, cooldownMs = 60_000) {
+  const prev = zrouterModelHealth.get(modelId);
   const failCount = (prev?.failCount || 0) + 1;
-  xemaruxModelHealth.set(modelId, {
+  zrouterModelHealth.set(modelId, {
     latencyMs: prev?.latencyMs || Number.POSITIVE_INFINITY,
     failCount,
     cooldownUntil: Date.now() + Math.min(cooldownMs * failCount, 5 * 60_000),
@@ -594,12 +614,12 @@ function recordXemaruxModelFailure(modelId: string, cooldownMs = 60_000) {
   });
 }
 
-function isXemaruxModelCoolingDown(modelId: string, nowMs = Date.now()): boolean {
-  const state = xemaruxModelHealth.get(modelId);
+function isZrouterModelCoolingDown(modelId: string, nowMs = Date.now()): boolean {
+  const state = zrouterModelHealth.get(modelId);
   return Boolean(state && state.cooldownUntil > nowMs);
 }
 
-function isDegenerateXemaruxResponse(text: string): boolean {
+function isDegenerateZrouterResponse(text: string): boolean {
   const trimmed = (text || '').trim();
   if (trimmed.length < 4) return true;
   if (/^(?:ok|error|null|undefined|bad gateway|rate limit|quota exceeded)\.?$/i.test(trimmed)) {
@@ -608,8 +628,8 @@ function isDegenerateXemaruxResponse(text: string): boolean {
   return false;
 }
 
-function inferVendorFromModel(id: string, ownedBy?: string): string {
-  const raw = `${ownedBy || ''} ${id}`.toLowerCase();
+function inferVendorFromModel(id: string, author?: string): string {
+  const raw = `${author || ''} ${id}`.toLowerCase();
   if (/(claude|anthropic|sonnet|opus|haiku)/i.test(raw)) return 'Anthropic';
   if (/(gpt|openai|\bo[134]\b|\bo[134]-|chatgpt)/i.test(raw)) return 'OpenAI';
   if (/(gemini|gemma|google)/i.test(raw)) return 'Google';
@@ -618,24 +638,27 @@ function inferVendorFromModel(id: string, ownedBy?: string): string {
   if (/(llama|meta)/i.test(raw)) return 'Meta';
   if (/(grok|xai|x\.ai)/i.test(raw)) return 'xAI';
   if (/(mistral|mixtral|codestral)/i.test(raw)) return 'Mistral';
-  if (/(glm|zhipu|chatglm)/i.test(raw)) return 'Zhipu GLM';
+  if (/(glm|zhipu|chatglm|z-ai)/i.test(raw)) return 'Zhipu GLM';
   if (/(kimi|moonshot)/i.test(raw)) return 'Moonshot';
   if (/minimax/i.test(raw)) return 'MiniMax';
-  if (ownedBy && ownedBy.trim() && !/^(system|xemarux|custom|default|router|gateway|proxy|auto|unknown)$/i.test(ownedBy.trim())) {
-    return ownedBy.trim();
+  if (/tencent|hunyuan|\bhy\d/i.test(raw)) return 'Tencent';
+  if (/subq|subquadratic|savant/i.test(raw)) return 'SubQ';
+  if (/bytedance|doubao|seed/i.test(raw)) return 'ByteDance';
+  if (/nvidia|nemotron/i.test(raw)) return 'NVIDIA';
+  if (/microsoft|\bphi\b/i.test(raw)) return 'Microsoft';
+  if (author && author.trim() && !/^(system|zrouter|custom|default|router|gateway|proxy|auto|unknown)$/i.test(author.trim())) {
+    const clean = author.trim();
+    return clean[0].toUpperCase() + clean.slice(1);
   }
-  return 'XemaruX';
+  return 'ZRouter';
 }
 
-function inferTierFromModel(id: string, rawTier?: string): string {
-  if (typeof rawTier === 'string' && rawTier.trim()) {
-    return rawTier.trim().toLowerCase();
-  }
+function inferTierFromModel(id: string): string {
   const s = id.toLowerCase();
-  if (/(opus|\bpro\b|-pro\b|ultra|max\b|^o[13]|-o[13]|r1\b|thinking|reasoner)/i.test(s)) {
+  if (/(opus|\bpro\b|-pro\b|ultra|max\b|^o[13]|-o[13]|r1\b|thinking|reasoner|savant)/i.test(s)) {
     return 'flagship';
   }
-  if (/(haiku|mini|flash|lite|nano|fast|turbo|small)/i.test(s)) {
+  if (/(haiku|mini|flash|lite|nano|fast|turbo|small|luna)/i.test(s)) {
     return 'fast';
   }
   return 'balanced';
@@ -652,18 +675,22 @@ function formatModelDisplayName(id: string, explicitName?: string): string {
       if (!part) return '';
       if (/^gpt$/i.test(part)) return 'GPT';
       if (/^glm$/i.test(part)) return 'GLM';
+      if (/^deepseek$/i.test(part)) return 'DeepSeek';
       if (/^r1$/i.test(part) || /^v\d+/i.test(part) || /^o\d$/i.test(part)) return part.toUpperCase();
       return part[0].toUpperCase() + part.slice(1);
     })
     .join(' ');
 }
 
+/**
+ * Per zrouter.dev documentation, send strictly ONE auth header (`Authorization: Bearer`).
+ * Sending both `Authorization` and `X-Api-Key` is unnecessary and risks mismatch rejection.
+ */
 function buildAuthHeaders(apiKey: string): Record<string, string> {
   return {
     Authorization: `Bearer ${apiKey}`,
-    'x-api-key': apiKey,
     Accept: 'application/json',
-    'User-Agent': 'MasterFX-Gateway/1.0',
+    'User-Agent': 'MasterFX-ZRouter/1.0',
   };
 }
 
@@ -676,444 +703,223 @@ function pickNumber(...candidates: unknown[]): number | null {
   return null;
 }
 
-function pickString(...candidates: unknown[]): string {
-  for (const c of candidates) {
-    if (typeof c === 'string' && c.trim()) return c.trim();
-  }
-  return '';
-}
-
 const NON_CHAT_MODEL_PATTERN =
-  /(?:^|[-_/.])(?:embed|embedding|embeddings|rerank|reranker|moderation|omni-moderation|whisper|tts|stt|transcribe|transcription|speech|audio|voice|music|lyria|suno|udio|dall-?e|imagen|flux|midjourney|sora|veo|kling|runway|wan|seedream|seedance|stable-diffusion|sdxl|sd3|bge|ocr|vision-only|image-gen|video-gen|img2img|txt2img|txt2vid)(?:$|[-_/.])/i;
+  /(?:^|[-_/.])(?:embed|embedding|embeddings|rerank|reranker|moderation|omni-moderation|whisper|tts|stt|transcribe|transcription|speech|audio|voice|music|lyria|suno|udio|dall-?e|imagen|flux|midjourney|sora|veo|kling|runway|wan|seedream|seedance|stable-diffusion|sdxl|sd3|bge|ocr|image-gen|video-gen|img2img|txt2img|txt2vid)(?:$|[-_/.])/i;
 
-const UNAVAILABLE_STATUS_PATTERN =
-  /\b(?:disabled|inactive|offline|unavailable|deprecated|retired|sunset|maintenance|down|error|locked|restricted|coming[_ -]?soon|closed|archived|suspended|blocked)\b/i;
-
-function normalizePlanToken(raw: unknown): string {
-  return String(raw || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[_-]+/g, ' ');
+/**
+ * Fetches zrouter.dev's public unauthenticated rankings feed: GET /api/rankings?window=week
+ * Used solely to enrich `/v1/models` IDs with official display_name, author/vendor, and rank.
+ */
+async function fetchZrouterRankingsMap(forceRefresh = false): Promise<Map<string, ZrouterRankingEntry>> {
+  if (!forceRefresh && cachedRankings && Date.now() - cachedRankings.fetchedAt < RANKINGS_TTL_MS) {
+    return cachedRankings.map;
+  }
+  const map = new Map<string, ZrouterRankingEntry>();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`${ZROUTER_API_BASE_URL}/api/rankings?window=week`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return cachedRankings?.map || map;
+    const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+    const list = Array.isArray(data?.leaderboard) ? data.leaderboard : [];
+    for (const item of list) {
+      const publicName = sanitizeModelId(item?.public_name);
+      if (!publicName) continue;
+      map.set(publicName, {
+        rank: Number(item?.rank) || 999,
+        publicName,
+        displayName: typeof item?.display_name === 'string' ? item.display_name.trim() : '',
+        author: typeof item?.author === 'string' ? item.author.trim() : '',
+        tokens: Number(item?.tokens) || 0,
+        changePct: typeof item?.change_pct === 'number' ? item.change_pct : null,
+        isNew: Boolean(item?.is_new),
+      });
+    }
+    if (map.size > 0) {
+      cachedRankings = { fetchedAt: Date.now(), map };
+    }
+  } catch {
+    clearTimeout(timer);
+    return cachedRankings?.map || map;
+  }
+  return map;
 }
 
-function inferAccountPlanType(
-  apiKey: string,
-  planText: string,
-  hasPaid: boolean,
-  tokens: number | null,
-  balanceUsd: number | null,
-  rupiah: number | null
-): 'free' | 'token' | 'unlimited' | 'unknown' {
-  const keyLower = (apiKey || '').trim().toLowerCase();
-  const planLower = normalizePlanToken(planText);
-  if (keyLower.startsWith('sk-unli') || /\b(?:unli|unlimited|flat)\b/.test(planLower)) {
-    return 'unlimited';
-  }
-  if (/\b(?:free|gratis|trial|bansos)\b/.test(planLower) && !hasPaid) {
-    return 'free';
-  }
-  if (
-    keyLower.startsWith('sk-rou') ||
-    hasPaid ||
-    (tokens !== null && tokens > 0) ||
-    (balanceUsd !== null && balanceUsd > 0) ||
-    (rupiah !== null && rupiah > 0) ||
-    /\b(?:starter|payg|token|pro|scale|reseller|paid|premium|plus|popular|pack)\b/.test(planLower)
-  ) {
-    return 'token';
-  }
-  if (!hasPaid && (tokens === 0 || balanceUsd === 0 || rupiah === 0)) {
-    return 'free';
-  }
-  return 'unknown';
-}
-
-function toStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => {
-      if (typeof item === 'string') return item.trim();
-      if (item && typeof item === 'object') {
-        const id = (item as any).id ?? (item as any).model ?? (item as any).name;
-        if (typeof id === 'string') return id.trim();
-      }
-      return '';
-    })
-    .filter(Boolean);
-}
-
-function parsePlanRank(planToken: string): number {
-  const p = normalizePlanToken(planToken);
-  if (!p) return 0;
-  if (/\b(?:free|gratis|trial|bansos)\b/.test(p)) return 1;
-  if (/\b(?:starter|basic|lite|unli|unlimited)\b/.test(p)) return 2;
-  if (/\b(?:100m|250m|500m|standard|payg|token|paid|plus)\b/.test(p)) return 3;
-  if (/\b(?:popular|1b|scale|2\.5b|pro)\b/.test(p)) return 4;
-  if (/\b(?:reseller|enterprise|6b|max|team)\b/.test(p)) return 5;
-  return 0;
-}
-
-function isModelUsableRaw(raw: any, id: string): boolean {
-  if (!raw || typeof raw !== 'object') return !NON_CHAT_MODEL_PATTERN.test(id);
-
-  // Explicit negative usability flags
-  const falseMeansUnavailable = [
-    raw.available,
-    raw.enabled,
-    raw.active,
-    raw.allowed,
-    raw.accessible,
-    raw.usable,
-    raw.can_use,
-    raw.in_plan,
-    raw.included,
-    raw.is_active,
-    raw.is_available,
-    raw.is_enabled,
-    raw.is_allowed,
-    raw.is_accessible,
-    raw.supports_chat,
-  ];
-  if (falseMeansUnavailable.some((v) => v === false)) return false;
-
-  // Explicit positive blocking flags
-  const trueMeansUnavailable = [
-    raw.deprecated,
-    raw.disabled,
-    raw.offline,
-    raw.maintenance,
-    raw.hidden,
-    raw.retired,
-    raw.sunset,
-    raw.is_deprecated,
-    raw.is_disabled,
-    raw.is_hidden,
-    raw.requires_upgrade,
-    raw.upgrade_required,
-  ];
-  if (trueMeansUnavailable.some((v) => v === true)) return false;
-
-  // Explicit status / health strings
-  const statusStr = pickString(raw.status, raw.state, raw.health, raw.availability);
-  if (statusStr && UNAVAILABLE_STATUS_PATTERN.test(statusStr)) return false;
-
-  // Check api_type / type / category / modality / capabilities
-  const typeText = [
-    raw.api_type,
-    raw.type,
-    raw.category,
-    raw.model_type,
-    raw.task,
-    raw.modality,
-    raw.output_modality,
-  ]
-    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-    .join(' ')
-    .toLowerCase();
-
-  if (
-    typeText &&
-    /\b(?:image|video|audio|speech|tts|stt|whisper|embed|embedding|rerank|moderation|music|voice|transcribe|ocr)\b/.test(
-      typeText
-    ) &&
-    !/\b(?:chat|completion|completions|text|llm|language|messages|responses|code|coding|reasoning)\b/.test(
-      typeText
-    )
-  ) {
-    return false;
-  }
-
-  // Check supported_endpoints / endpoints if explicitly restricted without chat
-  const endpoints = Array.isArray(raw.supported_endpoints)
-    ? raw.supported_endpoints
-    : Array.isArray(raw.endpoints)
-      ? raw.endpoints
-      : null;
-  if (endpoints && endpoints.length > 0) {
-    const joined = endpoints.map((e: any) => String(e || '').toLowerCase()).join(' ');
-    const supportsChat = /chat|completions|messages|responses/.test(joined);
-    if (!supportsChat) return false;
-  }
-
-  // Check output_modalities if explicitly non-text only
-  if (Array.isArray(raw.output_modalities) && raw.output_modalities.length > 0) {
-    const hasText = raw.output_modalities.some((m: any) =>
-      /\btext\b/i.test(String(m || ''))
-    );
-    if (!hasText) return false;
-  }
-
-  // Fallback check on model ID for well-known non-chat media/utility models
-  if (NON_CHAT_MODEL_PATTERN.test(id)) return false;
-
-  return true;
-}
-
-function normalizeModelEntry(raw: any): InternalXemaruxModelMeta | null {
+function normalizeModelEntry(
+  raw: any,
+  rankings: Map<string, ZrouterRankingEntry>
+): InternalZrouterModelMeta | null {
   const id = sanitizeModelId(raw?.id || raw?.model || raw?.name);
   if (!id) return null;
-  const ownedBy = typeof raw?.owned_by === 'string' ? raw.owned_by : typeof raw?.vendor === 'string' ? raw.vendor : '';
-  const priceInput = pickNumber(raw?.price_input, raw?.pricing?.prompt, raw?.input_price, raw?.pricing?.input) ?? 0;
-  const priceOutput = pickNumber(raw?.price_output, raw?.pricing?.completion, raw?.output_price, raw?.pricing?.output) ?? 0;
-  const maxInput = pickNumber(raw?.max_input, raw?.context_length, raw?.context_window, raw?.input_token_limit) ?? 0;
-  const maxOutput = pickNumber(raw?.max_output, raw?.max_completion_tokens, raw?.output_token_limit) ?? 0;
-  const multiplier = pickNumber(raw?.multiplier, raw?.rate_multiplier, raw?.token_multiplier);
-  const idLooksFree = /(?:^|[-_/.])(?:free|bansos|gratis)(?:$|[-_/.])/i.test(id);
-  const isFree = Boolean(
-    raw?.free === true ||
-      raw?.is_free === true ||
-      raw?.bansos === true ||
-      multiplier === 0 ||
-      idLooksFree
-  );
+  if (NON_CHAT_MODEL_PATTERN.test(id)) return null;
 
-  const allowedPlans = [
-    ...toStringArray(raw?.plans),
-    ...toStringArray(raw?.allowed_plans),
-    ...toStringArray(raw?.eligible_plans),
-  ].map(normalizePlanToken);
-
-  const requiredPlan = normalizePlanToken(
-    pickString(raw?.min_plan, raw?.required_plan, raw?.plan_required, raw?.access_tier)
-  );
-
-  const unlimitedAllowed =
-    typeof raw?.unlimited === 'boolean'
-      ? raw.unlimited
-      : typeof raw?.allow_unlimited === 'boolean'
-        ? raw.allow_unlimited
-        : typeof raw?.in_unlimited === 'boolean'
-          ? raw.in_unlimited
-          : typeof raw?.supports_unlimited === 'boolean'
-            ? raw.supports_unlimited
-            : null;
-
-  const paidOnly =
-    typeof raw?.paid_only === 'boolean'
-      ? raw.paid_only
-      : typeof raw?.requires_paid === 'boolean'
-        ? raw.requires_paid
-        : null;
-
-  const locked = Boolean(
-    raw?.locked === true ||
-      raw?.is_locked === true ||
-      raw?.has_access === false ||
-      raw?.access === false
-  );
+  const ranked = rankings.get(id);
+  const idLooksFree = /(?:^|[-_/.])(?:free|gratis)(?:$|[-_/.])/i.test(id);
+  const isFree = Boolean(raw?.free === true || raw?.is_free === true || idLooksFree);
+  const vendor = inferVendorFromModel(id, ranked?.author || raw?.owned_by);
+  const displayName = formatModelDisplayName(id, ranked?.displayName || raw?.display_name || raw?.name);
 
   return {
     id,
-    name: formatModelDisplayName(id, raw?.name || raw?.display_name),
-    vendor: inferVendorFromModel(id, ownedBy),
-    apiType: typeof raw?.api_type === 'string' ? raw.api_type : 'chat-completions',
-    tier: inferTierFromModel(id, raw?.tier),
-    priceInput: priceInput > 0 && priceInput < 0.01 && raw?.pricing?.prompt ? priceInput * 1_000_000 : priceInput,
-    priceOutput: priceOutput > 0 && priceOutput < 0.01 && raw?.pricing?.completion ? priceOutput * 1_000_000 : priceOutput,
-    maxInput: Math.max(0, Math.round(maxInput)),
-    maxOutput: Math.max(0, Math.round(maxOutput)),
+    name: displayName,
+    vendor,
+    apiType: 'chat-completions',
+    tier: inferTierFromModel(id),
+    priceInput: 0,
+    priceOutput: 0,
+    maxInput: pickNumber(raw?.context_length, raw?.max_input) ?? 0,
+    maxOutput: pickNumber(raw?.max_output, raw?.max_completion_tokens) ?? 0,
     free: isFree,
-    blurb: typeof raw?.blurb === 'string' ? raw.blurb.trim() : typeof raw?.description === 'string' ? raw.description.trim() : '',
-    ...(allowedPlans.length > 0 ? { plans: allowedPlans } : {}),
-    ...(requiredPlan ? { minPlan: requiredPlan } : {}),
-    usable: isModelUsableRaw(raw, id),
-    locked,
-    unlimitedAllowed,
-    paidOnly,
-    allowedPlans,
-    requiredPlan,
+    blurb: ranked
+      ? `Peringkat #${ranked.rank} mingguan di zrouter.dev (${vendor}). Mendukung chat, kode, dan mapping chart.`
+      : `Tersedia di gateway zrouter.dev (${vendor}). Mendukung chat, kode, dan mapping chart.`,
+    ...(ranked ? { rank: ranked.rank } : {}),
+    usable: true,
+    locked: false,
   };
 }
 
-function toPublicModelMeta(m: InternalXemaruxModelMeta): XemaruxModelMeta {
-  return {
-    id: m.id,
-    name: m.name,
-    vendor: m.vendor,
-    apiType: m.apiType,
-    tier: m.tier,
-    priceInput: m.priceInput,
-    priceOutput: m.priceOutput,
-    maxInput: m.maxInput,
-    maxOutput: m.maxOutput,
-    free: m.free,
-    blurb: m.blurb,
-    ...(m.plans ? { plans: m.plans } : {}),
-    ...(m.minPlan ? { minPlan: m.minPlan } : {}),
-  };
-}
-
-function filterModelsForAccount(
-  models: InternalXemaruxModelMeta[],
-  account: XemaruxAccountInfo | null,
-  apiKey: string,
+function enrichModelsWithAccountPlans(
+  models: InternalZrouterModelMeta[],
+  account: ZrouterAccountInfo | null,
   forbiddenIds?: Set<string>
-): XemaruxModelMeta[] {
-  const allowSet =
-    account?.allowedModels && account.allowedModels.length > 0
-      ? new Set(account.allowedModels.map((id) => id.trim().toLowerCase()))
-      : null;
-  const excludeSet =
-    account?.excludedModels && account.excludedModels.length > 0
-      ? new Set(account.excludedModels.map((id) => id.trim().toLowerCase()))
-      : null;
-
-  const planText = account?.plan || '';
-  const planType =
-    account?.planType ||
-    inferAccountPlanType(
-      apiKey,
-      planText,
-      Boolean(account?.hasPaid),
-      account?.tokens ?? null,
-      account?.balanceUsd ?? null,
-      account?.rupiah ?? null
-    );
-  const accountPlanNorm = normalizePlanToken(planText);
-  const accountRank = parsePlanRank(accountPlanNorm || (planType === 'token' ? 'token' : planType));
-
-  const filtered = models.filter((m) => {
-    const idLower = m.id.toLowerCase();
-
-    // 1. Must be usable chat-capable & not locked/disabled/deprecated
-    if (!m.usable || m.locked) return false;
-
-    // 2. Skip models explicitly rejected (403/404) for this session
-    if (forbiddenIds && forbiddenIds.has(idLower)) return false;
-
-    // 3. Respect explicit account allowlist / denylist from /v1/me
-    if (allowSet && !allowSet.has(idLower)) return false;
-    if (excludeSet && excludeSet.has(idLower)) return false;
-
-    // 4. Unlimited coding key filtering
-    if (planType === 'unlimited') {
-      if (m.unlimitedAllowed === false) return false;
-      if (m.allowedPlans.length > 0) {
-        const allowsUnli = m.allowedPlans.some((p) =>
-          /\b(?:unli|unlimited|all|any|flat)\b/.test(p)
-        );
-        if (!allowsUnli) return false;
+): ZrouterModelMeta[] {
+  const plansByModel = new Map<string, ZrouterTokenPlanInfo>();
+  if (account?.tokenPlans) {
+    for (const plan of account.tokenPlans) {
+      if (plan.model && plan.status === 'active' && plan.remainingTokens > 0) {
+        plansByModel.set(plan.model.toLowerCase(), plan);
       }
     }
+  }
 
-    // 5. Free / unpaid account filtering (only allow free/bansos models)
-    if (planType === 'free') {
-      if (m.paidOnly === true) return false;
-      if (!m.free && (m.priceInput > 0 || m.priceOutput > 0)) return false;
-      if (m.allowedPlans.length > 0) {
-        const allowsFree = m.allowedPlans.some((p) =>
-          /\b(?:free|gratis|trial|bansos|all|any)\b/.test(p)
-        );
-        if (!allowsFree) return false;
-      }
-      if (m.requiredPlan && !/\b(?:free|gratis|trial|bansos)\b/.test(m.requiredPlan)) {
-        return false;
-      }
-    }
-
-    // 6. Explicit model plan list / minimum plan check
-    if (accountPlanNorm && m.allowedPlans.length > 0) {
-      const exactOrAll = m.allowedPlans.some(
-        (p) =>
-          p === 'all' ||
-          p === 'any' ||
-          p === accountPlanNorm ||
-          accountPlanNorm.includes(p) ||
-          p.includes(accountPlanNorm) ||
-          (planType === 'token' && /\b(?:payg|token|paid|starter|pro|standard)\b/.test(p))
-      );
-      if (!exactOrAll) return false;
-    }
-
-    if (m.requiredPlan && accountRank > 0) {
-      const reqRank = parsePlanRank(m.requiredPlan);
-      if (reqRank > 0 && accountRank < reqRank) return false;
-    }
-
-    return true;
-  });
-
-  return filtered.map(toPublicModelMeta);
+  return models
+    .filter((m) => {
+      if (!m.usable || m.locked) return false;
+      if (forbiddenIds && forbiddenIds.has(m.id.toLowerCase())) return false;
+      return true;
+    })
+    .map((m) => {
+      const plan = plansByModel.get(m.id.toLowerCase());
+      return {
+        id: m.id,
+        name: m.name,
+        vendor: m.vendor,
+        apiType: m.apiType,
+        tier: m.tier,
+        priceInput: m.priceInput,
+        priceOutput: m.priceOutput,
+        maxInput: m.maxInput,
+        maxOutput: m.maxOutput,
+        free: m.free,
+        blurb: m.blurb,
+        ...(m.rank !== undefined ? { rank: m.rank } : {}),
+        ...(plan
+          ? {
+              hasTokenPlan: true,
+              remainingTokens: plan.remainingTokens,
+            }
+          : {}),
+      };
+    })
+    .sort((a, b) => {
+      // Surface models with active Token Plan balance first, then ranking order
+      const planDiff = Number(Boolean(b.hasTokenPlan)) - Number(Boolean(a.hasTokenPlan));
+      if (planDiff !== 0) return planDiff;
+      const rankA = a.rank ?? 9999;
+      const rankB = b.rank ?? 9999;
+      if (rankA !== rankB) return rankA - rankB;
+      return a.name.localeCompare(b.name);
+    });
 }
 
-export async function fetchXemaruxModelsWithKey(
+export async function fetchZrouterModelsWithKey(
   apiKey: string,
   sessionId?: string,
   forceRefresh = false
 ): Promise<
-  | { ok: true; snapshot: XemaruxCatalogSnapshot }
+  | { ok: true; snapshot: ZrouterCatalogSnapshot }
   | { ok: false; status: number; error: string }
 > {
   if (sessionId && !forceRefresh) {
-    const cached = xemaruxCatalogBySession.get(sessionId);
+    const cached = zrouterCatalogBySession.get(sessionId);
     if (cached && Date.now() - cached.fetchedAt < CATALOG_TTL_MS && cached.models.length > 0) {
       return { ok: true, snapshot: { ...cached, source: 'cache' } };
     }
   }
 
-  const gatewayUrl = validateGatewayUrl(XEMARUX_DEFAULT_GATEWAY_URL);
+  const gatewayUrl = validateGatewayUrl(ZROUTER_DEFAULT_GATEWAY_URL);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
 
   try {
-    const res = await fetch(`${gatewayUrl}/models`, {
-      method: 'GET',
-      headers: buildAuthHeaders(apiKey),
-      signal: controller.signal,
-    });
+    const [res, rankings] = await Promise.all([
+      fetch(`${gatewayUrl}/models`, {
+        method: 'GET',
+        headers: buildAuthHeaders(apiKey),
+        signal: controller.signal,
+      }),
+      fetchZrouterRankingsMap(forceRefresh),
+    ]);
     clearTimeout(timer);
 
     if (res.status === 401) {
       return {
         ok: false,
         status: 401,
-        error: 'API key XemaruX tidak valid atau sudah dicabut.',
+        error: 'API key zrouter.dev tidak valid, kedaluwarsa, atau sudah dicabut.',
       };
     }
     if (res.status === 403) {
       return {
         ok: false,
         status: 403,
-        error: 'API key XemaruX tidak memiliki izin untuk mengakses daftar model.',
+        error: 'API key zrouter.dev tidak memiliki izin untuk mengakses daftar model.',
+      };
+    }
+    if (res.status === 429) {
+      return {
+        ok: false,
+        status: 429,
+        error: 'Batas permintaan zrouter.dev tercapai sementara. Coba lagi sebentar.',
       };
     }
     if (!res.ok) {
       return {
         ok: false,
         status: res.status,
-        error: `Gagal memeriksa API key XemaruX (HTTP ${res.status}).`,
+        error: `Gagal memeriksa API key zrouter.dev (HTTP ${res.status}).`,
       };
     }
 
     const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-    const rawList = Array.isArray(data?.data)
-      ? data.data
-      : Array.isArray(data?.models)
-        ? data.models
-        : Array.isArray(data)
-          ? data
-          : [];
+    const rawList = Array.isArray(data?.data) ? data.data : [];
 
     const seen = new Set<string>();
-    const models: InternalXemaruxModelMeta[] = [];
+    const models: InternalZrouterModelMeta[] = [];
     for (const item of rawList) {
-      const normalized = normalizeModelEntry(item);
+      const normalized = normalizeModelEntry(item, rankings);
       if (normalized && !seen.has(normalized.id)) {
         seen.add(normalized.id);
         models.push(normalized);
       }
     }
 
-    const snapshot: XemaruxCatalogSnapshot = {
+    const snapshot: ZrouterCatalogSnapshot = {
       gatewayUrl,
-      models: models.length > 0 ? models : XEMARUX_FALLBACK_MODELS,
-      rawTotalModels: rawList.length > 0 ? rawList.length : XEMARUX_FALLBACK_MODELS.length,
+      models: models.length > 0 ? models : ZROUTER_FALLBACK_MODELS,
+      rawTotalModels: rawList.length > 0 ? rawList.length : ZROUTER_FALLBACK_MODELS.length,
       fetchedAt: Date.now(),
       source: models.length > 0 ? 'live' : 'fallback',
     };
 
     if (sessionId && models.length > 0) {
-      xemaruxCatalogBySession.set(sessionId, snapshot);
+      zrouterCatalogBySession.set(sessionId, snapshot);
     }
 
     return { ok: true, snapshot };
@@ -1123,34 +929,33 @@ export async function fetchXemaruxModelsWithKey(
       return {
         ok: false,
         status: 504,
-        error: 'Koneksi ke server XemaruX timeout. Coba lagi.',
+        error: 'Koneksi ke api.zrouter.dev timeout. Coba lagi.',
       };
     }
     return {
       ok: false,
       status: 502,
-      error: 'Tidak dapat terhubung ke server XemaruX.',
+      error: 'Tidak dapat terhubung ke server zrouter.dev.',
     };
   }
 }
 
 /**
- * Queries XemaruX's authenticated account endpoint: GET https://ai.xemarux.com/v1/me
- * Defensively parses balance/tokens/plan/email across common gateway shapes.
+ * Queries zrouter.dev's documented balance endpoint: GET https://api.zrouter.dev/api/customer/balances
+ * Parses: { payg: { currency, balance }, token_plans: [{ model, purchased_tokens, used_tokens, remaining_tokens, locked_bonus_tokens?, status }], as_of }
  */
-export async function fetchXemaruxAccount(
+export async function fetchZrouterAccount(
   apiKey: string,
   timeoutMs = 8000
 ): Promise<
-  | { ok: true; account: XemaruxAccountInfo }
+  | { ok: true; account: ZrouterAccountInfo }
   | { ok: false; status: number; error: string }
 > {
-  const gatewayUrl = validateGatewayUrl(XEMARUX_DEFAULT_GATEWAY_URL);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(1200, timeoutMs));
 
   try {
-    const res = await fetch(`${gatewayUrl}/me`, {
+    const res = await fetch(`${ZROUTER_API_BASE_URL}/api/customer/balances`, {
       method: 'GET',
       headers: buildAuthHeaders(apiKey),
       signal: controller.signal,
@@ -1161,148 +966,99 @@ export async function fetchXemaruxAccount(
       return {
         ok: false,
         status: 401,
-        error: 'API key XemaruX tidak valid atau sudah dicabut.',
+        error: 'API key zrouter.dev tidak valid atau sudah dicabut.',
+      };
+    }
+    if (res.status === 503) {
+      return {
+        ok: false,
+        status: 503,
+        error: 'Layanan saldo zrouter.dev sibuk sementara (503).',
       };
     }
     if (!res.ok) {
       return {
         ok: false,
         status: res.status,
-        error: `Info akun XemaruX sementara tidak tersedia (HTTP ${res.status}).`,
+        error: `Info saldo zrouter.dev sementara tidak tersedia (HTTP ${res.status}).`,
       };
     }
 
     const raw = (await res.json().catch(() => ({}))) as Record<string, any>;
-    const root = raw?.data && typeof raw.data === 'object' ? raw.data : raw;
-    const userObj = root?.user && typeof root.user === 'object' ? root.user : root;
-    const walletObj =
-      root?.wallet && typeof root.wallet === 'object'
-        ? root.wallet
-        : root?.balance && typeof root.balance === 'object'
-          ? root.balance
-          : root?.quota && typeof root.quota === 'object'
-            ? root.quota
-            : {};
+    const paygBalance = pickNumber(raw?.payg?.balance);
+    const currency = typeof raw?.payg?.currency === 'string' && raw.payg.currency.trim()
+      ? raw.payg.currency.trim().toUpperCase()
+      : 'USD';
 
-    const balanceUsd = pickNumber(
-      userObj?.balance_usd,
-      root?.balance_usd,
-      walletObj?.balance_usd,
-      walletObj?.usd,
-      userObj?.credits_usd,
-      root?.credits_usd,
-      root?.remaining_usd,
-      typeof root?.balance === 'number' ? root.balance : null,
-      typeof userObj?.balance === 'number' ? userObj.balance : null
-    );
+    const rawPlans = Array.isArray(raw?.token_plans) ? raw.token_plans : [];
+    const tokenPlans: ZrouterTokenPlanInfo[] = rawPlans
+      .filter((p: any) => p && typeof p === 'object')
+      .map((p: any) => ({
+        model: String(p.model || '').trim(),
+        purchasedTokens: Math.max(0, Math.round(Number(p.purchased_tokens) || 0)),
+        usedTokens: Math.max(0, Math.round(Number(p.used_tokens) || 0)),
+        remainingTokens: Math.max(0, Math.round(Number(p.remaining_tokens) || 0)),
+        ...(typeof p.locked_bonus_tokens === 'number'
+          ? { lockedBonusTokens: Math.max(0, Math.round(p.locked_bonus_tokens)) }
+          : {}),
+        status: String(p.status || 'active').toLowerCase(),
+      }))
+      .filter((p: ZrouterTokenPlanInfo) => Boolean(p.model));
 
-    const rupiah = pickNumber(
-      userObj?.balance_idr,
-      root?.balance_idr,
-      walletObj?.idr,
-      root?.rupiah,
-      userObj?.rupiah,
-      walletObj?.rupiah
-    );
+    const activePlans = tokenPlans.filter((p) => p.status === 'active');
+    const totalRemainingTokens =
+      activePlans.length > 0
+        ? activePlans.reduce((sum, p) => sum + p.remainingTokens, 0)
+        : tokenPlans.length > 0
+          ? tokenPlans.reduce((sum, p) => sum + p.remainingTokens, 0)
+          : null;
+    const totalUsedTokens =
+      tokenPlans.length > 0
+        ? tokenPlans.reduce((sum, p) => sum + p.usedTokens, 0)
+        : null;
+    const totalPurchasedTokens =
+      tokenPlans.length > 0
+        ? tokenPlans.reduce((sum, p) => sum + p.purchasedTokens, 0)
+        : null;
 
-    const rateRp = pickNumber(root?.rate_rp, root?.rupiah_per_usd, userObj?.rate_rp);
+    const hasPayg = paygBalance !== null && paygBalance > 0;
+    const hasTokenPlan = activePlans.length > 0 && (totalRemainingTokens ?? 0) > 0;
+    const planType: ZrouterAccountInfo['planType'] =
+      hasPayg && hasTokenPlan
+        ? 'hybrid'
+        : hasTokenPlan
+          ? 'token'
+          : hasPayg
+            ? 'payg'
+            : tokenPlans.length > 0
+              ? 'token'
+              : 'free';
 
-    const tokens = pickNumber(
-      userObj?.token_balance,
-      root?.token_balance,
-      root?.tokens,
-      userObj?.tokens,
-      walletObj?.tokens,
-      root?.remaining_tokens,
-      walletObj?.remaining_tokens,
-      root?.credits,
-      userObj?.credits
-    );
-
-    const usedTokens = pickNumber(
-      root?.used_tokens,
-      userObj?.used_tokens,
-      walletObj?.used_tokens,
-      root?.tokens_used,
-      walletObj?.used
-    );
-
-    const limitTokens = pickNumber(
-      root?.limit_tokens,
-      userObj?.limit_tokens,
-      walletObj?.limit_tokens,
-      root?.token_limit,
-      root?.quota_limit,
-      walletObj?.limit
-    );
-
-    const plan = pickString(
-      userObj?.plan,
-      root?.plan,
-      userObj?.plan_name,
-      root?.plan_name,
-      userObj?.tier,
-      root?.tier,
-      root?.subscription?.plan,
-      root?.subscription?.name,
-      root?.key_type
-    );
-    const email = pickString(userObj?.email, root?.email);
-    const username = pickString(
-      userObj?.username,
-      userObj?.name,
-      root?.username,
-      root?.name,
-      root?.key_name
-    );
-    const allowedModels = toStringArray(
-      root?.allowed_models ??
-        userObj?.allowed_models ??
-        root?.available_models ??
-        root?.plan_models ??
-        root?.accessible_models ??
-        root?.subscription?.models ??
-        root?.models
-    );
-    const excludedModels = toStringArray(
-      root?.excluded_models ?? root?.blocked_models ?? userObj?.blocked_models
-    );
-    const hasPaidRaw = userObj?.has_paid ?? root?.has_paid ?? root?.is_paid;
-    const hasPaid =
-      typeof hasPaidRaw === 'boolean'
-        ? hasPaidRaw
-        : Boolean(
-            (balanceUsd !== null && balanceUsd > 0) ||
-              (rupiah !== null && rupiah > 0) ||
-              (tokens !== null && tokens > 0) ||
-              apiKey.trim().toLowerCase().startsWith('sk-unli')
-          );
-
-    const planType = inferAccountPlanType(
-      apiKey,
-      plan,
-      hasPaid,
-      tokens,
-      balanceUsd,
-      rupiah
-    );
+    const planLabel =
+      hasPayg && hasTokenPlan
+        ? `Token Plan (${activePlans.length}) + PAYG`
+        : hasTokenPlan
+          ? activePlans.length === 1
+            ? `Token Plan · ${activePlans[0].model}`
+            : `Token Plan (${activePlans.length} model)`
+          : hasPayg
+            ? 'Pay-As-You-Go'
+            : 'ZRouter API';
 
     return {
       ok: true,
       account: {
-        balanceUsd: balanceUsd !== null ? Math.max(0, balanceUsd) : null,
-        rupiah: rupiah !== null ? Math.max(0, Math.round(rupiah)) : null,
-        tokens: tokens !== null ? Math.max(0, Math.round(tokens)) : null,
-        usedTokens: usedTokens !== null ? Math.max(0, Math.round(usedTokens)) : null,
-        limitTokens: limitTokens !== null ? Math.max(0, Math.round(limitTokens)) : null,
-        rateRp: rateRp !== null && rateRp > 0 ? rateRp : null,
-        plan,
+        balanceUsd: paygBalance !== null ? Math.max(0, paygBalance) : null,
+        currency,
+        tokens: totalRemainingTokens,
+        usedTokens: totalUsedTokens,
+        limitTokens: totalPurchasedTokens,
+        plan: planLabel,
         planType,
-        email,
-        username,
-        hasPaid,
-        ...(allowedModels.length > 0 ? { allowedModels } : {}),
-        ...(excludedModels.length > 0 ? { excludedModels } : {}),
+        email: '',
+        username: '',
+        hasPaid: hasPayg || hasTokenPlan,
+        ...(tokenPlans.length > 0 ? { tokenPlans } : {}),
         checkedAt: Date.now(),
       },
     };
@@ -1312,18 +1068,18 @@ export async function fetchXemaruxAccount(
       return {
         ok: false,
         status: 504,
-        error: 'Koneksi ke info akun XemaruX timeout.',
+        error: 'Koneksi ke info saldo zrouter.dev timeout.',
       };
     }
     return {
       ok: false,
       status: 502,
-      error: 'Tidak dapat memuat info akun XemaruX.',
+      error: 'Tidak dapat memuat info saldo zrouter.dev.',
     };
   }
 }
 
-export async function handleXemaruxModels(
+export async function handleZrouterModels(
   req: Request,
   url: URL,
   env?: Env
@@ -1333,14 +1089,26 @@ export async function handleXemaruxModels(
   const session = await resolveSessionFromRequest(req, env, false);
 
   if (!session) {
-    const publicFallback = XEMARUX_FALLBACK_MODELS.map(toPublicModelMeta);
-    return buildXemaruxJsonResponse(req, {
+    const publicFallback = ZROUTER_FALLBACK_MODELS.map((m) => ({
+      id: m.id,
+      name: m.name,
+      vendor: m.vendor,
+      apiType: m.apiType,
+      tier: m.tier,
+      priceInput: m.priceInput,
+      priceOutput: m.priceOutput,
+      maxInput: m.maxInput,
+      maxOutput: m.maxOutput,
+      free: m.free,
+      blurb: m.blurb,
+    }));
+    return buildZrouterJsonResponse(req, {
       status: true,
       source: 'fallback',
       requiresAuth: true,
       fetchedAt: Date.now(),
-      consoleUrl: XEMARUX_CONSOLE_URL,
-      gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
+      consoleUrl: ZROUTER_CONSOLE_URL,
+      gatewayUrl: ZROUTER_DEFAULT_GATEWAY_URL,
       totalModels: publicFallback.length,
       rawTotalModels: publicFallback.length,
       models: publicFallback,
@@ -1348,9 +1116,9 @@ export async function handleXemaruxModels(
   }
 
   const [res, accountRes] = await Promise.all([
-    fetchXemaruxModelsWithKey(session.record.apiKey, session.record.sessionId, force),
+    fetchZrouterModelsWithKey(session.record.apiKey, session.record.sessionId, force),
     force || !session.record.lastAccount
-      ? fetchXemaruxAccount(session.record.apiKey, 5000)
+      ? fetchZrouterAccount(session.record.apiKey, 5000)
       : Promise.resolve(null),
   ]);
 
@@ -1360,19 +1128,18 @@ export async function handleXemaruxModels(
 
   if (!res.ok) {
     const fail = res as { ok: false; status: number; error: string };
-    const cached = xemaruxCatalogBySession.get(session.record.sessionId);
+    const cached = zrouterCatalogBySession.get(session.record.sessionId);
     if (fail.status === 401) {
       await deleteSessionCaches(session.record.sessionId);
-      xemaruxForbiddenBySession.delete(session.record.sessionId);
-      return buildXemaruxJsonResponse(
+      return buildZrouterJsonResponse(
         req,
         {
           status: false,
           source: 'fallback',
           requiresAuth: true,
           message: fail.error,
-          consoleUrl: XEMARUX_CONSOLE_URL,
-          gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
+          consoleUrl: ZROUTER_CONSOLE_URL,
+          gatewayUrl: ZROUTER_DEFAULT_GATEWAY_URL,
           totalModels: 0,
           rawTotalModels: 0,
           models: [],
@@ -1381,49 +1148,47 @@ export async function handleXemaruxModels(
         { 'Set-Cookie': buildClearSessionCookieHeader(req) }
       );
     }
-    const baseList = cached?.models || XEMARUX_FALLBACK_MODELS;
-    const filteredList = filterModelsForAccount(
+    const baseList = cached?.models || ZROUTER_FALLBACK_MODELS;
+    const enriched = enrichModelsWithAccountPlans(
       baseList,
       session.record.lastAccount,
-      session.record.apiKey,
-      getXemaruxForbiddenSet(session.record.sessionId)
+      getZrouterForbiddenSet(session.record.sessionId)
     );
-    return buildXemaruxJsonResponse(req, {
+    return buildZrouterJsonResponse(req, {
       status: true,
       source: cached ? 'cache' : 'fallback',
       warning: fail.error,
       fetchedAt: cached?.fetchedAt || Date.now(),
-      consoleUrl: XEMARUX_CONSOLE_URL,
-      gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
-      totalModels: filteredList.length,
+      consoleUrl: ZROUTER_CONSOLE_URL,
+      gatewayUrl: ZROUTER_DEFAULT_GATEWAY_URL,
+      totalModels: enriched.length,
       rawTotalModels: cached?.rawTotalModels || baseList.length,
-      models: filteredList,
+      models: enriched,
     });
   }
 
-  const filteredModels = filterModelsForAccount(
+  const enrichedModels = enrichModelsWithAccountPlans(
     res.snapshot.models,
     session.record.lastAccount,
-    session.record.apiKey,
-    getXemaruxForbiddenSet(session.record.sessionId)
+    getZrouterForbiddenSet(session.record.sessionId)
   );
 
-  return buildXemaruxJsonResponse(req, {
+  return buildZrouterJsonResponse(req, {
     status: true,
     source: res.snapshot.source,
     fetchedAt: res.snapshot.fetchedAt,
-    consoleUrl: XEMARUX_CONSOLE_URL,
+    consoleUrl: ZROUTER_CONSOLE_URL,
     gatewayUrl: res.snapshot.gatewayUrl,
-    totalModels: filteredModels.length,
+    totalModels: enrichedModels.length,
     rawTotalModels: res.snapshot.rawTotalModels,
-    models: filteredModels,
+    models: enrichedModels,
   });
 }
 
-export async function handleXemaruxLogin(req: Request, env?: Env): Promise<Response> {
+export async function handleZrouterLogin(req: Request, env?: Env): Promise<Response> {
   if (req.method === 'OPTIONS') return optionsPreflight(req);
   if (!isCsrfSafeMutation(req)) {
-    return buildXemaruxErrorResponse(req, 'Permintaan lintas origin ditolak.', 403);
+    return buildZrouterErrorResponse(req, 'Permintaan lintas origin ditolak.', 403);
   }
 
   let apiKey = '';
@@ -1431,22 +1196,22 @@ export async function handleXemaruxLogin(req: Request, env?: Env): Promise<Respo
     const body = (await req.json()) as Record<string, any>;
     apiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
   } catch {
-    return buildXemaruxErrorResponse(req, 'Payload login XemaruX tidak valid.', 400);
+    return buildZrouterErrorResponse(req, 'Payload login zrouter.dev tidak valid.', 400);
   }
 
   if (!apiKey || apiKey.length < 8 || apiKey.length > 256 || /\s/.test(apiKey)) {
-    return buildXemaruxErrorResponse(req, 'Format API key XemaruX tidak valid.', 400);
+    return buildZrouterErrorResponse(req, 'Format API key zrouter.dev tidak valid (contoh: zr_...).', 400);
   }
 
   const sessionId = generateSessionId();
   const [modelsRes, accountRes] = await Promise.all([
-    fetchXemaruxModelsWithKey(apiKey, sessionId, true),
-    fetchXemaruxAccount(apiKey),
+    fetchZrouterModelsWithKey(apiKey, sessionId, true),
+    fetchZrouterAccount(apiKey),
   ]);
 
   if (!modelsRes.ok) {
     const fail = modelsRes as { ok: false; status: number; error: string };
-    return buildXemaruxErrorResponse(req, fail.error, fail.status);
+    return buildZrouterErrorResponse(req, fail.error, fail.status);
   }
 
   const previous = await resolveSessionFromRequest(req, env, false);
@@ -1454,10 +1219,10 @@ export async function handleXemaruxLogin(req: Request, env?: Env): Promise<Respo
     await deleteSessionCaches(previous.record.sessionId);
   }
 
-  const account: XemaruxAccountInfo | null = accountRes.ok ? accountRes.account : null;
+  const account: ZrouterAccountInfo | null = accountRes.ok ? accountRes.account : null;
   const now = Date.now();
-  const maskedKey = maskXemaruxKey(apiKey);
-  const record: XemaruxSessionRecord = {
+  const maskedKey = maskZrouterKey(apiKey);
+  const record: ZrouterSessionRecord = {
     sessionId,
     apiKey,
     maskedKey,
@@ -1469,9 +1234,9 @@ export async function handleXemaruxLogin(req: Request, env?: Env): Promise<Respo
 
   const sealed = await reSealSessionResponseHeaders(req, record, env);
   if (!sealed.sessionToken) {
-    return buildXemaruxErrorResponse(
+    return buildZrouterErrorResponse(
       req,
-      'Gagal mengenkripsi sesi XemaruX pada server.',
+      'Gagal mengenkripsi sesi zrouter.dev pada server.',
       500
     );
   }
@@ -1481,13 +1246,9 @@ export async function handleXemaruxLogin(req: Request, env?: Env): Promise<Respo
     extraHeaders['Set-Cookie'] = sealed.setCookieHeader;
   }
 
-  const filteredModels = filterModelsForAccount(
-    modelsRes.snapshot.models,
-    account,
-    apiKey
-  );
+  const enrichedModels = enrichModelsWithAccountPlans(modelsRes.snapshot.models, account);
 
-  return buildXemaruxJsonResponse(
+  return buildZrouterJsonResponse(
     req,
     {
       status: true,
@@ -1496,11 +1257,11 @@ export async function handleXemaruxLogin(req: Request, env?: Env): Promise<Respo
       sessionToken: sealed.sessionToken,
       maskedKey,
       account,
-      models: filteredModels,
+      models: enrichedModels,
       rawTotalModels: modelsRes.snapshot.rawTotalModels,
       catalogSource: modelsRes.snapshot.source,
       catalogFetchedAt: modelsRes.snapshot.fetchedAt,
-      consoleUrl: XEMARUX_CONSOLE_URL,
+      consoleUrl: ZROUTER_CONSOLE_URL,
       gatewayUrl: modelsRes.snapshot.gatewayUrl,
     },
     200,
@@ -1508,23 +1269,23 @@ export async function handleXemaruxLogin(req: Request, env?: Env): Promise<Respo
   );
 }
 
-export async function handleXemaruxStatus(req: Request, env?: Env): Promise<Response> {
+export async function handleZrouterStatus(req: Request, env?: Env): Promise<Response> {
   if (req.method === 'OPTIONS') return optionsPreflight(req);
   const session = await resolveSessionFromRequest(req, env, false);
   if (!session) {
-    return buildXemaruxJsonResponse(req, {
+    return buildZrouterJsonResponse(req, {
       status: true,
       connected: false,
       reason: 'no_session',
       maskedKey: null,
       account: null,
-      consoleUrl: XEMARUX_CONSOLE_URL,
+      consoleUrl: ZROUTER_CONSOLE_URL,
     });
   }
 
   const [modelsRes, accountRes] = await Promise.all([
-    fetchXemaruxModelsWithKey(session.record.apiKey, session.record.sessionId, false),
-    fetchXemaruxAccount(session.record.apiKey),
+    fetchZrouterModelsWithKey(session.record.apiKey, session.record.sessionId, false),
+    fetchZrouterAccount(session.record.apiKey),
   ]);
 
   const modelsFail = !modelsRes.ok
@@ -1534,14 +1295,14 @@ export async function handleXemaruxStatus(req: Request, env?: Env): Promise<Resp
     ? (accountRes as { ok: false; status: number; error: string })
     : null;
 
-  // Only disconnect on explicit 401 (invalid/revoked API key).
+  // Only disconnect on explicit 401 (never on 503 blacklist_unavailable or transient errors).
   if (modelsFail?.status === 401 || accountFail?.status === 401) {
     const errText =
       modelsFail?.error ||
       accountFail?.error ||
-      'API key XemaruX tidak valid atau sudah dicabut.';
+      'API key zrouter.dev tidak valid atau sudah dicabut.';
     await deleteSessionCaches(session.record.sessionId);
-    return buildXemaruxJsonResponse(
+    return buildZrouterJsonResponse(
       req,
       {
         status: false,
@@ -1549,7 +1310,7 @@ export async function handleXemaruxStatus(req: Request, env?: Env): Promise<Resp
         reason: 'invalid_key',
         error: errText,
         message: errText,
-        consoleUrl: XEMARUX_CONSOLE_URL,
+        consoleUrl: ZROUTER_CONSOLE_URL,
       },
       401,
       { 'Set-Cookie': buildClearSessionCookieHeader(req) }
@@ -1561,15 +1322,15 @@ export async function handleXemaruxStatus(req: Request, env?: Env): Promise<Resp
   }
 
   const refreshed = await reSealSessionResponseHeaders(req, session.record, env);
-  const filteredModels = modelsRes.ok
-    ? filterModelsForAccount(
+  const enrichedModels = modelsRes.ok
+    ? enrichModelsWithAccountPlans(
         modelsRes.snapshot.models,
         session.record.lastAccount,
-        session.record.apiKey,
-        getXemaruxForbiddenSet(session.record.sessionId)
+        getZrouterForbiddenSet(session.record.sessionId)
       )
     : undefined;
-  return buildXemaruxJsonResponse(
+
+  return buildZrouterJsonResponse(
     req,
     {
       status: true,
@@ -1577,28 +1338,28 @@ export async function handleXemaruxStatus(req: Request, env?: Env): Promise<Resp
       sessionToken: refreshed.sessionToken || session.token,
       maskedKey: session.record.maskedKey,
       account: session.record.lastAccount,
-      models: filteredModels,
+      models: enrichedModels,
       rawTotalModels: modelsRes.ok ? modelsRes.snapshot.rawTotalModels : undefined,
       catalogSource: modelsRes.ok ? modelsRes.snapshot.source : undefined,
       catalogFetchedAt: modelsRes.ok ? modelsRes.snapshot.fetchedAt : undefined,
       warning: modelsFail ? modelsFail.error : undefined,
-      consoleUrl: XEMARUX_CONSOLE_URL,
+      consoleUrl: ZROUTER_CONSOLE_URL,
     },
     200,
     refreshed.setCookieHeader ? { 'Set-Cookie': refreshed.setCookieHeader } : {}
   );
 }
 
-export async function handleXemaruxLogout(req: Request, env?: Env): Promise<Response> {
+export async function handleZrouterLogout(req: Request, env?: Env): Promise<Response> {
   if (req.method === 'OPTIONS') return optionsPreflight(req);
   if (!isCsrfSafeMutation(req)) {
-    return buildXemaruxErrorResponse(req, 'Permintaan lintas origin ditolak.', 403);
+    return buildZrouterErrorResponse(req, 'Permintaan lintas origin ditolak.', 403);
   }
   const session = await resolveSessionFromRequest(req, env, false);
   if (session) {
     await deleteSessionCaches(session.record.sessionId);
   }
-  return buildXemaruxJsonResponse(
+  return buildZrouterJsonResponse(
     req,
     { status: true, ok: true, connected: false },
     200,
@@ -1606,16 +1367,16 @@ export async function handleXemaruxLogout(req: Request, env?: Env): Promise<Resp
   );
 }
 
-export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<Response> {
+export async function handleZrouterCheckModel(req: Request, env?: Env): Promise<Response> {
   if (req.method === 'OPTIONS') return optionsPreflight(req);
   if (!isCsrfSafeMutation(req)) {
-    return buildXemaruxErrorResponse(req, 'Permintaan lintas origin ditolak.', 403);
+    return buildZrouterErrorResponse(req, 'Permintaan lintas origin ditolak.', 403);
   }
   const session = await resolveSessionFromRequest(req, env, false);
   if (!session) {
-    return buildXemaruxErrorResponse(
+    return buildZrouterErrorResponse(
       req,
-      'Silakan login dengan API key XemaruX terlebih dahulu.',
+      'Silakan login dengan API key zrouter.dev terlebih dahulu.',
       401
     );
   }
@@ -1628,9 +1389,9 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
     // fallback below
   }
 
-  const targetModel = requestedModel || XEMARUX_DEFAULT_MODEL;
+  const targetModel = requestedModel || ZROUTER_DEFAULT_MODEL;
   const startedAt = Date.now();
-  const res = await fetchXemaruxModelsWithKey(
+  const res = await fetchZrouterModelsWithKey(
     session.record.apiKey,
     session.record.sessionId,
     true
@@ -1638,8 +1399,8 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
   const latencyMs = Math.max(1, Date.now() - startedAt);
 
   if (!res.ok) {
-    recordXemaruxModelFailure(targetModel, 30_000);
-    return buildXemaruxJsonResponse(req, {
+    recordZrouterModelFailure(targetModel, 30_000);
+    return buildZrouterJsonResponse(req, {
       status: false,
       ok: false,
       model: targetModel,
@@ -1648,22 +1409,19 @@ export async function handleXemaruxCheckModel(req: Request, env?: Env): Promise<
     });
   }
 
-  const filteredModels = filterModelsForAccount(
+  const enriched = enrichModelsWithAccountPlans(
     res.snapshot.models,
     session.record.lastAccount,
-    session.record.apiKey,
-    getXemaruxForbiddenSet(session.record.sessionId)
+    getZrouterForbiddenSet(session.record.sessionId)
   );
-  const found =
-    !requestedModel ||
-    filteredModels.some((m) => m.id === requestedModel);
+  const found = !requestedModel || enriched.some((m) => m.id === requestedModel);
   if (found) {
-    recordXemaruxModelSuccess(targetModel, latencyMs);
+    recordZrouterModelSuccess(targetModel, latencyMs);
   } else {
-    recordXemaruxModelFailure(targetModel, 30_000);
+    recordZrouterModelFailure(targetModel, 30_000);
   }
 
-  return buildXemaruxJsonResponse(req, {
+  return buildZrouterJsonResponse(req, {
     status: found,
     ok: found,
     model: targetModel,
@@ -1685,11 +1443,11 @@ function sanitizeDateParam(raw: string | null, fallback: string): string {
 }
 
 function aggregateSessionUsage(
-  logs: XemaruxUsageSessionEntry[],
+  logs: ZrouterUsageSessionEntry[],
   since: string,
   until: string
-): XemaruxUsageRow[] {
-  const grouped = new Map<string, XemaruxUsageRow>();
+): ZrouterUsageRow[] {
+  const grouped = new Map<string, ZrouterUsageRow>();
   for (const item of logs) {
     if (item.dateKey < since || item.dateKey > until) continue;
     const key = `${item.model}::${item.resolved}`;
@@ -1716,96 +1474,12 @@ function aggregateSessionUsage(
   });
 }
 
-function extractUsageRequestCount(obj: any): number {
-  if (!obj || typeof obj !== 'object') return 0;
-  const val = pickNumber(
-    obj.requests,
-    obj.total_requests,
-    obj.request_count,
-    obj.requests_count,
-    obj.num_requests,
-    obj.n_requests,
-    obj.calls,
-    obj.total_calls,
-    obj.hits,
-    obj.total_hits,
-    obj.reqs,
-    obj.count,
-    obj.total_count,
-    obj.usage_count,
-    obj.messages,
-    obj.n
-  );
-  return val !== null && val >= 0 ? Math.round(val) : 0;
-}
-
-function parseUpstreamUsageRows(data: any): {
-  rows: XemaruxUsageRow[];
-  extraRequests: number;
-  extraInput: number;
-  extraOutput: number;
-  extraCost: number;
-} {
-  const rawRows = Array.isArray(data?.rows)
-    ? data.rows
-    : Array.isArray(data?.data)
-      ? data.data
-      : Array.isArray(data?.by_model)
-        ? data.by_model
-        : Array.isArray(data?.models)
-          ? data.models
-          : Array.isArray(data?.usage)
-            ? data.usage
-            : Array.isArray(data?.items)
-              ? data.items
-              : Array.isArray(data?.records)
-                ? data.records
-                : Array.isArray(data?.daily)
-                  ? data.daily
-                  : Array.isArray(data?.days)
-                    ? data.days
-                    : Array.isArray(data?.logs)
-                      ? data.logs
-                      : Array.isArray(data?.breakdown)
-                        ? data.breakdown
-                        : [];
-  const rows: XemaruxUsageRow[] = [];
-  let extraRequests = 0;
-  let extraInput = 0;
-  let extraOutput = 0;
-  let extraCost = 0;
-
-  for (const r of rawRows) {
-    if (!r || typeof r !== 'object') continue;
-    const reqCount = extractUsageRequestCount(r);
-    const promptTok = Math.max(0, Number(r.prompt_tokens ?? r.input_tokens ?? r.total_input_tokens ?? 0) || 0);
-    const compTok = Math.max(0, Number(r.completion_tokens ?? r.output_tokens ?? r.total_output_tokens ?? 0) || 0);
-    const cost = Math.max(0, Number(r.cost_usd ?? r.total_cost_usd ?? r.cost ?? 0) || 0);
-    const model = String(r.model || r.model_id || r.name || '').trim();
-    if (!model) {
-      extraRequests += reqCount;
-      extraInput += promptTok;
-      extraOutput += compTok;
-      extraCost += cost;
-      continue;
-    }
-    rows.push({
-      model,
-      resolved: String(r.resolved || r.resolved_model || model),
-      requests: reqCount,
-      prompt_tokens: promptTok,
-      completion_tokens: compTok,
-      cost_usd: cost,
-    });
-  }
-  return { rows, extraRequests, extraInput, extraOutput, extraCost };
-}
-
 /**
- * Proxies XemaruX's usage endpoint: GET https://ai.xemarux.com/v1/usage
- * Falls back cleanly to per-session usage logs when upstream returns summary-only or unavailable.
+ * Proxies zrouter.dev's documented usage endpoint:
+ * GET https://api.zrouter.dev/api/customer/usage?limit=100&from=<RFC3339>&to=<RFC3339>
+ * Aggregates per-event usage rows by model. Falls back to in-session logs if upstream unavailable.
  */
-export async function handleXemaruxUsage(
+export async function handleZrouterUsage(
   req: Request,
   url: URL,
   env?: Env
@@ -1813,9 +1487,9 @@ export async function handleXemaruxUsage(
   if (req.method === 'OPTIONS') return optionsPreflight(req);
   const session = await resolveSessionFromRequest(req, env, true);
   if (!session) {
-    return buildXemaruxErrorResponse(
+    return buildZrouterErrorResponse(
       req,
-      'Silakan login dengan API key XemaruX terlebih dahulu.',
+      'Silakan login dengan API key zrouter.dev terlebih dahulu.',
       401
     );
   }
@@ -1831,122 +1505,108 @@ export async function handleXemaruxUsage(
   const safeSince = since <= until ? since : until;
   const safeUntil = since <= until ? until : since;
 
-  const gatewayUrl = validateGatewayUrl(XEMARUX_DEFAULT_GATEWAY_URL);
-  let rows: XemaruxUsageRow[] = [];
+  let rows: ZrouterUsageRow[] = [];
   let source: 'live' | 'session' = 'session';
   let note: string | null = null;
-  let upstreamTotals: {
-    requests?: number;
-    prompt_tokens?: number;
-    completion_tokens?: number;
-    total_tokens?: number;
-    cost_usd?: number;
-  } | null = null;
 
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
-    const res = await fetch(
-      `${gatewayUrl}/usage?since=${encodeURIComponent(safeSince)}&until=${encodeURIComponent(safeUntil)}`,
-      {
-        method: 'GET',
-        headers: buildAuthHeaders(session.record.apiKey),
-        signal: controller.signal,
+    const fromIso = `${safeSince}T00:00:00Z`;
+    const toIso = `${safeUntil}T23:59:59Z`;
+
+    const grouped = new Map<string, ZrouterUsageRow>();
+    let cursor: string | null = null;
+    let pagesFetched = 0;
+    let fetchedOk = false;
+
+    // Fetch up to 3 pages (300 events max) respecting 60 req/min rate limit
+    while (pagesFetched < 3) {
+      const qs = new URLSearchParams({
+        limit: '100',
+        from: fromIso,
+        to: toIso,
+      });
+      if (cursor) qs.set('cursor', cursor);
+
+      const res = await fetch(
+        `${ZROUTER_API_BASE_URL}/api/customer/usage?${qs.toString()}`,
+        {
+          method: 'GET',
+          headers: buildAuthHeaders(session.record.apiKey),
+          signal: controller.signal,
+        }
+      );
+
+      if (!res.ok) {
+        if (pagesFetched === 0) {
+          note =
+            res.status === 401 || res.status === 403
+              ? 'Menampilkan statistik sesi aktif ini. Riwayat penuh dapat dilihat di zrouter.dev.'
+              : `Laporan server zrouter.dev sementara tidak tersedia (HTTP ${res.status}). Menampilkan pemakaian sesi aktif.`;
+        }
+        break;
       }
-    );
+
+      fetchedOk = true;
+      pagesFetched += 1;
+      const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+      const events = Array.isArray(data?.data) ? data.data : [];
+      for (const ev of events) {
+        if (!ev || typeof ev !== 'object') continue;
+        const model = String(ev.model || '').trim() || 'unknown';
+        const inputTok = Math.max(0, Number(ev.input_tokens) || 0);
+        const outputTok = Math.max(0, Number(ev.output_tokens) || 0);
+        const costUsd = Math.max(0, Number(ev.display_cost_usd_micro ?? ev.cost_usd) || 0);
+        const existing = grouped.get(model);
+        if (existing) {
+          existing.requests += 1;
+          existing.prompt_tokens += inputTok;
+          existing.completion_tokens += outputTok;
+          existing.cost_usd += costUsd;
+        } else {
+          grouped.set(model, {
+            model,
+            resolved: model,
+            requests: 1,
+            prompt_tokens: inputTok,
+            completion_tokens: outputTok,
+            cost_usd: costUsd,
+          });
+        }
+      }
+
+      const nextCursor = typeof data?.next_cursor === 'string' && data.next_cursor.trim()
+        ? data.next_cursor.trim()
+        : null;
+      if (!nextCursor || events.length < 100) {
+        break;
+      }
+      cursor = nextCursor;
+    }
+
     clearTimeout(timer);
 
-    if (res.ok) {
-      const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-      const parsed = parseUpstreamUsageRows(data);
-      const tObj =
-        data?.totals && typeof data.totals === 'object'
-          ? data.totals
-          : data?.summary && typeof data.summary === 'object'
-            ? data.summary
-            : data;
-
-      const uReq =
-        pickNumber(
-          tObj?.requests,
-          tObj?.total_requests,
-          tObj?.request_count,
-          tObj?.requests_count,
-          tObj?.num_requests,
-          tObj?.calls,
-          tObj?.total_calls,
-          tObj?.hits,
-          tObj?.count,
-          tObj?.reqs,
-          data?.requests,
-          data?.total_requests,
-          data?.request_count,
-          data?.calls,
-          data?.hits
-        ) ?? (parsed.extraRequests > 0 ? parsed.extraRequests : null);
-      const uIn =
-        pickNumber(
-          tObj?.prompt_tokens,
-          tObj?.input_tokens,
-          tObj?.total_input_tokens,
-          data?.prompt_tokens,
-          data?.input_tokens
-        ) ?? (parsed.extraInput > 0 ? parsed.extraInput : null);
-      const uOut =
-        pickNumber(
-          tObj?.completion_tokens,
-          tObj?.output_tokens,
-          tObj?.total_output_tokens,
-          data?.completion_tokens,
-          data?.output_tokens
-        ) ?? (parsed.extraOutput > 0 ? parsed.extraOutput : null);
-      const uTotal = pickNumber(tObj?.total_tokens, data?.total_tokens);
-      const uCost =
-        pickNumber(tObj?.cost_usd, tObj?.total_cost_usd, tObj?.total_cost, data?.cost_usd) ??
-        (parsed.extraCost > 0 ? parsed.extraCost : null);
-
-      if (
-        parsed.rows.length > 0 ||
-        parsed.extraRequests > 0 ||
-        uReq !== null ||
-        uTotal !== null ||
-        uIn !== null
-      ) {
-        rows = parsed.rows;
-        upstreamTotals = {
-          requests: uReq !== null ? Math.max(0, Math.round(uReq)) : undefined,
-          prompt_tokens: uIn !== null ? Math.max(0, Math.round(uIn)) : undefined,
-          completion_tokens: uOut !== null ? Math.max(0, Math.round(uOut)) : undefined,
-          total_tokens: uTotal !== null ? Math.max(0, Math.round(uTotal)) : undefined,
-          cost_usd: uCost !== null ? Math.max(0, uCost) : undefined,
-        };
-        source = 'live';
-      } else {
-        rows = aggregateSessionUsage(session.record.usageLogs, safeSince, safeUntil);
-        source = 'session';
-        note =
-          'Menampilkan statistik pemakaian sesi aktif ini. Riwayat penuh dapat dilihat di xemarux.com.';
+    if (fetchedOk) {
+      rows = Array.from(grouped.values()).sort((a, b) => {
+        if (b.cost_usd !== a.cost_usd) return b.cost_usd - a.cost_usd;
+        return b.prompt_tokens + b.completion_tokens - (a.prompt_tokens + a.completion_tokens);
+      });
+      source = 'live';
+      if (pagesFetched === 3) {
+        note = 'Menampilkan hingga 300 aktivitas terbaru pada rentang ini. Ekspor lengkap tersedia di zrouter.dev.';
       }
-    } else if (res.status === 401 || res.status === 403) {
-      rows = aggregateSessionUsage(session.record.usageLogs, safeSince, safeUntil);
-      source = 'session';
-      note =
-        'Menampilkan statistik pemakaian sesi aktif ini. Riwayat historis lengkap dapat dilihat di xemarux.com.';
     } else {
       rows = aggregateSessionUsage(session.record.usageLogs, safeSince, safeUntil);
       source = 'session';
-      note = `Laporan server XemaruX sementara tidak tersedia (HTTP ${res.status}). Menampilkan pemakaian sesi aktif.`;
     }
   } catch {
     rows = aggregateSessionUsage(session.record.usageLogs, safeSince, safeUntil);
     source = 'session';
-    note = 'Tidak dapat memuat riwayat penuh dari xemarux.com. Menampilkan pemakaian sesi aktif.';
+    note = 'Tidak dapat memuat riwayat penuh dari zrouter.dev. Menampilkan pemakaian sesi aktif.';
   }
 
-  const sessionRowsInRange = aggregateSessionUsage(session.record.usageLogs, safeSince, safeUntil);
-  const sessionReqCount = sessionRowsInRange.reduce((acc, r) => acc + r.requests, 0);
-
-  const rowTotals = rows.reduce(
+  const totals = rows.reduce(
     (acc, r) => ({
       requests: acc.requests + r.requests,
       prompt_tokens: acc.prompt_tokens + r.prompt_tokens,
@@ -1963,15 +1623,7 @@ export async function handleXemaruxUsage(
     }
   );
 
-  const totals = {
-    requests: rowTotals.requests || upstreamTotals?.requests || sessionReqCount || 0,
-    prompt_tokens: rowTotals.prompt_tokens || upstreamTotals?.prompt_tokens || 0,
-    completion_tokens: rowTotals.completion_tokens || upstreamTotals?.completion_tokens || 0,
-    total_tokens: rowTotals.total_tokens || upstreamTotals?.total_tokens || 0,
-    cost_usd: rowTotals.cost_usd || upstreamTotals?.cost_usd || 0,
-  };
-
-  return buildXemaruxJsonResponse(req, {
+  return buildZrouterJsonResponse(req, {
     status: true,
     source,
     note,
@@ -1983,24 +1635,22 @@ export async function handleXemaruxUsage(
   });
 }
 
-function buildXemaruxCandidateModels(
-  catalog: XemaruxCatalogSnapshot,
+function buildZrouterCandidateModels(
+  catalog: ZrouterCatalogSnapshot,
   requestedModelId: string,
-  account: XemaruxAccountInfo | null,
-  apiKey: string,
+  account: ZrouterAccountInfo | null,
   sessionId?: string
-): XemaruxModelMeta[] {
-  const eligible = filterModelsForAccount(
+): ZrouterModelMeta[] {
+  const enriched = enrichModelsWithAccountPlans(
     catalog.models,
     account,
-    apiKey,
-    getXemaruxForbiddenSet(sessionId)
+    getZrouterForbiddenSet(sessionId)
   );
-  const pool = eligible.length > 0 ? eligible : catalog.models.map(toPublicModelMeta);
-  const byId = new Map<string, XemaruxModelMeta>();
+  const pool = enriched.length > 0 ? enriched : catalog.models;
+  const byId = new Map<string, ZrouterModelMeta>();
   for (const m of pool) byId.set(m.id, m);
 
-  const primary: XemaruxModelMeta = byId.get(requestedModelId) ||
+  const primary: ZrouterModelMeta = byId.get(requestedModelId) ||
     pool[0] || {
       id: requestedModelId,
       name: formatModelDisplayName(requestedModelId),
@@ -2015,35 +1665,40 @@ function buildXemaruxCandidateModels(
       blurb: '',
     };
 
-  const backups: XemaruxModelMeta[] = [];
+  const backups: ZrouterModelMeta[] = [];
   const seen = new Set<string>([primary.id]);
   const nowMs = Date.now();
 
-  const addBackup = (m?: XemaruxModelMeta) => {
+  const addBackup = (m?: ZrouterModelMeta) => {
     if (!m || seen.has(m.id)) return;
-    if (isXemaruxModelCoolingDown(m.id, nowMs)) return;
+    if (isZrouterModelCoolingDown(m.id, nowMs)) return;
     seen.add(m.id);
     backups.push(m);
   };
 
-  for (const id of XEMARUX_BACKUP_PREFERRED_IDS) {
+  // Prioritize any model with active token plan balance
+  for (const m of pool) {
+    if (backups.length >= 2) break;
+    if (m.hasTokenPlan) addBackup(m);
+  }
+
+  for (const id of ZROUTER_BACKUP_PREFERRED_IDS) {
+    if (backups.length >= 2) break;
     addBackup(byId.get(id));
   }
 
   const healthyCatalog = pool
-    .filter((m) => !seen.has(m.id) && !isXemaruxModelCoolingDown(m.id, nowMs))
+    .filter((m) => !seen.has(m.id) && !isZrouterModelCoolingDown(m.id, nowMs))
     .sort((a, b) => {
-      const latA = xemaruxModelHealth.get(a.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
-      const latB = xemaruxModelHealth.get(b.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
+      const latA = zrouterModelHealth.get(a.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
+      const latB = zrouterModelHealth.get(b.id)?.latencyMs ?? Number.POSITIVE_INFINITY;
       if (Number.isFinite(latA) !== Number.isFinite(latB)) {
         return Number.isFinite(latA) ? -1 : 1;
       }
       if (Number.isFinite(latA) && Number.isFinite(latB) && Math.abs(latA - latB) > 250) {
         return latA - latB;
       }
-      const tierScore = (t: string) =>
-        t === 'fast' ? 0 : t === 'balanced' ? 1 : 2;
-      return tierScore(a.tier.toLowerCase()) - tierScore(b.tier.toLowerCase());
+      return (a.rank ?? 9999) - (b.rank ?? 9999);
     });
 
   for (const m of healthyCatalog) {
@@ -2184,7 +1839,7 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
   };
 }
 
-export interface XemaruxProgressEvent {
+export interface ZrouterProgressEvent {
   stage: 'SESSION' | 'DISPATCH' | 'STREAM' | 'RETRY' | 'FALLBACK';
   level: 'info' | 'warn' | 'error' | 'success';
   message: string;
@@ -2200,7 +1855,7 @@ export interface XemaruxProgressEvent {
 }
 
 function extractUpstreamErrorMessage(rawText: string, status: number): string {
-  const fallback = `Server XemaruX gagal merespons (HTTP ${status}).`;
+  const fallback = `Server zrouter.dev gagal merespons (HTTP ${status}).`;
   const trimmed = String(rawText || '').trim();
   if (!trimmed) return fallback;
   try {
@@ -2233,7 +1888,7 @@ function detectStreamingPhase(content: string, reasoningChars: number): string {
     }
     return 'Menyelesaikan instruksi gambar chart';
   }
-  if (/```(?:html|svg|css|js|javascript|ts|typescript|python|pine|mql)/i.test(content)) {
+  if (/```(?:html|svg|css|js|javascript|ts|typescript|tsx|jsx|python|pine|mql|sql|json)/i.test(content)) {
     return 'Menulis blok kode';
   }
   if (content.length > 0) {
@@ -2255,7 +1910,7 @@ async function readStreamingCompletionResponse(
   res: Response,
   startedAt: number,
   modelId: string,
-  onProgress?: (event: XemaruxProgressEvent) => void
+  onProgress?: (event: ZrouterProgressEvent) => void
 ): Promise<{
   text: string;
   resolvedModel: string;
@@ -2417,15 +2072,15 @@ async function readStreamingCompletionResponse(
   };
 }
 
-async function callXemaruxCompletionOnce(params: {
+async function callZrouterCompletionOnce(params: {
   gatewayUrl: string;
   apiKey: string;
-  model: XemaruxModelMeta;
+  model: ZrouterModelMeta;
   prompt: string;
   systemPrompt: string;
   parentSignal?: AbortSignal;
   timeoutMs?: number | null;
-  onProgress?: (event: XemaruxProgressEvent) => void;
+  onProgress?: (event: ZrouterProgressEvent) => void;
 }): Promise<
   | {
       ok: true;
@@ -2440,7 +2095,7 @@ async function callXemaruxCompletionOnce(params: {
 > {
   const { gatewayUrl, apiKey, model, prompt, systemPrompt, parentSignal, timeoutMs, onProgress } = params;
   const startedAt = Date.now();
-  const isReasoningModel = /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r1|claude-opus-5)/i.test(
+  const isReasoningModel = /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r1|savant|claude-opus-5)/i.test(
     model.id
   );
 
@@ -2479,7 +2134,6 @@ async function callXemaruxCompletionOnce(params: {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
-          'x-api-key': apiKey,
           'Content-Type': 'application/json',
           Accept: useStream ? 'text/event-stream, application/json' : 'application/json',
         },
@@ -2498,7 +2152,6 @@ async function callXemaruxCompletionOnce(params: {
 
   let out = await attempt(!isReasoningModel, !isReasoningModel, true);
 
-  // Single fast parameter-compatibility retry on HTTP 400/422 (reads actual error first!)
   if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
     const firstErrText = await out.res.text().catch(() => '');
     const firstErrMsg = extractUpstreamErrorMessage(firstErrText, out.res.status);
@@ -2519,7 +2172,7 @@ async function callXemaruxCompletionOnce(params: {
         !mentionsStream
       );
     } else {
-      recordXemaruxModelFailure(model.id, 60_000);
+      recordZrouterModelFailure(model.id, 60_000);
       return {
         ok: false,
         status: out.res.status,
@@ -2534,13 +2187,13 @@ async function callXemaruxCompletionOnce(params: {
     if (parentSignal?.aborted) {
       return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
     }
-    recordXemaruxModelFailure(model.id, 30_000);
+    recordZrouterModelFailure(model.id, 30_000);
     return {
       ok: false,
       status: isAbort ? 504 : 502,
       error: isAbort
-        ? 'Koneksi ke server XemaruX terputus.'
-        : 'Koneksi ke server XemaruX gagal.',
+        ? 'Koneksi ke server zrouter.dev terputus.'
+        : 'Koneksi ke server zrouter.dev gagal.',
       retryable: true,
     };
   }
@@ -2550,7 +2203,7 @@ async function callXemaruxCompletionOnce(params: {
     return {
       ok: false,
       status: 401,
-      error: 'API key XemaruX tidak valid atau sudah dicabut. Silakan login ulang di Pengaturan AI.',
+      error: 'API key zrouter.dev tidak valid atau sudah dicabut. Silakan login ulang di Pengaturan AI.',
       fatalAuthOrBilling: true,
     };
   }
@@ -2558,12 +2211,12 @@ async function callXemaruxCompletionOnce(params: {
     return {
       ok: false,
       status: 402,
-      error: 'Saldo / kuota XemaruX tidak mencukupi. Silakan top up di xemarux.com.',
+      error: 'Saldo / kuota zrouter.dev tidak mencukupi. Silakan top up di zrouter.dev.',
       fatalAuthOrBilling: true,
     };
   }
   if (res.status === 403) {
-    recordXemaruxModelFailure(model.id, 120_000);
+    recordZrouterModelFailure(model.id, 120_000);
     const errText = await res.text().catch(() => '');
     return {
       ok: false,
@@ -2575,15 +2228,15 @@ async function callXemaruxCompletionOnce(params: {
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     const errMsg = extractUpstreamErrorMessage(errText, res.status);
-    recordXemaruxModelFailure(model.id, res.status === 429 ? 45_000 : 60_000);
+    recordZrouterModelFailure(model.id, res.status === 429 ? 45_000 : 60_000);
     return {
       ok: false,
       status: res.status >= 500 ? 502 : res.status,
       error:
         res.status === 404
-          ? `Model XemaruX "${model.id}" tidak tersedia.`
+          ? `Model zrouter.dev "${model.id}" tidak tersedia.`
           : res.status === 429
-            ? 'Batas permintaan XemaruX tercapai sementara. Coba model cadangan...'
+            ? 'Batas permintaan zrouter.dev tercapai sementara. Coba model cadangan...'
             : errMsg,
       retryable: true,
     };
@@ -2602,28 +2255,28 @@ async function callXemaruxCompletionOnce(params: {
     if (parentSignal?.aborted) {
       return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
     }
-    recordXemaruxModelFailure(model.id, 30_000);
+    recordZrouterModelFailure(model.id, 30_000);
     return {
       ok: false,
       status: 502,
-      error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
+      error: `Stream zrouter.dev terputus: ${err?.message || 'koneksi gagal'}.`,
       retryable: true,
     };
   }
 
   const text = parsed.text.trim();
-  if (!text || isDegenerateXemaruxResponse(text)) {
-    recordXemaruxModelFailure(model.id, 45_000);
+  if (!text || isDegenerateZrouterResponse(text)) {
+    recordZrouterModelFailure(model.id, 45_000);
     return {
       ok: false,
       status: 502,
-      error: 'Respons dari XemaruX kosong atau terlalu singkat. Coba model lain.',
+      error: 'Respons dari zrouter.dev kosong atau terlalu singkat. Coba model lain.',
       retryable: true,
     };
   }
 
   const elapsedMs = Math.max(1, Date.now() - startedAt);
-  recordXemaruxModelSuccess(model.id, elapsedMs);
+  recordZrouterModelSuccess(model.id, elapsedMs);
 
   return {
     ok: true,
@@ -2636,14 +2289,14 @@ async function callXemaruxCompletionOnce(params: {
   };
 }
 
-export async function generateWithXemarux(
+export async function generateWithZrouter(
   req: Request,
   prompt: string,
   requestedModel?: string,
   options: {
     env?: Env;
     systemPrompt?: string;
-    onProgress?: (event: XemaruxProgressEvent) => void;
+    onProgress?: (event: ZrouterProgressEvent) => void;
     signal?: AbortSignal;
   } = {}
 ): Promise<
@@ -2655,7 +2308,7 @@ export async function generateWithXemarux(
       fallbackFrom?: string;
       elapsedMs: number;
       ttfbMs?: number;
-      account: XemaruxAccountInfo | null;
+      account: ZrouterAccountInfo | null;
       promptTokens?: number;
       completionTokens?: number;
       setCookieHeader?: string;
@@ -2675,21 +2328,21 @@ export async function generateWithXemarux(
     return {
       ok: false,
       status: 401,
-      error: 'Belum login XemaruX. Silakan masukkan API key XemaruX di Pengaturan AI.',
+      error: 'Belum login zrouter.dev. Silakan masukkan API key zr_... di Pengaturan AI.',
     };
   }
 
-  const cachedCatalog = xemaruxCatalogBySession.get(session.record.sessionId);
-  let catalog: XemaruxCatalogSnapshot;
+  const cachedCatalog = zrouterCatalogBySession.get(session.record.sessionId);
+  let catalog: ZrouterCatalogSnapshot;
   if (cachedCatalog && Date.now() - cachedCatalog.fetchedAt < CATALOG_TTL_MS && cachedCatalog.models.length > 0) {
     catalog = cachedCatalog;
   } else {
     onProgress?.({
       stage: 'SESSION',
       level: 'info',
-      message: 'Memuat katalog model aktif XemaruX...',
+      message: 'Memuat katalog model aktif zrouter.dev...',
     });
-    const fetched = await fetchXemaruxModelsWithKey(
+    const fetched = await fetchZrouterModelsWithKey(
       session.record.apiKey,
       session.record.sessionId,
       false
@@ -2697,39 +2350,37 @@ export async function generateWithXemarux(
     catalog = fetched.ok
       ? fetched.snapshot
       : cachedCatalog || {
-          gatewayUrl: XEMARUX_DEFAULT_GATEWAY_URL,
-          models: XEMARUX_FALLBACK_MODELS,
-          rawTotalModels: XEMARUX_FALLBACK_MODELS.length,
+          gatewayUrl: ZROUTER_DEFAULT_GATEWAY_URL,
+          models: ZROUTER_FALLBACK_MODELS,
+          rawTotalModels: ZROUTER_FALLBACK_MODELS.length,
           fetchedAt: Date.now(),
           source: 'fallback',
         };
   }
 
   const safeRequested = sanitizeModelId(requestedModel);
-  const eligible = filterModelsForAccount(
+  const enrichedPool = enrichModelsWithAccountPlans(
     catalog.models,
     session.record.lastAccount,
-    session.record.apiKey,
-    getXemaruxForbiddenSet(session.record.sessionId)
+    getZrouterForbiddenSet(session.record.sessionId)
   );
-  const defaultPool = eligible.length > 0 ? eligible : catalog.models;
+  const defaultPool = enrichedPool.length > 0 ? enrichedPool : catalog.models;
   const defaultModelId =
-    defaultPool.find((m) => m.tier === 'balanced')?.id ||
+    defaultPool.find((m) => m.hasTokenPlan)?.id ||
     defaultPool[0]?.id ||
-    XEMARUX_DEFAULT_MODEL;
+    ZROUTER_DEFAULT_MODEL;
   const primaryModelId = safeRequested || defaultModelId;
-  const candidateModels = buildXemaruxCandidateModels(
+  const candidateModels = buildZrouterCandidateModels(
     catalog,
     primaryModelId,
     session.record.lastAccount,
-    session.record.apiKey,
     session.record.sessionId
   );
   const systemPrompt = (options.systemPrompt || MASTERFX_MENTOR_SYSTEM_PROMPT).trim();
 
   let lastError: { status: number; error: string } = {
     status: 502,
-    error: 'Server XemaruX gagal merespons. Silakan coba lagi.',
+    error: 'Server zrouter.dev gagal merespons. Silakan coba lagi.',
   };
 
   for (let i = 0; i < candidateModels.length; i++) {
@@ -2755,12 +2406,12 @@ export async function generateWithXemarux(
         level: 'info',
         replaceKey: 'server-dispatch',
         message: `Streaming langsung ke ${candidate.name || candidate.id}`,
-        detail: `Model ID: ${candidate.id} • Tanpa batas waktu`,
+        detail: `Model ID: ${candidate.id} • Gateway zrouter.dev`,
         meta: { model: candidate.id },
       });
     }
 
-    const result = await callXemaruxCompletionOnce({
+    const result = await callZrouterCompletionOnce({
       gatewayUrl: catalog.gatewayUrl,
       apiKey: session.record.apiKey,
       model: candidate,
@@ -2772,28 +2423,21 @@ export async function generateWithXemarux(
     });
 
     if (result.ok) {
-      const priceIn = candidate.priceInput || 0;
-      const priceOut = candidate.priceOutput || 0;
-      const costUsd =
-        (result.promptTokens / 1_000_000) * priceIn +
-        (result.completionTokens / 1_000_000) * priceOut;
-
       session.record.usageLogs.push({
         dateKey: toDateKeyUtc(new Date()),
         model: candidate.id,
         resolved: result.resolvedModel,
         promptTokens: result.promptTokens,
         completionTokens: result.completionTokens,
-        costUsd,
+        costUsd: 0,
       });
 
-      // Fire-and-forget usage persistence & account balance refresh so AI reply returns instantly!
       void saveUsageLogs(
         session.record.sessionId,
         session.record.usageLogs,
         options.env
       ).catch(() => {});
-      void fetchXemaruxAccount(session.record.apiKey, 4000)
+      void fetchZrouterAccount(session.record.apiKey, 4000)
         .then((accRes) => {
           if (accRes.ok) {
             session.record.lastAccount = accRes.account;
@@ -2840,7 +2484,7 @@ export async function generateWithXemarux(
       return { ok: false, status: fail.status, error: fail.error };
     }
     if (fail.status === 403 || fail.status === 404) {
-      markXemaruxModelForbidden(session.record.sessionId, candidate.id);
+      markZrouterModelForbidden(session.record.sessionId, candidate.id);
     }
     if (!fail.retryable || activeSignal?.aborted) {
       return { ok: false, status: fail.status, error: fail.error };

@@ -793,8 +793,8 @@ export const AiMindMap: React.FC<AiMindMapProps> = ({
             symbol: symbolDisplay,
             userMessage: `mindmap_recs_${completedMessages.length}`,
             analysisType: 'mindmap',
-            aiProvider: 'xemarux',
-            xemaruxModel: active.model,
+            aiProvider: 'zrouter',
+            zrouterModel: active.model,
           }),
           signal: controller.signal,
         });

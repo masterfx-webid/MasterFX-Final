@@ -1207,8 +1207,8 @@ Fokus: Jelaskan apakah data ini di atas atau di bawah ekspektasi, sentimennya te
         symbol: symbol.code,
         analysisType: 'macro_catalyst',
         userMessage: `${event.title} ${event.actual || ''}`,
-        aiProvider: 'xemarux',
-        xemaruxModel: active.model,
+        aiProvider: 'zrouter',
+        zrouterModel: active.model,
       }),
       signal: controller.signal,
     }).catch(() => null);
@@ -1218,14 +1218,14 @@ Fokus: Jelaskan apakah data ini di atas atau di bawah ekspektasi, sentimennya te
     if (res && res.ok) {
       const data = await res.json().catch(() => null);
       if (data && data.status && data.response && typeof data.response === 'string') {
-        if (data.provider === 'xemarux') {
-          aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
-          aiConfigService.recordXemaruxCompletionMetadata({
+        if (data.provider === 'zrouter') {
+          aiConfigService.applyZrouterSessionToken(data?.zrouterSessionToken);
+          aiConfigService.recordZrouterCompletionMetadata({
             model: String(data.model || active.model),
             latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
           });
-          if (data.xemaruxAccount) {
-            aiConfigService.applyXemaruxAccount(data.xemaruxAccount);
+          if (data.zrouterAccount) {
+            aiConfigService.applyZrouterAccount(data.zrouterAccount);
           }
         }
         const cleanText = cleanMacroDescription(data.response);
