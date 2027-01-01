@@ -19,24 +19,36 @@ async function expressToWebRequest(req: express.Request, signal?: AbortSignal): 
   const host = req.get('host') || '127.0.0.1:3000';
   const fullUrl = `${protocol}://${host}${req.originalUrl || req.url}`;
 
-  const hopByHop = new Set([
-    'connection',
-    'upgrade',
-    'keep-alive',
-    'transfer-encoding',
+  const HOP_BY_HOP = new Set([
     'content-length',
+    'transfer-encoding',
+    'connection',
+    'keep-alive',
     'expect',
+    'proxy-authenticate',
+    'proxy-authorization',
     'te',
     'trailer',
-    'proxy-connection',
+    'upgrade',
   ]);
+  const connectionTokens = String(req.headers.connection || '')
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  for (const tok of connectionTokens) HOP_BY_HOP.add(tok);
+
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {
-    if (!value || hopByHop.has(key.toLowerCase())) continue;
-    if (Array.isArray(value)) {
-      value.forEach((v) => headers.append(key, v));
-    } else {
-      headers.set(key, value);
+    const lower = key.toLowerCase();
+    if (HOP_BY_HOP.has(lower)) {
+      continue;
+    }
+    if (value) {
+      if (Array.isArray(value)) {
+        value.forEach((v) => headers.append(key, v));
+      } else {
+        headers.set(key, value);
+      }
     }
   }
 
@@ -61,14 +73,22 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
   const setCookies = typeof (webRes.headers as any).getSetCookie === 'function'
     ? (webRes.headers as any).getSetCookie() as string[]
     : [];
+  const RESP_HOP_BY_HOP = new Set([
+    'transfer-encoding',
+    'connection',
+    'keep-alive',
+    'content-encoding',
+    'content-length',
+    'proxy-authenticate',
+    'proxy-authorization',
+    'te',
+    'trailer',
+    'upgrade',
+  ]);
   webRes.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
     if (
-      lower === 'transfer-encoding' ||
-      lower === 'connection' ||
-      lower === 'keep-alive' ||
-      lower === 'content-encoding' ||
-      lower === 'content-length' ||
+      RESP_HOP_BY_HOP.has(lower) ||
       (lower === 'set-cookie' && setCookies.length > 0)
     ) {
       return;
@@ -82,19 +102,26 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
   const contentType = webRes.headers.get('content-type') || '';
   if (contentType.includes('text/event-stream') && webRes.body) {
     expressRes.setHeader('Cache-Control', 'no-cache, no-transform');
-    expressRes.removeHeader('Content-Encoding');
+    expressRes.setHeader('Content-Encoding', 'identity');
     expressRes.setHeader('X-Accel-Buffering', 'no');
-    expressRes.socket?.setNoDelay?.(true);
-    expressRes.socket?.setTimeout?.(0);
     if (typeof expressRes.flushHeaders === 'function') {
       expressRes.flushHeaders();
     }
+    // Send immediate SSE comment to open the proxy tunnel right away
+    if (!expressRes.writableEnded) {
+      try {
+        expressRes.write(': connected\n\n');
+        if (typeof (expressRes as any).flush === 'function') {
+          (expressRes as any).flush();
+        }
+      } catch {
+        // ignore flush errors
+      }
+    }
     const reader = webRes.body.getReader();
     let streamFinished = false;
-    let clientClosed = false;
     const onClose = () => {
-      if (!streamFinished && !expressRes.writableFinished && !expressRes.writableEnded) {
-        clientClosed = true;
+      if (!streamFinished && !expressRes.writableFinished && expressRes.destroyed) {
         reader.cancel().catch(() => {});
       }
     };
@@ -106,8 +133,8 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
           streamFinished = true;
           break;
         }
-        if (value && value.byteLength > 0 && !expressRes.writableEnded && !expressRes.destroyed) {
-          const canContinue = expressRes.write(Buffer.from(value));
+        if (value && value.byteLength > 0 && !expressRes.writableEnded) {
+          expressRes.write(Buffer.from(value));
           if (typeof (expressRes as any).flush === 'function') {
             try {
               (expressRes as any).flush();
@@ -115,23 +142,10 @@ async function sendWebResponseToExpress(webRes: Response, expressRes: express.Re
               // ignore flush errors
             }
           }
-          if (!canContinue && !expressRes.writableEnded && !expressRes.destroyed) {
-            await new Promise<void>((resolve) => {
-              const doneWait = () => {
-                expressRes.off('drain', doneWait);
-                expressRes.off('close', doneWait);
-                resolve();
-              };
-              expressRes.once('drain', doneWait);
-              expressRes.once('close', doneWait);
-            });
-          }
         }
       }
-    } catch (streamErr: any) {
-      if (!clientClosed) {
-        console.error('[SSE Stream Error]', streamErr?.message || String(streamErr));
-      }
+    } catch {
+      // client closed or stream aborted
     } finally {
       streamFinished = true;
       expressRes.off('close', onClose);
@@ -186,24 +200,7 @@ async function startServer() {
     HOST = hostArgEq.split('=')[1] || HOST;
   }
 
-  app.use(express.json({ limit: '2mb' }));
-  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (!err) return next();
-    const isPayloadTooLarge = err?.type === 'entity.too.large' || err?.status === 413;
-    const isBadJson = err instanceof SyntaxError && (err as any)?.status === 400;
-    if (isPayloadTooLarge || isBadJson) {
-      if (req.path === '/api/ai/chat') {
-        console.warn(`[AI Chat] Rejected body: status=${isPayloadTooLarge ? 413 : 400}`);
-      }
-      return res.status(isPayloadTooLarge ? 413 : 400).json({
-        status: 'error',
-        message: isPayloadTooLarge
-          ? 'Ukuran data permintaan terlalu besar untuk diproses server.'
-          : 'Format permintaan JSON tidak valid.',
-      });
-    }
-    return next(err);
-  });
+  app.use(express.json({ limit: '5mb' }));
 
   // Health check endpoint
   app.get(['/healthz', '/health'], (_req, res) => {

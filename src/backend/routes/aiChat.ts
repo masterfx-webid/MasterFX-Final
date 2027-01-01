@@ -20,8 +20,8 @@ export function isDegenerateAiResponse(raw: string): boolean {
   }
   const letters = text.match(/\p{L}/gu) || [];
   if (letters.length === 0) return true;
-  if (text.length < 3) return true;
-  if (letters.length < 2) return true;
+  if (text.length < 8) return true;
+  if (letters.length < 5) return true;
   return false;
 }
 
@@ -201,6 +201,7 @@ export type ActiveAiSuccess = {
   modelName: string;
   elapsedMs: number;
   ttfbMs?: number;
+  fallbackFrom?: string;
   promptTokens?: number;
   completionTokens?: number;
   sessionToken?: string;
@@ -225,6 +226,7 @@ export async function generateWithActiveAi(
     env?: Env;
     preferredProvider?: string;
     xemaruxModel?: string;
+    allowProviderFallback?: boolean;
     onProgress?: (event: import('./xemarux').XemaruxProgressEvent) => void;
     signal?: AbortSignal;
   } = {}
@@ -264,6 +266,7 @@ export async function generateWithActiveAi(
       modelName: xrxRes.modelName,
       elapsedMs: xrxRes.elapsedMs,
       ttfbMs: xrxRes.ttfbMs,
+      fallbackFrom: xrxRes.fallbackFrom,
       promptTokens: xrxRes.promptTokens,
       completionTokens: xrxRes.completionTokens,
       sessionToken: xrxRes.sessionToken,
@@ -322,6 +325,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     let symbol = '';
     let analysisType = '';
     let requestedXemaruxModelParam = '';
+    let skipWebResearch = false;
     let wantStream = (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream');
 
     if (req.method === 'POST') {
@@ -333,7 +337,8 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
         requestedXemaruxModelParam =
           typeof body?.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
-        if (typeof body?.stream === 'boolean') wantStream = body.stream;
+        if (body?.skipWebResearch === true) skipWebResearch = true;
+        if (body?.stream === true) wantStream = true;
       } catch {
         // Fallback to query params
       }
@@ -350,16 +355,31 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       return errorResponse('Parameter prompt diperlukan', 400);
     }
 
+    const fetchLiveResearchBounded = async (
+      query: string,
+      sym: string | undefined,
+      onProg?: (p: { phase: string; message: string; detail?: string }) => void,
+      maxMs = 3800
+    ): Promise<LiveStrategyResearchResult | null> => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        return await Promise.race([
+          fetchLiveStrategyReferences(query, sym, onProg).catch(() => null),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), maxMs);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
     const researchTarget = userMessage || prompt.slice(0, 400);
 
-    // Real-time SSE mode: streams live web scraping, model dispatch, and tokens
+    // Real-time SSE mode: streams live web scraping, model dispatch, tokens, retries & fallbacks
     if (wantStream) {
       const abortCtrl = new AbortController();
-      let clientCancelled = false;
-      const onReqAbort = () => {
-        clientCancelled = true;
-        abortCtrl.abort();
-      };
+      const onReqAbort = () => abortCtrl.abort();
       req.signal?.addEventListener('abort', onReqAbort, { once: true });
       let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
       const clearKeepAlive = () => {
@@ -397,11 +417,10 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
             }
           };
 
-          // Flush immediate SSE comment so proxies establish chunked streaming cleanly
           try {
             controller.enqueue(sseEncoder.encode(': connected\n\n'));
           } catch {
-            closed = true;
+            // ignore
           }
 
           keepAliveTimer = setInterval(() => {
@@ -419,19 +438,8 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
           (async () => {
             try {
-              if (!hasXemaruxSessionHint(req)) {
-                sendEvent('error', {
-                  status: 'error',
-                  httpStatus: 401,
-                  provider: 'xemarux',
-                  message: 'Belum login XemaruX. Buka Pengaturan AI lalu masukkan API key Anda.',
-                });
-                closeStream();
-                return;
-              }
-
               let liveResearch: LiveStrategyResearchResult | null = null;
-              if (shouldRunLiveStrategyResearch(researchTarget)) {
+              if (!skipWebResearch && shouldRunLiveStrategyResearch(researchTarget)) {
                 sendEvent('trace', {
                   stage: 'WEB',
                   level: 'info',
@@ -439,28 +447,25 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   message: 'Mencari sumber web baru secara live...',
                   detail: 'Memindai halaman publik, ide chart, blog independen & repositori strategi',
                 });
-                try {
-                  liveResearch = await fetchLiveStrategyReferences(
-                    researchTarget,
-                    symbol || undefined,
-                    (prog) => {
-                      if (prog.phase === 'done') return;
-                      try {
-                        sendEvent('trace', {
-                          stage: 'WEB',
-                          level: 'info',
-                          replaceKey: 'live-web-research',
-                          message: prog.message,
-                          detail: prog.detail,
-                        });
-                      } catch {
-                        // never break live search on trace emit failure
-                      }
+                liveResearch = await fetchLiveResearchBounded(
+                  researchTarget,
+                  symbol || undefined,
+                  (prog) => {
+                    if (prog.phase === 'done') return;
+                    try {
+                      sendEvent('trace', {
+                        stage: 'WEB',
+                        level: 'info',
+                        replaceKey: 'live-web-research',
+                        message: prog.message,
+                        detail: prog.detail,
+                      });
+                    } catch {
+                      // never break live search on trace emit failure
                     }
-                  );
-                } catch {
-                  liveResearch = null;
-                }
+                  },
+                  3800
+                );
                 if (liveResearch && liveResearch.sources.length > 0) {
                   const domainsText = liveResearch.domains.join(', ');
                   const fullCount = liveResearch.sources.filter((s) => s.scrapedFullPage).length;
@@ -493,14 +498,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               }
 
               if (abortCtrl.signal.aborted) {
-                if (!clientCancelled) {
-                  sendEvent('error', {
-                    status: 'error',
-                    httpStatus: 502,
-                    provider: 'xemarux',
-                    message: 'Koneksi ke server AI terputus sebelum permintaan dikirim ke XemaruX.',
-                  });
-                }
                 closeStream();
                 return;
               }
@@ -556,6 +553,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                 service: `Mentor Trading MasterFX (${aiRes.modelName})`,
                 model: aiRes.model,
                 modelName: aiRes.modelName,
+                ...(aiRes.fallbackFrom ? { fallbackFrom: aiRes.fallbackFrom } : {}),
                 latencyMs: aiRes.elapsedMs,
                 ...(aiRes.ttfbMs !== undefined ? { ttfbMs: aiRes.ttfbMs } : {}),
                 response: cleaned,
@@ -580,7 +578,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               });
               closeStream();
             } finally {
-              if (!closed && !terminalSent && !clientCancelled) {
+              if (!closed && !terminalSent && !abortCtrl.signal.aborted) {
                 sendEvent('error', {
                   status: 'error',
                   httpStatus: 502,
@@ -593,7 +591,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
           })();
         },
         cancel() {
-          clientCancelled = true;
           clearKeepAlive();
           abortCtrl.abort();
           req.signal?.removeEventListener('abort', onReqAbort);
@@ -605,38 +602,21 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         headers: {
           ...corsHeadersForRequest(req, 'text/event-stream; charset=utf-8'),
           'Cache-Control': 'no-cache, no-transform',
+          'Content-Encoding': 'identity',
           'X-Accel-Buffering': 'no',
         },
       });
     }
 
     // Standard JSON mode (backward compatible)
-    const reqStartMs = Date.now();
-    if (!hasXemaruxSessionHint(req)) {
-      console.warn('[AI Chat] 401 missing session hint (json)');
-      return new Response(
-        JSON.stringify({
-          status: 'error',
-          provider: 'xemarux',
-          message: 'Belum login XemaruX. Buka Pengaturan AI lalu masukkan API key Anda.',
-        }),
-        {
-          status: 401,
-          headers: {
-            ...corsHeadersForRequest(req, 'application/json; charset=utf-8'),
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-          },
-        }
-      );
-    }
-
     let liveResearch: LiveStrategyResearchResult | null = null;
-    if (shouldRunLiveStrategyResearch(researchTarget)) {
-      try {
-        liveResearch = await fetchLiveStrategyReferences(researchTarget, symbol || undefined);
-      } catch {
-        liveResearch = null;
-      }
+    if (!skipWebResearch && shouldRunLiveStrategyResearch(researchTarget)) {
+      liveResearch = await fetchLiveResearchBounded(
+        researchTarget,
+        symbol || undefined,
+        undefined,
+        3500
+      );
     }
 
     const effectivePrompt =
@@ -652,9 +632,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     if (!aiRes.ok) {
       const fail = aiRes as ActiveAiFailure;
-      console.warn(
-        `[AI Chat] failed status=${fail.status} model=${requestedXemaruxModelParam || 'default'} elapsedMs=${Date.now() - reqStartMs}`
-      );
       const errHeaders: Record<string, string> = fail.setCookieHeader
         ? { 'Set-Cookie': fail.setCookieHeader }
         : {};
@@ -687,6 +664,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       service: `Mentor Trading MasterFX (${aiRes.modelName})`,
       model: aiRes.model,
       modelName: aiRes.modelName,
+      ...(aiRes.fallbackFrom ? { fallbackFrom: aiRes.fallbackFrom } : {}),
       latencyMs: aiRes.elapsedMs,
       ...(aiRes.ttfbMs !== undefined ? { ttfbMs: aiRes.ttfbMs } : {}),
       response: cleaned,

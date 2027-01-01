@@ -424,7 +424,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         updates.context = 'done';
         updates.prompt = 'done';
         updates.api = 'done';
-      } else if (stage === 'DISPATCH' || stage === 'STREAM') {
+      } else if (
+        stage === 'DISPATCH' ||
+        stage === 'STREAM' ||
+        stage === 'RETRY' ||
+        stage === 'FALLBACK'
+      ) {
         updates.context = 'done';
         updates.prompt = 'done';
         updates.api = 'active';
@@ -514,6 +519,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             promptTokens: payload.meta?.promptTokens !== undefined ? payload.meta.promptTokens : run.promptTokens,
             completionTokens:
               payload.meta?.completionTokens !== undefined ? payload.meta.completionTokens : run.completionTokens,
+            fallbackFrom: payload.meta?.fallbackFrom || run.fallbackFrom,
             fromCache: payload.meta?.fromCache !== undefined ? payload.meta.fromCache : run.fromCache,
             steps: applyTraceStageToSteps(run.steps, payload.stage, options?.status),
             events: nextEvents,

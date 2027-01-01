@@ -38,7 +38,6 @@ import { getSymbolPipInfo } from '../utils/formatters';
 import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
-  XEMARUX_DEFAULT_MODEL,
   XemaruxAccountInfo,
 } from './aiConfigService';
 import {
@@ -215,6 +214,7 @@ export interface AiChatResponse {
     promptTokens?: number;
     completionTokens?: number;
   };
+  fallbackFrom?: string;
   fromCache?: boolean;
   xemaruxAccount?: XemaruxAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
@@ -3041,7 +3041,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       );
     }
 
-    const selectedModel = (currentCfg.xemaruxModel || '').trim() || XEMARUX_DEFAULT_MODEL;
+    const selectedModel = (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-4.5';
     const existingCount = Array.isArray(context.existingDrawings) ? context.existingDrawings.length : 0;
     const isFollowUpChartAction =
       isExplicitChartEditRequest(userMessage) ||
@@ -3099,42 +3099,58 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       stage: 'DISPATCH',
       level: 'info',
       message: `Menghubungkan ke ${providerLabel} (${selectedModel})`,
-      detail: 'POST /v1/chat/completions • respons JSON stabil',
+      detail: 'Streaming live • tanpa batas waktu',
       meta: {
         provider: activeProvider,
         model: selectedModel,
       },
     });
 
-    try {
-      const resp = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: aiConfigService.getRequestHeaders({
-          'X-MasterFX-AI-Provider': activeProvider,
-          Accept: 'application/json',
-        }),
-        credentials: 'include',
-        body: JSON.stringify({
-          prompt,
-          symbol: symCode,
-          userMessage: userMessage.trim(),
-          analysisType: activeProvider,
-          aiProvider: activeProvider,
-          xemaruxModel: selectedModel,
-          stream: false,
-        }),
-        signal: controller.signal,
-      });
+    const skipInitialWebResearch =
+      isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage);
 
-      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+    try {
       let data: any = {};
       let streamedTraceSeen = false;
-      let effectiveStatus = resp.status;
-      let effectiveOk = resp.ok;
+      let effectiveStatus = 0;
+      let effectiveOk = false;
       let sseClosedPrematurely = false;
-      let sseReadErrorDetail = '';
+      let resp: Response | null = null;
 
-      if (resp.ok && contentType.includes('text/event-stream') && resp.body) {
+      try {
+        resp = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders({
+            'X-MasterFX-AI-Provider': activeProvider,
+            Accept: 'text/event-stream, application/json',
+          }),
+          credentials: 'include',
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: activeProvider,
+            aiProvider: activeProvider,
+            xemaruxModel: selectedModel,
+            stream: true,
+            ...(skipInitialWebResearch ? { skipWebResearch: true } : {}),
+          }),
+          signal: controller.signal,
+        });
+        effectiveStatus = resp.status;
+        effectiveOk = resp.ok;
+      } catch (initialErr: any) {
+        if (controller.signal.aborted || initialErr?.name === 'AbortError') {
+          throw createAbortError();
+        }
+        sseClosedPrematurely = true;
+        effectiveStatus = 503;
+        effectiveOk = false;
+      }
+
+      const contentType = resp ? (resp.headers.get('content-type') || '').toLowerCase() : '';
+
+      if (resp && resp.ok && contentType.includes('text/event-stream') && resp.body) {
         const reader = resp.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
@@ -3209,11 +3225,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
             throw createAbortError();
           }
           sseClosedPrematurely = true;
-          sseReadErrorDetail = String(readErr?.message || '')
-            .replace(/Bearer\s+\S+/gi, 'Bearer [hidden]')
-            .replace(/\s+/g, ' ')
-            .trim()
-            .slice(0, 120);
         } finally {
           try {
             reader.releaseLock();
@@ -3226,43 +3237,103 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           if (streamErrStatus === 401) {
             void aiConfigService.refreshXemaruxStatus();
           }
-          throw new Error(
-            streamErrMessage ||
-              `Permintaan ke ${providerLabel} gagal (HTTP ${streamErrStatus}).`
-          );
+          const transientSseErr =
+            streamErrStatus === 502 ||
+            streamErrStatus === 503 ||
+            streamErrStatus === 504 ||
+            streamErrStatus === 520 ||
+            streamErrStatus === 521 ||
+            streamErrStatus === 522 ||
+            streamErrStatus === 524;
+          if (transientSseErr && !controller.signal.aborted) {
+            sseClosedPrematurely = true;
+            effectiveOk = false;
+            effectiveStatus = streamErrStatus;
+          } else {
+            throw new Error(
+              streamErrMessage ||
+                `Permintaan ke ${providerLabel} gagal (HTTP ${streamErrStatus}).`
+            );
+          }
         }
 
         if (!seenFinal && !seenError) {
           sseClosedPrematurely = true;
         }
-      } else {
-        const rawBody = await resp.text().catch(() => '');
-        if (rawBody) {
-          try {
-            data = JSON.parse(rawBody);
-          } catch {
-            const plainSnippet = rawBody
-              .replace(/<[^>]+>/g, ' ')
-              .replace(/\s+/g, ' ')
-              .trim()
-              .slice(0, 120);
-            data = resp.ok
-              ? {
-                  status: 'error',
-                  message: resp.redirected
-                    ? 'Sesi pratinjau aplikasi berakhir atau dialihkan. Muat ulang halaman lalu coba lagi.'
-                    : `Server mengirim respons non-JSON (${contentType || 'unknown'}, HTTP ${effectiveStatus}).`,
-                }
-              : {
-                  status: 'error',
-                  message:
-                    plainSnippet && !/<!doctype|<html/i.test(rawBody)
-                      ? `${plainSnippet} (HTTP ${effectiveStatus})`
-                      : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}${contentType.includes('html') ? ', respons HTML dari server/proxy' : ''}).`,
-                };
+      } else if (resp) {
+        data = await resp.json().catch(() => ({}));
+      }
+
+      const isTransientStatus = (st: number) => st === 502 || st === 503 || st === 504 || st === 520 || st === 521 || st === 522 || st === 524;
+
+      // Auto-recover seamlessly if a reverse proxy/browser dropped the SSE stream or returned transient 5xx
+      const needInitialJsonRecovery =
+        sseClosedPrematurely || (!effectiveOk && isTransientStatus(effectiveStatus));
+
+      if (needInitialJsonRecovery && !controller.signal.aborted) {
+        const jsonRetryDelays = [0, 600, 1400];
+        const maxJsonRetries = jsonRetryDelays.length;
+        for (let attemptIdx = 0; attemptIdx < maxJsonRetries; attemptIdx++) {
+          if (controller.signal.aborted) break;
+          emit({
+            stage: 'RETRY',
+            level: 'warn',
+            message:
+              attemptIdx === 0 && sseClosedPrematurely
+                ? 'Stream terputus sebelum selesai, beralih ke mode JSON...'
+                : `Server sibuk (HTTP ${effectiveStatus}), mencoba ulang (${attemptIdx + 1}/${maxJsonRetries})...`,
+            detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel}) tanpa riset web ulang`,
+            meta: {
+              provider: activeProvider,
+              model: selectedModel,
+            },
+          });
+
+          const delayMs =
+            attemptIdx === 0 && !sseClosedPrematurely ? 450 : jsonRetryDelays[attemptIdx];
+          if (delayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+            if (controller.signal.aborted) break;
           }
-        } else {
-          data = {};
+
+          try {
+            const jsonResp = await fetch('/api/ai/chat', {
+              method: 'POST',
+              headers: aiConfigService.getRequestHeaders({
+                'X-MasterFX-AI-Provider': activeProvider,
+                Accept: 'application/json',
+              }),
+              credentials: 'include',
+              body: JSON.stringify({
+                prompt,
+                symbol: symCode,
+                userMessage: userMessage.trim(),
+                analysisType: activeProvider,
+                aiProvider: activeProvider,
+                xemaruxModel: selectedModel,
+                stream: false,
+                skipWebResearch: true,
+              }),
+              signal: controller.signal,
+            });
+            effectiveStatus = jsonResp.status;
+            effectiveOk = jsonResp.ok;
+            data = await jsonResp.json().catch(() => ({}));
+            if (effectiveOk && data?.status === true && typeof data?.response === 'string' && data.response.trim()) {
+              sseClosedPrematurely = false;
+              break;
+            }
+            if (!isTransientStatus(effectiveStatus)) {
+              break;
+            }
+          } catch (retryErr: any) {
+            if (controller.signal.aborted || retryErr?.name === 'AbortError') {
+              throw createAbortError();
+            }
+            effectiveOk = false;
+            effectiveStatus = 503;
+            data = {};
+          }
         }
       }
 
@@ -3270,19 +3341,17 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         if (effectiveStatus === 401) {
           void aiConfigService.refreshXemaruxStatus();
         }
-        const rawServerMsg = String(data?.error || data?.message || '').trim();
-        const finalErrorMsg = rawServerMsg
-          ? /\bHTTP\s+\d{3}\b/i.test(rawServerMsg) || effectiveStatus < 400
-            ? rawServerMsg
-            : `${rawServerMsg} (HTTP ${effectiveStatus})`
-          : effectiveStatus === 402
-            ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com. (HTTP 402)'
-            : effectiveStatus === 401
-              ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI. (HTTP 401)`
-              : sseClosedPrematurely
-                ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus}${sseReadErrorDetail ? `: ${sseReadErrorDetail}` : ''}). Silakan coba lagi.`
-                : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}).`;
-        throw new Error(finalErrorMsg);
+        throw new Error(
+          data?.error ||
+            data?.message ||
+            (effectiveStatus === 402
+              ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
+              : effectiveStatus === 401
+                ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
+                : sseClosedPrematurely
+                  ? `Koneksi ke ${providerLabel} terputus sebelum respons selesai (HTTP ${effectiveStatus}). Silakan coba lagi.`
+                  : `${providerLabel} AI gagal merespons (HTTP ${effectiveStatus}).`)
+        );
       }
 
       const resolvedModel = String(data.model || selectedModel);
@@ -3302,6 +3371,20 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         typeof data?.usage?.completionTokens === 'number' && Number.isFinite(data.usage.completionTokens)
           ? data.usage.completionTokens
           : undefined;
+
+      if (!streamedTraceSeen && data.fallbackFrom && resolvedModel !== selectedModel) {
+        emit({
+          stage: 'FALLBACK',
+          level: 'warn',
+          message: `Fallback model: ${String(data.fallbackFrom)} → ${resolvedModel}`,
+          detail: `Latensi ${latencyMs.toLocaleString('id-ID')} ms`,
+          meta: {
+            model: resolvedModel,
+            fallbackFrom: String(data.fallbackFrom),
+            latencyMs,
+          },
+        });
+      }
 
       if (!streamedTraceSeen && Array.isArray(data?.liveResearch?.sources) && data.liveResearch.sources.length > 0) {
         const srcs = data.liveResearch.sources as Array<{
@@ -3371,6 +3454,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       aiConfigService.recordXemaruxCompletionMetadata({
         model: resolvedModel,
         latencyMs,
+        switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
       });
       const account: XemaruxAccountInfo | null = data?.xemaruxAccount || null;
       if (account) {
@@ -3391,23 +3475,13 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         latencyMs,
         promptChars: prompt.length,
         usage: { promptTokens, completionTokens },
+        fallbackFrom: data.fallbackFrom ? String(data.fallbackFrom) : undefined,
         fromCache: false,
         xemaruxAccount: account,
         chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
       };
       aiResponseCache.set(cacheKey, { data: xrxSuccess, time: Date.now() });
       return xrxSuccess;
-    } catch (err: any) {
-      if (signal?.aborted || controller.signal.aborted || err?.name === 'AbortError') {
-        throw err;
-      }
-      const rawMsg = String(err?.message || '').trim();
-      if (/^failed to fetch$/i.test(rawMsg) || /networkerror|load failed/i.test(rawMsg)) {
-        throw new Error(
-          'Koneksi ke server aplikasi gagal atau sesi pratinjau perlu dimuat ulang. Coba muat ulang halaman lalu kirim kembali.'
-        );
-      }
-      throw err;
     } finally {
       if (signal) {
         signal.removeEventListener('abort', onParentAbort);
@@ -3428,8 +3502,8 @@ export function isDegenerateAiResponse(raw: string): boolean {
   }
   const letters = text.match(/\p{L}/gu) || [];
   if (letters.length === 0) return true;
-  if (text.length < 3) return true;
-  if (letters.length < 2) return true;
+  if (text.length < 8) return true;
+  if (letters.length < 5) return true;
   return false;
 }
 

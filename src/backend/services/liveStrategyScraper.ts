@@ -57,6 +57,26 @@ const REQUEST_HEADERS: Record<string, string> = {
 
 const MAX_RESPONSE_BYTES = 420_000;
 const MAX_REDIRECTS = 3;
+const MAX_CONCURRENT_OUTBOUND_FETCHES = 4;
+
+let activeOutboundFetches = 0;
+const outboundWaiters: Array<() => void> = [];
+
+async function withFetchSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeOutboundFetches >= MAX_CONCURRENT_OUTBOUND_FETCHES) {
+    await new Promise<void>((resolve) => {
+      outboundWaiters.push(resolve);
+    });
+  }
+  activeOutboundFetches += 1;
+  try {
+    return await fn();
+  } finally {
+    activeOutboundFetches = Math.max(0, activeOutboundFetches - 1);
+    const next = outboundWaiters.shift();
+    if (next) next();
+  }
+}
 
 // Dynamic runtime import keeps browser/Vite/Worker builds clean while enforcing real DNS SSRF checks in Node.js
 async function resolveDnsAddresses(hostname: string): Promise<string[] | null> {
@@ -175,12 +195,14 @@ async function safeFetchExternalText(
     if (!validated) return null;
 
     try {
-      const res = await fetch(validated.toString(), {
-        method: 'GET',
-        headers: extraHeaders ? { ...REQUEST_HEADERS, ...extraHeaders } : REQUEST_HEADERS,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(remaining),
-      });
+      const res = await withFetchSlot(() =>
+        fetch(validated.toString(), {
+          method: 'GET',
+          headers: extraHeaders ? { ...REQUEST_HEADERS, ...extraHeaders } : REQUEST_HEADERS,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(remaining),
+        })
+      );
 
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get('location');
@@ -539,14 +561,26 @@ function scoreTextRelevance(
 export function shouldRunLiveStrategyResearch(userMessage: string): boolean {
   const msg = String(userMessage || '').trim();
   if (msg.length < 5) return false;
-  if (
-    /^(?:h[ae]+l+o+w?|hai+|hay+|hey+|hy+|hi+|p|ping|pagi|siang|sore|malam|selamat\s+(?:pagi|siang|sore|malam)|apa\s+kabar|ass?alamu'?alaikum|salam|tes|test|testing|ok|oke|okay|siap|sip|makasi+h?|terima\s+kasih|thanks|thank\s+you|thx|ty)\b[!.,?\s]*$/i.test(
-      msg
-    )
-  ) {
+  if (/^(halo|hai|hi|hello|pagi|siang|sore|malam|tes|test|ok|oke|siap|makasih|terima kasih|thanks|thank you)\b[!.\s]*$/i.test(msg)) {
     return false;
   }
   if (/^(hapus|clear|bersihkan|reset|tutup|close|buka|open)\s+(chart|gambar|semua|drawing|menu|panel)?\s*$/i.test(msg)) {
+    return false;
+  }
+  // Skip heavy web research for lightweight drawing/object edit commands
+  const isLightEditAction =
+    /^(?:tolong\s+|coba\s+|bisa\s+)?(?:perbaiki|rapikan|ubah|ganti|geser|pindah|pindahkan|warnai|besarkan|perbesar|kecilkan|perkecil|hapus|hilangkan|panjangkan|pendekkan|edit|revisi|adjust|move|resize|recolor|delete|remove|fix)\b/i.test(
+      msg
+    );
+  const refersToDrawingObject =
+    /\b(?:gambar(?:nya|an)?|garis(?:nya)?|kotak(?:nya)?|zona?(?:nya)?|label(?:nya)?|teks(?:nya)?|warna(?:nya)?|ukuran(?:nya)?|posisi(?:nya)?|panah(?:nya)?|objek(?:nya)?|drawing|line|box|arrow|tadi|itu|ini)\b/i.test(
+      msg
+    );
+  const asksNewStrategyOrMarket =
+    /\b(?:strategi|strategy|analisis|analisa|cari|riset|research|sumber|web|berita|news|panduan|guide|metode|konsep|smc|ict|wyckoff|elliott|harmonic|supply|demand|fibonacci|fvg|bos|choch|mss)\b/i.test(
+      msg
+    );
+  if (isLightEditAction && refersToDrawingObject && !asksNewStrategyOrMarket) {
     return false;
   }
   return true;
@@ -1016,19 +1050,46 @@ export async function fetchLiveStrategyReferences(
     detail: `Memindai ide chart, blog independen, publikasi berita global & repositori strategi`,
   });
 
-  // Expand query terms dynamically via Google Suggest in parallel with initial discovery
-  const [suggestedTerms, tvIdeaCandidates, wpPosts, mediumPosts, gnews, ghRepos, devTo, tvScripts, ddgRef] =
-    await Promise.all([
-      expandQueryViaGoogleSuggest(basePlan.englishQuery, 1800),
-      discoverTradingViewIdeas(symbol, basePlan.keywords, 3000),
-      discoverWordPressGlobalPosts(basePlan.dynamicTags, basePlan.keywords, 3000),
-      discoverMediumGlobalPosts(basePlan.dynamicTags, basePlan.keywords, 2800),
-      discoverGoogleNewsGlobal(basePlan.englishQuery, basePlan.idQuery, symbol, 2800),
-      discoverGitHubStrategyRepos(basePlan.ghQuery, basePlan.keywords, 2800),
-      discoverDevToArticles(basePlan.dynamicTags, basePlan.keywords, 2600),
-      fetchTradingViewCommunityScripts(basePlan.tvQuery, 2400),
-      fetchDuckDuckGoInstantRef(basePlan.ddgQuery, 2200),
+  // Run discovery in two lightweight batches so we never exhaust outbound socket limits (e.g. Cloudflare Workers 6-socket cap)
+  const batchOne = Promise.allSettled([
+    discoverTradingViewIdeas(symbol, basePlan.keywords, 2200),
+    discoverWordPressGlobalPosts(basePlan.dynamicTags, basePlan.keywords, 2200),
+    discoverGitHubStrategyRepos(basePlan.ghQuery, basePlan.keywords, 2200),
+    discoverGoogleNewsGlobal(basePlan.englishQuery, basePlan.idQuery, symbol, 2200),
+  ]);
+  const [b1TvIdeas, b1Wp, b1Gh, b1Gnews] = await batchOne;
+
+  const tvIdeaCandidates = b1TvIdeas.status === 'fulfilled' ? b1TvIdeas.value : [];
+  const wpPosts = b1Wp.status === 'fulfilled' ? b1Wp.value : [];
+  const ghRepos = b1Gh.status === 'fulfilled' ? b1Gh.value : [];
+  const gnews =
+    b1Gnews.status === 'fulfilled'
+      ? b1Gnews.value
+      : { source: null, publishers: [] as string[] };
+
+  const elapsedAfterBatchOne = Date.now() - startedAt;
+  const runBatchTwo = elapsedAfterBatchOne < 2400 && wpPosts.length + ghRepos.length + tvIdeaCandidates.length < 4;
+
+  let suggestedTerms: string[] = [];
+  let mediumPosts: LiveStrategySource[] = [];
+  let devTo: LiveStrategySource | null = null;
+  let tvScripts: LiveStrategySource | null = null;
+  let ddgRef: LiveStrategySource | null = null;
+
+  if (runBatchTwo) {
+    const [b2Suggest, b2Medium, b2DevTo, b2TvScripts, b2Ddg] = await Promise.allSettled([
+      expandQueryViaGoogleSuggest(basePlan.englishQuery, 1400),
+      discoverMediumGlobalPosts(basePlan.dynamicTags, basePlan.keywords, 1800),
+      discoverDevToArticles(basePlan.dynamicTags, basePlan.keywords, 1800),
+      fetchTradingViewCommunityScripts(basePlan.tvQuery, 1800),
+      fetchDuckDuckGoInstantRef(basePlan.ddgQuery, 1600),
     ]);
+    suggestedTerms = b2Suggest.status === 'fulfilled' ? b2Suggest.value : [];
+    mediumPosts = b2Medium.status === 'fulfilled' ? b2Medium.value : [];
+    devTo = b2DevTo.status === 'fulfilled' ? b2DevTo.value : null;
+    tvScripts = b2TvScripts.status === 'fulfilled' ? b2TvScripts.value : null;
+    ddgRef = b2Ddg.status === 'fulfilled' ? b2Ddg.value : null;
+  }
 
   const mergedKeywords = Array.from(new Set([...basePlan.keywords, ...suggestedTerms])).slice(0, 10);
 
@@ -1050,12 +1111,17 @@ export async function fetchLiveStrategyReferences(
     });
   }
 
-  // Step 2: Scrape full text of the top newly discovered TradingView live chart ideas concurrently
-  const scrapedTvIdeas = await Promise.all(
-    tvIdeaCandidates.slice(0, 2).map((cand) =>
-      scrapeExternalPage(cand.source, cand.title, cand.url, 2800)
-    )
-  );
+  // Step 2: Scrape full text of the top newly discovered TradingView live chart ideas only if budget allows
+  const scrapedTvIdeas =
+    tvIdeaCandidates.length > 0 && Date.now() - startedAt < 2800
+      ? (
+          await Promise.allSettled(
+            tvIdeaCandidates
+              .slice(0, 2)
+              .map((cand) => scrapeExternalPage(cand.source, cand.title, cand.url, 1800))
+          )
+        ).map((r) => (r.status === 'fulfilled' ? r.value : null))
+      : [];
 
   // Combine with domain diversity cap (max 2 items per domain so AI always learns from varied fresh sources)
   const rawPool: Array<LiveStrategySource | null> = [
