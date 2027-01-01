@@ -22,8 +22,6 @@
  * - Strips scripts/styles/HTML/angle-brackets/backticks and wraps output as untrusted data.
  */
 
-import { isCloudflareWorkerRuntime, isNodeRuntime } from '../utils';
-
 export interface LiveStrategySource {
   source: string;
   domain: string;
@@ -62,7 +60,6 @@ const MAX_REDIRECTS = 3;
 
 // Dynamic runtime import keeps browser/Vite/Worker builds clean while enforcing real DNS SSRF checks in Node.js
 async function resolveDnsAddresses(hostname: string): Promise<string[] | null> {
-  if (!isNodeRuntime()) return null;
   try {
     const dnsModName = 'node:dns/promises';
     const dnsMod = (await import(/* @vite-ignore */ dnsModName)) as {
@@ -177,20 +174,16 @@ async function safeFetchExternalText(
     const validated = await validatePublicHttpsUrl(currentUrl);
     if (!validated) return null;
 
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), remaining);
-    let res: Response | null = null;
     try {
-      res = await fetch(validated.toString(), {
+      const res = await fetch(validated.toString(), {
         method: 'GET',
         headers: extraHeaders ? { ...REQUEST_HEADERS, ...extraHeaders } : REQUEST_HEADERS,
         redirect: 'manual',
-        signal: ctrl.signal,
+        signal: AbortSignal.timeout(remaining),
       });
 
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get('location');
-        void res.body?.cancel().catch(() => {});
         if (!loc) return null;
         try {
           currentUrl = new URL(loc, validated.toString()).toString();
@@ -201,7 +194,6 @@ async function safeFetchExternalText(
       }
 
       if (res.status < 200 || res.status >= 300) {
-        void res.body?.cancel().catch(() => {});
         return null;
       }
 
@@ -214,7 +206,6 @@ async function safeFetchExternalText(
         !contentType.includes('html') &&
         !contentType.includes('markdown')
       ) {
-        void res.body?.cancel().catch(() => {});
         return null;
       }
 
@@ -235,12 +226,6 @@ async function safeFetchExternalText(
           await reader.cancel();
         } catch {
           // ignore
-        } finally {
-          try {
-            reader.releaseLock();
-          } catch {
-            // ignore
-          }
         }
         const decoder = new TextDecoder('utf-8', { fatal: false });
         text = chunks.map((c) => decoder.decode(c, { stream: true })).join('') + decoder.decode();
@@ -248,10 +233,7 @@ async function safeFetchExternalText(
 
       return { text, finalUrl: validated.toString() };
     } catch {
-      void res?.body?.cancel().catch(() => {});
       return null;
-    } finally {
-      clearTimeout(timer);
     }
   }
   return null;
@@ -557,11 +539,7 @@ function scoreTextRelevance(
 export function shouldRunLiveStrategyResearch(userMessage: string): boolean {
   const msg = String(userMessage || '').trim();
   if (msg.length < 5) return false;
-  if (
-    /^(?:ha+l+o+|he+l+o+|ha+i+|he+y+|he+i+|ho+l+a+|ass?alamu['’` ]?alaikum|salam|selamat\s+(?:pagi|siang|sore|malam)|pagi|siang|sore|malam|tes\d*|test\d*|cek|ok+e*|okay|sip|siap|ya+|iya+|makasih|terima\s+kasih|thanks|thank\s+you|bye+|dadah)(?:\s+(?:bro|gan|min|kak|bot|ai|semua|there|mentor|masterfx))?[!.,?\s]*$/i.test(
-      msg
-    )
-  ) {
+  if (/^(halo|hai|hi|hello|pagi|siang|sore|malam|tes|test|ok|oke|siap|makasih|terima kasih|thanks|thank you)\b[!.\s]*$/i.test(msg)) {
     return false;
   }
   if (/^(hapus|clear|bersihkan|reset|tutup|close|buka|open)\s+(chart|gambar|semua|drawing|menu|panel)?\s*$/i.test(msg)) {
@@ -620,7 +598,7 @@ async function discoverWordPressGlobalPosts(
   keywords: string[],
   timeoutMs: number
 ): Promise<LiveStrategySource[]> {
-  const pickedTags = isCloudflareWorkerRuntime() ? tags.slice(0, 1) : tags.slice(0, 2);
+  const pickedTags = tags.slice(0, 2);
   const responses = await Promise.all(
     pickedTags.map((tag) =>
       safeFetchExternalText(
@@ -678,7 +656,7 @@ async function discoverMediumGlobalPosts(
   keywords: string[],
   timeoutMs: number
 ): Promise<LiveStrategySource[]> {
-  const pickedTags = isCloudflareWorkerRuntime() ? tags.slice(0, 1) : tags.slice(0, 2);
+  const pickedTags = tags.slice(0, 2);
   const responses = await Promise.all(
     pickedTags.map((tag) =>
       safeFetchExternalText(`https://medium.com/feed/tag/${encodeURIComponent(tag)}`, timeoutMs)
@@ -737,16 +715,11 @@ async function discoverGoogleNewsGlobal(
   timeoutMs: number
 ): Promise<{ source: LiveStrategySource | null; publishers: string[] }> {
   const shortCore = enQuery.split(/\s+/).slice(0, 4).join(' ');
-  const urls = isCloudflareWorkerRuntime()
-    ? [
-        `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery.slice(0, 100))}&hl=en-US&gl=US&ceid=US:en`,
-        `https://news.google.com/rss/search?q=${encodeURIComponent(`${idQuery}${symbol ? ` ${symbol}` : ''}`.slice(0, 100))}&hl=id&gl=ID&ceid=ID:id`,
-      ]
-    : [
-        `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery.slice(0, 100))}&hl=en-US&gl=US&ceid=US:en`,
-        `https://news.google.com/rss/search?q=${encodeURIComponent(`${shortCore} trading`.slice(0, 100))}&hl=en-US&gl=US&ceid=US:en`,
-        `https://news.google.com/rss/search?q=${encodeURIComponent(`${idQuery}${symbol ? ` ${symbol}` : ''}`.slice(0, 100))}&hl=id&gl=ID&ceid=ID:id`,
-      ];
+  const urls = [
+    `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery.slice(0, 100))}&hl=en-US&gl=US&ceid=US:en`,
+    `https://news.google.com/rss/search?q=${encodeURIComponent(`${shortCore} trading`.slice(0, 100))}&hl=en-US&gl=US&ceid=US:en`,
+    `https://news.google.com/rss/search?q=${encodeURIComponent(`${idQuery}${symbol ? ` ${symbol}` : ''}`.slice(0, 100))}&hl=id&gl=ID&ceid=ID:id`,
+  ];
 
   const responses = await Promise.all(urls.map((u) => safeFetchExternalText(u, timeoutMs)));
   const snippets: string[] = [];
@@ -858,12 +831,10 @@ async function discoverDevToArticles(
   timeoutMs: number
 ): Promise<LiveStrategySource | null> {
   // Always constrain Dev.to to trading/finance tags so generic words (e.g. "turtle") don't match unrelated tech posts
-  const urls = isCloudflareWorkerRuntime()
-    ? ['https://dev.to/api/articles?tag=trading&per_page=15']
-    : [
-        'https://dev.to/api/articles?tag=trading&per_page=15',
-        'https://dev.to/api/articles?tag=forex&per_page=10',
-      ];
+  const urls = [
+    'https://dev.to/api/articles?tag=trading&per_page=15',
+    'https://dev.to/api/articles?tag=forex&per_page=10',
+  ];
   const responses = await Promise.all(urls.map((u) => safeFetchExternalText(u, timeoutMs)));
   const seen = new Set<string>();
   const candidates: Array<{
@@ -1041,92 +1012,28 @@ export async function fetchLiveStrategyReferences(
     detail: `Memindai ide chart, blog independen, publikasi berita global & repositori strategi`,
   });
 
-  const isWorker = isCloudflareWorkerRuntime();
-  const maxConcurrency = isWorker ? 2 : 5;
-  const deadlineAt = startedAt + (isWorker ? 6500 : 9000);
-  const remaining = (cap: number) => Math.max(0, Math.min(cap, deadlineAt - Date.now()));
-
-  // Respect Cloudflare Workers' hard limit of 6 simultaneous outbound connections per request
-  async function runBatched<T>(tasks: Array<() => Promise<T>>, fallback: T): Promise<T[]> {
-    const results: T[] = new Array(tasks.length).fill(fallback);
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(maxConcurrency, tasks.length) }, async () => {
-      while (cursor < tasks.length) {
-        const idx = cursor++;
-        if (Date.now() >= deadlineAt - 200) {
-          results[idx] = fallback;
-          continue;
-        }
-        try {
-          results[idx] = await tasks[idx]();
-        } catch {
-          results[idx] = fallback;
-        }
-      }
-    });
-    await Promise.all(workers);
-    return results;
-  }
-
-  let suggestedTerms: string[] = [];
-  let tvIdeaCandidates: Array<{ url: string; title: string; source: string; hintScore: number }> = [];
-  let wpPosts: LiveStrategySource[] = [];
-  let mediumPosts: LiveStrategySource[] = [];
-  let gnews: { source: LiveStrategySource | null; publishers: string[] } = { source: null, publishers: [] };
-  let ghRepos: LiveStrategySource[] = [];
-  let devTo: LiveStrategySource | null = null;
-  let tvScripts: LiveStrategySource | null = null;
-  let ddgRef: LiveStrategySource | null = null;
-
-  await runBatched(
-    [
-      async () => {
-        tvIdeaCandidates = await discoverTradingViewIdeas(symbol, basePlan.keywords, remaining(2800));
-      },
-      async () => {
-        gnews = await discoverGoogleNewsGlobal(basePlan.englishQuery, basePlan.idQuery, symbol, remaining(2600));
-      },
-      async () => {
-        wpPosts = await discoverWordPressGlobalPosts(basePlan.dynamicTags, basePlan.keywords, remaining(2600));
-      },
-      async () => {
-        tvScripts = await fetchTradingViewCommunityScripts(basePlan.tvQuery, remaining(2200));
-      },
-      ...(isWorker
-        ? [
-            async () => {
-              ddgRef = await fetchDuckDuckGoInstantRef(basePlan.ddgQuery, remaining(2000));
-            },
-          ]
-        : [
-            async () => {
-              suggestedTerms = await expandQueryViaGoogleSuggest(basePlan.englishQuery, remaining(1800));
-            },
-            async () => {
-              mediumPosts = await discoverMediumGlobalPosts(basePlan.dynamicTags, basePlan.keywords, remaining(2800));
-            },
-            async () => {
-              ghRepos = await discoverGitHubStrategyRepos(basePlan.ghQuery, basePlan.keywords, remaining(2800));
-            },
-            async () => {
-              devTo = await discoverDevToArticles(basePlan.dynamicTags, basePlan.keywords, remaining(2600));
-            },
-            async () => {
-              ddgRef = await fetchDuckDuckGoInstantRef(basePlan.ddgQuery, remaining(2200));
-            },
-          ]),
-    ],
-    undefined
-  );
+  // Expand query terms dynamically via Google Suggest in parallel with initial discovery
+  const [suggestedTerms, tvIdeaCandidates, wpPosts, mediumPosts, gnews, ghRepos, devTo, tvScripts, ddgRef] =
+    await Promise.all([
+      expandQueryViaGoogleSuggest(basePlan.englishQuery, 1800),
+      discoverTradingViewIdeas(symbol, basePlan.keywords, 3000),
+      discoverWordPressGlobalPosts(basePlan.dynamicTags, basePlan.keywords, 3000),
+      discoverMediumGlobalPosts(basePlan.dynamicTags, basePlan.keywords, 2800),
+      discoverGoogleNewsGlobal(basePlan.englishQuery, basePlan.idQuery, symbol, 2800),
+      discoverGitHubStrategyRepos(basePlan.ghQuery, basePlan.keywords, 2800),
+      discoverDevToArticles(basePlan.dynamicTags, basePlan.keywords, 2600),
+      fetchTradingViewCommunityScripts(basePlan.tvQuery, 2400),
+      fetchDuckDuckGoInstantRef(basePlan.ddgQuery, 2200),
+    ]);
 
   const mergedKeywords = Array.from(new Set([...basePlan.keywords, ...suggestedTerms])).slice(0, 10);
 
   // Discover fresh domains found during live sweep
   const candidateDomains = new Set<string>();
   for (const s of [...wpPosts, ...mediumPosts, ...ghRepos]) candidateDomains.add(s.domain);
-  if (devTo) candidateDomains.add((devTo as LiveStrategySource).domain);
+  if (devTo) candidateDomains.add(devTo.domain);
   if (tvIdeaCandidates.length > 0) candidateDomains.add('tradingview.com');
-  if (ddgRef) candidateDomains.add((ddgRef as LiveStrategySource).domain);
+  if (ddgRef) candidateDomains.add(ddgRef.domain);
   for (const pub of gnews.publishers) {
     if (pub.includes('.') && !pub.includes(' ')) candidateDomains.add(pub.toLowerCase().replace(/^www\./, ''));
   }
@@ -1139,13 +1046,10 @@ export async function fetchLiveStrategyReferences(
     });
   }
 
-  // Step 2: Scrape full text of the top newly discovered TradingView live chart ideas (capped on Workers)
-  const ideaLimit = isWorker ? 1 : 2;
+  // Step 2: Scrape full text of the top newly discovered TradingView live chart ideas concurrently
   const scrapedTvIdeas = await Promise.all(
-    tvIdeaCandidates.slice(0, ideaLimit).map((cand) =>
-      Date.now() < deadlineAt - 300
-        ? scrapeExternalPage(cand.source, cand.title, cand.url, remaining(2400))
-        : Promise.resolve(null)
+    tvIdeaCandidates.slice(0, 2).map((cand) =>
+      scrapeExternalPage(cand.source, cand.title, cand.url, 2800)
     )
   );
 

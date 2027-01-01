@@ -1,7 +1,6 @@
 import { errorResponse, corsHeadersForRequest } from '../utils';
-import { Env, ExecutionContext } from '../types';
+import { Env } from '../types';
 import { generateWithXemarux } from './xemarux';
-import { generateWithZrouter, type ZrouterProgressEvent } from './zrouter';
 import {
   fetchLiveStrategyReferences,
   shouldRunLiveStrategyResearch,
@@ -11,7 +10,7 @@ import {
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
 
-export type ActiveAiProvider = 'xemarux' | 'zrouter';
+export type ActiveAiProvider = 'xemarux';
 
 export function isDegenerateAiResponse(raw: string): boolean {
   const text = (raw || '').trim();
@@ -194,22 +193,6 @@ function hasXemaruxSessionHint(req: Request): boolean {
   return Boolean(header) || /\bmfx_xrx_session=/.test(cookie);
 }
 
-function hasZrouterSessionHint(req: Request): boolean {
-  const cookie = req.headers.get('cookie') || '';
-  const header = (req.headers.get('x-zrouter-session') || '').trim();
-  return Boolean(header) || /\bmfx_zrt_session=/.test(cookie);
-}
-
-function resolveRequestedProvider(req: Request, preferredProvider?: string): ActiveAiProvider {
-  const raw = String(preferredProvider || req.headers.get('x-masterfx-ai-provider') || '')
-    .trim()
-    .toLowerCase();
-  if (raw === 'zrouter') return 'zrouter';
-  if (raw === 'xemarux') return 'xemarux';
-  if (hasZrouterSessionHint(req) && !hasXemaruxSessionHint(req)) return 'zrouter';
-  return 'xemarux';
-}
-
 export type ActiveAiSuccess = {
   ok: true;
   provider: ActiveAiProvider;
@@ -224,7 +207,6 @@ export type ActiveAiSuccess = {
   sessionToken?: string;
   setCookieHeader?: string;
   xemaruxAccount?: unknown;
-  zrouterAccount?: unknown;
 };
 
 export type ActiveAiFailure = {
@@ -242,68 +224,20 @@ export async function generateWithActiveAi(
   prompt: string,
   options: {
     env?: Env;
-    ctx?: ExecutionContext;
     preferredProvider?: string;
     xemaruxModel?: string;
-    zrouterModel?: string;
     allowProviderFallback?: boolean;
-    onProgress?: (event: import('./xemarux').XemaruxProgressEvent | ZrouterProgressEvent) => void;
+    onProgress?: (event: import('./xemarux').XemaruxProgressEvent) => void;
     signal?: AbortSignal;
   } = {}
 ): Promise<ActiveAiResult> {
-  const targetProvider = resolveRequestedProvider(req, options.preferredProvider);
   const trimmedPrompt = (prompt || '').trim();
   if (!trimmedPrompt) {
     return {
       ok: false,
-      provider: targetProvider,
+      provider: 'xemarux',
       status: 400,
       error: 'Parameter prompt diperlukan.',
-    };
-  }
-
-  if (targetProvider === 'zrouter') {
-    if (!hasZrouterSessionHint(req)) {
-      return {
-        ok: false,
-        provider: 'zrouter',
-        status: 401,
-        error: 'Belum login ZRouter. Buka Pengaturan AI lalu masukkan API key ZRouter Anda.',
-      };
-    }
-
-    const zrtModel =
-      (options.zrouterModel || req.headers.get('x-zrouter-model') || '').trim();
-    const zrtRes = await generateWithZrouter(req, trimmedPrompt, zrtModel, {
-      env: options.env,
-      ctx: options.ctx,
-      onProgress: options.onProgress,
-      signal: options.signal,
-    });
-    if (zrtRes.ok) {
-      return {
-        ok: true,
-        provider: 'zrouter',
-        text: zrtRes.text,
-        model: zrtRes.model,
-        modelName: zrtRes.modelName,
-        elapsedMs: zrtRes.elapsedMs,
-        ttfbMs: zrtRes.ttfbMs,
-        fallbackFrom: zrtRes.fallbackFrom,
-        promptTokens: zrtRes.promptTokens,
-        completionTokens: zrtRes.completionTokens,
-        sessionToken: zrtRes.sessionToken || undefined,
-        setCookieHeader: zrtRes.setCookieHeader,
-        zrouterAccount: zrtRes.account,
-      };
-    }
-    const fail = zrtRes as { ok: false; status: number; error: string; setCookieHeader?: string };
-    return {
-      ok: false,
-      provider: 'zrouter',
-      status: fail.status,
-      error: fail.error,
-      setCookieHeader: fail.setCookieHeader,
     };
   }
 
@@ -320,7 +254,6 @@ export async function generateWithActiveAi(
     (options.xemaruxModel || req.headers.get('x-xemarux-model') || '').trim();
   const xrxRes = await generateWithXemarux(req, trimmedPrompt, xrxModel, {
     env: options.env,
-    ctx: options.ctx,
     onProgress: options.onProgress,
     signal: options.signal,
   });
@@ -385,21 +318,13 @@ function buildLiveResearchMeta(liveResearch: LiveStrategyResearchResult | null) 
   };
 }
 
-export async function handleAiChat(
-  req: Request,
-  url: URL,
-  env?: Env,
-  ctx?: ExecutionContext
-): Promise<Response> {
+export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<Response> {
   try {
     let prompt = '';
     let userMessage = '';
     let symbol = '';
     let analysisType = '';
     let requestedXemaruxModelParam = '';
-    let requestedZrouterModelParam = '';
-    let requestedProviderParam = '';
-    let skipLiveResearch = false;
     let wantStream = (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream');
 
     if (req.method === 'POST') {
@@ -409,13 +334,8 @@ export async function handleAiChat(
         userMessage = typeof body?.userMessage === 'string' ? body.userMessage.trim() : '';
         symbol = typeof body?.symbol === 'string' ? body.symbol : '';
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
-        requestedProviderParam =
-          typeof body?.aiProvider === 'string' ? body.aiProvider.trim() : '';
         requestedXemaruxModelParam =
           typeof body?.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
-        requestedZrouterModelParam =
-          typeof body?.zrouterModel === 'string' ? body.zrouterModel.trim() : '';
-        if (body?.skipLiveResearch === true) skipLiveResearch = true;
         if (body?.stream === true) wantStream = true;
       } catch {
         // Fallback to query params
@@ -427,13 +347,7 @@ export async function handleAiChat(
       userMessage = url.searchParams.get('userMessage') || userMessage;
       symbol = url.searchParams.get('symbol') || symbol;
       analysisType = url.searchParams.get('analysisType') || analysisType;
-      requestedProviderParam = url.searchParams.get('aiProvider') || requestedProviderParam;
-      requestedXemaruxModelParam = url.searchParams.get('xemaruxModel') || requestedXemaruxModelParam;
-      requestedZrouterModelParam = url.searchParams.get('zrouterModel') || requestedZrouterModelParam;
     }
-
-    const activeProvider = resolveRequestedProvider(req, requestedProviderParam);
-    const activeProviderLabel = activeProvider === 'zrouter' ? 'ZRouter' : 'XemaruX';
 
     if (!prompt || typeof prompt !== 'string' || prompt.trim().length === 0) {
       return errorResponse('Parameter prompt diperlukan', 400);
@@ -447,17 +361,10 @@ export async function handleAiChat(
       const onReqAbort = () => abortCtrl.abort();
       req.signal?.addEventListener('abort', onReqAbort, { once: true });
       let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
-      let safetyTimer: ReturnType<typeof setTimeout> | null = null;
       const clearKeepAlive = () => {
         if (keepAliveTimer) {
           clearInterval(keepAliveTimer);
           keepAliveTimer = null;
-        }
-      };
-      const clearSafetyTimer = () => {
-        if (safetyTimer) {
-          clearTimeout(safetyTimer);
-          safetyTimer = null;
         }
       };
 
@@ -475,14 +382,12 @@ export async function handleAiChat(
             } catch {
               closed = true;
               clearKeepAlive();
-              clearSafetyTimer();
             }
           };
           const closeStream = () => {
             if (closed) return;
             closed = true;
             clearKeepAlive();
-            clearSafetyTimer();
             req.signal?.removeEventListener('abort', onReqAbort);
             try {
               controller.close();
@@ -501,40 +406,13 @@ export async function handleAiChat(
             } catch {
               closed = true;
               clearKeepAlive();
-              clearSafetyTimer();
             }
-          }, 2_500);
-
-          safetyTimer = setTimeout(() => {
-            if (closed || terminalSent) return;
-            sendEvent('error', {
-              status: 'error',
-              httpStatus: 504,
-              provider: activeProvider,
-              message: `Permintaan ke ${activeProviderLabel} melebihi batas waktu (105 dtk). Silakan coba lagi atau ganti model.`,
-            });
-            abortCtrl.abort();
-            closeStream();
-          }, 105_000);
+          }, 10_000);
 
           (async () => {
             try {
-              // Flush immediate comment + trace frame so edge proxies & mobile networks keep SSE open
-              try {
-                controller.enqueue(sseEncoder.encode(': connected\n\n'));
-              } catch {
-                // ignore
-              }
-              sendEvent('trace', {
-                stage: 'DISPATCH',
-                level: 'info',
-                replaceKey: 'server-dispatch',
-                message: `Menghubungi gateway ${activeProviderLabel}...`,
-                detail: 'Menyiapkan koneksi streaming real-time',
-              });
-
               let liveResearch: LiveStrategyResearchResult | null = null;
-              if (!skipLiveResearch && shouldRunLiveStrategyResearch(researchTarget)) {
+              if (shouldRunLiveStrategyResearch(researchTarget)) {
                 sendEvent('trace', {
                   stage: 'WEB',
                   level: 'info',
@@ -596,7 +474,6 @@ export async function handleAiChat(
               }
 
               if (abortCtrl.signal.aborted) {
-                clearSafetyTimer();
                 closeStream();
                 return;
               }
@@ -608,10 +485,8 @@ export async function handleAiChat(
 
               const aiRes = await generateWithActiveAi(req, effectivePrompt, {
                 env,
-                ctx,
-                preferredProvider: activeProvider,
+                preferredProvider: 'xemarux',
                 xemaruxModel: requestedXemaruxModelParam,
-                zrouterModel: requestedZrouterModelParam,
                 signal: abortCtrl.signal,
                 onProgress: (ev) => {
                   try {
@@ -621,7 +496,6 @@ export async function handleAiChat(
                   }
                 },
               });
-              clearSafetyTimer();
 
               if (!aiRes.ok) {
                 const fail = aiRes as ActiveAiFailure;
@@ -635,14 +509,13 @@ export async function handleAiChat(
                 return;
               }
 
-              const resLabel = aiRes.provider === 'zrouter' ? 'ZRouter' : 'XemaruX';
               const cleaned = cleanAiResponseText(aiRes.text) || aiRes.text.trim();
               if (isDegenerateAiResponse(cleaned)) {
                 sendEvent('error', {
                   status: 'error',
                   httpStatus: 502,
-                  provider: aiRes.provider,
-                  message: `Respons ${resLabel} AI terlalu singkat. Silakan coba lagi.`,
+                  provider: 'xemarux',
+                  message: 'Respons XemaruX AI terlalu singkat. Silakan coba lagi.',
                 });
                 closeStream();
                 return;
@@ -651,8 +524,8 @@ export async function handleAiChat(
               const liveResearchMeta = buildLiveResearchMeta(liveResearch);
               sendEvent('final', {
                 status: true,
-                engine: aiRes.provider,
-                provider: aiRes.provider,
+                engine: 'xemarux',
+                provider: 'xemarux',
                 service: `Mentor Trading MasterFX (${aiRes.modelName})`,
                 model: aiRes.model,
                 modelName: aiRes.modelName,
@@ -667,35 +540,26 @@ export async function handleAiChat(
                 symbol,
                 analysisType,
                 timestamp: new Date().toISOString(),
-                ...(aiRes.provider === 'zrouter'
-                  ? {
-                      zrouterAccount: aiRes.zrouterAccount,
-                      ...(aiRes.sessionToken ? { zrouterSessionToken: aiRes.sessionToken } : {}),
-                    }
-                  : {
-                      xemaruxAccount: aiRes.xemaruxAccount,
-                      ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
-                    }),
+                xemaruxAccount: aiRes.xemaruxAccount,
                 ...(liveResearchMeta ? { liveResearch: liveResearchMeta } : {}),
+                ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
               });
               closeStream();
             } catch (err: any) {
-              clearSafetyTimer();
               sendEvent('error', {
                 status: 'error',
                 httpStatus: 500,
-                provider: activeProvider,
+                provider: 'xemarux',
                 message: `Error komunikasi AI: ${err?.message || 'Koneksi gagal'}`,
               });
               closeStream();
             } finally {
-              clearSafetyTimer();
               if (!closed && !terminalSent && !abortCtrl.signal.aborted) {
                 sendEvent('error', {
                   status: 'error',
                   httpStatus: 502,
-                  provider: activeProvider,
-                  message: `Koneksi streaming selesai tanpa respons akhir dari ${activeProviderLabel}.`,
+                  provider: 'xemarux',
+                  message: 'Koneksi streaming selesai tanpa respons akhir dari XemaruX.',
                 });
               }
               closeStream();
@@ -704,7 +568,6 @@ export async function handleAiChat(
         },
         cancel() {
           clearKeepAlive();
-          clearSafetyTimer();
           abortCtrl.abort();
           req.signal?.removeEventListener('abort', onReqAbort);
         },
@@ -723,7 +586,7 @@ export async function handleAiChat(
 
     // Standard JSON mode (backward compatible)
     let liveResearch: LiveStrategyResearchResult | null = null;
-    if (!skipLiveResearch && shouldRunLiveStrategyResearch(researchTarget)) {
+    if (shouldRunLiveStrategyResearch(researchTarget)) {
       try {
         liveResearch = await fetchLiveStrategyReferences(researchTarget, symbol || undefined);
       } catch {
@@ -738,10 +601,8 @@ export async function handleAiChat(
 
     const aiRes = await generateWithActiveAi(req, effectivePrompt, {
       env,
-      ctx,
-      preferredProvider: activeProvider,
+      preferredProvider: 'xemarux',
       xemaruxModel: requestedXemaruxModelParam,
-      zrouterModel: requestedZrouterModelParam,
     });
 
     if (!aiRes.ok) {
@@ -761,10 +622,9 @@ export async function handleAiChat(
       );
     }
 
-    const resLabel = aiRes.provider === 'zrouter' ? 'ZRouter' : 'XemaruX';
     const cleaned = cleanAiResponseText(aiRes.text) || aiRes.text.trim();
     if (isDegenerateAiResponse(cleaned)) {
-      return errorResponse(`Respons ${resLabel} AI terlalu singkat. Silakan coba lagi.`, 502);
+      return errorResponse('Respons XemaruX AI terlalu singkat. Silakan coba lagi.', 502);
     }
 
     const okHeaders: Record<string, string> = aiRes.setCookieHeader
@@ -774,8 +634,8 @@ export async function handleAiChat(
 
     const payload: Record<string, unknown> = {
       status: true,
-      engine: aiRes.provider,
-      provider: aiRes.provider,
+      engine: 'xemarux',
+      provider: 'xemarux',
       service: `Mentor Trading MasterFX (${aiRes.modelName})`,
       model: aiRes.model,
       modelName: aiRes.modelName,
@@ -790,16 +650,9 @@ export async function handleAiChat(
       symbol,
       analysisType,
       timestamp: new Date().toISOString(),
-      ...(aiRes.provider === 'zrouter'
-        ? {
-            zrouterAccount: aiRes.zrouterAccount,
-            ...(aiRes.sessionToken ? { zrouterSessionToken: aiRes.sessionToken } : {}),
-          }
-        : {
-            xemaruxAccount: aiRes.xemaruxAccount,
-            ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
-          }),
+      xemaruxAccount: aiRes.xemaruxAccount,
       ...(liveResearchMeta ? { liveResearch: liveResearchMeta } : {}),
+      ...(aiRes.sessionToken ? { xemaruxSessionToken: aiRes.sessionToken } : {}),
     };
 
     return new Response(JSON.stringify(payload), {

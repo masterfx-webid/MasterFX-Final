@@ -39,9 +39,6 @@ import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
   XemaruxAccountInfo,
-  ZrouterAccountInfo,
-  ZROUTER_DEFAULT_MODEL,
-  XEMARUX_DEFAULT_MODEL,
 } from './aiConfigService';
 import {
   buildAiChartDrawPromptInstruction,
@@ -203,7 +200,7 @@ export function humanTf(tfStr?: string, defaultGranularity?: number): string {
 
 export interface AiChatResponse {
   status: boolean;
-  engine?: 'xemarux' | 'zrouter';
+  engine?: 'xemarux';
   provider: string;
   service?: string;
   model?: string;
@@ -220,7 +217,6 @@ export interface AiChatResponse {
   fallbackFrom?: string;
   fromCache?: boolean;
   xemaruxAccount?: XemaruxAccountInfo | null;
-  zrouterAccount?: ZrouterAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
 }
 
@@ -3022,22 +3018,16 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     }
 
     let currentCfg = aiConfigService.getState();
-    const activeProvider: 'xemarux' | 'zrouter' =
-      currentCfg.provider === 'zrouter' ? 'zrouter' : 'xemarux';
-    const isZrouter = activeProvider === 'zrouter';
-    const providerLabel = isZrouter ? 'ZRouter' : 'XemaruX';
+    const activeProvider = 'xemarux' as const;
 
     // Ensure session state is restored before failing, respecting abort signal
-    if (isZrouter ? !currentCfg.zrouterConnected : !currentCfg.xemaruxConnected) {
+    if (!currentCfg.xemaruxConnected) {
       emit({
         stage: 'SESSION',
         level: 'info',
-        message: `Memverifikasi sesi ${providerLabel}...`,
+        message: 'Memverifikasi sesi XemaruX...',
       });
-      await raceWithAbort(
-        isZrouter ? aiConfigService.restoreZrouterSession() : aiConfigService.restoreXemaruxSession(),
-        signal
-      );
+      await raceWithAbort(aiConfigService.restoreXemaruxSession(), signal);
       currentCfg = aiConfigService.getState();
     }
 
@@ -3045,15 +3035,13 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       throw createAbortError();
     }
 
-    if (isZrouter ? !currentCfg.zrouterConnected : !currentCfg.xemaruxConnected) {
+    if (!currentCfg.xemaruxConnected) {
       throw new Error(
-        `Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key ${providerLabel} Anda.`
+        'Belum ada AI yang terhubung. Buka Pengaturan AI lalu masukkan API key XemaruX Anda.'
       );
     }
 
-    const selectedModel = isZrouter
-      ? (currentCfg.zrouterModel || '').trim() || ZROUTER_DEFAULT_MODEL
-      : (currentCfg.xemaruxModel || '').trim() || XEMARUX_DEFAULT_MODEL;
+    const selectedModel = (currentCfg.xemaruxModel || '').trim() || 'claude-sonnet-4.5';
     const existingCount = Array.isArray(context.existingDrawings) ? context.existingDrawings.length : 0;
     const isFollowUpChartAction =
       isExplicitChartEditRequest(userMessage) ||
@@ -3099,6 +3087,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       throw createAbortError();
     }
 
+    const providerLabel = 'XemaruX';
     const controller = new AbortController();
     const onParentAbort = () => controller.abort();
     if (signal) {
@@ -3131,8 +3120,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           userMessage: userMessage.trim(),
           analysisType: activeProvider,
           aiProvider: activeProvider,
-          xemaruxModel: isZrouter ? currentCfg.xemaruxModel : selectedModel,
-          zrouterModel: isZrouter ? selectedModel : currentCfg.zrouterModel,
+          xemaruxModel: selectedModel,
           stream: true,
         }),
         signal: controller.signal,
@@ -3198,72 +3186,28 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           }
         };
 
-        const readChunkWithIdleTimeout = async (timeoutMs: number) => {
-          let idleTimer: ReturnType<typeof setTimeout> | null = null;
-          try {
-            return await Promise.race([
-              reader.read(),
-              new Promise<ReadableStreamReadResult<Uint8Array>>((_resolve, reject) => {
-                idleTimer = setTimeout(() => {
-                  const err = new Error(`Koneksi stream tidak mengirim data selama ${Math.round(timeoutMs / 1000)} detik.`);
-                  err.name = 'ClientIdleTimeoutError';
-                  reject(err);
-                }, timeoutMs);
-              }),
-            ]);
-          } finally {
-            if (idleTimer) clearTimeout(idleTimer);
-          }
-        };
-
-        const streamDeadlineAt = Date.now() + 120_000;
         try {
           while (true) {
-            const remainingMs = streamDeadlineAt - Date.now();
-            if (remainingMs <= 0) {
-              seenError = true;
-              streamErrStatus = 504;
-              streamErrMessage = `Permintaan ke ${providerLabel} melebihi batas waktu (120 dtk). Silakan coba model lain.`;
-              break;
-            }
-            const { done, value } = await readChunkWithIdleTimeout(Math.min(35_000, remainingMs));
+            const { done, value } = await reader.read();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
             const parts = buffer.split(/\r?\n\r?\n/);
             buffer = parts.pop() || '';
             for (const part of parts) {
               if (part.trim()) handleFrame(part);
-              if (seenFinal || seenError) break;
-            }
-            if (seenFinal || seenError) {
-              try {
-                await reader.cancel();
-              } catch {
-                // ignore
-              }
-              break;
             }
           }
-          if (!seenFinal && !seenError) {
-            buffer += decoder.decode();
-            if (buffer.trim()) {
-              for (const part of buffer.split(/\r?\n\r?\n/)) {
-                if (part.trim()) handleFrame(part);
-                if (seenFinal || seenError) break;
-              }
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            for (const part of buffer.split(/\r?\n\r?\n/)) {
+              if (part.trim()) handleFrame(part);
             }
           }
         } catch (readErr: any) {
-          if (signal?.aborted) {
+          if (controller.signal.aborted || readErr?.name === 'AbortError') {
             throw createAbortError();
           }
-          if (readErr?.name === 'ClientIdleTimeoutError') {
-            sseClosedPrematurely = true;
-          } else if (controller.signal.aborted || readErr?.name === 'AbortError') {
-            throw createAbortError();
-          } else {
-            sseClosedPrematurely = true;
-          }
+          sseClosedPrematurely = true;
         } finally {
           try {
             reader.releaseLock();
@@ -3274,11 +3218,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
         if ((seenError || streamErrMessage) && data?.status !== true) {
           if (streamErrStatus === 401) {
-            if (isZrouter) {
-              void aiConfigService.refreshZrouterStatus();
-            } else {
-              void aiConfigService.refreshXemaruxStatus();
-            }
+            void aiConfigService.refreshXemaruxStatus();
           }
           throw new Error(
             streamErrMessage ||
@@ -3290,259 +3230,53 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           sseClosedPrematurely = true;
         }
       } else {
-        const rawErrText = await resp.text().catch(() => '');
-        try {
-          data = rawErrText ? JSON.parse(rawErrText) : {};
-        } catch {
-          const isHtml = /<html|<body|<!doctype/i.test(rawErrText);
-          data =
-            !resp.ok && !isHtml && rawErrText.trim()
-              ? { error: rawErrText.trim().slice(0, 180) }
-              : !resp.ok && resp.status === 503
-                ? { error: `Server gateway sedang sibuk atau membatasi koneksi sementara (HTTP 503). Silakan coba lagi.` }
-                : {};
-        }
+        data = await resp.json().catch(() => ({}));
       }
 
-      // Auto-recover seamlessly if a reverse proxy/browser dropped or stalled the SSE stream before final payload
-      // Retry via SSE first (keeps keepalive bytes flowing on slow reasoning models) and skip repeating web research
+      // Auto-recover seamlessly if a reverse proxy/browser dropped the SSE stream with HTTP 200 before final payload
       if (sseClosedPrematurely && !controller.signal.aborted) {
         emit({
           stage: 'RETRY',
           level: 'warn',
-          message: 'Stream terputus sebelum selesai, menghubungkan ulang...',
-          detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel}) tanpa ganti model`,
+          message: 'Stream terputus sebelum selesai, beralih ke mode JSON...',
+          detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel})`,
           meta: {
             provider: activeProvider,
             model: selectedModel,
           },
         });
-        const sseRetryCtrl = new AbortController();
-        const sseRetryDeadlineAt = Date.now() + 75_000;
-        const onSseRetryParentAbort = () => sseRetryCtrl.abort();
-        controller.signal.addEventListener('abort', onSseRetryParentAbort, { once: true });
-        let sseRetrySucceeded = false;
-        try {
-          const retrySseResp = await fetch('/api/ai/chat', {
-            method: 'POST',
-            headers: aiConfigService.getRequestHeaders({
-              'X-MasterFX-AI-Provider': activeProvider,
-              Accept: 'text/event-stream, application/json',
-            }),
-            credentials: 'include',
-            body: JSON.stringify({
-              prompt,
-              symbol: symCode,
-              userMessage: userMessage.trim(),
-              analysisType: activeProvider,
-              aiProvider: activeProvider,
-              xemaruxModel: isZrouter ? currentCfg.xemaruxModel : selectedModel,
-              zrouterModel: isZrouter ? selectedModel : currentCfg.zrouterModel,
-              stream: true,
-              skipLiveResearch: true,
-            }),
-            signal: sseRetryCtrl.signal,
-          });
-          const retryCt = (retrySseResp.headers.get('content-type') || '').toLowerCase();
-          if (retrySseResp.ok && retryCt.includes('text/event-stream') && retrySseResp.body) {
-            const retryReader = retrySseResp.body.getReader();
-            const retryDecoder = new TextDecoder('utf-8');
-            let retryBuf = '';
-            let rFinal = false;
-            let rError = false;
-            let rErrMsg = '';
-            let rErrStatus = 502;
-            const handleRetryFrame = (rawFrame: string) => {
-              const lines = rawFrame.split(/\r?\n/);
-              let evName = 'message';
-              const dLines: string[] = [];
-              for (const ln of lines) {
-                if (!ln || ln.startsWith(':')) continue;
-                if (ln.startsWith('event:')) evName = ln.slice(6).trim();
-                else if (ln.startsWith('data:')) dLines.push(ln.slice(5).trim());
-              }
-              if (dLines.length === 0) return;
-              const pStr = dLines.join('\n');
-              if (!pStr || pStr === '[DONE]') return;
-              let pObj: any;
-              try {
-                pObj = JSON.parse(pStr);
-              } catch {
-                return;
-              }
-              if (evName === 'trace') {
-                streamedTraceSeen = true;
-                if (pObj?.stage && pObj?.message) {
-                  emit({
-                    stage: pObj.stage,
-                    level: pObj.level || 'info',
-                    message: String(pObj.message),
-                    detail: typeof pObj.detail === 'string' ? pObj.detail : undefined,
-                    ...(typeof pObj.replaceKey === 'string' ? { replaceKey: pObj.replaceKey } : {}),
-                    ...(pObj.meta ? { meta: pObj.meta } : {}),
-                  });
-                }
-              } else if (evName === 'final' || (evName === 'message' && pObj?.status === true && typeof pObj?.response === 'string')) {
-                rFinal = true;
-                data = pObj;
-              } else if (evName === 'error' || (evName === 'message' && pObj?.status === 'error')) {
-                rError = true;
-                rErrStatus = Number(pObj?.httpStatus) || 502;
-                rErrMsg = String(pObj?.message || pObj?.error || '');
-              }
-            };
-            try {
-              while (true) {
-                const rem = sseRetryDeadlineAt - Date.now();
-                if (rem <= 0) break;
-                let idleT: ReturnType<typeof setTimeout> | null = null;
-                let readRes: ReadableStreamReadResult<Uint8Array>;
-                try {
-                  readRes = await Promise.race([
-                    retryReader.read(),
-                    new Promise<ReadableStreamReadResult<Uint8Array>>((_res, rej) => {
-                      idleT = setTimeout(() => rej(new Error('retry-idle-timeout')), Math.min(35_000, rem));
-                    }),
-                  ]);
-                } finally {
-                  if (idleT) clearTimeout(idleT);
-                }
-                if (readRes.done) break;
-                retryBuf += retryDecoder.decode(readRes.value, { stream: true });
-                const parts = retryBuf.split(/\r?\n\r?\n/);
-                retryBuf = parts.pop() || '';
-                for (const part of parts) {
-                  if (part.trim()) handleRetryFrame(part);
-                  if (rFinal || rError) break;
-                }
-                if (rFinal || rError) {
-                  await retryReader.cancel().catch(() => {});
-                  break;
-                }
-              }
-            } finally {
-              try {
-                retryReader.releaseLock();
-              } catch {
-                // ignore
-              }
-            }
-            if (rFinal && data?.status === true) {
-              effectiveOk = true;
-              effectiveStatus = 200;
-              sseRetrySucceeded = true;
-            } else if (rError) {
-              effectiveOk = false;
-              effectiveStatus = rErrStatus;
-              data = { error: rErrMsg || `${providerLabel} AI gagal merespons (HTTP ${rErrStatus}).` };
-              sseRetrySucceeded = true;
-            }
-          } else if (!retrySseResp.ok) {
-            effectiveStatus = retrySseResp.status;
-            effectiveOk = false;
-            const rRaw = await retrySseResp.text().catch(() => '');
-            try {
-              data = rRaw ? JSON.parse(rRaw) : {};
-            } catch {
-              const isHtml = /<html|<body|<!doctype/i.test(rRaw);
-              data = !isHtml && rRaw.trim()
-                ? { error: rRaw.trim().slice(0, 180) }
-                : retrySseResp.status === 503
-                  ? { error: `Server gateway sedang sibuk atau membatasi koneksi sementara (HTTP 503). Silakan coba lagi.` }
-                  : {};
-            }
-            if (retrySseResp.status === 401 || retrySseResp.status === 402) {
-              sseRetrySucceeded = true;
-            }
-          }
-        } catch {
-          if (signal?.aborted) throw createAbortError();
-        } finally {
-          controller.signal.removeEventListener('abort', onSseRetryParentAbort);
-        }
-
-        if (!sseRetrySucceeded && !controller.signal.aborted) {
-          emit({
-            stage: 'RETRY',
-            level: 'warn',
-            message: 'Stream terputus sebelum selesai, beralih ke mode JSON...',
-            detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel})`,
-            meta: {
-              provider: activeProvider,
-              model: selectedModel,
-            },
-          });
-          const retryCtrl = new AbortController();
-          const retryTimer = setTimeout(() => retryCtrl.abort(), 50_000);
-          const onRetryParentAbort = () => retryCtrl.abort();
-          controller.signal.addEventListener('abort', onRetryParentAbort, { once: true });
-          try {
-            const jsonResp = await fetch('/api/ai/chat', {
-              method: 'POST',
-              headers: aiConfigService.getRequestHeaders({
-                'X-MasterFX-AI-Provider': activeProvider,
-                Accept: 'application/json',
-              }),
-              credentials: 'include',
-              body: JSON.stringify({
-                prompt,
-                symbol: symCode,
-                userMessage: userMessage.trim(),
-                analysisType: activeProvider,
-                aiProvider: activeProvider,
-                xemaruxModel: isZrouter ? currentCfg.xemaruxModel : selectedModel,
-                zrouterModel: isZrouter ? selectedModel : currentCfg.zrouterModel,
-                stream: false,
-                skipLiveResearch: true,
-              }),
-              signal: retryCtrl.signal,
-            });
-            effectiveStatus = jsonResp.status;
-            effectiveOk = jsonResp.ok;
-            const retryRawText = await jsonResp.text().catch(() => '');
-            try {
-              data = retryRawText ? JSON.parse(retryRawText) : {};
-            } catch {
-              const isHtml = /<html|<body|<!doctype/i.test(retryRawText);
-              data =
-                !jsonResp.ok && !isHtml && retryRawText.trim()
-                  ? { error: retryRawText.trim().slice(0, 180) }
-                  : !jsonResp.ok && jsonResp.status === 503
-                    ? { error: `Server gateway sedang sibuk atau membatasi koneksi sementara (HTTP 503). Silakan coba lagi.` }
-                    : {};
-            }
-          } catch (retryErr: any) {
-            if (signal?.aborted) throw createAbortError();
-            effectiveOk = false;
-            effectiveStatus = retryErr?.name === 'AbortError' ? 504 : 502;
-            data = {
-              error:
-                retryErr?.name === 'AbortError'
-                  ? `Permintaan ke ${providerLabel} timeout (50 dtk). Silakan coba lagi atau ganti model.`
-                  : `Koneksi ke ${providerLabel} gagal.`,
-            };
-          } finally {
-            clearTimeout(retryTimer);
-            controller.signal.removeEventListener('abort', onRetryParentAbort);
-          }
-        }
+        const jsonResp = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders({
+            'X-MasterFX-AI-Provider': activeProvider,
+            Accept: 'application/json',
+          }),
+          credentials: 'include',
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: activeProvider,
+            aiProvider: activeProvider,
+            xemaruxModel: selectedModel,
+            stream: false,
+          }),
+          signal: controller.signal,
+        });
+        effectiveStatus = jsonResp.status;
+        effectiveOk = jsonResp.ok;
+        data = await jsonResp.json().catch(() => ({}));
       }
 
       if (!effectiveOk || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {
         if (effectiveStatus === 401) {
-          if (isZrouter) {
-            void aiConfigService.refreshZrouterStatus();
-          } else {
-            void aiConfigService.refreshXemaruxStatus();
-          }
+          void aiConfigService.refreshXemaruxStatus();
         }
         throw new Error(
           data?.error ||
             data?.message ||
             (effectiveStatus === 402
-              ? isZrouter
-                ? 'Saldo PAYG / kuota Token Plan ZRouter habis. Silakan top up di zrouter.dev.'
-                : 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
+              ? 'Saldo / kuota XemaruX habis. Silakan top up di xemarux.com.'
               : effectiveStatus === 401
                 ? `API key atau sesi ${providerLabel} tidak valid. Silakan login ulang di Pengaturan AI.`
                 : sseClosedPrematurely
@@ -3647,42 +3381,23 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         throw new Error(`Respon ${providerLabel} AI tidak valid atau terlalu singkat.`);
       }
 
-      const resolvedProvider: 'xemarux' | 'zrouter' =
-        data?.provider === 'zrouter' || isZrouter ? 'zrouter' : 'xemarux';
-      let xemaruxAccount: XemaruxAccountInfo | null = null;
-      let zrouterAccount: ZrouterAccountInfo | null = null;
-
-      if (resolvedProvider === 'zrouter') {
-        aiConfigService.applyZrouterSessionToken(data?.zrouterSessionToken);
-        aiConfigService.recordZrouterCompletionMetadata({
-          model: resolvedModel,
-          latencyMs,
-          switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
-        });
-        zrouterAccount = data?.zrouterAccount || null;
-        if (zrouterAccount) {
-          aiConfigService.applyZrouterAccount(zrouterAccount);
-        }
-        void aiConfigService.refreshZrouterStatus();
-      } else {
-        aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
-        aiConfigService.recordXemaruxCompletionMetadata({
-          model: resolvedModel,
-          latencyMs,
-          switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
-        });
-        xemaruxAccount = data?.xemaruxAccount || null;
-        if (xemaruxAccount) {
-          aiConfigService.applyXemaruxAccount(xemaruxAccount);
-        }
-        // Always refresh live account usage in background without delaying chart drawing
-        void aiConfigService.refreshXemaruxStatus();
+      aiConfigService.applyXemaruxSessionToken(data?.xemaruxSessionToken);
+      aiConfigService.recordXemaruxCompletionMetadata({
+        model: resolvedModel,
+        latencyMs,
+        switchToModel: Boolean(data.fallbackFrom && resolvedModel !== selectedModel),
+      });
+      const account: XemaruxAccountInfo | null = data?.xemaruxAccount || null;
+      if (account) {
+        aiConfigService.applyXemaruxAccount(account);
       }
+      // Always refresh live account usage in background without delaying chart drawing
+      void aiConfigService.refreshXemaruxStatus();
 
-      const aiSuccess: AiChatResponse = {
+      const xrxSuccess: AiChatResponse = {
         status: true,
-        engine: resolvedProvider,
-        provider: resolvedProvider,
+        engine: 'xemarux',
+        provider: 'xemarux',
         service: data.service || `Mentor Trading MasterFX (${data.modelName || resolvedModel})`,
         model: resolvedModel,
         modelName: data.modelName || resolvedModel,
@@ -3693,11 +3408,11 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         usage: { promptTokens, completionTokens },
         fallbackFrom: data.fallbackFrom ? String(data.fallbackFrom) : undefined,
         fromCache: false,
-        ...(resolvedProvider === 'zrouter' ? { zrouterAccount } : { xemaruxAccount }),
+        xemaruxAccount: account,
         chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
       };
-      aiResponseCache.set(cacheKey, { data: aiSuccess, time: Date.now() });
-      return aiSuccess;
+      aiResponseCache.set(cacheKey, { data: xrxSuccess, time: Date.now() });
+      return xrxSuccess;
     } finally {
       if (signal) {
         signal.removeEventListener('abort', onParentAbort);
