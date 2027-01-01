@@ -325,7 +325,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     let symbol = '';
     let analysisType = '';
     let requestedXemaruxModelParam = '';
-    let skipWebResearch = false;
     let wantStream = (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream');
 
     if (req.method === 'POST') {
@@ -337,7 +336,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
         requestedXemaruxModelParam =
           typeof body?.xemaruxModel === 'string' ? body.xemaruxModel.trim() : '';
-        if (body?.skipWebResearch === true) skipWebResearch = true;
         if (body?.stream === true) wantStream = true;
       } catch {
         // Fallback to query params
@@ -354,25 +352,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     if (!prompt || typeof prompt !== 'string' || prompt.trim().length === 0) {
       return errorResponse('Parameter prompt diperlukan', 400);
     }
-
-    const fetchLiveResearchBounded = async (
-      query: string,
-      sym: string | undefined,
-      onProg?: (p: { phase: string; message: string; detail?: string }) => void,
-      maxMs = 3800
-    ): Promise<LiveStrategyResearchResult | null> => {
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      try {
-        return await Promise.race([
-          fetchLiveStrategyReferences(query, sym, onProg).catch(() => null),
-          new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), maxMs);
-          }),
-        ]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-    };
 
     const researchTarget = userMessage || prompt.slice(0, 400);
 
@@ -417,12 +396,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
             }
           };
 
-          try {
-            controller.enqueue(sseEncoder.encode(': connected\n\n'));
-          } catch {
-            // ignore
-          }
-
           keepAliveTimer = setInterval(() => {
             if (closed) {
               clearKeepAlive();
@@ -434,12 +407,12 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
               closed = true;
               clearKeepAlive();
             }
-          }, 5_000);
+          }, 10_000);
 
           (async () => {
             try {
               let liveResearch: LiveStrategyResearchResult | null = null;
-              if (!skipWebResearch && shouldRunLiveStrategyResearch(researchTarget)) {
+              if (shouldRunLiveStrategyResearch(researchTarget)) {
                 sendEvent('trace', {
                   stage: 'WEB',
                   level: 'info',
@@ -447,25 +420,28 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   message: 'Mencari sumber web baru secara live...',
                   detail: 'Memindai halaman publik, ide chart, blog independen & repositori strategi',
                 });
-                liveResearch = await fetchLiveResearchBounded(
-                  researchTarget,
-                  symbol || undefined,
-                  (prog) => {
-                    if (prog.phase === 'done') return;
-                    try {
-                      sendEvent('trace', {
-                        stage: 'WEB',
-                        level: 'info',
-                        replaceKey: 'live-web-research',
-                        message: prog.message,
-                        detail: prog.detail,
-                      });
-                    } catch {
-                      // never break live search on trace emit failure
+                try {
+                  liveResearch = await fetchLiveStrategyReferences(
+                    researchTarget,
+                    symbol || undefined,
+                    (prog) => {
+                      if (prog.phase === 'done') return;
+                      try {
+                        sendEvent('trace', {
+                          stage: 'WEB',
+                          level: 'info',
+                          replaceKey: 'live-web-research',
+                          message: prog.message,
+                          detail: prog.detail,
+                        });
+                      } catch {
+                        // never break live search on trace emit failure
+                      }
                     }
-                  },
-                  3800
-                );
+                  );
+                } catch {
+                  liveResearch = null;
+                }
                 if (liveResearch && liveResearch.sources.length > 0) {
                   const domainsText = liveResearch.domains.join(', ');
                   const fullCount = liveResearch.sources.filter((s) => s.scrapedFullPage).length;
@@ -610,13 +586,12 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     // Standard JSON mode (backward compatible)
     let liveResearch: LiveStrategyResearchResult | null = null;
-    if (!skipWebResearch && shouldRunLiveStrategyResearch(researchTarget)) {
-      liveResearch = await fetchLiveResearchBounded(
-        researchTarget,
-        symbol || undefined,
-        undefined,
-        3500
-      );
+    if (shouldRunLiveStrategyResearch(researchTarget)) {
+      try {
+        liveResearch = await fetchLiveStrategyReferences(researchTarget, symbol || undefined);
+      } catch {
+        liveResearch = null;
+      }
     }
 
     const effectivePrompt =

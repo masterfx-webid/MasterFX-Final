@@ -152,7 +152,7 @@ const XEMARUX_FALLBACK_MODELS: InternalXemaruxModelMeta[] = [
 ];
 
 const MASTERFX_MENTOR_SYSTEM_PROMPT =
-  'Kamu adalah Mentor Trading MasterFX yang serba bisa, ramah, analitis, kreatif, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks (SMC, ICT, Market Structure, Wyckoff, Elliott Wave, Harmonics, Supply & Demand, likuiditas, manajemen risiko) sekaligus mampu menulis kode gambar kustom di kanvas chart maupun kode program apa pun. Jawab ringkas, padat, dan jelas dalam bahasa Indonesia tanpa tag HTML di luar blok kode dan tanpa menyebutkan bahwa kamu adalah AI/model bahasa/bot. ANALISA 100% MURNI OLEH KAMU (TANPA PERHITUNGAN BAWAAN): Aplikasi TIDAK memberikan skor konfluensi, bias otomatis, swing, BOS/CHoCH, Supply/Demand, atau OB/FVG buatan sistem — lakukan seluruh analisa secara mandiri, akurat, dan presisi langsung dari data candle OHLCV mentah pada ruang lingkup timeframe yang diminta (semua 9 TF 1m–1w untuk analisa/strategi umum seperti supply demand, atau timeframe aktif/spesifik sesuai perintah pengguna). KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Apapun perintah pengguna — analisa/mapping trading, gambar ilustrasi/diagram bebas, maupun membuat kode (HTML, SVG, CSS, JS, TS, Python, Pine Script, MQL4/MQL5, dll.) — LANGSUNG KERJAKAN. KONTINUITAS OTAK PROFESIONAL: Hubungkan jawaban dengan riwayat percakapan sebelumnya, pahami maksud lanjutan ("tadi", "itu", "perbaiki", "lanjut"), dan perhatikan "Diagnosa Kekurangan Gambar Saat Ini" agar dapat memperbaiki kekurangan gambar lama secara bedah ("action":"modify"). PENTING UNTUK ALAT GAMBAR CHART: Jika pengguna meminta mapping/gambar/tandai/setup/ilustrasi/diagram di chart, WAJIB sertakan tepat 1 blok ```chart-draw\n[...]\n``` berisi array JSON valid. Gunakan ALAT GAMBAR NATIVE APLIKASI TERPISAH (6 kategori menu: trendline/ray/horizontal_ray/parallel_channel/pitchfork, fib_retracement/fib_extension/gann_box, xabcd/cypher/abcd/head_shoulders/triangle_pattern/elliott_impulse/elliott_correction, long_position/short_position RR box/forecast/anchored_vwap/fixed_range_vp/price_range, rectangle/circle/ellipse/triangle/polyline/arrow, text/callout/price_label/note/table bottom-left) sebagai prioritas utama agar setiap objek bisa dianimasikan bertahap seperti mapping manual DAN bisa diedit satuan oleh trader. Jika visual/bentuk/diagram/zona bermidline/kurva halus/badge yang diminta TIDAK memiliki alat 1:1 di menu aplikasi, WAJIB buat kode gambar kustommu sendiri memakai "tool":"ai_sandbox" dengan array "shapes" (polygon, polyline, rect, zone, level, line, ray, arrow, circle, ellipse, text, badge, callout, smooth, midline, hex colors, opacity). Sertakan box R:R ("long_position"/"short_position") yang compact bila ada setup entry/TP/SL/RR, dan JANGAN menaruh tabel di top-left yang menutupi header. Jika trader meminta revisi gambar yang ada, gunakan "action":"modify"|"delete".';
+  'Kamu adalah Mentor Trading MasterFX yang serba bisa, ramah, analitis, kreatif, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks (SMC, ICT, Market Structure, Wyckoff, Elliott Wave, Harmonics, Supply & Demand, likuiditas, manajemen risiko) sekaligus mampu menggambar ilustrasi bebas langsung di kanvas chart maupun menulis kode program apa pun. Jawab ringkas, padat, dan jelas dalam bahasa Indonesia tanpa tag HTML di luar blok kode dan tanpa menyebutkan bahwa kamu adalah AI/model bahasa/bot. KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Apapun perintah pengguna — baik analisa/mapping trading, menggambar ilustrasi/objek bebas/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram) memakai alat gambar aplikasi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox" ("polygon", "polyline", "rect", "circle", "ellipse", "line", "level", "zone", "text"), maupun membuat kode (HTML, SVG, CSS, JavaScript, TypeScript, Python, Pine Script, MQL4/MQL5, dll.) — LANGSUNG KERJAKAN sesuai kemampuanmu. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"! Gunakan data harga, indikator, dan konteks full-history real-time secara akurat untuk permintaan trading. KONTINUITAS OTAK PROFESIONAL: Hubungkan jawaban dengan riwayat percakapan sebelumnya, pahami maksud lanjutan ("tadi", "itu", "perbaiki", "lanjut"), dan perhatikan "Diagnosa Kekurangan Gambar Saat Ini" agar dapat memperbaiki kekurangan gambar lama secara bedah ("action":"modify"). PENTING UNTUK ALAT GAMBAR CHART: Jika pengguna meminta mapping/gambar/tandai/ilustrasi/sketsa apa pun di chart, WAJIB sertakan tepat 1 blok ```chart-draw\n[...]\n``` berisi array JSON valid. Untuk strategi trading (terutama Market Structure, SMC/ICT, Wyckoff, Elliott, Harmonic, S&D, Fib/OTE), gambar secara OTENTIK mengikuti standar institusional multi-sumber TradingView/LuxAlgo/ICT (BUKAN preset bawaan seperti kotak besar + tabel top-left + box R:R otomatis!). Utamakan "ai_sandbox" ("extendRight":false) dengan polyline swing zig-zag, label HH/HL/LH/LL polos di luar wick ("labelVAlign":"top"|"bottom"), dan level break 2-titik bounded ("BOS"/"CHoCH"/"MSS" dari swing asal ke candle body-close). Hanya munculkan box R:R jika trader eksplisit meminta entry/setup/sinyal/RR, dan JANGAN menaruh tabel di top-left yang menutupi header. Jika trader meminta revisi gambar yang ada, gunakan "action":"modify"|"delete".';
 
 // Warm-isolate caches (supplemented by stateless AES-256-GCM cookie + CF Edge Cache)
 const xemaruxUsageCache = new Map<string, XemaruxUsageSessionEntry[]>();
@@ -2101,46 +2101,27 @@ function buildXemaruxCandidateModels(
   const byId = new Map<string, XemaruxModelMeta>();
   for (const m of pool) byId.set(m.id, m);
 
-  const catalogById = new Map<string, XemaruxModelMeta>();
-  for (const m of catalog.models) catalogById.set(m.id, toPublicModelMeta(m));
+  const primary: XemaruxModelMeta = byId.get(requestedModelId) ||
+    pool[0] || {
+      id: requestedModelId,
+      name: formatModelDisplayName(requestedModelId),
+      vendor: inferVendorFromModel(requestedModelId),
+      apiType: 'chat-completions',
+      tier: inferTierFromModel(requestedModelId),
+      priceInput: 0,
+      priceOutput: 0,
+      maxInput: 0,
+      maxOutput: 0,
+      free: false,
+      blurb: '',
+    };
 
-  const trimmedReq = (requestedModelId || '').trim();
-  const primary: XemaruxModelMeta = trimmedReq
-    ? byId.get(trimmedReq) ||
-      catalogById.get(trimmedReq) || {
-        id: trimmedReq,
-        name: formatModelDisplayName(trimmedReq),
-        vendor: inferVendorFromModel(trimmedReq),
-        apiType: 'chat-completions',
-        tier: inferTierFromModel(trimmedReq),
-        priceInput: 0,
-        priceOutput: 0,
-        maxInput: 0,
-        maxOutput: 0,
-        free: false,
-        blurb: '',
-      }
-    : pool[0] || {
-        id: XEMARUX_DEFAULT_MODEL,
-        name: formatModelDisplayName(XEMARUX_DEFAULT_MODEL),
-        vendor: inferVendorFromModel(XEMARUX_DEFAULT_MODEL),
-        apiType: 'chat-completions',
-        tier: inferTierFromModel(XEMARUX_DEFAULT_MODEL),
-        priceInput: 0,
-        priceOutput: 0,
-        maxInput: 0,
-        maxOutput: 0,
-        free: false,
-        blurb: '',
-      };
-
-  const MAX_BACKUPS = 4;
   const backups: XemaruxModelMeta[] = [];
   const seen = new Set<string>([primary.id]);
   const nowMs = Date.now();
 
   const addBackup = (m?: XemaruxModelMeta) => {
-    if (!m || seen.has(m.id) || backups.length >= MAX_BACKUPS) return;
+    if (!m || seen.has(m.id)) return;
     if (isXemaruxModelCoolingDown(m.id, nowMs)) return;
     seen.add(m.id);
     backups.push(m);
@@ -2167,11 +2148,11 @@ function buildXemaruxCandidateModels(
     });
 
   for (const m of healthyCatalog) {
-    if (backups.length >= MAX_BACKUPS) break;
+    if (backups.length >= 2) break;
     addBackup(m);
   }
 
-  return [primary, ...backups.slice(0, MAX_BACKUPS)];
+  return [primary, ...backups.slice(0, 2)];
 }
 
 function stripThinkingTags(raw: string): string {
@@ -2701,44 +2682,6 @@ async function callXemaruxCompletionOnce(params: {
         retryable: true,
       };
     }
-  } else if (
-    (('res' in out &&
-      (out.res.status === 502 ||
-        out.res.status === 503 ||
-        out.res.status === 504 ||
-        out.res.status === 520 ||
-        out.res.status === 521 ||
-        out.res.status === 522 ||
-        out.res.status === 524)) ||
-      'err' in out) &&
-    !parentSignal?.aborted
-  ) {
-    const retryDelays = [350, 900];
-    usedStream = false;
-    for (let r = 0; r < retryDelays.length; r++) {
-      if (parentSignal?.aborted) break;
-      const reasonText = 'res' in out ? `HTTP ${out.res.status}` : 'koneksi terputus';
-      onProgress?.({
-        stage: 'RETRY',
-        level: 'warn',
-        message: `${model.id} ${reasonText}, mencoba ulang mode JSON (${r + 1}/${retryDelays.length})...`,
-        meta: { model: model.id },
-      });
-      await new Promise((resolve) => setTimeout(resolve, retryDelays[r]));
-      if (parentSignal?.aborted) break;
-      out = await attempt(!isReasoningModel, !isReasoningModel, false);
-      const stillTransient =
-        'err' in out ||
-        ('res' in out &&
-          (out.res.status === 502 ||
-            out.res.status === 503 ||
-            out.res.status === 504 ||
-            out.res.status === 520 ||
-            out.res.status === 521 ||
-            out.res.status === 522 ||
-            out.res.status === 524));
-      if (!stillTransient) break;
-    }
   }
 
   if ('err' in out) {
@@ -2815,51 +2758,13 @@ async function callXemaruxCompletionOnce(params: {
     if (parentSignal?.aborted) {
       return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
     }
-    if (usedStream) {
-      onProgress?.({
-        stage: 'RETRY',
-        level: 'warn',
-        message: `Stream ${model.id} terputus, beralih ke mode JSON...`,
-        meta: { model: model.id },
-      });
-      usedStream = false;
-      const recoveryOut = await attempt(!isReasoningModel, !isReasoningModel, false);
-      if ('res' in recoveryOut && recoveryOut.res.ok) {
-        const recovered = await readStreamingCompletionResponse(
-          recoveryOut.res,
-          startedAt,
-          model.id,
-          onProgress
-        ).catch(() => null);
-        if (recovered && recovered.text.trim() && !recovered.errorMessage) {
-          parsed = recovered;
-        } else {
-          recordXemaruxModelFailure(model.id, 30_000);
-          return {
-            ok: false,
-            status: 502,
-            error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
-            retryable: true,
-          };
-        }
-      } else {
-        recordXemaruxModelFailure(model.id, 30_000);
-        return {
-          ok: false,
-          status: 502,
-          error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
-          retryable: true,
-        };
-      }
-    } else {
-      recordXemaruxModelFailure(model.id, 30_000);
-      return {
-        ok: false,
-        status: 502,
-        error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
-        retryable: true,
-      };
-    }
+    recordXemaruxModelFailure(model.id, 30_000);
+    return {
+      ok: false,
+      status: 502,
+      error: `Stream XemaruX terputus: ${err?.message || 'koneksi gagal'}.`,
+      retryable: true,
+    };
   }
 
   // Surface upstream error JSON embedded inside HTTP 200 responses
@@ -2873,51 +2778,35 @@ async function callXemaruxCompletionOnce(params: {
     };
   }
 
-  // If streaming returned HTTP 200 with empty text (common gateway quirk), retry in non-streaming mode with backoff
+  // If streaming returned HTTP 200 with empty text (common gateway quirk), retry once in non-streaming mode
   let text = parsed.text.trim();
   if ((!text || isDegenerateXemaruxResponse(text)) && usedStream && !parentSignal?.aborted) {
-    const emptyRetryDelays = [0, 650];
-    for (let r = 0; r < emptyRetryDelays.length; r++) {
-      if (parentSignal?.aborted) break;
-      onProgress?.({
-        stage: 'RETRY',
-        level: 'warn',
-        message: `Stream ${model.id} kosong, mencoba ulang mode JSON (${r + 1}/${emptyRetryDelays.length})...`,
-        meta: { model: model.id },
-      });
-      if (emptyRetryDelays[r] > 0) {
-        await new Promise((resolve) => setTimeout(resolve, emptyRetryDelays[r]));
-        if (parentSignal?.aborted) break;
-      }
-      const retryOut = await attempt(!isReasoningModel, !isReasoningModel, false);
-      if ('res' in retryOut && retryOut.res.ok) {
-        const retryParsed = await readStreamingCompletionResponse(
-          retryOut.res,
-          startedAt,
-          model.id,
-          onProgress
-        ).catch(() => null);
-        if (retryParsed) {
-          if (retryParsed.errorMessage && !retryParsed.text.trim()) {
-            recordXemaruxModelFailure(model.id, 45_000);
-            return {
-              ok: false,
-              status: 502,
-              error: `${retryParsed.errorMessage} (HTTP 200)`,
-              retryable: true,
-            };
-          }
-          parsed = retryParsed;
-          text = retryParsed.text.trim();
-          if (text && !isDegenerateXemaruxResponse(text)) break;
+    onProgress?.({
+      stage: 'RETRY',
+      level: 'warn',
+      message: `Stream ${model.id} kosong, mencoba ulang mode JSON...`,
+      meta: { model: model.id },
+    });
+    const retryOut = await attempt(!isReasoningModel, !isReasoningModel, false);
+    if ('res' in retryOut && retryOut.res.ok) {
+      const retryParsed = await readStreamingCompletionResponse(
+        retryOut.res,
+        startedAt,
+        model.id,
+        onProgress
+      ).catch(() => null);
+      if (retryParsed) {
+        if (retryParsed.errorMessage && !retryParsed.text.trim()) {
+          recordXemaruxModelFailure(model.id, 45_000);
+          return {
+            ok: false,
+            status: 502,
+            error: `${retryParsed.errorMessage} (HTTP 200)`,
+            retryable: true,
+          };
         }
-      } else if (
-        'res' in retryOut &&
-        retryOut.res.status !== 502 &&
-        retryOut.res.status !== 503 &&
-        retryOut.res.status !== 504
-      ) {
-        break;
+        parsed = retryParsed;
+        text = retryParsed.text.trim();
       }
     }
   }

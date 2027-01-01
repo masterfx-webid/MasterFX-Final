@@ -430,23 +430,20 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
       ].join('\n')
     : '';
   return [
-    `ALAT GAMBAR CHART (GUNAKAN ALAT NATIVE APLIKASI DULU; JIKA TIDAK ADA ALATNYA, BUAT KODE GAMBAR AI SENDIRI DI \`ai_sandbox\`):`,
+    `ALAT GAMBAR CHART (STANDAR VISUAL INSTITUSIONAL — 100% akurat sesuai strategi yang diperintahkan, BUKAN preset bawaan aplikasi!):`,
     `- Pahami maksud trader & tata letak chart terlebih dahulu. JANGAN menggambar jika trader hanya menyapa, tanya menu/setting, berita, atau tidak butuh visual di chart.`,
-    `- Jika trader meminta analisa/mapping/gambar/tandai/setup/pola/diagram/ilustrasi apa pun di chart, keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
-    `- PRIORITAS 1 — ALAT GAMBAR NATIVE APLIKASI (6 KATEGORI MENU, 100% BISA DIKLIK/DIGESER/DI-RESIZE/DIEDIT SATUAN SETELAH SELESAI!):`,
-    `  1) TREN & STRUKTUR: \`trendline\`, \`ray\`, \`info_line\`, \`extended_line\`, \`trend_angle\`, \`horizontal\`, \`horizontal_ray\` (BOS/CHoCH/MSS/BSL/SSL 2-titik bounded \`"extendRight":false\`), \`vertical\`, \`cross_line\`, \`parallel_channel\`, \`regression_trend\`, \`flat_top_bottom\`, \`disjoint_channel\`, \`pitchfork\`, \`schiff_pitchfork\`, \`modified_schiff_pitchfork\`, \`inside_pitchfork\`.`,
-    `  2) GANN & FIBONACCI: \`fib_retracement\` (swing asal ke ujung leg + OTE 0.618-0.786), \`fib_extension\`, \`fib_channel\`, \`fib_timezone\`, \`fib_speed_fan\`, \`fib_trend_time\`, \`fib_circles\`, \`fib_spiral\`, \`fib_arcs\`, \`fib_wedge\`, \`pitchfan\`, \`gann_box\`, \`gann_square_fixed\`, \`gann_square\`, \`gann_fan\`.`,
-    `  3) MOTIF & WAVE: \`xabcd\`, \`cypher\`, \`abcd\`, \`three_drives\`, \`head_shoulders\`, \`triangle_pattern\`, \`elliott_impulse\`, \`elliott_correction\`, \`elliott_triangle\`, \`elliott_double_combo\`, \`elliott_triple_combo\`, \`cyclic_lines\`, \`time_cycles\`, \`sine_line\`.`,
-    `  4) PROYEKSI & PENGUKURAN: \`long_position\` / \`short_position\` (Box Risk:Reward interaktif Entry/TP/SL!), \`forecast\`, \`bars_pattern\`, \`ghost_feed\`, \`projection\`, \`anchored_vwap\`, \`fixed_range_vp\`, \`anchored_vp\`, \`price_range\`, \`date_range\`, \`date_price_range\`.`,
-    `  5) GEOMETRIS & ZONA: \`rectangle\` (OB, FVG, IFVG, Supply/Demand, POI, PRZ, Dealing Range — \`"showBorder":false,"fillOpacity":0.10-0.14\`), \`rotated_rectangle\`, \`circle\`, \`ellipse\`, \`triangle\`, \`arc\`, \`curve\`, \`double_curve\`, \`polyline\` (swing zig-zag HH/HL/LH/LL), \`path\`, \`arrow\`, \`arrow_marker\`, \`arrow_up\`, \`arrow_down\`, \`brush\`, \`highlighter\`.`,
-    `  6) ANOTASI: \`text\` (label polos HH/HL/LH/LL/BSL/SSL di luar wick), \`anchored_text\`, \`note\`, \`price_note\`, \`pin\`, \`callout\`, \`comment\`, \`price_label\`, \`signpost\`, \`flag\`, \`table\` (maks 3 baris ringkas di \`"position":"bottom-left"\`).`,
-    `- Emit setiap elemen trading standar sebagai OBJEK NATIVE TERPISAH agar bisa dianimasikan bertahap seperti mapping manual DAN bisa diedit satu per satu oleh trader.`,
-    `- PRIORITAS 2 — KODE GAMBAR KUSTOM AI (\`"tool":"ai_sandbox"\`) JIKA ALAT NATIVE TIDAK TERSEDIA: Jika visual, struktur, zona bermidline, diagram, kurva halus, badge khusus, atau ilustrasi bebas yang diminta TIDAK memiliki alat 1:1 di daftar 6 kategori di atas, WAJIB buat kode gambar kustommu sendiri memakai \`"tool":"ai_sandbox"\` dengan array \`"shapes"\` (\`"polygon"\`, \`"polyline"\`, \`"rect"\`, \`"zone"\`, \`"level"\`, \`"line"\`, \`"ray"\`, \`"arrow"\`, \`"circle"\`, \`"ellipse"\`, \`"text"\`, \`"badge"\`, \`"callout"\`, \`"smooth":true\`, \`"midline":true\`, warna hex nyata, \`"fillOpacity"\`).`,
-    `- ATURAN BOX R:R & KERAPIAN LAYAR:`,
-    `  * BOX R:R (\`long_position\`/\`short_position\`): Sertakan bila trader meminta analisa setup/entry/sinyal/peluang/RR/TP-SL. Gunakan \`"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true,"posFontSize":8\` dengan \`"bar1"\` rapi sedikit di kanan harga live agar tidak menumpuk zona.`,
-    `  * URUTAN MAPPING LOGIS: (1) Kanal/Tren/Struktur/Polyline → (2) Level BOS/CHoCH/BSL/SSL/S&R → (3) Kotak Supply/Demand/OB/FVG → (4) Fib/Pattern/Gann → (5) Panah Proyeksi → (6) Label/Anotasi → (7) Box RR terakhir.`,
-    `  * TANPA TABEL MENUTUPI HEADER: Jangan menaruh \`table\` di \`top-left\`. Gunakan \`"position":"bottom-left"\` maks 3 baris ringkas bila diperlukan.`,
-    `  * HIERARKI LABEL & AKURASI: Label singkat 1-3 kata (\`"fontSize":8-9\`). WAJIB pakai harga eksak, \`"time1"\` (unix detik asli), dan/atau \`"bar1"\` dari data OHLCV mentah di atas! Semua garis tipis \`"width":1\`. Zona historis ter-mitigasi & break struktur wajib \`"extendRight":false\`.`,
+    `- Jika trader meminta mapping/gambar/tandai/setup/pola/analisis chart (mis. "market structure", "BOS/CHoCH", "ICT/SMC", "IFVG", "OB", "FVG", "liquidity", "supply & demand", "wyckoff", "elliott wave", "harmonic", "fibo/OTE", "trendline", "channel", "setup buy/sell", dll.), keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
+    `- GAYA INSTITUSIONAL OTENTIK (UTAMA): JANGAN memaksakan pola bawaan (rectangle besar + horizontal ray full layar + box R:R + tabel top-left) untuk setiap strategi! Sesuaikan anatomi visual dengan standar TradingView / LuxAlgo / ICT / Wyckoff / Elliott / Harmonics:`,
+    `  * UNTUK STRUKTUR, SKEMATIK & ANOTASI PRESISI: Utamakan \`"tool":"ai_sandbox"\` (\`"extendRight":false\`) dengan kombinasi \`"polyline"\` (swing zig-zag), \`"level"\` 2-titik (\`"pts":[swingAsal, candleBreak]\` atau \`"bar1"/"bar2"\` + \`"extendRight":false\`, \`"labelAlign":"center"\` untuk BOS/CHoCH/MSS/BSL/SSL), \`"zone"\` (\`"showBorder":false\`, \`"midline":true\` untuk 50% CE/MT OB/FVG), \`"line"\`, \`"arrow"\`, dan \`"text"\` polos tanpa bingkai (\`"labelVAlign":"top"\` di atas high untuk HH/LH/BSL, \`"labelVAlign":"bottom"\` di bawah low untuk HL/LL/SSL).`,
+    `  * UNTUK ALAT NATIVE (6 kategori menu Alat Gambar): Tren (trendline, ray, horizontal, horizontal_ray, vertical, parallel_channel, pitchfork, dll.), Fib & Gann (fib_retracement, fib_extension, fib_channel, gann_box, dll.), Motif (xabcd, cypher, abcd, head_shoulders, triangle_pattern, three_drives, elliott_impulse, elliott_correction), Proyeksi (long_position, short_position, anchored_vwap, fixed_range_vp), Geometris (brush, path, polyline, rectangle, circle, ellipse, triangle, arc, curve, double_curve), Anotasi (text, anchored_text, note, price_note, callout, table).`,
+    `- ATURAN ANTI-TUMPUK & KERAPIAN LAYAR (WAJIB):`,
+    `  * TANPA BOX R:R OTOMATIS: JANGAN memunculkan \`long_position\` / \`short_position\` kecuali trader EKSPLISIT meminta entry/sinyal/setup buy/sell/RR/TP-SL! Bila diminta, gunakan \`"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true,"posFontSize":8\` dan taruh \`"bar1"\` rapi agar tidak menumpuk FVG/OB/candle.`,
+    `  * TANPA TABEL MENUTUPI HEADER: Jangan membuat \`table\` besar di \`top-left\` (area header & bar SELL/BUY!). Jika benar-benar diperlukan, gunakan \`"position":"bottom-left"\` maks 3 baris ringkas tanpa baris kosong.`,
+    `  * HIERARKI LABEL: Label singkat padat (maks 1-3 kata, mis. "BOS", "CHoCH", "HH", "HL", "H1 OB", "BSL"). Gunakan \`"fontSize":8-9\`, hindari teks panjang yang bertabrakan.`,
+    `  * ANCHOR CANDLE ASAL AKURAT: Setiap swing, BOS/CHoCH, OB, FVG, IFVG, Supply/Demand, Fib, atau Channel WAJIB memakai \`"time1"\` (unix detik asli) dan/atau \`"bar1"\` dari data Full-History di atas. Untuk garis/zona historis yang sudah selesai/ter-mitigasi atau garis break struktur, WAJIB set \`"extendRight":false\`.`,
+    `  * GAYA VISUAL HARMONIS TEMA CANDLE: Semua garis tipis \`"width":1\`. Semua zona/box \`"showBorder":false\` dengan fill transparan halus (\`"fillOpacity":0.09-0.14\`). Gunakan \`"tone"\` (\`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`) atau warna kontras bersih sesuai arah struktur.`,
+    `  * KONSISTENSI DATA: Active Dealing Range (swing leg terakhir) ≠ All-Time range. HTF Bias & label struktur WAJIB selaras 100% dengan data real-time & MTF. Dilarang membuat garis diagonal acak atau teks melayang tanpa anchor candle.`,
+    `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai "ai_sandbox" ("polygon", "polyline", "rect" dengan "extendRight":false, "circle", "ellipse", "line", "text", "smooth":true, warna hex nyata, "fillOpacity":0.45-0.95) dan/atau alat resmi.`,
     editHint,
   ]
     .filter(Boolean)
@@ -2487,269 +2484,6 @@ function convertCommandToPenStroke(
   };
 }
 
-const TRADING_SANDBOX_LABEL_RE =
-  /\b(bos|i?choch|mss|hh|hl|lh|ll|eh|el|eqh|eql|bsl|ssl|ob|fvg|ifvg|bb|poi|prz|ote|ce\s*50|mt\s*50|supply|demand|dbr|rbr|rbd|dbd|sweep|idm|inducement|liquidity|likuiditas|support|resistance|sbr|rbs|snr|entry|tp\d?|sl|rr|r\s*:\s*r|buy|sell|long|short|bull|bear|demand|dealing|eq|premium|discount|pdh|pdl|fib|golden|poc|vah|val|vwap|phase|ph\s*[a-e]|spring|utad|sc|bc|ar|st|sos|sow|lps|lpsy|ls|head|rs|neckline|qml|dt|db|reg\s*bull|hid\s*bear|div|wave|w[1-5]|asia|ldn|ny|killzone|re[\s-]*entry|csak|mhv|extreme|momentum|trendline|channel|invalid)\b/i;
-
-/**
- * Unpacks trading-oriented `ai_sandbox` blobs into individual REAL, EDITABLE native
- * `PenStroke` objects (`rectangle`, `horizontal_ray`, `horizontal`, `trendline`, `ray`,
- * `arrow`, `polyline`, `circle`, `ellipse`, `text`, `callout`) so the user can click,
- * drag, resize, restyle, and delete every single shape individually after AI finishes!
- * Freehand creative illustrations (joglo, mountain, logo, etc.) remain intact in `ai_sandbox`.
- */
-function unpackSandboxTradingShapesToEditableStrokes(
-  stroke: PenStroke,
-  symbolId: string,
-  baseIdx: number,
-  granularity: number
-): PenStroke[] {
-  if (
-    stroke.toolId !== SANDBOX_TOOL_ID ||
-    !Array.isArray(stroke.sandboxShapes) ||
-    stroke.sandboxShapes.length === 0
-  ) {
-    return [stroke];
-  }
-
-  // Preserve `ai_sandbox` intact when the AI wrote custom drawing code using primitives
-  // that have NO 1:1 native editable app tool (polygon, midline, smooth curve, badge).
-  const hasCustomAiCodePrimitive = stroke.sandboxShapes.some(
-    (sh) =>
-      sh.kind === 'polygon' ||
-      sh.kind === 'badge' ||
-      sh.midline === true ||
-      sh.smooth === true
-  );
-  if (hasCustomAiCodePrimitive) {
-    return [stroke];
-  }
-
-  // Otherwise unpack simple 1:1 trading primitives into individual editable native PenStrokes.
-  const hasTradingLabel = stroke.sandboxShapes.some(
-    (sh) =>
-      TRADING_SANDBOX_LABEL_RE.test(sh.label || '') ||
-      TRADING_SANDBOX_LABEL_RE.test(sh.sublabel || '')
-  ) || TRADING_SANDBOX_LABEL_RE.test(stroke.labelText || '');
-
-  if (!hasTradingLabel) {
-    return [stroke];
-  }
-
-  const out: PenStroke[] = [];
-  const originTfTag = formatShortGranularityTag(granularity);
-  const originMeta = { sourceGranularity: granularity, timeframeTag: originTfTag };
-
-  stroke.sandboxShapes.forEach((sh, shIdx) => {
-    const pts = sh.points || [];
-    if (pts.length === 0) return;
-    const col = sh.color || stroke.color || '#089981';
-    const fillCol = sh.fillColor || col;
-    const lineStyle: 'SOLID' | 'DASHED' | 'DOTTED' =
-      sh.style === 'DOTTED' ? 'DOTTED' : sh.style === 'DASHED' ? 'DASHED' : 'SOLID';
-    const lbl = (sh.label || '').trim();
-    const combinedLbl = sh.sublabel && lbl ? `${lbl} · ${sh.sublabel.trim()}` : lbl || (sh.sublabel || '').trim();
-    const id = makeStrokeId(symbolId, `edit_${sh.kind}`, baseIdx + shIdx);
-    const width = typeof sh.width === 'number' && sh.width > 0 ? Math.max(1, Math.min(4, sh.width)) : 1;
-    const fontSize = typeof sh.fontSize === 'number' ? Math.max(8, Math.min(14, sh.fontSize)) : 8.5;
-    const bold = sh.bold !== false;
-    const textColor = sh.textColor || col;
-
-    if (sh.kind === 'zone' || sh.kind === 'rect') {
-      if (pts.length < 2) return;
-      const p0 = pts[0];
-      const p1 = pts[1];
-      const tMin = Math.min(p0.time ?? 0, p1.time ?? 0);
-      const tMax = Math.max(p0.time ?? 0, p1.time ?? 0);
-      out.push({
-        id,
-        type: 'box',
-        toolId: 'rectangle',
-        ...originMeta,
-        color: col,
-        width,
-        lineStyle,
-        lineOpacity: 0.85,
-        fillEnabled: true,
-        fillColor: fillCol,
-        fillOpacity: typeof sh.fillOpacity === 'number' && sh.fillOpacity > 0 ? sh.fillOpacity : 0.12,
-        showBorder: typeof sh.showBorder === 'boolean' ? sh.showBorder : false,
-        showLabel: Boolean(combinedLbl),
-        labelText: combinedLbl,
-        textColor,
-        fontSize,
-        textBold: bold,
-        textHAlign: sh.labelAlign || 'left',
-        textVAlign: sh.labelVAlign || 'top',
-        extendRight: sh.extendRight === true,
-        extendBarsForward: sh.extendRight === false ? 0 : AI_DRAWING_FORWARD_BARS,
-        ...(sh.extendRight === false ? { aiManuallyBounded: true } : {}),
-        points: [
-          makePoint(tMin > 0 ? tMin : p0.time ?? null, Math.max(p0.price, p1.price)),
-          makePoint(tMax > 0 ? tMax : p1.time ?? null, Math.min(p0.price, p1.price)),
-        ],
-      });
-      return;
-    }
-
-    if (sh.kind === 'level') {
-      const p0 = pts[0];
-      const p1 = pts.length >= 2 ? pts[1] : null;
-      const isBoundedSegment = Boolean(p1 && p0.time && p1.time && sh.extendRight === false);
-      if (isBoundedSegment && p1) {
-        out.push({
-          id,
-          type: 'line',
-          toolId: 'trendline',
-          ...originMeta,
-          color: col,
-          width,
-          lineStyle,
-          lineOpacity: 0.92,
-          showLabel: Boolean(combinedLbl),
-          labelText: combinedLbl,
-          textColor,
-          fontSize,
-          textBold: bold,
-          textHAlign: sh.labelAlign || 'center',
-          textVAlign: sh.labelVAlign || 'top',
-          extendLeft: false,
-          extendRight: false,
-          aiManuallyBounded: true,
-          points: [makePoint(p0.time ?? null, p0.price), makePoint(p1.time ?? null, p0.price)],
-        });
-      } else {
-        const hasAnchor = typeof p0.time === 'number' && p0.time > 0;
-        out.push({
-          id,
-          type: 'horizontal',
-          toolId: hasAnchor ? 'horizontal_ray' : 'horizontal',
-          ...originMeta,
-          color: col,
-          width,
-          lineStyle,
-          lineOpacity: 0.92,
-          extendLeft: Boolean(sh.extendLeft) || !hasAnchor,
-          extendRight: sh.extendRight !== false,
-          showPriceLabels: sh.showPrice !== false,
-          showLabel: Boolean(combinedLbl),
-          labelText: combinedLbl,
-          textColor,
-          fontSize,
-          textBold: bold,
-          textHAlign: sh.labelAlign || (hasAnchor ? 'left' : 'right'),
-          textVAlign: sh.labelVAlign || 'top',
-          points: [makePoint(hasAnchor ? p0.time ?? null : null, p0.price)],
-        });
-      }
-      return;
-    }
-
-    if (sh.kind === 'line' || sh.kind === 'ray' || sh.kind === 'arrow') {
-      if (pts.length < 2) return;
-      const toolId = sh.kind === 'arrow' ? 'arrow' : sh.kind === 'ray' ? 'ray' : 'trendline';
-      out.push({
-        id,
-        type: sh.kind === 'arrow' ? 'arrow' : 'line',
-        toolId,
-        ...originMeta,
-        color: col,
-        width,
-        lineStyle,
-        lineOpacity: 0.94,
-        showLabel: Boolean(combinedLbl),
-        labelText: combinedLbl,
-        textColor,
-        fontSize,
-        textBold: bold,
-        extendLeft: Boolean(sh.extendLeft),
-        extendRight: sh.kind === 'ray' ? true : Boolean(sh.extendRight),
-        arrowHead: sh.kind === 'arrow' || Boolean(sh.arrowEnd),
-        rightArrow: sh.kind === 'arrow' || Boolean(sh.arrowEnd),
-        points: pts.slice(0, 2).map((p) => makePoint(p.time ?? null, p.price)),
-      });
-      return;
-    }
-
-    if (sh.kind === 'polyline' || sh.kind === 'polygon') {
-      if (pts.length < 2) return;
-      out.push({
-        id,
-        type: sh.kind === 'polygon' ? 'box' : 'free',
-        toolId: sh.kind === 'polygon' ? 'triangle' : 'polyline',
-        ...originMeta,
-        color: col,
-        width,
-        lineStyle,
-        lineOpacity: 0.92,
-        fillEnabled: sh.kind === 'polygon',
-        fillColor: fillCol,
-        fillOpacity: typeof sh.fillOpacity === 'number' && sh.fillOpacity > 0 ? sh.fillOpacity : 0.08,
-        showBorder: sh.kind === 'polygon' ? Boolean(sh.showBorder) : true,
-        showLabel: Boolean(combinedLbl),
-        labelText: combinedLbl,
-        textColor,
-        fontSize,
-        textBold: bold,
-        points: pts.map((p) => makePoint(p.time ?? null, p.price)),
-      });
-      return;
-    }
-
-    if (sh.kind === 'circle' || sh.kind === 'ellipse') {
-      if (pts.length < 2) return;
-      out.push({
-        id,
-        type: 'box',
-        toolId: sh.kind,
-        ...originMeta,
-        color: col,
-        width,
-        lineStyle,
-        lineOpacity: 0.9,
-        fillEnabled: true,
-        fillColor: fillCol,
-        fillOpacity: typeof sh.fillOpacity === 'number' && sh.fillOpacity > 0 ? sh.fillOpacity : 0.12,
-        showBorder: typeof sh.showBorder === 'boolean' ? sh.showBorder : true,
-        showLabel: Boolean(combinedLbl),
-        labelText: combinedLbl,
-        textColor,
-        fontSize,
-        textBold: bold,
-        points: pts.slice(0, 2).map((p) => makePoint(p.time ?? null, p.price)),
-      });
-      return;
-    }
-
-    if (sh.kind === 'text' || sh.kind === 'badge' || sh.kind === 'callout') {
-      const p0 = pts[0];
-      if (!combinedLbl) return;
-      out.push({
-        id,
-        type: 'horizontal',
-        toolId: sh.kind === 'callout' ? 'callout' : 'text',
-        ...originMeta,
-        color: col,
-        width: 1,
-        lineStyle: 'SOLID',
-        lineOpacity: 1,
-        showLabel: true,
-        labelText: combinedLbl,
-        textColor,
-        fontSize,
-        textBold: bold,
-        textHAlign: sh.labelAlign || 'center',
-        textVAlign: sh.labelVAlign || 'top',
-        points:
-          sh.kind === 'callout'
-            ? [makePoint(p0.time ?? null, p0.price), makePoint((p0.time ?? 0) + Math.max(60, granularity) * 4, p0.price)]
-            : [makePoint(p0.time ?? null, p0.price)],
-      });
-    }
-  });
-
-  return out.length > 0 ? out : [stroke];
-}
-
 /**
  * Pure AI-driven chart drawing builder.
  * NO built-in/preset setups, NO heuristic swing/zone/arrow fallbacks:
@@ -2788,18 +2522,9 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
       effectivePalette
     );
     if (converted && strokes.length < 200) {
-      const expanded = unpackSandboxTradingShapesToEditableStrokes(
-        converted,
-        symbolId,
-        strokes.length,
-        granularity
-      );
-      for (const s of expanded) {
-        if (strokes.length >= 200) break;
-        strokes.push(s);
-        const lbl = s.labelText || cmd.label || s.toolId || 'Gambar AI';
-        if (lbl) summaryLabels.push(lbl);
-      }
+      strokes.push(converted);
+      const lbl = cmd.label || converted.labelText || converted.toolId || 'Gambar AI';
+      if (lbl) summaryLabels.push(lbl);
     }
   }
 

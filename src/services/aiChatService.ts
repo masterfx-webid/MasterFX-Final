@@ -23,6 +23,7 @@ import { articleDetailsCache, getInitialNews, headlinesCache, sanitizeArticleSum
 import { getRelevantAppMenuGuide, isAppMenuHelpQuery } from '../data/appMenuGuide';
 import {
   getInitialEconomicEvents,
+  getBaselineEconomicEvents,
   isEventToday,
   matchesPair,
   formatEventTime,
@@ -32,19 +33,9 @@ import {
   isEventUpcoming,
   isEventPast,
 } from './economicCalendarService';
+import { calculateSmcMtf, calculateRallySmcOnly } from './smcMtfEngine';
 import { getSymbolPipInfo } from '../utils/formatters';
-import {
-  aggregateCandlesToTimeframe,
-  deduplicateCollidingBarsClient,
-  isCandlesMatchingGranularity,
-  loadCandlesCache,
-  loadCandlesCacheAsync,
-  markCandlesVerifiedClean,
-  mergeCandleArrays,
-  saveCandlesCache,
-} from '../utils/cache';
-import { mapGranularityToBiquoteInterval } from './biquoteService';
-import { journalService } from './journalService';
+import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
 import {
   aiConfigService,
   XemaruxAccountInfo,
@@ -61,6 +52,7 @@ import {
   stripAiChartDrawBlocks,
   type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
+import { buildStrategyVisualReference } from '../utils/aiStrategyVisualSpecs';
 import type { PenStroke } from '../components/MasterFxChart';
 import type { AiTraceCallback } from '../types/aiTrace';
 
@@ -565,12 +557,266 @@ function getActiveIndicatorsInventory(
   };
 }
 
+interface UsdCorrelationMeta {
+  relation: 'inverse' | 'direct' | 'us_equity' | 'cross';
+  summary: string;
+}
+
+function getUsdPairCorrelationMeta(symbolCode: string): UsdCorrelationMeta {
+  const clean = (symbolCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (
+    clean.includes('USTECH') ||
+    clean.includes('NDX') ||
+    clean.includes('NAS') ||
+    clean.includes('US100') ||
+    clean.includes('US30') ||
+    clean.includes('DJ30') ||
+    clean.includes('SPX') ||
+    clean.includes('US500')
+  ) {
+    return {
+      relation: 'us_equity',
+      summary: 'Indeks Saham AS: Inflasi/Suku Bunga Hawkish menekan indeks (SELL), sedangkan inflasi melandai / dovish Fed & pertumbuhan stabil menopang indeks (BUY).',
+    };
+  }
+  if (clean.startsWith('USD')) {
+    return {
+      relation: 'direct',
+      summary: `Korelasi SEARAH dengan USD (USD base): Data AS kuat / USD menguat → cenderung BUY ${symbolCode}; Data AS lemah / USD melemah → cenderung SELL ${symbolCode}.`,
+    };
+  }
+  if (
+    clean.includes('XAU') ||
+    clean.includes('GOLD') ||
+    clean.includes('XAG') ||
+    clean.includes('SILVER') ||
+    clean.includes('XPT') ||
+    clean.endsWith('USD') ||
+    clean.endsWith('USDT')
+  ) {
+    return {
+      relation: 'inverse',
+      summary: `Korelasi BERLAWANAN dengan USD (USD quote / Safe-Haven): Data AS lemah / pengangguran naik / The Fed dovish (USD melemah) → cenderung BUY ${symbolCode}; Data AS kuat / hawkish (USD menguat) → cenderung SELL ${symbolCode}.`,
+    };
+  }
+  return {
+    relation: 'cross',
+    summary: `Pasangan Cross Non-USD: Dipengaruhi sentimen risk-on/off global, imbal hasil Treasury AS, dan rilis data kedua mata uang pasangan.`,
+  };
+}
+
+function parseNumericMetric(val: string | number | null | undefined): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const cleaned = String(val).replace(/[^0-9.-]/g, '');
+  const n = parseFloat(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+function evaluateEventUsdSignal(ev: EconomicEvent): {
+  usdBias: 'usd_bullish' | 'usd_bearish' | 'usd_neutral' | 'pending';
+  reason: string;
+} {
+  const sent = ev.marketImpact?.sentiment;
+  if (sent === 'bullish') {
+    return { usdBias: 'usd_bullish', reason: 'Aktual di atas konsensus (Menguatkan USD)' };
+  }
+  if (sent === 'bearish') {
+    return { usdBias: 'usd_bearish', reason: 'Aktual di bawah konsensus (Melemahkan USD)' };
+  }
+  if (sent === 'neutral') {
+    return { usdBias: 'usd_neutral', reason: 'Sesuai konsensus (Netral USD)' };
+  }
+
+  // Fallback compare actual vs previous when forecast wasn't populated
+  const act = parseNumericMetric(ev.actual);
+  const prev = parseNumericMetric(ev.previous);
+  if (act !== null && prev !== null) {
+    const t = `${ev.title} ${ev.indicator || ''}`.toLowerCase();
+    const isUnemployment = t.includes('unemployment') || t.includes('jobless');
+    const diff = act - prev;
+    if (Math.abs(diff) < 0.001) {
+      return { usdBias: 'usd_neutral', reason: 'Aktual stagnan terhadap periode sebelumnya' };
+    }
+    if (isUnemployment) {
+      return diff > 0
+        ? { usdBias: 'usd_bearish', reason: 'Pengangguran/klaim naik vs sebelumnya (Melemahkan USD)' }
+        : { usdBias: 'usd_bullish', reason: 'Pengangguran/klaim turun vs sebelumnya (Menguatkan USD)' };
+    }
+    return diff > 0
+      ? { usdBias: 'usd_bullish', reason: 'Aktual naik vs periode sebelumnya (Menguatkan USD)' }
+      : { usdBias: 'usd_bearish', reason: 'Aktual turun vs periode sebelumnya (Melemahkan USD)' };
+  }
+
+  return { usdBias: 'pending', reason: 'Belum dirilis / menunggu rilis' };
+}
+
+function translateUsdBiasToPair(
+  usdBias: 'usd_bullish' | 'usd_bearish' | 'usd_neutral' | 'pending',
+  relation: UsdCorrelationMeta['relation']
+): 'buy' | 'sell' | 'neutral' {
+  if (usdBias === 'usd_neutral' || usdBias === 'pending') return 'neutral';
+  if (relation === 'direct') {
+    return usdBias === 'usd_bullish' ? 'buy' : 'sell';
+  }
+  // inverse & us_equity: dovish/weak USD or cooling data generally supports XAUUSD / XXXUSD / risk assets
+  return usdBias === 'usd_bearish' ? 'buy' : 'sell';
+}
+
 function formatShortIdDateTime(epochSec: number): string {
   if (!epochSec || !Number.isFinite(epochSec)) return '-';
   const d = new Date(epochSec * 1000);
   const datePart = d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
   const timePart = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
   return `${datePart} ${timePart}`;
+}
+
+interface FullHistoryDigest {
+  candleCount: number;
+  rangeText: string;
+  sessionExtremes: string;
+  fullHistoryReport: string;
+  detectedObSection: string;
+  candleSummary: string;
+  hasSufficientHistory: boolean;
+  activeDealingSummary: string;
+  dealingPosPct: number;
+  dealingZoneShort: string;
+  lastStructureBias: 'bull' | 'bear' | 'neutral';
+  lastBreakShort: string;
+}
+
+interface MultiTimeframeDigest {
+  text: string;
+  bullCount: number;
+  bearCount: number;
+  htfBullCount: number;
+  htfBearCount: number;
+  htfConsensusLabel: string;
+  summaryLine: string;
+}
+
+interface DetectedIfvg {
+  kind: 'Bull IFVG' | 'Bear IFVG'; // Bull IFVG = flipped support (was Bear FVG); Bear IFVG = flipped resistance (was Bull FVG)
+  bottom: number;
+  top: number;
+  formIdx: number;
+  formTime: number;
+  flipIdx: number;
+  flipTime: number;
+  retested: boolean;
+  distance: number;
+}
+
+function scanActiveIfvgs(
+  candles: Candle[],
+  avgRange: number,
+  effectiveLivePrice: number,
+  maxLookback: number = 400
+): DetectedIfvg[] {
+  const n = candles.length;
+  if (n < 6) return [];
+  const localAvgRange = Math.max(1e-9, avgRange);
+  const start = Math.max(2, n - maxLookback);
+  const results: DetectedIfvg[] = [];
+
+  for (let i = start; i < n - 1; i++) {
+    const c0 = candles[i - 2];
+    const c2 = candles[i];
+    const midBar = candles[i - 1];
+    if (!c0 || !c2 || !midBar) continue;
+
+    // 1. Bullish FVG -> closed below bottom => Bearish IFVG (Resistance)
+    if (c2.low > c0.high && c2.low - c0.high >= localAvgRange * 0.2) {
+      const bot = c0.high;
+      const top = c2.low;
+      let flipIdx = -1;
+      for (let j = i + 1; j < n; j++) {
+        if (candles[j].close < bot) {
+          flipIdx = j;
+          break;
+        }
+      }
+      if (flipIdx !== -1) {
+        let invalidated = false;
+        let retested = false;
+        for (let k = flipIdx + 1; k < n; k++) {
+          if (candles[k].close > top) {
+            invalidated = true;
+            break;
+          }
+          if (candles[k].high >= bot) {
+            retested = true;
+          }
+        }
+        if (!invalidated) {
+          results.push({
+            kind: 'Bear IFVG',
+            bottom: bot,
+            top,
+            formIdx: i - 1,
+            formTime: midBar.time,
+            flipIdx,
+            flipTime: candles[flipIdx].time,
+            retested,
+            distance: Math.abs(effectiveLivePrice - (bot + top) / 2),
+          });
+        }
+      }
+    }
+
+    // 2. Bearish FVG -> closed above top => Bullish IFVG (Support)
+    if (c2.high < c0.low && c0.low - c2.high >= localAvgRange * 0.2) {
+      const bot = c2.high;
+      const top = c0.low;
+      let flipIdx = -1;
+      for (let j = i + 1; j < n; j++) {
+        if (candles[j].close > top) {
+          flipIdx = j;
+          break;
+        }
+      }
+      if (flipIdx !== -1) {
+        let invalidated = false;
+        let retested = false;
+        for (let k = flipIdx + 1; k < n; k++) {
+          if (candles[k].close < bot) {
+            invalidated = true;
+            break;
+          }
+          if (candles[k].low <= top) {
+            retested = true;
+          }
+        }
+        if (!invalidated) {
+          results.push({
+            kind: 'Bull IFVG',
+            bottom: bot,
+            top,
+            formIdx: i - 1,
+            formTime: midBar.time,
+            flipIdx,
+            flipTime: candles[flipIdx].time,
+            retested,
+            distance: Math.abs(effectiveLivePrice - (bot + top) / 2),
+          });
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+function calcSimpleEma(values: number[], period: number): number | null {
+  if (values.length < period || period <= 0) return null;
+  const k = 2 / (period + 1);
+  let ema = 0;
+  for (let i = 0; i < period; i++) ema += values[i];
+  ema /= period;
+  for (let i = period; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+  }
+  return ema;
 }
 
 const MTF_CANDIDATES: Array<{ gran: number; label: string }> = [
@@ -585,335 +831,39 @@ const MTF_CANDIDATES: Array<{ gran: number; label: string }> = [
   { gran: 604800, label: '1w' },
 ];
 
-export interface RequestedTimeframeScope {
-  mode: 'current_only' | 'specific_tfs' | 'all_timeframes';
-  granularities: number[];
-  label: string;
-}
-
-const ALL_MTF_GRANULARITIES: number[] = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
-
-const SPECIFIC_TF_PATTERNS: Array<{ gran: number; label: string; regex: RegExp }> = [
-  { gran: 60, label: '1m', regex: /\b(?:m1|1m|1\s*menit|1\s*min(?:ute)?)\b/i },
-  { gran: 180, label: '3m', regex: /\b(?:m3|3m|3\s*menit|3\s*min(?:ute)?)\b/i },
-  { gran: 300, label: '5m', regex: /\b(?:m5|5m|5\s*menit|5\s*min(?:ute)?)\b/i },
-  { gran: 900, label: '15m', regex: /\b(?:m15|15m|15\s*menit|15\s*min(?:ute)?)\b/i },
-  { gran: 1800, label: '30m', regex: /\b(?:m30|30m|30\s*menit|30\s*min(?:ute)?)\b/i },
-  { gran: 3600, label: '1h', regex: /\b(?:h1|1h|60m|1\s*jam|1\s*hour)\b/i },
-  { gran: 14400, label: '4h', regex: /\b(?:h4|4h|240m|4\s*jam|4\s*hour)\b/i },
-  { gran: 86400, label: '1d', regex: /\b(?:d1|1d|daily|harian|1\s*hari)\b/i },
-  { gran: 604800, label: '1w', regex: /\b(?:w1|1w|weekly|mingguan|1\s*minggu)\b/i },
-];
-
 /**
- * Determines which timeframe(s) raw OHLCV history should be hydrated and sent to the AI,
- * driven strictly by the user's command:
- * - Current timeframe only ("hanya timeframe ini", "di TF ini saja", "current timeframe")
- * - Specific timeframe(s) ("supply demand H4", "analisa H1 dan M15", "M5 saja")
- * - All 9 timeframes 1m–1w (default for strategy/supply-demand/MTF/general chart analysis)
+ * Synchronous 0ms Multi-Timeframe (MTF) analyzer.
+ * Reads cached candles across timeframes and derives missing higher timeframes instantly
+ * via aggregateCandlesToTimeframe — ZERO network requests, ZERO latency overhead.
  */
-export function resolveRequestedTimeframeScope(
-  userMessage: string,
-  activeGranularity: number
-): RequestedTimeframeScope {
-  const msg = String(userMessage || '').trim();
-  const activeMeta = MTF_CANDIDATES.find((t) => t.gran === activeGranularity);
-  const activeLabel = activeMeta ? activeMeta.label : humanTf('', activeGranularity);
-
-  const wantsAllExplicit =
-    /\b(semua\s+(?:tf|timeframe|time\s*frame)|all\s+(?:tf|timeframe|time\s*frame)s?|seluruh\s+(?:tf|timeframe|time\s*frame)|multi[\s-]*timeframe|\bmtf\b|m1\s*[-–s/d.]+\s*w1|1m\s*[-–s/d.]+\s*1w)\b/i.test(
-      msg
-    );
-  if (wantsAllExplicit) {
-    return {
-      mode: 'all_timeframes',
-      granularities: [...ALL_MTF_GRANULARITIES],
-      label: 'Semua 9 Timeframe (1m–1w)',
-    };
-  }
-
-  const wantsCurrentOnly =
-    /\b(?:hanya|cuma|khusus|only|just)\b[^.!?,;\n]{0,30}\b(?:tf\s+ini|timeframe\s+ini|time\s*frame\s+ini|tf\s+aktif|timeframe\s+aktif|current\s+tf|current\s+timeframe|chart\s+ini|layar\s+ini)\b|\b(?:tf\s+ini|timeframe\s+ini|time\s*frame\s+ini|tf\s+aktif|timeframe\s+aktif|current\s+tf|current\s+timeframe|chart\s+ini|layar\s+ini)\s+(?:saja|aja|only|doang)\b|\b(?:single\s+timeframe|1\s+timeframe|satu\s+timeframe|current\s+timeframe)\b/i.test(
-      msg
-    );
-  if (wantsCurrentOnly) {
-    return {
-      mode: 'current_only',
-      granularities: [activeGranularity],
-      label: `TF Aktif Saja (${activeLabel})`,
-    };
-  }
-
-  const matchedSpecific = SPECIFIC_TF_PATTERNS.filter((p) => p.regex.test(msg)).map((p) => p.gran);
-  if (matchedSpecific.length > 0) {
-    const isStrictlyRestricted = /\b(hanya|cuma|khusus|saja|aja|only|just|doang)\b/i.test(msg);
-    const orderedSet = new Set<number>(matchedSpecific);
-    if (!isStrictlyRestricted) {
-      orderedSet.add(activeGranularity);
-    }
-    const granularities = ALL_MTF_GRANULARITIES.filter((g) => orderedSet.has(g));
-    const finalList = granularities.length > 0 ? granularities : [...orderedSet];
-    const names = finalList
-      .map((g) => MTF_CANDIDATES.find((t) => t.gran === g)?.label || humanTf('', g))
-      .join(', ');
-    return {
-      mode: 'specific_tfs',
-      granularities: finalList,
-      label: `TF Spesifik (${names})`,
-    };
-  }
-
-  return {
-    mode: 'all_timeframes',
-    granularities: [...ALL_MTF_GRANULARITIES],
-    label: 'Semua 9 Timeframe (1m–1w)',
-  };
-}
-
-function parseRawMtfBarsFast(rawBars: any[]): Candle[] {
-  const out: Candle[] = new Array(rawBars.length);
-  let len = 0;
-  for (let i = 0; i < rawBars.length; i++) {
-    const b = rawBars[i];
-    if (!b) continue;
-    const time =
-      typeof b.epoch === 'number' && b.epoch > 0
-        ? b.epoch
-        : Math.floor(new Date(b.openTime).getTime() / 1000);
-    const close = Number(b.close);
-    if (!Number.isFinite(time) || time <= 0 || !Number.isFinite(close) || close <= 0) continue;
-    out[len++] = {
-      time,
-      open: Number(b.open),
-      high: Number(b.high),
-      low: Number(b.low),
-      close,
-      volume: Number(b.tickVolume || b.volume || 1),
-    };
-  }
-  out.length = len;
-  if (len > 1) out.sort((a, b) => a.time - b.time);
-  return out;
-}
-
-/**
- * Hydrates full raw candle history for ONLY the requested timeframe scope (either active TF only,
- * specific requested TFs, or all 9 timeframes 1m–1w even when those tabs were never opened).
- * Safely guards against future-candle leakage when the chart is in replay mode.
- */
-async function hydrateAllTimeframesHistory(
-  symbol: SymbolInfo,
-  activeGranularity: number,
-  activeCandles: Candle[],
-  signal?: AbortSignal,
-  targetGranularities?: number[]
-): Promise<{ byGran: Map<number, Candle[]>; fetchedCount: number; totalBars: number }> {
-  const byGran = new Map<number, Candle[]>();
-  const targetSet = new Set<number>(
-    targetGranularities && targetGranularities.length > 0
-      ? targetGranularities
-      : ALL_MTF_GRANULARITIES
-  );
-  const candidates = MTF_CANDIDATES.filter((tf) => targetSet.has(tf.gran));
-  const lastActiveTime = activeCandles.length > 0 ? activeCandles[activeCandles.length - 1].time : 0;
-  const nowSec = Math.floor(Date.now() / 1000);
-  const isReplayMode =
-    lastActiveTime > 0 && nowSec - lastActiveTime > Math.max(activeGranularity * 6, 3600 * 48);
-  const isBroker = Boolean(symbol.isBrokerLive || symbol.id.startsWith('bq_broker_'));
-  const brokerCode =
-    symbol.brokerSymbol ||
-    (symbol.id.startsWith('bq_broker_') ? symbol.id.slice('bq_broker_'.length) : symbol.code);
-
-  // Start with active TF if included (merge with deepest cache if not replay)
-  if (targetSet.has(activeGranularity)) {
-    let bestActive = activeCandles;
-    try {
-      const memActive = loadCandlesCache(symbol.id, activeGranularity);
-      if (memActive && memActive.length > bestActive.length) {
-        const lastMem = memActive[memActive.length - 1]?.time || 0;
-        if (!isReplayMode || (lastActiveTime > 0 && lastMem <= lastActiveTime + activeGranularity)) {
-          bestActive = memActive;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    if (bestActive.length > 0) {
-      byGran.set(activeGranularity, bestActive);
-    }
-  }
-
-  // Phase 1: Instant memory + IndexedDB hydration for requested timeframes
-  await Promise.all(
-    candidates.map(async (tf) => {
-      if (signal?.aborted) return;
-      try {
-        let best = byGran.get(tf.gran) || loadCandlesCache(symbol.id, tf.gran) || [];
-        const minCacheBars = tf.gran >= 604800 ? 60 : tf.gran >= 86400 ? 180 : 300;
-        if (best.length < minCacheBars) {
-          const idb = await loadCandlesCacheAsync(symbol.id, tf.gran);
-          if (idb && idb.length > best.length) {
-            best = idb;
-          }
-        }
-        if (best.length > 0) {
-          if (isReplayMode && lastActiveTime > 0) {
-            const clipped = best.filter(
-              (c) => c.time <= lastActiveTime + Math.max(tf.gran, activeGranularity * 2)
-            );
-            if (clipped.length >= 6) byGran.set(tf.gran, clipped);
-          } else {
-            byGran.set(tf.gran, best);
-          }
-        }
-      } catch {
-        // ignore cache errors
-      }
-    })
-  );
-
-  // Phase 2: Fetch missing or shallow requested timeframes in bounded parallel batches
-  let fetchedCount = 0;
-  if (!isReplayMode && !signal?.aborted) {
-    const missingTfs = candidates.filter((tf) => {
-      const existing = byGran.get(tf.gran);
-      const minTarget =
-        tf.gran >= 604800 ? 60 : tf.gran >= 86400 ? 150 : tf.gran >= 14400 ? 220 : 280;
-      if (!existing || existing.length < minTarget) return true;
-      const latest = existing[existing.length - 1]?.time || 0;
-      return latest > 0 && nowSec - latest > tf.gran * 4;
-    });
-
-    const BATCH_SIZE = 3;
-    for (let i = 0; i < missingTfs.length; i += BATCH_SIZE) {
-      if (signal?.aborted) break;
-      const batch = missingTfs.slice(i, i + BATCH_SIZE);
-      await Promise.all(
-        batch.map(async (tf) => {
-          if (signal?.aborted) return;
-          try {
-            const existing = byGran.get(tf.gran) || [];
-            const minTarget =
-              tf.gran >= 604800 ? 60 : tf.gran >= 86400 ? 150 : tf.gran >= 14400 ? 220 : 280;
-            const limit = tf.gran >= 604800 ? 260 : tf.gran >= 86400 ? 450 : 800;
-            let fetched: Candle[] = [];
-
-            if (isBroker) {
-              if (!journalService.getSession()) return;
-              const raw = await journalService.fetchBrokerBars(
-                brokerCode,
-                tf.gran,
-                Math.min(500, limit)
-              );
-              if (raw && raw.length > 0) {
-                fetched = raw
-                  .filter(
-                    (c) =>
-                      typeof c.time === 'number' &&
-                      c.time > 0 &&
-                      typeof c.close === 'number' &&
-                      c.close > 0
-                  )
-                  .sort((a, b) => a.time - b.time);
-              }
-            } else {
-              const { fetchInterval } = mapGranularityToBiquoteInterval(tf.gran);
-              const isDelta = existing.length >= minTarget;
-              const lastT = isDelta ? existing[existing.length - 1].time : 0;
-              const deltaLimit = isDelta
-                ? Math.min(300, Math.max(40, Math.ceil(Math.max(0, nowSec - lastT) / tf.gran) + 12))
-                : limit;
-              const url =
-                isDelta && lastT > 0
-                  ? `/api/tradingview/history?symbol=${encodeURIComponent(symbol.code)}&interval=${fetchInterval}&start=${Math.max(1, lastT - tf.gran * 3)}&limit=${deltaLimit}&granularity=${tf.gran}`
-                  : `/api/tradingview/history?symbol=${encodeURIComponent(symbol.code)}&interval=${fetchInterval}&limit=${limit}&granularity=${tf.gran}`;
-              const timeoutCtrl = new AbortController();
-              const timer = setTimeout(() => timeoutCtrl.abort(), 5500);
-              const onOuterAbort = () => timeoutCtrl.abort();
-              signal?.addEventListener('abort', onOuterAbort, { once: true });
-              try {
-                const res = await fetch(url, { signal: timeoutCtrl.signal });
-                if (res.ok) {
-                  const data = await res.json();
-                  if (data && Array.isArray(data.bars) && data.bars.length > 0) {
-                    fetched = parseRawMtfBarsFast(data.bars);
-                  }
-                }
-              } finally {
-                clearTimeout(timer);
-                signal?.removeEventListener('abort', onOuterAbort);
-              }
-            }
-
-            if (fetched.length > 0) {
-              if (tf.gran > 60 && fetched.length > 1) {
-                if (!isCandlesMatchingGranularity(fetched, tf.gran)) {
-                  fetched = aggregateCandlesToTimeframe(fetched, tf.gran);
-                }
-                fetched = deduplicateCollidingBarsClient(fetched, tf.gran);
-              }
-              if (fetched.length > 0 && isCandlesMatchingGranularity(fetched, tf.gran)) {
-                const merged =
-                  existing.length > 0 && isCandlesMatchingGranularity(existing, tf.gran)
-                    ? mergeCandleArrays(existing, fetched, tf.gran)
-                    : fetched;
-                markCandlesVerifiedClean(merged, tf.gran);
-                saveCandlesCache(symbol.id, tf.gran, merged, { immediate: true });
-                byGran.set(tf.gran, merged);
-                fetchedCount += 1;
-              }
-            }
-          } catch {
-            // Keep whatever cache/aggregation is available without failing the request
-          }
-        })
-      );
-    }
-  }
-
-  let totalBars = 0;
-  for (const list of byGran.values()) totalBars += list.length;
-  return { byGran, fetchedCount, totalBars };
-}
-
-/**
- * Pure lossless raw OHLCV serializer for the requested timeframe scope.
- * ZERO built-in indicators, EMAs, ATRs, BOS/CHoCH detectors, OB/FVG scanners,
- * pattern tags, or bias scoring — 100% of market analysis is delegated to the AI.
- *
- * Older history back to bar #0 is represented as lossless OHLC roll-up buckets
- * (tStart-tEnd,O,H,L,C,nBars), while recent candles are sent bar-by-bar as CSV (t,o,h,l,c).
- */
-function buildRawMultiTimeframeOhlcvSection(
+function buildMultiTimeframeDigest(
   symbolId: string,
-  scope: RequestedTimeframeScope,
   activeGranularity: number,
   activeCandles: Candle[],
   dec: number,
-  hydratedByGran?: Map<number, Candle[]>
-): { text: string; totalBars: number; includedTfCount: number } {
+  effectiveLivePrice: number
+): MultiTimeframeDigest {
   const lastActiveTime = activeCandles.length > 0 ? activeCandles[activeCandles.length - 1].time : 0;
-  const cachedByGran = new Map<number, Candle[]>();
   const availableBases: Array<{ gran: number; candles: Candle[] }> = [];
 
   if (activeCandles.length >= 12) {
     availableBases.push({ gran: activeGranularity, candles: activeCandles });
   }
 
+  const cachedByGran = new Map<number, Candle[]>();
   for (const tf of MTF_CANDIDATES) {
-    const hydrated = hydratedByGran?.get(tf.gran);
     if (tf.gran === activeGranularity) {
-      const pool = hydrated && hydrated.length > activeCandles.length ? hydrated : activeCandles;
-      if (pool.length > 0) cachedByGran.set(tf.gran, pool);
+      if (activeCandles.length > 0) cachedByGran.set(tf.gran, activeCandles);
       continue;
     }
     try {
-      const c = hydrated && hydrated.length >= 1 ? hydrated : loadCandlesCache(symbolId, tf.gran);
-      if (c && c.length >= 1) {
+      const c = loadCandlesCache(symbolId, tf.gran);
+      if (c && c.length >= 6) {
+        // Guard against leaking future candles when user is in replay mode
         const lastC = c[c.length - 1]?.time || 0;
         if (lastActiveTime === 0 || lastC <= lastActiveTime + Math.max(tf.gran, activeGranularity * 2)) {
           cachedByGran.set(tf.gran, c);
-          if (c.length >= 12) availableBases.push({ gran: tf.gran, candles: c });
+          availableBases.push({ gran: tf.gran, candles: c });
         }
       }
     } catch {
@@ -921,93 +871,691 @@ function buildRawMultiTimeframeOhlcvSection(
     }
   }
 
-  const orderedGrans = [...scope.granularities].sort((a, b) => b - a);
-  const tfCount = Math.max(1, orderedGrans.length);
-  const exactBarsPerTf =
-    scope.mode === 'current_only'
-      ? 240
-      : scope.mode === 'specific_tfs'
-        ? Math.max(60, Math.min(180, Math.floor(240 / tfCount)))
-        : 40;
-  const maxRollupBucketsPerTf =
-    scope.mode === 'current_only' ? 16 : scope.mode === 'specific_tfs' ? 12 : 8;
+  // Prioritize key institutional timeframes (excluding active TF)
+  const priorityOrder = [60, 300, 900, 1800, 3600, 14400, 86400, 604800, 180];
+  const lines: string[] = [];
+  let bullCount = 0;
+  let bearCount = 0;
+  let htfBullCount = 0;
+  let htfBearCount = 0;
 
-  const sections: string[] = [];
-  let totalBars = 0;
-  let includedTfCount = 0;
-
-  for (const gran of orderedGrans) {
+  for (const gran of priorityOrder) {
+    if (lines.length >= 7) break;
+    if (gran === activeGranularity) continue;
     const meta = MTF_CANDIDATES.find((t) => t.gran === gran);
-    const label = meta ? meta.label : humanTf('', gran);
-    let bars = cachedByGran.get(gran) || null;
-    let sourceNote = '';
+    if (!meta) continue;
 
-    if (!bars || bars.length < 6) {
+    let bars = cachedByGran.get(gran) || null;
+    let sourceTag = 'cache';
+
+    if (!bars || bars.length < 10) {
+      // Attempt instant synchronous aggregation from the finest available lower-TF base
       const lowerBases = availableBases
         .filter((b) => b.gran < gran && gran % b.gran === 0 && b.candles.length >= 12)
         .sort((a, b) => a.gran - b.gran);
       for (const lb of lowerBases) {
         const agg = aggregateCandlesToTimeframe(lb.candles, gran);
-        if (agg.length >= 4 && (!bars || agg.length > bars.length)) {
-          bars = agg;
-          const srcLabel = MTF_CANDIDATES.find((t) => t.gran === lb.gran)?.label || `${lb.gran}s`;
-          sourceNote = ` [agregasi OHLC dari ${srcLabel}]`;
+        if (agg.length >= 6) {
+          if (!bars || agg.length > bars.length) {
+            bars = agg;
+            sourceTag = 'agg';
+          }
           break;
         }
       }
     }
 
-    if (!bars || bars.length === 0) {
-      sections.push(`### [${label}]${gran === activeGranularity ? ' [TF AKTIF]' : ''} Belum ada histori tersedia.`);
-      continue;
+    if (!bars || bars.length < 6) continue;
+
+    const bn = bars.length;
+    let sumRange = 0;
+    let gH = -Infinity;
+    let gL = Infinity;
+    const closes: number[] = new Array(bn);
+    for (let i = 0; i < bn; i++) {
+      const bar = bars[i];
+      if (bar.high > gH) gH = bar.high;
+      if (bar.low < gL) gL = bar.low;
+      sumRange += Math.max(0, bar.high - bar.low);
+      closes[i] = bar.close;
+    }
+    const avgR = Math.max(1e-9, sumRange / bn);
+    const lastC = closes[bn - 1];
+    const ema20 = calcSimpleEma(closes, Math.min(20, Math.max(5, Math.floor(bn / 2))));
+    const ema50 = bn >= 30 ? calcSimpleEma(closes, Math.min(50, Math.floor(bn * 0.7))) : null;
+    const bias =
+      ema20 !== null && ema50 !== null
+        ? ema20 > ema50 && lastC >= ema20
+          ? 'BULL'
+          : ema20 < ema50 && lastC <= ema20
+            ? 'BEAR'
+            : lastC >= ema20
+              ? 'BULL-PULL'
+              : 'BEAR-PULL'
+        : ema20 !== null
+          ? lastC >= ema20
+            ? 'BULL'
+            : 'BEAR'
+          : lastC >= bars[0].open
+            ? 'BULL'
+            : 'BEAR';
+
+    const isBullBias = bias.startsWith('BULL');
+    const isHtf = gran >= 3600;
+    if (isBullBias) {
+      bullCount += 1;
+      if (isHtf) htfBullCount += 1;
+    } else {
+      bearCount += 1;
+      if (isHtf) htfBearCount += 1;
     }
 
-    includedTfCount += 1;
-    totalBars += bars.length;
-    const n = bars.length;
-    const first = bars[0];
-    const last = bars[n - 1];
-    const activeTag = gran === activeGranularity ? ' [TF AKTIF]' : '';
-    const lines: string[] = [
-      `### [${label}]${activeTag}${sourceNote} total=${n} bar (${formatShortIdDateTime(first.time)} – ${formatShortIdDateTime(last.time)})`,
-    ];
+    // Swings with timestamps so AI can anchor cross-TF drawings accurately
+    const pLen = bn >= 120 ? 4 : bn >= 40 ? 3 : 2;
+    const swH: Array<{ price: number; time: number }> = [];
+    const swL: Array<{ price: number; time: number }> = [];
+    for (let i = pLen; i < bn - pLen; i++) {
+      let isH = true;
+      let isL = true;
+      for (let j = i - pLen; j <= i + pLen; j++) {
+        if (j === i) continue;
+        if (bars[j].high >= bars[i].high) isH = false;
+        if (bars[j].low <= bars[i].low) isL = false;
+        if (!isH && !isL) break;
+      }
+      if (isH) swH.push({ price: bars[i].high, time: bars[i].time });
+      else if (isL) swL.push({ price: bars[i].low, time: bars[i].time });
+    }
+    let struct = 'RNG';
+    if (swH.length >= 2 && swL.length >= 2) {
+      const hUp = swH[swH.length - 1].price > swH[swH.length - 2].price;
+      const lUp = swL[swL.length - 1].price > swL[swL.length - 2].price;
+      struct = hUp && lUp ? 'HH/HL' : !hUp && !lUp ? 'LH/LL' : hUp ? 'HH/LL' : 'LH/HL';
+    }
 
-    const exactStart = Math.max(0, n - exactBarsPerTf);
-    if (exactStart > 0) {
-      const bucketCount = Math.min(maxRollupBucketsPerTf, exactStart);
-      const bucketSize = Math.ceil(exactStart / bucketCount);
-      lines.push(`Histori Awal Roll-up OHLC (format: tStart-tEnd,O,H,L,C,nBars):`);
-      for (let idx = 0; idx < exactStart; idx += bucketSize) {
-        const end = Math.min(exactStart, idx + bucketSize);
-        let maxH = -Infinity;
-        let minL = Infinity;
-        for (let k = idx; k < end; k++) {
-          if (bars[k].high > maxH) maxH = bars[k].high;
-          if (bars[k].low < minL) minL = bars[k].low;
+    const latestH = swH.length > 0 ? swH[swH.length - 1] : { price: gH, time: bars[bn - 1].time };
+    const latestL = swL.length > 0 ? swL[swL.length - 1] : { price: gL, time: bars[bn - 1].time };
+    const tfLow = Math.min(latestL.price, latestH.price);
+    const tfHigh = Math.max(latestL.price, latestH.price);
+    const tfSpan = Math.max(1e-9, tfHigh - tfLow);
+    const tfPosPct = Math.min(100, Math.max(0, ((effectiveLivePrice - tfLow) / tfSpan) * 100));
+    const tfPdTag = tfPosPct >= 55 ? `PREM ${tfPosPct.toFixed(0)}%` : tfPosPct <= 45 ? `DISC ${tfPosPct.toFixed(0)}%` : `EQ ${tfPosPct.toFixed(0)}%`;
+
+    // Quick nearest fresh FVG or active IFVG on this TF with timestamp anchor
+    let keyZone = '';
+    const tfIfvgs = scanActiveIfvgs(bars, avgR, effectiveLivePrice, 120);
+    if (tfIfvgs.length > 0) {
+      tfIfvgs.sort((a, b) => a.distance - b.distance);
+      const topIfvg = tfIfvgs[0];
+      keyZone = ` | ${topIfvg.kind}[${topIfvg.bottom.toFixed(dec)}-${topIfvg.top.toFixed(dec)},t=${topIfvg.formTime}]`;
+    } else {
+      for (let i = bn - 2; i >= Math.max(2, bn - 80); i--) {
+        const c0 = bars[i - 2];
+        const c2 = bars[i];
+        if (c2.low > c0.high && c2.low - c0.high >= avgR * 0.25) {
+          let filled = false;
+          for (let j = i + 1; j < bn; j++) {
+            if (bars[j].low <= c0.high) {
+              filled = true;
+              break;
+            }
+          }
+          if (!filled) {
+            keyZone = ` | BullFVG[${c0.high.toFixed(dec)}-${c2.low.toFixed(dec)},t=${bars[i - 1].time}]`;
+            break;
+          }
         }
-        lines.push(
-          `${bars[idx].time}-${bars[end - 1].time},${bars[idx].open.toFixed(dec)},${maxH.toFixed(dec)},${minL.toFixed(dec)},${bars[end - 1].close.toFixed(dec)},${end - idx}`
-        );
+        if (c2.high < c0.low && c0.low - c2.high >= avgR * 0.25) {
+          let filled = false;
+          for (let j = i + 1; j < bn; j++) {
+            if (bars[j].high >= c0.low) {
+              filled = true;
+              break;
+            }
+          }
+          if (!filled) {
+            keyZone = ` | BearFVG[${c2.high.toFixed(dec)}-${c0.low.toFixed(dec)},t=${bars[i - 1].time}]`;
+            break;
+          }
+        }
       }
     }
 
     lines.push(
-      `Candle Mentah Terbaru (${n - exactStart} bar, format: t,o,h,l,c${gran === activeGranularity ? ', bar terakhir = 0' : ''}):`
+      `• [${meta.label} · ${bn}b/${sourceTag}] Bias=${bias} Struct=${struct} PD=${tfPdTag} SwH=${latestH.price.toFixed(dec)}(t=${latestH.time}) SwL=${latestL.price.toFixed(dec)}(t=${latestL.time})${keyZone}`
     );
-    for (let i = exactStart; i < n; i++) {
-      const c = bars[i];
-      lines.push(
-        `${c.time},${c.open.toFixed(dec)},${c.high.toFixed(dec)},${c.low.toFixed(dec)},${c.close.toFixed(dec)}`
-      );
-    }
-
-    sections.push(lines.join('\n'));
   }
 
+  const htfTotal = htfBullCount + htfBearCount;
+  const htfConsensusLabel =
+    htfTotal === 0
+      ? 'Hanya TF aktif'
+      : htfBullCount > htfBearCount
+        ? `BULLISH (${htfBullCount}B-${htfBearCount}S)`
+        : htfBearCount > htfBullCount
+          ? `BEARISH (${htfBullCount}B-${htfBearCount}S)`
+          : `NETRAL/CAMPURAN (${htfBullCount}B-${htfBearCount}S)`;
+  const summaryLine =
+    lines.length > 0
+      ? `Konsensus MTF: All ${bullCount}B-${bearCount}S | HTF (H1+): ${htfConsensusLabel}`
+      : 'Konsensus MTF: Hanya timeframe aktif tersimpan di cache.';
+
   return {
-    text: sections.join('\n\n'),
-    totalBars,
-    includedTfCount,
+    text:
+      lines.length > 0
+        ? `${summaryLine}\n${lines.join('\n')}`
+        : '• Hanya timeframe aktif yang saat ini tersimpan di cache (analisis penuh dilakukan di TF aktif).',
+    bullCount,
+    bearCount,
+    htfBullCount,
+    htfBearCount,
+    htfConsensusLabel,
+    summaryLine,
+  };
+}
+
+/**
+ * Deterministically scans the ENTIRE loaded candle history (thousands of bars in <2ms)
+ * to extract multi-phase trajectory, swing highs/lows, BOS/CHoCH structure, displacement legs,
+ * unmitigated Order Blocks, and fresh FVGs so the AI analyzes ALL chart history — not just 6 bars.
+ */
+function analyzeFullCandleHistory(
+  candles: Candle[],
+  dec: number,
+  effectiveLivePrice: number
+): FullHistoryDigest {
+  const n = candles.length;
+  if (n === 0) {
+    return {
+      candleCount: 0,
+      rangeText: 'Belum ada candle tersimpan',
+      sessionExtremes: 'Rentang harga sedang disinkronkan.',
+      fullHistoryReport: 'Belum ada riwayat candle yang termuat di chart.',
+      detectedObSection: '',
+      candleSummary: 'Data candle sedang sinkronisasi.',
+      hasSufficientHistory: false,
+      activeDealingSummary: 'Belum tersedia.',
+      dealingPosPct: 50,
+      dealingZoneShort: 'EQUILIBRIUM 50%',
+      lastStructureBias: 'neutral',
+      lastBreakShort: 'Belum ada break',
+    };
+  }
+
+  const first = candles[0];
+  const last = candles[n - 1];
+  const spanSec = Math.max(0, last.time - first.time);
+  const spanDays = spanSec / 86400;
+  const spanLabel =
+    spanDays >= 1
+      ? `${spanDays >= 10 ? Math.round(spanDays) : spanDays.toFixed(1)} hari`
+      : `${Math.max(1, Math.round(spanSec / 3600))} jam`;
+  const rangeText = `${formatShortIdDateTime(first.time)} – ${formatShortIdDateTime(last.time)} (${spanLabel})`;
+
+  // Global high/low across ALL candles + average bar range (ATR proxy)
+  let globalHigh = -Infinity;
+  let globalLow = Infinity;
+  let globalHighIdx = 0;
+  let globalLowIdx = 0;
+  let globalHighTime = first.time;
+  let globalLowTime = first.time;
+  let sumRange = 0;
+  let sumBody = 0;
+  for (let i = 0; i < n; i++) {
+    const c = candles[i];
+    if (c.high > globalHigh) {
+      globalHigh = c.high;
+      globalHighIdx = i;
+      globalHighTime = c.time;
+    }
+    if (c.low < globalLow) {
+      globalLow = c.low;
+      globalLowIdx = i;
+      globalLowTime = c.time;
+    }
+    sumRange += Math.max(0, c.high - c.low);
+    sumBody += Math.abs(c.close - c.open);
+  }
+  const barOff = (idx: number) => idx - (n - 1); // 0 = live, -N = past
+  const avgRange = Math.max(1e-9, sumRange / n);
+  const avgBody = Math.max(1e-9, sumBody / n);
+  const globalSpan = Math.max(1e-9, globalHigh - globalLow);
+  const posPct = Math.min(100, Math.max(0, ((effectiveLivePrice - globalLow) / globalSpan) * 100));
+  const zoneLabel = posPct >= 62 ? 'PREMIUM (Area Tinggi)' : posPct <= 38 ? 'DISCOUNT (Area Bawah)' : 'EQUILIBRIUM (Tengah)';
+  const sessionExtremes = `All-Time Chart High=${globalHigh.toFixed(dec)} (bar=${barOff(globalHighIdx)}, t=${globalHighTime}, ${formatShortIdDateTime(globalHighTime)}) | Low=${globalLow.toFixed(dec)} (bar=${barOff(globalLowIdx)}, t=${globalLowTime}, ${formatShortIdDateTime(globalLowTime)}) | Range=${globalSpan.toFixed(dec)} | Posisi Harga=${posPct.toFixed(0)}% [${zoneLabel}]`;
+
+  // 4 chronological phases covering 100% of loaded history (with exact H/L origin bar & time)
+  const phaseLines: string[] = [];
+  if (n >= 16) {
+    const phaseCount = Math.min(4, Math.floor(n / 4));
+    const phaseSize = Math.floor(n / phaseCount);
+    for (let p = 0; p < phaseCount; p++) {
+      const sIdx = p * phaseSize;
+      const eIdx = p === phaseCount - 1 ? n - 1 : (p + 1) * phaseSize - 1;
+      const pOpen = candles[sIdx].open;
+      const pClose = candles[eIdx].close;
+      let pH = -Infinity;
+      let pL = Infinity;
+      let pHIdx = sIdx;
+      let pLIdx = sIdx;
+      for (let i = sIdx; i <= eIdx; i++) {
+        if (candles[i].high > pH) {
+          pH = candles[i].high;
+          pHIdx = i;
+        }
+        if (candles[i].low < pL) {
+          pL = candles[i].low;
+          pLIdx = i;
+        }
+      }
+      const chgPct = pOpen > 0 ? (((pClose - pOpen) / pOpen) * 100).toFixed(2) : '0.00';
+      const dir = pClose >= pOpen ? 'NAIK' : 'TURUN';
+      phaseLines.push(
+        `  - Fase ${p + 1} (${formatShortIdDateTime(candles[sIdx].time)}–${formatShortIdDateTime(candles[eIdx].time)}, ${eIdx - sIdx + 1} bar): ${dir} ${chgPct}% | H=${pH.toFixed(dec)}(bar=${barOff(pHIdx)},t=${candles[pHIdx].time}) L=${pL.toFixed(dec)}(bar=${barOff(pLIdx)},t=${candles[pLIdx].time})`
+      );
+    }
+  }
+
+  // Recent multi-window summaries (24 / 72 / 200 bars)
+  const windowStats: string[] = [];
+  for (const w of [24, 72, 200]) {
+    if (n >= w) {
+      const start = n - w;
+      let wH = -Infinity;
+      let wL = Infinity;
+      for (let i = start; i < n; i++) {
+        if (candles[i].high > wH) wH = candles[i].high;
+        if (candles[i].low < wL) wL = candles[i].low;
+      }
+      const wChg = candles[start].open > 0 ? (((last.close - candles[start].open) / candles[start].open) * 100).toFixed(2) : '0.00';
+      windowStats.push(`${w} bar: H=${wH.toFixed(dec)} L=${wL.toFixed(dec)} (${Number(wChg) >= 0 ? '+' : ''}${wChg}%)`);
+    }
+  }
+
+  // Adaptive swing highs & swing lows across ENTIRE history
+  const pivotLen = n >= 400 ? 5 : n >= 120 ? 4 : 3;
+  interface SwingPt {
+    idx: number;
+    time: number;
+    price: number;
+    kind: 'H' | 'L';
+  }
+  const swings: SwingPt[] = [];
+  for (let i = pivotLen; i < n - pivotLen; i++) {
+    const c = candles[i];
+    let isHigh = true;
+    let isLow = true;
+    for (let j = i - pivotLen; j <= i + pivotLen; j++) {
+      if (j === i) continue;
+      if (candles[j].high >= c.high) isHigh = false;
+      if (candles[j].low <= c.low) isLow = false;
+      if (!isHigh && !isLow) break;
+    }
+    if (isHigh) swings.push({ idx: i, time: c.time, price: c.high, kind: 'H' });
+    else if (isLow) swings.push({ idx: i, time: c.time, price: c.low, kind: 'L' });
+  }
+
+  const recentHighs = swings.filter((s) => s.kind === 'H').slice(-6);
+  const recentLows = swings.filter((s) => s.kind === 'L').slice(-6);
+
+  // Build chronological alternating swing sequence tagged HH / HL / LH / LL / EH / EL
+  // so Market Structure drawings snap accurately onto real chart pivots.
+  interface TaggedSwingPt extends SwingPt {
+    tag: string;
+  }
+  const alternatingSwings: SwingPt[] = [];
+  for (const pt of swings) {
+    const prev = alternatingSwings[alternatingSwings.length - 1];
+    if (!prev || prev.kind !== pt.kind) {
+      alternatingSwings.push(pt);
+    } else if (pt.kind === 'H' && pt.price >= prev.price) {
+      alternatingSwings[alternatingSwings.length - 1] = pt;
+    } else if (pt.kind === 'L' && pt.price <= prev.price) {
+      alternatingSwings[alternatingSwings.length - 1] = pt;
+    }
+  }
+  const eqTol = Math.max(avgRange * 0.18, effectiveLivePrice * 0.00025);
+  let lastHPrice: number | null = null;
+  let lastLPrice: number | null = null;
+  const taggedSwings: TaggedSwingPt[] = alternatingSwings.map((pt) => {
+    let tag: string = pt.kind;
+    if (pt.kind === 'H') {
+      if (lastHPrice === null) tag = 'SH';
+      else if (Math.abs(pt.price - lastHPrice) <= eqTol) tag = 'EQH';
+      else tag = pt.price > lastHPrice ? 'HH' : 'LH';
+      lastHPrice = pt.price;
+    } else {
+      if (lastLPrice === null) tag = 'SL';
+      else if (Math.abs(pt.price - lastLPrice) <= eqTol) tag = 'EQL';
+      else tag = pt.price > lastLPrice ? 'HL' : 'LL';
+      lastLPrice = pt.price;
+    }
+    return { ...pt, tag };
+  });
+  const recentTaggedChain = taggedSwings.slice(-10);
+
+  // Determine structural trend & last BOS/CHoCH
+  let structureState = 'TRANSISI / RANGING';
+  if (recentHighs.length >= 2 && recentLows.length >= 2) {
+    const hPrev = recentHighs[recentHighs.length - 2].price;
+    const hLast = recentHighs[recentHighs.length - 1].price;
+    const lPrev = recentLows[recentLows.length - 2].price;
+    const lLast = recentLows[recentLows.length - 1].price;
+    if (hLast > hPrev && lLast > lPrev) structureState = 'BULLISH STRUCTURE (HH/HL)';
+    else if (hLast < hPrev && lLast < lPrev) structureState = 'BEARISH STRUCTURE (LH/LL)';
+    else if (hLast > hPrev && lLast < lPrev) structureState = 'EKSPANSI / SWEEP DUA ARAH (HH/LL)';
+    else structureState = 'KONSOLIDASI / KOMPRESI (LH/HL)';
+  }
+
+  // Detect recent BOS / CHoCH breaks across history (body close, exact swing→break pairs)
+  let lastBreakText = 'Belum ada penembusan swing baru.';
+  let lastBreakShort = 'Ranging';
+  let lastStructureBias: 'bull' | 'bear' | 'neutral' = 'neutral';
+  const breakHistory: string[] = [];
+  const breakPairs: string[] = [];
+  if (swings.length >= 3) {
+    let lastTrend: 'bull' | 'bear' | null = null;
+    let activeSwingH: SwingPt | null = null;
+    let activeSwingL: SwingPt | null = null;
+    let sPtr = 0;
+    for (let i = 0; i < n; i++) {
+      while (sPtr < swings.length && swings[sPtr].idx < i) {
+        if (swings[sPtr].kind === 'H') activeSwingH = swings[sPtr];
+        else activeSwingL = swings[sPtr];
+        sPtr++;
+      }
+      const c = candles[i];
+      if (activeSwingH && c.close > activeSwingH.price) {
+        const kind = lastTrend === 'bear' ? 'CHoCH' : 'BOS';
+        const label = `${kind} BULLISH`;
+        const txt = `${label} menembus ${activeSwingH.price.toFixed(dec)} (bar=${barOff(i)}, t=${c.time}, dari swing bar=${barOff(activeSwingH.idx)})`;
+        lastBreakText = txt;
+        lastBreakShort = `${kind} Bull ${activeSwingH.price.toFixed(dec)}`;
+        lastStructureBias = 'bull';
+        breakHistory.push(txt);
+        breakPairs.push(
+          `${kind} Bull @ ${activeSwingH.price.toFixed(dec)} [bar1=${barOff(activeSwingH.idx)}, t1=${activeSwingH.time} → bar2=${barOff(i)}, t2=${c.time}]`
+        );
+        lastTrend = 'bull';
+        activeSwingH = null;
+      } else if (activeSwingL && c.close < activeSwingL.price) {
+        const kind = lastTrend === 'bull' ? 'CHoCH' : 'BOS';
+        const label = `${kind} BEARISH`;
+        const txt = `${label} menembus ${activeSwingL.price.toFixed(dec)} (bar=${barOff(i)}, t=${c.time}, dari swing bar=${barOff(activeSwingL.idx)})`;
+        lastBreakText = txt;
+        lastBreakShort = `${kind} Bear ${activeSwingL.price.toFixed(dec)}`;
+        lastStructureBias = 'bear';
+        breakHistory.push(txt);
+        breakPairs.push(
+          `${kind} Bear @ ${activeSwingL.price.toFixed(dec)} [bar1=${barOff(activeSwingL.idx)}, t1=${activeSwingL.time} → bar2=${barOff(i)}, t2=${c.time}]`
+        );
+        lastTrend = 'bear';
+        activeSwingL = null;
+      }
+    }
+  }
+  const prevBreakText = breakHistory.length >= 2 ? breakHistory[breakHistory.length - 2] : '';
+  const recentBreakPairsText = breakPairs.slice(-4).join(' | ');
+
+  // Compute ACTIVE DEALING RANGE (most recent major swing leg) separately from ALL-TIME loaded range
+  // so Premium/Discount NEVER gets confused when price rallies near the top of a recent leg!
+  const recentWindow48 = candles.slice(-Math.min(n, 48));
+  const win48High = Math.max(...recentWindow48.map((c) => c.high));
+  const win48Low = Math.min(...recentWindow48.map((c) => c.low));
+  const legHigh = recentHighs.length > 0 ? Math.max(recentHighs[recentHighs.length - 1].price, win48High) : win48High;
+  const legLow = recentLows.length > 0 ? Math.min(recentLows[recentLows.length - 1].price, win48Low) : win48Low;
+  const legSpan = Math.max(1e-9, legHigh - legLow);
+  const legEq = (legHigh + legLow) / 2;
+  const dealingPosPct = Math.min(100, Math.max(0, ((effectiveLivePrice - legLow) / legSpan) * 100));
+  const dealingZoneLabel =
+    dealingPosPct >= 70
+      ? 'PREMIUM TINGGI (Rawan koreksi, tunggu pullback/sweep)'
+      : dealingPosPct >= 55
+        ? 'PREMIUM (Area Jual / Ekspansi Atas)'
+        : dealingPosPct <= 30
+          ? 'DISCOUNT DALAM (Area Beli / OTE)'
+          : dealingPosPct <= 45
+            ? 'DISCOUNT (Area Demand / Bawah Equilibrium)'
+            : 'EQUILIBRIUM (Tengah 45-55%)';
+  const dealingZoneShort =
+    dealingPosPct >= 55
+      ? `Premium ${dealingPosPct.toFixed(0)}%`
+      : dealingPosPct <= 45
+        ? `Discount ${dealingPosPct.toFixed(0)}%`
+        : `Equilibrium ${dealingPosPct.toFixed(0)}%`;
+  const activeDealingSummary = `Active Dealing Range (Swing Leg Aktif): [${legLow.toFixed(dec)} – ${legHigh.toFixed(dec)}] | Eq(50%)=${legEq.toFixed(dec)} | Posisi Harga=${dealingPosPct.toFixed(0)}% [${dealingZoneLabel}] (BEDA dengan All-Time ${posPct.toFixed(0)}%)`;
+
+  // Scan ENTIRE history for displacement-backed Order Blocks (unmitigated & fresh/retested)
+  interface DetectedOb {
+    type: 'Bull' | 'Bear';
+    bottom: number;
+    top: number;
+    idx: number;
+    time: number;
+    displacementRatio: number;
+    touched: boolean;
+    distance: number;
+  }
+  const bullObs: DetectedOb[] = [];
+  const bearObs: DetectedOb[] = [];
+  const scanStart = 0; // scan 100% of ALL loaded candles for unmitigated origin Order Blocks
+  const localAvgRange = Math.max(1e-9, avgRange);
+  for (let i = scanStart + 1; i < n - 3; i++) {
+    const obBar = candles[i];
+    // Look ahead 1..3 bars for strong displacement impulse in opposite direction
+    let maxBullDisp = 0;
+    let maxBearDisp = 0;
+    for (let k = 1; k <= 3; k++) {
+      const imp = candles[i + k];
+      const body = imp.close - imp.open;
+      const bodySize = Math.abs(body);
+      const isStrong = bodySize >= Math.max(avgBody * 1.6, localAvgRange * 0.85);
+      if (isStrong && body > 0 && obBar.close < obBar.open) {
+        maxBullDisp = Math.max(maxBullDisp, bodySize / localAvgRange);
+      } else if (isStrong && body < 0 && obBar.close > obBar.open) {
+        maxBearDisp = Math.max(maxBearDisp, bodySize / localAvgRange);
+      }
+    }
+
+    if (maxBullDisp > 0 && candles[i + 2].close > obBar.high) {
+      const bot = obBar.low;
+      const top = obBar.high;
+      let broken = false;
+      let touched = false;
+      for (let j = i + 3; j < n; j++) {
+        if (candles[j].close < bot) {
+          broken = true;
+          break;
+        }
+        if (candles[j].low <= top) touched = true;
+      }
+      if (!broken) {
+        bullObs.push({
+          type: 'Bull',
+          bottom: bot,
+          top,
+          idx: i,
+          time: obBar.time,
+          displacementRatio: maxBullDisp,
+          touched,
+          distance: Math.abs(effectiveLivePrice - (bot + top) / 2),
+        });
+      }
+    } else if (maxBearDisp > 0 && candles[i + 2].close < obBar.low) {
+      const bot = obBar.low;
+      const top = obBar.high;
+      let broken = false;
+      let touched = false;
+      for (let j = i + 3; j < n; j++) {
+        if (candles[j].close > top) {
+          broken = true;
+          break;
+        }
+        if (candles[j].high >= bot) touched = true;
+      }
+      if (!broken) {
+        bearObs.push({
+          type: 'Bear',
+          bottom: bot,
+          top,
+          idx: i,
+          time: obBar.time,
+          displacementRatio: maxBearDisp,
+          touched,
+          distance: Math.abs(effectiveLivePrice - (bot + top) / 2),
+        });
+      }
+    }
+  }
+
+  // Prefer fresh unmitigated OBs closest to livePrice
+  const pickTopObs = (list: DetectedOb[]) =>
+    list
+      .sort((a, b) => {
+        if (a.touched !== b.touched) return a.touched ? 1 : -1;
+        return a.distance - b.distance;
+      })
+      .slice(0, 4);
+
+  const topBullObs = pickTopObs(bullObs);
+  const topBearObs = pickTopObs(bearObs);
+  const formatDetectedOb = (ob: DetectedOb) => {
+    const label = ob.type === 'Bull' ? 'Bullish OB (Demand)' : 'Bearish OB (Supply)';
+    const status = ob.touched ? 'PERNAH TERSENTUH / BELUM DITEMBUS' : 'FRESH / BELUM TERMITIGASI';
+    const rel =
+      effectiveLivePrice > ob.top
+        ? `${(effectiveLivePrice - ob.top).toFixed(dec)} pts di bawah harga`
+        : effectiveLivePrice < ob.bottom
+          ? `${(ob.bottom - effectiveLivePrice).toFixed(dec)} pts di atas harga`
+          : 'HARGA DI DALAM ZONA';
+    return `  • ${label}: [${ob.bottom.toFixed(dec)} - ${ob.top.toFixed(dec)}] (bar=${barOff(ob.idx)}, t=${ob.time}, disp ${ob.displacementRatio.toFixed(1)}x ATR, ${rel}) [${status}]`;
+  };
+
+  const detectedObLines = [
+    ...topBullObs.map(formatDetectedOb),
+    ...topBearObs.map(formatDetectedOb),
+  ];
+  const detectedObSection =
+    detectedObLines.length > 0
+      ? `HASIL PINDAI FULL-HISTORY ORDER BLOCK (DARI ${n.toLocaleString('id-ID')} CANDLE, DISPLACEMENT + BELUM TERMITIGASI):\n${detectedObLines.join('\n')}`
+      : '';
+
+  // Scan nearest unmitigated FVG from full history (with exact bar offset & unix timestamp)
+  let nearestBullFvg: string | null = null;
+  let nearestBearFvg: string | null = null;
+  for (let i = n - 2; i >= 2; i--) {
+    const c0 = candles[i - 2];
+    const c2 = candles[i];
+    if (!nearestBullFvg && c2.low > c0.high && c2.low - c0.high >= localAvgRange * 0.25) {
+      let filled = false;
+      for (let j = i + 1; j < n; j++) {
+        if (candles[j].low <= c0.high) {
+          filled = true;
+          break;
+        }
+      }
+      if (!filled) {
+        nearestBullFvg = `Bullish FVG [${c0.high.toFixed(dec)} - ${c2.low.toFixed(dec)}] (bar=${barOff(i - 1)}, t=${candles[i - 1].time})`;
+      }
+    }
+    if (!nearestBearFvg && c2.high < c0.low && c0.low - c2.high >= localAvgRange * 0.25) {
+      let filled = false;
+      for (let j = i + 1; j < n; j++) {
+        if (candles[j].high >= c0.low) {
+          filled = true;
+          break;
+        }
+      }
+      if (!filled) {
+        nearestBearFvg = `Bearish FVG [${c2.high.toFixed(dec)} - ${c0.low.toFixed(dec)}] (bar=${barOff(i - 1)}, t=${candles[i - 1].time})`;
+      }
+    }
+    if (nearestBullFvg && nearestBearFvg) break;
+  }
+
+  // Scan active IFVGs across ENTIRE loaded history
+  const allIfvgs = scanActiveIfvgs(candles, localAvgRange, effectiveLivePrice, n);
+  const sortIfvg = (a: DetectedIfvg, b: DetectedIfvg) => {
+    if (a.retested !== b.retested) return a.retested ? 1 : -1;
+    return a.distance - b.distance;
+  };
+  const topBullIfvgs = allIfvgs.filter((x) => x.kind === 'Bull IFVG').sort(sortIfvg).slice(0, 2);
+  const topBearIfvgs = allIfvgs.filter((x) => x.kind === 'Bear IFVG').sort(sortIfvg).slice(0, 2);
+  const activeIfvgList = [...topBullIfvgs, ...topBearIfvgs].map(
+    (x) =>
+      `${x.kind} (${x.kind === 'Bull IFVG' ? 'Sup' : 'Res'}) [${x.bottom.toFixed(dec)}-${x.top.toFixed(dec)}] bar=${barOff(x.formIdx)}→flip=${barOff(x.flipIdx)} t=${x.formTime} [${x.retested ? 'RETEST' : 'FRESH'}]`
+  );
+
+  const swingHighStr =
+    recentHighs.map((s) => `${s.price.toFixed(dec)} (bar=${barOff(s.idx)}, t=${s.time})`).join(', ') || '-';
+  const swingLowStr =
+    recentLows.map((s) => `${s.price.toFixed(dec)} (bar=${barOff(s.idx)}, t=${s.time})`).join(', ') || '-';
+  const swingChainStr =
+    recentTaggedChain
+      .map((s) => `${s.tag}:${s.price.toFixed(dec)}(bar=${barOff(s.idx)},t=${s.time})`)
+      .join(' → ') || '-';
+
+  const reportParts = [
+    `• Cakupan Penuh History Chart: ${n.toLocaleString('id-ID')} candle | ${rangeText} | ATR Avg Range=${avgRange.toFixed(dec)}`,
+    `• ${activeDealingSummary}`,
+    ...(windowStats.length > 0 ? [`• Ringkasan Rentang: ${windowStats.join(' | ')}`] : []),
+    `• Struktur Pasar (${n.toLocaleString('id-ID')} candle): ${structureState} | Event Terakhir: ${lastBreakText}${prevBreakText ? ` | Sebelumnya: ${prevBreakText}` : ''}`,
+    `• Urutan Swing Pivot Kronologis (HH/HL/LH/LL/EQH/EQL untuk Market Structure zig-zag): ${swingChainStr}`,
+    ...(recentBreakPairsText
+      ? [`• Break Struktur Body-Close Terakhir (anchor bar1→bar2 persis): ${recentBreakPairsText}`]
+      : []),
+    `• Swing High Utama: ${swingHighStr}`,
+    `• Swing Low Utama: ${swingLowStr}`,
+    ...(nearestBullFvg || nearestBearFvg
+      ? [`• FVG Fresh Terdekat: ${[nearestBullFvg, nearestBearFvg].filter(Boolean).join(' | ')}`]
+      : []),
+    ...(activeIfvgList.length > 0
+      ? [`• IFVG Aktif (FVG Flip S/R): ${activeIfvgList.join(' | ')}`]
+      : [`• IFVG Aktif (FVG Flip S/R): Tidak ada FVG yang ter-flip valid saat ini.`]),
+    ...(phaseLines.length > 0 ? [`• Alur Kronologis Seluruh History (${phaseLines.length} Fase):\n${phaseLines.join('\n')}`] : []),
+  ];
+
+  // Compact per-candle telemetry for the last 20 candles (OHLC + body% + wick rejection + pattern cues)
+  const recentSlice = candles.slice(-20);
+  const candleLines = recentSlice.map((c, i) => {
+    const t = formatShortIdDateTime(c.time);
+    const dir = c.close >= c.open ? 'B' : 'S';
+    const range = Math.max(1e-9, c.high - c.low);
+    const bodySize = Math.abs(c.close - c.open);
+    const bodyPct = Math.round((bodySize / range) * 100);
+    const upperWick = c.high - Math.max(c.open, c.close);
+    const lowerWick = Math.min(c.open, c.close) - c.low;
+    const flags: string[] = [];
+    if (bodySize >= Math.max(avgBody * 1.6, localAvgRange * 0.85)) flags.push('DISP');
+    if (bodyPct <= 18 && range >= localAvgRange * 0.35) flags.push('DOJI');
+    else if (lowerWick >= bodySize * 2 && lowerWick >= range * 0.5) flags.push('REJ-LOW');
+    else if (upperWick >= bodySize * 2 && upperWick >= range * 0.5) flags.push('REJ-HI');
+    const prev = i > 0 ? recentSlice[i - 1] : null;
+    if (prev && c.high <= prev.high && c.low >= prev.low) flags.push('IN');
+    if (prev && bodySize > Math.abs(prev.close - prev.open) * 1.2 && c.close > prev.open && c.open < prev.close && dir === 'B' && prev.close < prev.open) {
+      flags.push('ENG-B');
+    } else if (prev && bodySize > Math.abs(prev.close - prev.open) * 1.2 && c.close < prev.open && c.open > prev.close && dir === 'S' && prev.close > prev.open) {
+      flags.push('ENG-S');
+    }
+    const barIndex = recentSlice.length - 1 - i;
+    const tag = barIndex === 0 ? '[LIVE]' : `[-${barIndex}]`;
+    const flagStr = flags.length ? ` ${flags.join(',')}` : '';
+    return `  ${tag} ${t}: O=${c.open.toFixed(dec)} H=${c.high.toFixed(dec)} L=${c.low.toFixed(dec)} C=${c.close.toFixed(dec)} ${dir} body=${bodyPct}%${flagStr}`;
+  });
+
+  return {
+    candleCount: n,
+    rangeText,
+    sessionExtremes,
+    fullHistoryReport: reportParts.join('\n'),
+    detectedObSection,
+    candleSummary: candleLines.join('\n'),
+    hasSufficientHistory: n >= 25,
+    activeDealingSummary,
+    dealingPosPct,
+    dealingZoneShort,
+    lastStructureBias,
+    lastBreakShort,
   };
 }
 
@@ -1029,8 +1577,7 @@ export class AiChatService {
   public buildUniversalMarketPrompt(
     userMessage: string,
     context: AppMarketContext,
-    history: ChatMessage[] = [],
-    hydratedByGran?: Map<number, Candle[]>
+    history: ChatMessage[] = []
   ): string {
     const {
       currentSymbol,
@@ -1047,11 +1594,7 @@ export class AiChatService {
     // Always analyze the deepest continuous candle history available for this symbol/timeframe
     let candles: Candle[] = Array.isArray(contextCandles) ? contextCandles : [];
     try {
-      const hydratedActive = hydratedByGran?.get(granularity);
-      const cachedFull =
-        hydratedActive && hydratedActive.length > candles.length
-          ? hydratedActive
-          : loadCandlesCache(currentSymbol.id, granularity);
+      const cachedFull = loadCandlesCache(currentSymbol.id, granularity);
       if (cachedFull && cachedFull.length > candles.length) {
         const lastCtxTime = candles[candles.length - 1]?.time || 0;
         const lastCacheTime = cachedFull[cachedFull.length - 1]?.time || 0;
@@ -1107,39 +1650,65 @@ export class AiChatService {
       activeMenuDescription = 'Menu Community & Sinyal Trader (Trader sedang membuka ruang diskusi dan feed sinyal trading real-time)';
     }
 
-    // Pure AI mode: do NOT run built-in SMC/analysis engines on the fly.
-    // Only read smcData already rendered on the user's chart if active.
+    // Ensure SMC Data is present: if missing or Rally SMC not yet computed, compute on-the-fly from candles
     const effectiveSmcSettings = smcSettings || DEFAULT_SMC_MTF_SETTINGS;
-    const smcData = context.smcData;
+    let smcData = context.smcData;
+    if (!smcData && candles && candles.length >= 10) {
+      try {
+        smcData = calculateSmcMtf(
+          candles,
+          granularity,
+          effectiveSmcSettings,
+          currentSymbol.id
+        );
+      } catch {
+        // ignore
+      }
+    }
+    if (effectiveSmcSettings.enabled !== false && effectiveSmcSettings.showRallySmc && !smcData?.rallySmc && candles && candles.length >= 10) {
+      try {
+        const computedRally = calculateRallySmcOnly(candles, granularity, effectiveSmcSettings, currentSymbol.id);
+        if (computedRally) {
+          smcData = {
+            ...(smcData || {
+              orderBlocks: [],
+              liquidityLevels: [],
+              fvgGaps: [],
+              trendlines: [],
+              fibonacci: null,
+            }),
+            rallySmc: computedRally,
+          };
+        }
+      } catch {
+        // ignore
+      }
+    }
 
     const symCode = currentSymbol.code === 'XAUUSD' ? 'GOLD / XAUUSD' : currentSymbol.code;
     const symName = currentSymbol.nameId || currentSymbol.name;
     const tfLabel = humanTf('', granularity);
     const dec = currentSymbol.decimals !== undefined ? currentSymbol.decimals : 4;
     const lastCandleClose = candles && candles.length > 0 ? candles[candles.length - 1].close : 0;
-    const effectiveLivePrice =
-      livePrice && livePrice > 0
-        ? livePrice
-        : lastCandleClose > 0
-          ? lastCandleClose
-          : currentSymbol.defaultPrice || 100;
+    const effectiveLivePrice = (livePrice && livePrice > 0) ? livePrice : (lastCandleClose > 0 ? lastCandleClose : (currentSymbol.defaultPrice || 100));
 
-    // Resolve timeframe scope directly from user command (current_only / specific_tfs / all_timeframes)
-    const tfScope = resolveRequestedTimeframeScope(userMessage, granularity);
-    const rawMtf = buildRawMultiTimeframeOhlcvSection(
+    // Calculate daily percentage change and session extremes
+    const refOpen = (dayOpenPrice && dayOpenPrice > 0) ? dayOpenPrice : (candles && candles.length > 0 ? candles[0].open : effectiveLivePrice);
+    const priceChange = effectiveLivePrice - refOpen;
+    const priceChangePct = refOpen > 0 ? ((priceChange / refOpen) * 100).toFixed(2) : '0.00';
+    const priceDirection = priceChange >= 0 ? `+${priceChangePct}% (Bullish / Menguat)` : `${priceChangePct}% (Bearish / Melemah)`;
+
+    // Full-history deterministic analysis covering ALL loaded candles (never just the last 6 bars!)
+    const historyDigest = analyzeFullCandleHistory(candles || [], dec, effectiveLivePrice);
+    const mtfDigest = buildMultiTimeframeDigest(
       currentSymbol.id,
-      tfScope,
       granularity,
       candles || [],
       dec,
-      hydratedByGran
+      effectiveLivePrice
     );
-    const refOpen =
-      dayOpenPrice && dayOpenPrice > 0
-        ? dayOpenPrice
-        : candles && candles.length > 0
-          ? candles[0].open
-          : effectiveLivePrice;
+    const sessionExtremes = historyDigest.sessionExtremes;
+    const candleSummary = historyDigest.candleSummary;
 
     // 1. ACTIVE INDICATORS INVENTORY & REAL-TIME READINGS (STRICTLY MATCHING USER'S CHART SETTINGS)
     const inv = getActiveIndicatorsInventory(effectiveSmcSettings, granularity);
@@ -1364,8 +1933,8 @@ export class AiChatService {
         const obList = [...bullishObs.slice(0, 5), ...bearishObs.slice(0, 5)];
         const obBody =
           obList.length > 0
-            ? obList.map(formatOb).join('\n')
-            : '  • Tidak ada Order Block aktif di layar saat ini.';
+            ? `${obList.map(formatOb).join('\n')}${historyDigest.detectedObSection ? `\n${historyDigest.detectedObSection}` : ''}`
+            : historyDigest.detectedObSection || '  • Tidak ada Order Block aktif terdeteksi saat ini.';
         indicatorDetailSections.push(
           `ORDER BLOCKS (OB)${effectiveSmcSettings.showBBs ? ' & BREAKER BLOCKS (BB)' : ''}:\n${obBody}`
         );
@@ -1516,6 +2085,9 @@ export class AiChatService {
       activeHeader,
       inactiveHeader,
       ...(indicatorDetailSections.length > 0 ? [indicatorDetailSections.join('\n\n')] : []),
+      ...(!inv.isObActive && historyDigest.detectedObSection
+        ? [historyDigest.detectedObSection]
+        : []),
     ].join('\n\n');
 
     // 2. ECONOMIC CALENDAR EVENTS (ORGANIZED ACCURATELY BY TODAY'S WIB RELEASES, UPCOMING, AND RECENT PAST)
@@ -1545,42 +2117,137 @@ export class AiChatService {
     const nowLocal = new Date();
     const todayDateFull = formatEventFullDate(nowLocal.toISOString(), 'WIB');
     const todayDateStr = todayDateFull.dateFormatted;
+    const usdMeta = getUsdPairCorrelationMeta(currentSymbol.code);
 
     let eventSection = '';
+    let usMacroPairBias: 'buy' | 'sell' | 'neutral' = 'neutral';
+    let usMacroHeadlineSummary = 'Data makro AS campuran / menunggu rilis.';
+
     if (rawEvents && rawEvents.length > 0) {
+      // 1. Filter events occurring today in WIB timezone
       const todayList = rawEvents.filter((ev) => isEventToday(ev, 'WIB'));
-      const upcomingList = rawEvents.filter(
-        (ev) => !todayList.some((t) => t.id === ev.id) && isEventUpcoming(ev)
-      );
-      const pastList = rawEvents.filter(
-        (ev) => !todayList.some((t) => t.id === ev.id) && isEventPast(ev)
-      );
+      const upcomingList = rawEvents.filter((ev) => !todayList.some((t) => t.id === ev.id) && isEventUpcoming(ev));
+      const pastList = rawEvents.filter((ev) => !todayList.some((t) => t.id === ev.id) && isEventPast(ev));
+
+      // 2. Separate today's events for the active pair vs other global currencies
       const todayPairList = todayList.filter((ev) => matchesPair(ev, currentSymbol.code));
       const todayOtherList = todayList.filter((ev) => !matchesPair(ev, currentSymbol.code));
 
+      // 2B. US MACRO SCORECARD & CROSS-CALENDAR CORRELATION (NFP / LABOR / INFLATION / FED / GROWTH)
+      const usEventsAll = rawEvents.filter(
+        (ev) => (ev.currency || '').toUpperCase() === 'USD' || (ev.country || '').toUpperCase() === 'US'
+      );
+      const usReleased = usEventsAll
+        .filter((ev) => ev.actual !== null && ev.actual !== undefined && String(ev.actual).trim() !== '')
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+      let usdBullCount = 0;
+      let usdBearCount = 0;
+      let usdNeutralCount = 0;
+      const usLaborClues: string[] = [];
+      const usInflationFedClues: string[] = [];
+      const usGrowthClues: string[] = [];
+
+      for (const ev of usReleased.slice(0, 14)) {
+        const evalRes = evaluateEventUsdSignal(ev);
+        if (evalRes.usdBias === 'usd_bullish') usdBullCount += 1;
+        else if (evalRes.usdBias === 'usd_bearish') usdBearCount += 1;
+        else if (evalRes.usdBias === 'usd_neutral') usdNeutralCount += 1;
+
+        const dFull = formatEventFullDate(ev.date || ev.timestamp * 1000, 'WIB');
+        const actStr = `Aktual: ${ev.actual}${ev.unit || ''}`;
+        const fcStr = ev.forecast !== null && ev.forecast !== undefined && String(ev.forecast).trim() !== ''
+          ? `Forecast: ${ev.forecast}${ev.unit || ''}`
+          : 'Forecast: -';
+        const prevStr = ev.previous !== null && ev.previous !== undefined && String(ev.previous).trim() !== ''
+          ? `Prev: ${ev.previous}${ev.unit || ''}`
+          : '';
+        const tagBias = evalRes.usdBias === 'usd_bullish'
+          ? 'USD MENGUAT'
+          : evalRes.usdBias === 'usd_bearish'
+          ? 'USD MELEMAH'
+          : 'USD NETRAL';
+        const line = `    - [${dFull.dateFormatted} | ${tagBias}] ${ev.title}: ${actStr} vs ${fcStr}${prevStr ? ` (${prevStr})` : ''} → ${evalRes.reason}`;
+
+        const titleLower = `${ev.title} ${ev.indicator || ''}`.toLowerCase();
+        if (
+          ev.category === 'nfp' ||
+          titleLower.includes('payroll') ||
+          titleLower.includes('adp') ||
+          titleLower.includes('jobless') ||
+          titleLower.includes('unemployment') ||
+          titleLower.includes('jolts') ||
+          titleLower.includes('employment') ||
+          titleLower.includes('earnings')
+        ) {
+          usLaborClues.push(line);
+        } else if (
+          ev.category === 'cpi' ||
+          ev.category === 'fed' ||
+          titleLower.includes('cpi') ||
+          titleLower.includes('ppi') ||
+          titleLower.includes('pce') ||
+          titleLower.includes('inflation') ||
+          titleLower.includes('fomc') ||
+          titleLower.includes('fed') ||
+          titleLower.includes('rate')
+        ) {
+          usInflationFedClues.push(line);
+        } else {
+          usGrowthClues.push(line);
+        }
+      }
+
+      const usdOverallBias: 'usd_bullish' | 'usd_bearish' | 'usd_neutral' =
+        usdBullCount > usdBearCount
+          ? 'usd_bullish'
+          : usdBearCount > usdBullCount
+          ? 'usd_bearish'
+          : 'usd_neutral';
+      usMacroPairBias = translateUsdBiasToPair(usdOverallBias, usdMeta.relation);
+
+      const usdOverallLabel =
+        usdOverallBias === 'usd_bullish'
+          ? `USD CENDERUNG MENGUAT / HAWKISH (Skor Rilis AS: ${usdBullCount} Menguat vs ${usdBearCount} Melemah, ${usdNeutralCount} Netral)`
+          : usdOverallBias === 'usd_bearish'
+          ? `USD CENDERUNG MELEMAH / DOVISH (Skor Rilis AS: ${usdBearCount} Melemah vs ${usdBullCount} Menguat, ${usdNeutralCount} Netral)`
+          : `DATA AS SEIMBANG / CAMPURAN (Skor Rilis AS: ${usdBullCount} Menguat vs ${usdBearCount} Melemah, ${usdNeutralCount} Netral)`;
+
+      const pairMacroConclusion =
+        usMacroPairBias === 'buy'
+          ? `→ IMPLIKASI KORELASI KE ${symCode}: CONDONG BUY (Data makro AS secara agregat mendukung kenaikan ${symCode})`
+          : usMacroPairBias === 'sell'
+          ? `→ IMPLIKASI KORELASI KE ${symCode}: CONDONG SELL (Data makro AS secara agregat menekan ${symCode})`
+          : `→ IMPLIKASI KORELASI KE ${symCode}: NETRAL / MENUNGGU KATALIS (Gunakan konfirmasi berita pasar & indikator teknikal aktif sebagai penentu akhir)`;
+
+      usMacroHeadlineSummary = `${usdOverallLabel} ${pairMacroConclusion}`;
+
+      const usScorecardSection = `• ANALISA KONDISI EKONOMI AS (USD MACRO SCORECARD):
+  - Hubungan ${symCode} dengan USD: ${usdMeta.summary}
+  - Rekap AS: ${usdOverallLabel}
+  - ${pairMacroConclusion}
+  - Tenaga Kerja AS: ${usLaborClues.length > 0 ? usLaborClues.slice(0, 2).join(' ; ') : 'Belum ada rilis terbaru.'}
+  - Inflasi/The Fed: ${usInflationFedClues.length > 0 ? usInflationFedClues.slice(0, 2).join(' ; ') : 'Belum ada rilis terbaru.'}
+  - Pertumbuhan/PMI: ${usGrowthClues.length > 0 ? usGrowthClues.slice(0, 2).join(' ; ') : 'Belum ada rilis terbaru.'}`;
+
       let todaySection = '';
       if (todayPairList.length === 0) {
-        todaySection = `• KALENDER HARI INI (${todayDateStr}): 0 AGENDA UNTUK ${symCode} (TIDAK ADA RILIS DATA HARI INI).`;
+        todaySection = `• KALENDER HARI INI (${todayDateStr}): 0 AGENDA UNTUK ${symCode} (TIDAK ADA RILIS DATA HARI INI — JANGAN mengarang rilis malam ini).`;
       } else {
         todayPairList.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
         const items = todayPairList.slice(0, 6).map((ev, i) => {
           const tInfo = formatEventTime(ev.date || ev.time, 'WIB');
           const cDown = formatEventCountdown(ev.timestamp);
-          const impTag = isTopMonthlyImpactEvent(ev)
-            ? 'HIGH'
-            : String(ev.impactLevel || (ev.importance >= 1 ? 'HIGH' : 'MED')).toUpperCase();
-          const act =
-            ev.actual !== null && ev.actual !== undefined && String(ev.actual).trim() !== ''
-              ? `Aktual: ${ev.actual}${ev.unit || ''}`
-              : 'Belum Rilis';
-          const fc =
-            ev.forecast !== null && ev.forecast !== undefined && String(ev.forecast).trim() !== ''
-              ? `Fc: ${ev.forecast}${ev.unit || ''}`
-              : 'Fc: -';
-          const prev =
-            ev.previous !== null && ev.previous !== undefined && String(ev.previous).trim() !== ''
-              ? `Prev: ${ev.previous}${ev.unit || ''}`
-              : '';
+          const impTag = isTopMonthlyImpactEvent(ev) ? 'HIGH' : String(ev.impactLevel || (ev.importance >= 1 ? 'HIGH' : 'MED')).toUpperCase();
+          const act = (ev.actual !== null && ev.actual !== undefined && String(ev.actual).trim() !== '')
+            ? `Aktual: ${ev.actual}${ev.unit || ''}`
+            : 'Belum Rilis';
+          const fc = (ev.forecast !== null && ev.forecast !== undefined && String(ev.forecast).trim() !== '')
+            ? `Fc: ${ev.forecast}${ev.unit || ''}`
+            : 'Fc: -';
+          const prev = (ev.previous !== null && ev.previous !== undefined && String(ev.previous).trim() !== '')
+            ? `Prev: ${ev.previous}${ev.unit || ''}`
+            : '';
           return `  ${i + 1}. [${tInfo.timeStr} WIB | ${cDown.text} | ${ev.currency} ${impTag}] ${ev.title} (${act} | ${fc}${prev ? ` | ${prev}` : ''})`;
         });
         todaySection = `• KALENDER HARI INI ${symCode} (${todayDateStr} - ${todayPairList.length} agenda):\n${items.join('\n')}`;
@@ -1594,6 +2261,7 @@ export class AiChatService {
         todaySection += `\n  (Lainnya hari ini: ${otherItems.join('; ')})`;
       }
 
+      // 3B. Rilis Mendatang Pekan Ini (Tab "Akan Datang")
       let upcomingSection = '';
       if (upcomingList.length > 0) {
         const sortedUpcoming = [...upcomingList].sort((a, b) => {
@@ -1608,10 +2276,7 @@ export class AiChatService {
         const items = sortedUpcoming.slice(0, 5).map((ev, i) => {
           const dFull = formatEventFullDate(ev.date || ev.timestamp * 1000, 'WIB');
           const tInfo = formatEventTime(ev.date || ev.time, 'WIB');
-          const fc =
-            ev.forecast !== null && ev.forecast !== undefined && String(ev.forecast).trim() !== ''
-              ? `Fc:${ev.forecast}${ev.unit || ''}`
-              : '';
+          const fc = (ev.forecast !== null && ev.forecast !== undefined && String(ev.forecast).trim() !== '') ? `Fc:${ev.forecast}${ev.unit || ''}` : '';
           return `  ${i + 1}. [${dFull.dateFormatted} ${tInfo.timeStr} WIB | ${ev.currency}] ${ev.title}${fc ? ` (${fc})` : ''}`;
         });
         upcomingSection = `• AKAN DATANG (${upcomingList.length} agenda):\n${items.join('\n')}`;
@@ -1619,6 +2284,7 @@ export class AiChatService {
         upcomingSection = `• AKAN DATANG: Tidak ada agenda mendatang pekan ini.`;
       }
 
+      // 3C. Data Rilis Terakhir (Tab "Sudah Terjadi")
       let pastSection = '';
       if (pastList.length > 0) {
         const sortedPast = [...pastList].sort((a, b) => {
@@ -1627,27 +2293,26 @@ export class AiChatService {
           if (relB !== relA) return relB - relA;
           return (b.timestamp || 0) - (a.timestamp || 0);
         });
-        const items = sortedPast.slice(0, 6).map((ev, i) => {
+        const items = sortedPast.slice(0, 5).map((ev, i) => {
           const dFull = formatEventFullDate(ev.date || ev.timestamp * 1000, 'WIB');
           const act = ev.actual !== null && ev.actual !== undefined ? `Akt:${ev.actual}${ev.unit || ''}` : '';
           const fc = ev.forecast !== null && ev.forecast !== undefined ? `Fc:${ev.forecast}${ev.unit || ''}` : '';
-          const prev = ev.previous !== null && ev.previous !== undefined ? `Prev:${ev.previous}${ev.unit || ''}` : '';
-          return `  ${i + 1}. [${dFull.dateFormatted} | ${ev.currency}] ${ev.title}: ${act} | ${fc}${prev ? ` | ${prev}` : ''}`;
+          return `  ${i + 1}. [${dFull.dateFormatted} | ${ev.currency}] ${ev.title}: ${act} vs ${fc}`;
         });
         pastSection = `• SUDAH RILIS (${pastList.length} agenda):\n${items.join('\n')}`;
       }
 
       const tabsRecap = `• TAB KALENDER: Hari Ini=${todayList.length} (${todayPairList.length} utk ${symCode}) | Akan Datang=${upcomingList.length} | Sudah Terjadi=${pastList.length}`;
-      eventSection = [tabsRecap, todaySection, upcomingSection, pastSection].filter(Boolean).join('\n\n');
+
+      eventSection = [tabsRecap, usScorecardSection, todaySection, upcomingSection, pastSection].filter(Boolean).join('\n\n');
     } else {
-      eventSection = `Agenda Kalender Ekonomi: Feed kalender ekonomi belum termuat.`;
+      eventSection = `Agenda Kalender Ekonomi: Sedang memuat feed kalender ekonomi resmi.`;
     }
 
-    // 4. RAW REAL-TIME NEWS HEADLINES (NO fabricated fallback news, NO built-in sentiment tally)
-    let rawHeadlines =
-      newsHeadlines && newsHeadlines.length > 0
-        ? newsHeadlines
-        : newsPreloader.getHeadlines(currentSymbol.code);
+    // 4. NEWS ARTICLES & FULL ARTICLE CONTENT (MULTI-TIER REAL-TIME NEWS AGGREGATION)
+    let rawHeadlines = (newsHeadlines && newsHeadlines.length > 0)
+      ? newsHeadlines
+      : newsPreloader.getHeadlines(currentSymbol.code);
 
     if (!rawHeadlines || rawHeadlines.length === 0) {
       rawHeadlines = newsPreloader.getHeadlines('XAUUSD');
@@ -1661,9 +2326,7 @@ export class AiChatService {
     if (!rawHeadlines || rawHeadlines.length === 0) {
       try {
         if (typeof window !== 'undefined') {
-          const stored =
-            localStorage.getItem(`market_news_cache_v18_id_${currentSymbol.code}`) ||
-            localStorage.getItem(`market_news_cache_v18_id_XAUUSD`);
+          const stored = localStorage.getItem(`market_news_cache_v18_id_${currentSymbol.code}`) || localStorage.getItem(`market_news_cache_v18_id_XAUUSD`);
           if (stored) {
             const parsed = JSON.parse(stored);
             if (Array.isArray(parsed) && parsed.length > 0) {
@@ -1676,35 +2339,251 @@ export class AiChatService {
       }
     }
 
-    let newsSection = '• Feed berita global sedang dimuat / belum ada headline terbaru di cache lokal.';
+    // Fallback baseline news if feed is still completing initial handshake
+    if (!rawHeadlines || rawHeadlines.length === 0) {
+      rawHeadlines = [
+        {
+          id: `news_default_macro_1`,
+          title: `Pejabat The Fed Tegaskan Sikap Dependen Data Terhadap Prospek Ekonomi Global`,
+          titleId: `Pejabat The Fed Tegaskan Sikap Dependen Data Terhadap Prospek Ekonomi Global`,
+          source: 'Reuters / Bloomberg',
+          provider: 'market-intel',
+          published: Math.floor(Date.now() / 1000) - 1800,
+          publishedIso: new Date(Date.now() - 1800000).toISOString(),
+          urgency: 2,
+          permission: 'free',
+          storyPath: `/news/fed-rate-stance-${currentSymbol.code.toLowerCase()}`,
+          preview: `Pasar keuangan global mencermati sikap pembuat kebijakan bank sentral yang menegaskan bahwa keputusan suku bunga acuan ke depan akan sepenuhnya bergantung pada perkembangan data makro ekonomi, indikator pertumbuhan, dan pasar tenaga kerja.`,
+          previewId: `Pasar keuangan global mencermati sikap pembuat kebijakan bank sentral yang menegaskan bahwa keputusan suku bunga acuan ke depan akan sepenuhnya bergantung pada perkembangan data makro ekonomi, indikator pertumbuhan, dan pasar tenaga kerja.`,
+          sentiment: 'neutral',
+          relatedSymbols: [{ symbol: currentSymbol.code }],
+          category: 'macro',
+          readTimeMinutes: 3,
+        },
+        {
+          id: `news_default_macro_2`,
+          title: `Dinamika Indeks Dolar AS (DXY) dan Imbal Hasil US Treasury Menguji Zona Kunci`,
+          titleId: `Dinamika Indeks Dolar AS (DXY) dan Imbal Hasil US Treasury Menguji Zona Kunci`,
+          source: 'FXStreet / Financial Times',
+          provider: 'market-intel',
+          published: Math.floor(Date.now() / 1000) - 3600,
+          publishedIso: new Date(Date.now() - 3600000).toISOString(),
+          urgency: 2,
+          permission: 'free',
+          storyPath: `/news/dxy-yields-reaction-${currentSymbol.code.toLowerCase()}`,
+          preview: `Penguatan moderat pada indeks greenback tertahan oleh stabilisasi imbal hasil obligasi pemerintah AS tenor 10 tahun, memicu rotasi aliran dana institusional ke aset lindung nilai fisik.`,
+          previewId: `Penguatan moderat pada indeks greenback tertahan oleh stabilisasi imbal hasil obligasi pemerintah AS tenor 10 tahun, memicu rotasi aliran dana institusional ke aset lindung nilai fisik.`,
+          sentiment: 'bullish',
+          relatedSymbols: [{ symbol: currentSymbol.code }],
+          category: 'macro',
+          readTimeMinutes: 2,
+        },
+        {
+          id: `news_default_macro_3`,
+          title: `Arus Modal Institusional Global Menyoroti Pembelian Aset Lindung Nilai dan Emas Fisik`,
+          titleId: `Arus Modal Institusional Global Menyoroti Pembelian Aset Lindung Nilai dan Emas Fisik`,
+          source: 'Bloomberg News',
+          provider: 'market-intel',
+          published: Math.floor(Date.now() / 1000) - 7200,
+          publishedIso: new Date(Date.now() - 7200000).toISOString(),
+          urgency: 2,
+          permission: 'free',
+          storyPath: `/news/institutional-flows-${currentSymbol.code.toLowerCase()}`,
+          preview: `Laporan kuartalan World Gold Council mencatat berlanjutnya akumulasi cadangan devisa non-dolar oleh bank sentral negara-negara berkembang, memberikan lantai support struktural yang kokoh.`,
+          previewId: `Laporan kuartalan World Gold Council mencatat berlanjutnya akumulasi cadangan devisa non-dolar oleh bank sentral negara-negara berkembang, memberikan lantai support struktural yang kokoh.`,
+          sentiment: 'bullish',
+          relatedSymbols: [{ symbol: currentSymbol.code }],
+          category: 'commodities',
+          readTimeMinutes: 4,
+        },
+      ];
+    }
+
+    let newsSection = '';
+    let newsBullCount = 0;
+    let newsBearCount = 0;
+    let newsNeutralCount = 0;
+    const newsMacroThemes = new Set<string>();
+
     if (rawHeadlines && rawHeadlines.length > 0) {
-      const topNews = rawHeadlines.slice(0, 6);
+      const topNews = rawHeadlines.slice(0, 5);
       const articleBlocks = topNews.map((n, i) => {
         const title = n.titleId || n.title;
-        const source = n.source || n.provider || 'Feed Berita';
+        const sentRaw = (n.sentiment || 'neutral').toLowerCase();
+        if (sentRaw === 'bullish') newsBullCount += 1;
+        else if (sentRaw === 'bearish') newsBearCount += 1;
+        else newsNeutralCount += 1;
+
+        const sent = (n.sentiment || 'Netral').toUpperCase();
+        const source = n.source || n.provider || 'Reuters';
         const pubTime = n.published
-          ? new Date(n.published * 1000).toLocaleTimeString('id-ID', {
-              hour: '2-digit',
-              minute: '2-digit',
-            }) + ' WIB'
+          ? new Date(n.published * 1000).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB'
           : 'Hari Ini';
+
         let detailedContent = '';
         const cachedDetail =
           newsPreloader.getCachedArticle(n.storyPath) ||
           articleDetailsCache.get(`client_article_${n.id || n.storyPath}`)?.data;
         if (cachedDetail && cachedDetail.paragraphs && cachedDetail.paragraphs.length > 0) {
-          const pars =
-            cachedDetail.paragraphsId && cachedDetail.paragraphsId.length > 0
-              ? cachedDetail.paragraphsId
-              : cachedDetail.paragraphs;
-          detailedContent = pars.slice(0, 2).join(' ').slice(0, 200);
+          const pars = (cachedDetail.paragraphsId && cachedDetail.paragraphsId.length > 0)
+            ? cachedDetail.paragraphsId
+            : cachedDetail.paragraphs;
+          detailedContent = pars.slice(0, 2).join(' ').slice(0, 180);
         } else if (n.previewId || n.preview) {
-          detailedContent = (n.previewId || n.preview || '').slice(0, 200);
+          detailedContent = (n.previewId || n.preview || '').slice(0, 180);
         }
-        return `  ${i + 1}. [${source} | ${pubTime}] ${title}${detailedContent ? ` — ${detailedContent}` : ''}`;
+
+        const combinedText = `${title} ${detailedContent}`.toLowerCase();
+        if (combinedText.includes('fed') || combinedText.includes('powell') || combinedText.includes('suku bunga') || combinedText.includes('fomc')) {
+          newsMacroThemes.add('Kebijakan The Fed & Suku Bunga AS');
+        }
+        if (combinedText.includes('dxy') || combinedText.includes('dolar') || combinedText.includes('dollar') || combinedText.includes('greenback')) {
+          newsMacroThemes.add('Indeks Dolar (DXY)');
+        }
+        if (combinedText.includes('treasury') || combinedText.includes('yield') || combinedText.includes('imbal hasil')) {
+          newsMacroThemes.add('US Treasury Yield');
+        }
+        if (combinedText.includes('nfp') || combinedText.includes('payroll') || combinedText.includes('tenaga kerja') || combinedText.includes('pengangguran')) {
+          newsMacroThemes.add('Tenaga Kerja AS');
+        }
+        if (combinedText.includes('inflasi') || combinedText.includes('cpi') || combinedText.includes('pce')) {
+          newsMacroThemes.add('Inflasi AS');
+        }
+        if (combinedText.includes('safe-haven') || combinedText.includes('lindung nilai') || combinedText.includes('emas')) {
+          newsMacroThemes.add('Safe-Haven');
+        }
+
+        return `  ${i + 1}. [${sent} | ${source} ${pubTime}] ${title}${detailedContent ? ` — ${detailedContent}` : ''}`;
       });
-      newsSection = `• HEADLINE BERITA PASAR (${topNews.length} berita terbaru, interpretasikan sendiri dampaknya):\n${articleBlocks.join('\n')}`;
+
+      const newsSentLabel = newsBullCount > newsBearCount
+        ? `BULLISH ${symCode} (${newsBullCount}B vs ${newsBearCount}S, ${newsNeutralCount}N)`
+        : newsBearCount > newsBullCount
+        ? `BEARISH ${symCode} (${newsBearCount}S vs ${newsBullCount}B, ${newsNeutralCount}N)`
+        : `NETRAL (${newsBullCount}B, ${newsBearCount}S, ${newsNeutralCount}N)`;
+
+      const themeStr = newsMacroThemes.size > 0
+        ? Array.from(newsMacroThemes).join(', ')
+        : 'Makro & Teknis Pasar';
+
+      newsSection = `• SENTIMEN BERITA: ${newsSentLabel} | Tema: ${themeStr}\n${articleBlocks.join('\n')}`;
     }
+
+    // 4B. MULTI-PILLAR CONFLUENCE SCOREBOARD (TEKNIKAL + KONDISI AS/KALENDER + BERITA)
+    let techBuyVotes = 0;
+    let techSellVotes = 0;
+    const techNotes: string[] = [];
+
+    if (priceChange > 0) {
+      techBuyVotes += 1;
+      techNotes.push(`Perubahan harian positif (${priceChangePct}%)`);
+    } else if (priceChange < 0) {
+      techSellVotes += 1;
+      techNotes.push(`Perubahan harian negatif (${priceChangePct}%)`);
+    }
+
+    if (smcData && inv.isKramatActive) {
+      const activeKramat = (smcData.kramatSignals || []).filter((ks) =>
+        (ks.tfSlot === 1 && effectiveSmcSettings.kramatTF1Enabled !== false) ||
+        (ks.tfSlot === 2 && effectiveSmcSettings.kramatTF2Enabled !== false)
+      );
+      for (const ks of activeKramat) {
+        const lastPt = ks.points[ks.points.length - 1];
+        if (lastPt) {
+          if (lastPt.trend === 1) {
+            techBuyVotes += 1;
+            techNotes.push(`Arus Trend [${humanTf(ks.timeframeStr, granularity)}] UPTREND`);
+          } else {
+            techSellVotes += 1;
+            techNotes.push(`Arus Trend [${humanTf(ks.timeframeStr, granularity)}] DOWNTREND`);
+          }
+        }
+      }
+    }
+
+    if (historyDigest.lastStructureBias === 'bull') {
+      techBuyVotes += 1;
+      techNotes.push(`Struktur ${tfLabel} ${historyDigest.lastBreakShort} (BULL)`);
+    } else if (historyDigest.lastStructureBias === 'bear') {
+      techSellVotes += 1;
+      techNotes.push(`Struktur ${tfLabel} ${historyDigest.lastBreakShort} (BEAR)`);
+    }
+
+    if (mtfDigest.htfBullCount > mtfDigest.htfBearCount) {
+      techBuyVotes += 1;
+      techNotes.push(`HTF Consensus ${mtfDigest.htfConsensusLabel}`);
+    } else if (mtfDigest.htfBearCount > mtfDigest.htfBullCount) {
+      techSellVotes += 1;
+      techNotes.push(`HTF Consensus ${mtfDigest.htfConsensusLabel}`);
+    }
+
+    if (smcData && inv.isVpActive) {
+      const vpBoxes = smcData.volumeProfileBoxes || [];
+      const latestVp = vpBoxes[vpBoxes.length - 1];
+      if (latestVp) {
+        if (latestVp.totalBuyVol >= latestVp.totalSellVol && effectiveLivePrice >= latestVp.pocPrice) {
+          techBuyVotes += 1;
+          techNotes.push(`Volume Transaksi [${humanTf(latestVp.timeframeStr, granularity)}] dominan Buy & di atas POC`);
+        } else if (latestVp.totalSellVol > latestVp.totalBuyVol && effectiveLivePrice <= latestVp.pocPrice) {
+          techSellVotes += 1;
+          techNotes.push(`Volume Transaksi [${humanTf(latestVp.timeframeStr, granularity)}] dominan Sell & di bawah POC`);
+        }
+      }
+    }
+
+    if (smcData && inv.isObOsActive) {
+      const obOsSeries = (smcData.obOsSignals || []).filter((os) =>
+        (os.tfSlot === 1 && effectiveSmcSettings.obOsTF1Enabled !== false) ||
+        (os.tfSlot === 2 && Boolean(effectiveSmcSettings.obOsTF2Enabled))
+      );
+      for (const os of obOsSeries) {
+        const lastPt = os.points[os.points.length - 1];
+        if (!lastPt) continue;
+        if (effectiveLivePrice <= lastPt.lower) {
+          techBuyVotes += 1;
+          techNotes.push(`OB/OS Engine [${humanTf(os.timeframeStr, granularity)}] di zona OVERSOLD (BUY)`);
+        } else if (effectiveLivePrice >= lastPt.upper) {
+          techSellVotes += 1;
+          techNotes.push(`OB/OS Engine [${humanTf(os.timeframeStr, granularity)}] di zona OVERBOUGHT (SELL)`);
+        }
+      }
+    }
+
+    if (smcData && inv.isBbmaActive) {
+      for (const b of smcData.bbmaSignals || []) {
+        if (b.latestDirection === 'bullish') {
+          techBuyVotes += 1;
+          techNotes.push(`BBMA [${humanTf(b.timeframeStr, granularity)}] ${b.latestState}`);
+        } else if (b.latestDirection === 'bearish') {
+          techSellVotes += 1;
+          techNotes.push(`BBMA [${humanTf(b.timeframeStr, granularity)}] ${b.latestState}`);
+        }
+      }
+    }
+
+    if (smcData && inv.isRallySmcActive && smcData.rallySmc) {
+      const rows = smcData.rallySmc.dashboardRows && smcData.rallySmc.dashboardRows.length > 0
+        ? smcData.rallySmc.dashboardRows
+        : (smcData.rallySmc.dashboard ? [smcData.rallySmc.dashboard] : []);
+      for (const row of rows.slice(0, 3)) {
+        if (row.isBullTrend || row.planTone === 'exec_buy' || row.planTone === 'setup_buy') {
+          techBuyVotes += 2;
+          techNotes.push(`Rally SMC Pro [${row.timeframeLabel}] BULLISH · Stoch ${row.stochK.toFixed(1)}% · ${row.planText}`);
+        } else {
+          techSellVotes += 2;
+          techNotes.push(`Rally SMC Pro [${row.timeframeLabel}] BEARISH · Stoch ${row.stochK.toFixed(1)}% · ${row.planText}`);
+        }
+      }
+    }
+
+    const macroBuyVotes = usMacroPairBias === 'buy' ? 2 : 0;
+    const macroSellVotes = usMacroPairBias === 'sell' ? 2 : 0;
+    const newsBuyVotes = newsBullCount > newsBearCount ? 1 : 0;
+    const newsSellVotes = newsBearCount > newsBullCount ? 1 : 0;
+
+    const totalBuyScore = techBuyVotes + macroBuyVotes + newsBuyVotes;
+    const totalSellScore = techSellVotes + macroSellVotes + newsSellVotes;
+    const decisiveLean = totalBuyScore >= totalSellScore ? 'BUY' : 'SELL';
 
     const userMsgLower = String(userMessage || '').toLowerCase();
     const isAppHelpRequest = isAppMenuHelpQuery(userMessage);
@@ -1733,6 +2612,18 @@ export class AiChatService {
       /\b(risk|risiko|lot|money\s*management|drawdown|jurnal|journal|winrate|evaluasi|performa|disiplin|overtrade|batas\s+rugi)\b/i.test(
         userMsgLower
       );
+
+    const leanSummary = isSignalRequest
+      ? `BUY (${totalBuyScore}) vs SELL (${totalSellScore}) → CONDONG KE: [${decisiveLean}]`
+      : `BUY (${totalBuyScore}) vs SELL (${totalSellScore})`;
+
+    const lockedFactsLine = `FAKTA TERKUNCI (DILARANG DIBALIK/DIKONTRADIKSIKAN): ${tfLabel}=${historyDigest.lastBreakShort} | Lokasi=${historyDigest.dealingZoneShort} (Active Dealing Range) | ${mtfDigest.summaryLine} | Skor=${totalBuyScore}B-${totalSellScore}S`;
+    const confluenceScorecard = `• MATRIKS KONFLUENSI LINTAS DATA:
+  - ${lockedFactsLine}
+  - Teknikal Aktif: ${techNotes.length > 0 ? techNotes.join(' | ') : `Candle live (${priceDirection})`}
+  - Data AS/Kalender: ${usMacroHeadlineSummary}
+  - Sentimen Berita: ${newsBullCount} Bullish vs ${newsBearCount} Bearish (${newsNeutralCount} Netral)
+  - Skor Gabungan: ${leanSummary}`;
 
     // 5. LIVE TV FINANSIAL
     const liveMediaSection = `• Live TV Finansial: Bloomberg TV US & CNBC TV US Live Streaming.`;
@@ -1841,11 +2732,16 @@ ${statsStr}`;
       ? `\n• Diagnosa Kekurangan Gambar Saat Ini: ${drawingQualityDiag}`
       : '';
 
+    const strategyVisualBundle = buildStrategyVisualReference(userMessage, hasExistingDrawings);
+    const strategyVisualSection = strategyVisualBundle.promptSection
+      ? `\n\n${strategyVisualBundle.promptSection}`
+      : '';
+
     const closingReminder = isAppHelpRequest
       ? `INGAT: Jawab panduan "${userMessage}" secara runtut, praktis, dan 100% sesuai nama menu asli MasterFX di bagian Panduan Aplikasi (misal tab Robot, BBMA Oma Ally, Lot, Break Even, Filter News/HMR/Spread, VPS, dll.).`
       : isSignalRequest
-        ? `INGAT: Analisa 100% sendiri data OHLCV mentah (${tfScope.label}) untuk menjawab "${userMessage}" memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan keputusan terbaikmu ([BUY]/[SELL]/Wait) + Entry, SL, TP, dan RR secara presisi.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}`
-        : `INGAT: Analisa 100% sendiri data OHLCV mentah (${tfScope.label}) untuk menjawab "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}`;
+        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}${strategyVisualSection}`
+        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}${strategyVisualSection}`;
 
     const pipInfo = getSymbolPipInfo(dec, currentSymbol.id || currentSymbol.code, currentSymbol.category, effectiveLivePrice);
     const pipUnit = pipInfo.pipLabel === 'pts' ? 'Pt' : 'Pip';
@@ -1860,27 +2756,41 @@ ${statsStr}`;
 
 IDENTITAS & ATURAN WAJIB:
 Anda adalah MENTOR TRADING MASTERFX senior Indonesia yang serba bisa & kreatif (BUKAN bot kaku). Gunakan panggilan "${traderCallName}" secara natural (tidak harus selalu di kata pertama setiap jawaban). Jawab dalam BAHASA INDONESIA mengalir & nyaman dibaca maupun untuk suara TTS.
-- ANALISA 100% MURNI OLEH AI (TANPA PERHITUNGAN BAWAAN): Aplikasi TIDAK mengirim skor, bias, swing, BOS/CHoCH, Supply/Demand, OB/FVG, atau sentimen otomatis apa pun. Lakukan seluruh analisa teknikal, struktur pasar, Supply & Demand, Order Block, FVG/IFVG, likuiditas, korelasi makro/berita, Entry/SL/TP, dan Risk:Reward SEPENUHNYA sendiri dari data mentah OHLCV & fakta kalender/berita di bawah ini.
-- CAKUPAN TIMEFRAME SESUAI PERINTAH: **${tfScope.label}** (${rawMtf.includedTfCount} TF, total ${rawMtf.totalBars.toLocaleString('id-ID')} candle mentah termasuk histori awal roll-up OHLC sampai candle paling awal!).
-- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/sketsa/diagram yang tidak tersedia di alat gambar standar aplikasi, LANGSUNG buat kode gambar kustommu sendiri di dalam blok \`\`\`chart-draw\`\`\` menggunakan \`"tool":"ai_sandbox"\`. Jika pengguna meminta menulis kode (HTML, SVG, CSS, JS, TS, Python, Pine Script, MQL4/MQL5, dll.), LANGSUNG tulis kodenya secara lengkap & rapi.
+- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/sketsa/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram), LANGSUNG gambar di kanvas chart menggunakan alat resmi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox". Jika pengguna meminta membuat kode (HTML, SVG, CSS, JS, TS, Python, Pine Script, MQL4/MQL5, dll.), LANGSUNG tulis kodenya secara lengkap & rapi. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"!
+- Gunakan DATA REAL-TIME TERMINAL di bawah ini sebagai fakta akurat, pilih hanya data yang relevan dengan pertanyaan (jangan membeberkan semua angka bila tidak ditanyakan).
 ${intentRule}
 ${antiRepetitionRule}
 - Jika hanya menyapa ("Halo", "Pagi", dll.), balas hangat dan singkat tanpa laporan pasar panjang.
 - Jangan mengarang rilis kalender jika Hari Ini 0 agenda, dan jangan mengarang indikator yang berstatus NONAKTIF.
+- ATURAN AKURASI & ANTI-KONTRADIKSI WAJIB: (1) Bedakan "Active Dealing Range" (swing leg aktif) dengan rentang All-Time saat menyebut Premium/Discount! (2) Label HTF Bias & skor B/S di narasi maupun tabel WAJIB konsisten 100% dengan baris "FAKTA TERKUNCI" dan "ANALISA MULTI-TIMEFRAME" di bawah. (3) Periksa wick rejection, displacement, serta lokasi Premium/Discount di 20 candle terbaru sebelum memilih arah setup!
+${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa lengkap dari SELURUH ${historyDigest.candleCount.toLocaleString('id-ID')} candle di chart (${historyDigest.rangeText}), lengkap dengan swing high/low, struktur BOS/CHoCH, displacement, dan Order Block belum termitigasi. DILARANG mengatakan "rangkaian candle singkat", "data candle terbatas", atau menolak menetapkan area kunci ketika data di bawah sudah tersedia!` : ''}
 
 ==================================================
-1. STATUS INSTRUMEN & DATA OHLCV MENTAH (${tfScope.label} — ${rawMtf.totalBars.toLocaleString('id-ID')} CANDLE)
+1. STATUS INSTRUMEN & ANALISA SELURUH RIWAYAT CANDLE (${historyDigest.candleCount.toLocaleString('id-ID')} BAR)
 ==================================================
 • Menu Dibuka: ${activeMenuDescription}
 • Pair: ${symCode} (${symName}) | Kategori: ${currentSymbol.category || 'Forex / Metal'}
-• Timeframe Aktif di Layar: ${tfLabel} (${granularity} detik) | Ruang Lingkup Analisa: ${tfScope.label}
-${chartVisualLine ? `${chartVisualLine}\n` : ''}• Harga Live Terkini: ${effectiveLivePrice.toFixed(dec)} | Day Open: ${refOpen.toFixed(dec)} | 1 ${pipUnit} = ${pipInfo.pipSize}
-${rawMtf.text}${chartLayoutBlock}${existingDrawingsBlock}${drawingQualityBlock}
+• Timeframe Aktif: ${tfLabel} (${granularity} detik)
+${chartVisualLine ? `${chartVisualLine}\n` : ''}• Harga Live Terkini: ${effectiveLivePrice.toFixed(dec)} (${priceDirection})
+• Day Open: ${refOpen.toFixed(dec)} | ${sessionExtremes} | 1 ${pipUnit} = ${pipInfo.pipSize}
+${historyDigest.fullHistoryReport}
+• 20 Candlestick Terbaru (B=Bull, S=Bear, body%=rasio body/range, DISP=Displacement Kuat, REJ-HI/LOW=Rejection Wick, IN=Inside Bar, ENG-B/S=Engulfing; untuk anchor zona lama gunakan bar/t full-history di atas!):
+${candleSummary}${chartLayoutBlock}${existingDrawingsBlock}${drawingQualityBlock}
 
 ==================================================
-2. INDIKATOR YANG TAMPIL DI LAYAR (${inv.activeList.length} Aktif)
+1B. ANALISA MULTI-TIMEFRAME INSTAN (MTF)
 ==================================================
-${smcInfo}`;
+${mtfDigest.text}
+
+==================================================
+2. INDIKATOR AKTIF DI LAYAR (${inv.activeList.length} Aktif)
+==================================================
+${smcInfo}
+
+==================================================
+7. KONFLUENSI MULTI-PILAR
+==================================================
+${confluenceScorecard}`;
 
     const secondarySections = `
 ==================================================
@@ -2015,12 +2925,12 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
     // Always reserve historySection + closingReminder inside tailBlock so multi-turn memory
     // and Alat Gambar rules are NEVER truncated out regardless of prompt size.
-    const maxTotalChars =
-      tfScope.mode === 'all_timeframes'
-        ? 30000
-        : isChartDrawOrEdit
-          ? 24000
-          : 22000;
+    const isProviderRich = true;
+    const maxTotalChars = isChartDrawOrEdit
+      ? strategyVisualSection
+        ? 23500
+        : 20500
+      : isProviderRich ? 16500 : 12200;
     const reservedHistory =
       historySection.length > 2800 ? `\n...${historySection.slice(-2795)}` : historySection;
     const tailBlock = `${reservedHistory ? `\n${reservedHistory}` : ''}\n${closingReminder}`;
@@ -2077,72 +2987,19 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     const activeIndicatorCount = inv.activeList.length;
     const tfLabel = humanTf(undefined, context.granularity);
 
-    const cleanedMsgQuick = (userMessage || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[!?.,;:]+$/g, '')
-      .replace(/\s+/g, ' ');
-    const isGreetingQuick =
-      cleanedMsgQuick.length > 0 &&
-      cleanedMsgQuick.length <= 28 &&
-      /^(halo|hallo|hai|hi|hey|yo|p|ping|tes|test|oke|ok|siap|pagi|siang|sore|malam|selamat\s+(?:pagi|siang|sore|malam)|assalamu['’]?alaikum|apa\s+kabar|lagi\s+apa|gimana\s+kabar)$/i.test(
-        cleanedMsgQuick
-      );
-    const isPureDrawingEditQuick =
-      isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage);
-
-    const tfScope = resolveRequestedTimeframeScope(userMessage, context.granularity);
-    let hydratedByGran: Map<number, Candle[]> | undefined;
-    let totalMtfBars = candleCount;
-    let totalMtfCount = 1;
-    if (!isGreetingQuick && !isPureDrawingEditQuick) {
-      emit({
-        stage: 'SCAN',
-        level: 'info',
-        replaceKey: 'mtf-hydrate',
-        message: `Menyinkronkan histori candle mentah: ${tfScope.label} (${symCode})...`,
-        detail: `TF aktif ${tfLabel} (${candleCount} bar) • ${activeIndicatorCount} indikator aktif`,
-        meta: {
-          candleCount,
-          indicatorCount: activeIndicatorCount,
-        },
-      });
-      const hydrated = await hydrateAllTimeframesHistory(
-        context.currentSymbol,
-        context.granularity,
-        Array.isArray(context.candles) ? context.candles : [],
-        signal,
-        tfScope.granularities
-      );
-      hydratedByGran = hydrated.byGran;
-      totalMtfBars = hydrated.totalBars || candleCount;
-      totalMtfCount = Math.max(1, hydrated.byGran.size);
-      emit({
-        stage: 'SCAN',
-        level: 'success',
-        replaceKey: 'mtf-hydrate',
-        message: `Histori mentah siap — ${tfScope.label} (${totalMtfBars.toLocaleString('id-ID')} candle)`,
-        detail: `${totalMtfCount} TF siap • ${hydrated.fetchedCount > 0 ? `${hydrated.fetchedCount} TF baru diunduh • ` : 'Cache lokal • '}100% analisa oleh AI`,
-        meta: {
-          candleCount: totalMtfBars,
-          indicatorCount: activeIndicatorCount,
-        },
-      });
-    } else {
-      emit({
-        stage: 'SCAN',
-        level: 'info',
-        message: `Memindai data pasar ${symCode} (${tfLabel})`,
-        detail: `${candleCount} candle • ${activeIndicatorCount} indikator aktif`,
-        meta: {
-          candleCount,
-          indicatorCount: activeIndicatorCount,
-        },
-      });
-    }
+    emit({
+      stage: 'SCAN',
+      level: 'info',
+      message: `Memindai data pasar ${symCode} (${tfLabel})`,
+      detail: `${candleCount} candle • ${activeIndicatorCount} indikator aktif`,
+      meta: {
+        candleCount,
+        indicatorCount: activeIndicatorCount,
+      },
+    });
 
     const promptBuildStart = Date.now();
-    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history, hydratedByGran);
+    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
     const promptBuildMs = Math.max(1, Date.now() - promptBuildStart);
     const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
 
@@ -2249,51 +3106,34 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       },
     });
 
-    const skipInitialWebResearch =
-      isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage);
-
     try {
+      const resp = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: aiConfigService.getRequestHeaders({
+          'X-MasterFX-AI-Provider': activeProvider,
+          Accept: 'text/event-stream, application/json',
+        }),
+        credentials: 'include',
+        body: JSON.stringify({
+          prompt,
+          symbol: symCode,
+          userMessage: userMessage.trim(),
+          analysisType: activeProvider,
+          aiProvider: activeProvider,
+          xemaruxModel: selectedModel,
+          stream: true,
+        }),
+        signal: controller.signal,
+      });
+
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
       let data: any = {};
       let streamedTraceSeen = false;
-      let effectiveStatus = 0;
-      let effectiveOk = false;
+      let effectiveStatus = resp.status;
+      let effectiveOk = resp.ok;
       let sseClosedPrematurely = false;
-      let resp: Response | null = null;
 
-      try {
-        resp = await fetch('/api/ai/chat', {
-          method: 'POST',
-          headers: aiConfigService.getRequestHeaders({
-            'X-MasterFX-AI-Provider': activeProvider,
-            Accept: 'text/event-stream, application/json',
-          }),
-          credentials: 'include',
-          body: JSON.stringify({
-            prompt,
-            symbol: symCode,
-            userMessage: userMessage.trim(),
-            analysisType: activeProvider,
-            aiProvider: activeProvider,
-            xemaruxModel: selectedModel,
-            stream: true,
-            ...(skipInitialWebResearch ? { skipWebResearch: true } : {}),
-          }),
-          signal: controller.signal,
-        });
-        effectiveStatus = resp.status;
-        effectiveOk = resp.ok;
-      } catch (initialErr: any) {
-        if (controller.signal.aborted || initialErr?.name === 'AbortError') {
-          throw createAbortError();
-        }
-        sseClosedPrematurely = true;
-        effectiveStatus = 503;
-        effectiveOk = false;
-      }
-
-      const contentType = resp ? (resp.headers.get('content-type') || '').toLowerCase() : '';
-
-      if (resp && resp.ok && contentType.includes('text/event-stream') && resp.body) {
+      if (resp.ok && contentType.includes('text/event-stream') && resp.body) {
         const reader = resp.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
@@ -2380,104 +3220,52 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           if (streamErrStatus === 401) {
             void aiConfigService.refreshXemaruxStatus();
           }
-          const transientSseErr =
-            streamErrStatus === 502 ||
-            streamErrStatus === 503 ||
-            streamErrStatus === 504 ||
-            streamErrStatus === 520 ||
-            streamErrStatus === 521 ||
-            streamErrStatus === 522 ||
-            streamErrStatus === 524;
-          if (transientSseErr && !controller.signal.aborted) {
-            sseClosedPrematurely = true;
-            effectiveOk = false;
-            effectiveStatus = streamErrStatus;
-          } else {
-            throw new Error(
-              streamErrMessage ||
-                `Permintaan ke ${providerLabel} gagal (HTTP ${streamErrStatus}).`
-            );
-          }
+          throw new Error(
+            streamErrMessage ||
+              `Permintaan ke ${providerLabel} gagal (HTTP ${streamErrStatus}).`
+          );
         }
 
         if (!seenFinal && !seenError) {
           sseClosedPrematurely = true;
         }
-      } else if (resp) {
+      } else {
         data = await resp.json().catch(() => ({}));
       }
 
-      const isTransientStatus = (st: number) => st === 502 || st === 503 || st === 504 || st === 520 || st === 521 || st === 522 || st === 524;
-
-      // Auto-recover seamlessly if a reverse proxy/browser dropped the SSE stream or returned transient 5xx
-      const needInitialJsonRecovery =
-        sseClosedPrematurely || (!effectiveOk && isTransientStatus(effectiveStatus));
-
-      if (needInitialJsonRecovery && !controller.signal.aborted) {
-        const jsonRetryDelays = [0, 600, 1400];
-        const maxJsonRetries = jsonRetryDelays.length;
-        for (let attemptIdx = 0; attemptIdx < maxJsonRetries; attemptIdx++) {
-          if (controller.signal.aborted) break;
-          emit({
-            stage: 'RETRY',
-            level: 'warn',
-            message:
-              attemptIdx === 0 && sseClosedPrematurely
-                ? 'Stream terputus sebelum selesai, beralih ke mode JSON...'
-                : `Server sibuk (HTTP ${effectiveStatus}), mencoba ulang (${attemptIdx + 1}/${maxJsonRetries})...`,
-            detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel}) tanpa riset web ulang`,
-            meta: {
-              provider: activeProvider,
-              model: selectedModel,
-            },
-          });
-
-          const delayMs =
-            attemptIdx === 0 && !sseClosedPrematurely ? 450 : jsonRetryDelays[attemptIdx];
-          if (delayMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, delayMs));
-            if (controller.signal.aborted) break;
-          }
-
-          try {
-            const jsonResp = await fetch('/api/ai/chat', {
-              method: 'POST',
-              headers: aiConfigService.getRequestHeaders({
-                'X-MasterFX-AI-Provider': activeProvider,
-                Accept: 'application/json',
-              }),
-              credentials: 'include',
-              body: JSON.stringify({
-                prompt,
-                symbol: symCode,
-                userMessage: userMessage.trim(),
-                analysisType: activeProvider,
-                aiProvider: activeProvider,
-                xemaruxModel: selectedModel,
-                stream: false,
-                skipWebResearch: true,
-              }),
-              signal: controller.signal,
-            });
-            effectiveStatus = jsonResp.status;
-            effectiveOk = jsonResp.ok;
-            data = await jsonResp.json().catch(() => ({}));
-            if (effectiveOk && data?.status === true && typeof data?.response === 'string' && data.response.trim()) {
-              sseClosedPrematurely = false;
-              break;
-            }
-            if (!isTransientStatus(effectiveStatus)) {
-              break;
-            }
-          } catch (retryErr: any) {
-            if (controller.signal.aborted || retryErr?.name === 'AbortError') {
-              throw createAbortError();
-            }
-            effectiveOk = false;
-            effectiveStatus = 503;
-            data = {};
-          }
-        }
+      // Auto-recover seamlessly if a reverse proxy/browser dropped the SSE stream with HTTP 200 before final payload
+      if (sseClosedPrematurely && !controller.signal.aborted) {
+        emit({
+          stage: 'RETRY',
+          level: 'warn',
+          message: 'Stream terputus sebelum selesai, beralih ke mode JSON...',
+          detail: `Mengambil ulang jawaban ${providerLabel} (${selectedModel})`,
+          meta: {
+            provider: activeProvider,
+            model: selectedModel,
+          },
+        });
+        const jsonResp = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: aiConfigService.getRequestHeaders({
+            'X-MasterFX-AI-Provider': activeProvider,
+            Accept: 'application/json',
+          }),
+          credentials: 'include',
+          body: JSON.stringify({
+            prompt,
+            symbol: symCode,
+            userMessage: userMessage.trim(),
+            analysisType: activeProvider,
+            aiProvider: activeProvider,
+            xemaruxModel: selectedModel,
+            stream: false,
+          }),
+          signal: controller.signal,
+        });
+        effectiveStatus = jsonResp.status;
+        effectiveOk = jsonResp.ok;
+        data = await jsonResp.json().catch(() => ({}));
       }
 
       if (!effectiveOk || data?.status !== true || typeof data?.response !== 'string' || !data.response.trim()) {

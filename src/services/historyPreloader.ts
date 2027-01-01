@@ -28,7 +28,7 @@ import { idleScheduler } from '../utils/idleScheduler';
 
 const OFFICIAL_TFS = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800];
 const LS_SELECTED_SYMBOLS_KEY = 'masterfx_autosignal_symbols_v1';
-const CONCURRENCY_LIMIT = 2;
+const CONCURRENCY_LIMIT = 1;
 
 interface PreloadTask {
   key: string;
@@ -208,14 +208,13 @@ class HistoryPreloaderService {
   private enqueueMatrix(activeSymbolId: string, activeGranularity: number, extraSymbol?: SymbolInfo) {
     const activeSym = this.resolveSymbol(activeSymbolId, extraSymbol);
     if (activeSym) {
-      // Priority 1: Active symbol × active timeframe, followed by ALL other 8 official timeframes
-      // so AI analysis always has full M1–W1 history even when the user never opened those tabs.
+      // Priority 1: Active symbol × active timeframe + nearest HTF/LTF neighbors for accurate cross-TF AI context
       this.enqueueTask(activeSym, activeGranularity, 300);
-      const coreTfs = new Set([60, 300, 900, 3600, 14400, 86400]);
-      for (const tf of OFFICIAL_TFS) {
-        if (tf === activeGranularity) continue;
-        const priority = coreTfs.has(tf) ? 240 : 190;
-        this.enqueueTask(activeSym, tf, priority);
+      const htfNeighbors = [900, 3600, 14400, 86400].filter((tf) => tf > activeGranularity).slice(0, 2);
+      const ltfNeighbors = [300, 900, 3600].filter((tf) => tf < activeGranularity).slice(-1);
+      const neighborTfs = [...htfNeighbors, ...ltfNeighbors];
+      for (const tf of neighborTfs) {
+        this.enqueueTask(activeSym, tf, 200);
       }
     }
 
