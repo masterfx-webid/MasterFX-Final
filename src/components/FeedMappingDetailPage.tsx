@@ -19,6 +19,8 @@ import {
 } from '../types/feedMapping';
 import {
   fetchLiveCorrelations,
+  formatFullDateTimeWib,
+  formatShortTfCode,
   resolveFeedSymbolInfo,
 } from '../services/feedMappingService';
 import { FeedMappingLiveChart } from './FeedMappingLiveChart';
@@ -38,17 +40,7 @@ interface FeedMappingDetailPageProps {
 }
 
 function formatDateTimeId(ms: number): string {
-  try {
-    return new Date(ms).toLocaleString('id-ID', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return '';
-  }
+  return formatFullDateTimeWib(ms);
 }
 
 export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
@@ -120,12 +112,12 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: 18 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-[120] flex flex-col bg-[#f4f5f7] dark:bg-[#0d111a] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif] overflow-hidden"
+      className="fixed inset-0 z-[120] flex flex-col bg-[#ffffff] dark:bg-[#131722] text-[#131722] dark:text-[#e5e5e5] font-['Plus_Jakarta_Sans',sans-serif] overflow-hidden"
     >
       {/* Floating Split-Capsule Header — fully transparent matching other MasterFX menus */}
       <header className="pointer-events-none absolute top-0 inset-x-0 z-30 px-3 sm:px-6 pt-2.5 fintech-floating-header select-none">
         <div className="pointer-events-none max-w-4xl lg:max-w-6xl mx-auto w-full flex items-center justify-between gap-2">
-          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 min-w-0">
+          <div className="pointer-events-auto relative h-[50px] pl-1.5 pr-4 py-[5px] rounded-full fintech-capsule flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               id="btn_feed_detail_back"
@@ -135,11 +127,11 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
             >
               <ChevronLeft className="w-4 h-4 text-[#ea580c] dark:text-[#fb923c]" />
             </button>
-            <div className="min-w-0">
-              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5 truncate">
-                {item.timeframeLabel} · {item.sessionLabel}
+            <div className="whitespace-nowrap">
+              <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5">
+                {formatShortTfCode(item.granularity)} · {item.sessionLabel.replace(/^Sesi\s+/i, '')}
               </span>
-              <h1 className="text-[13px] sm:text-sm font-black tracking-tight uppercase truncate leading-tight">
+              <h1 className="text-[13px] sm:text-sm font-black tracking-tight uppercase leading-tight">
                 {item.symbolCode}
               </h1>
             </div>
@@ -174,30 +166,66 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
       <div className="flex-1 overflow-y-auto px-3 sm:px-6 pt-[calc(max(10px,env(safe-area-inset-top,10px))+64px)] pb-[max(28px,env(safe-area-inset-bottom,28px))]">
         <div className="max-w-4xl lg:max-w-6xl mx-auto w-full space-y-4">
           {/* Primary Analysis Card */}
-          <div className="rounded-2xl bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] p-4 space-y-3.5">
-            {/* Author & Metadata */}
-            <div className="flex items-center justify-between gap-3">
+          <div className="fintech-card rounded-2xl p-4 sm:p-5 space-y-4">
+            {/* Author & Live Price */}
+            <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-[#f4f5f7] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363c4e] flex items-center justify-center shrink-0">
                   <AiBrandIcon brand={item.modelId || item.modelName} className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-[#131722] dark:text-[#e5e5e5] truncate">
+                  <div className="text-sm font-bold text-[#131722] dark:text-[#e5e5e5] leading-tight">
                     {item.modelName}
                   </div>
-                  <div className="text-[11px] text-[#737373] dark:text-[#9ca3af] truncate">
-                    {formatDateTimeId(item.updatedAt)} · {item.updateCount}x pembaruan · {item.sessionLabel}
+                  <div className="text-[11px] font-medium text-[#737373] dark:text-[#8a8a8a] leading-snug mt-0.5">
+                    Analisa Mapping AI · {item.symbolName || item.symbolCode}
                   </div>
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <div className="text-sm font-extrabold font-mono-num text-[#131722] dark:text-[#e5e5e5]">
+                <div className="text-base sm:text-lg font-black font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5] leading-tight">
                   {formatPrice(livePrice, item.decimals)}
                 </div>
-                <div className={`text-[11px] font-mono-num font-bold inline-flex items-center gap-0.5 ${biasMeta.color}`}>
+                <div className={`text-[11px] font-mono-num font-bold inline-flex items-center gap-0.5 mt-0.5 ${biasMeta.color}`}>
                   <BiasIcon className="w-3.5 h-3.5" />
                   <span>{biasMeta.label} ({priceDeltaPct >= 0 ? '+' : ''}{priceDeltaPct.toFixed(2)}%)</span>
                 </div>
+              </div>
+            </div>
+
+            {/* Complete Symmetric Metadata Grid (Timeframe, Sesi, Waktu WIB, Revisi) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] overflow-hidden">
+              <div className="px-3 py-2 border-b border-r sm:border-b-0 border-[#e5e5e5] dark:border-[#2a2e39]">
+                <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                  Timeframe
+                </span>
+                <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                  {formatShortTfCode(item.granularity)} · {item.timeframeLabel}
+                </span>
+              </div>
+              <div className="px-3 py-2 border-b sm:border-b-0 sm:border-r border-[#e5e5e5] dark:border-[#2a2e39]">
+                <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                  Sesi Pasar
+                </span>
+                <span className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                  {item.sessionLabel}
+                </span>
+              </div>
+              <div className="px-3 py-2 border-r border-[#e5e5e5] dark:border-[#2a2e39]">
+                <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                  Waktu Analisa
+                </span>
+                <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                  {formatFullDateTimeWib(item.updatedAt)}
+                </span>
+              </div>
+              <div className="px-3 py-2">
+                <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                  Pembaruan
+                </span>
+                <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                  {item.updateCount || 1}x Revisi
+                </span>
               </div>
             </div>
 
@@ -224,7 +252,7 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
             <div
               role="tablist"
               aria-label="Detail Analisa Mapping"
-              className="flex items-center border-b border-[#e5e7eb] dark:border-[#2a2e39] pt-1"
+              className="flex items-center border-b border-[#e5e5e5] dark:border-[#2a2e39] pt-1"
             >
               {tabs.map((tab) => {
                 const Icon = tab.icon;
@@ -256,51 +284,98 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
             {activeTab === 'analysis' && (
               <div className="space-y-4 pt-1">
                 {item.setup && (
-                  <div className="rounded-xl bg-[#f8f9fb] dark:bg-[#1a1f2c] border border-[#e5e7eb] dark:border-[#2e3446] p-3.5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="rounded-2xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
                       <div className="min-w-0">
-                        <div className="text-[10.5px] font-semibold text-[#737373] dark:text-[#9ca3af] truncate">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
                           Skenario Setup Trading
                         </div>
-                        <div className={`text-sm font-extrabold font-mono-num truncate ${item.setup.side === 'BUY' ? 'text-[#089981]' : 'text-[#f23645]'}`}>
+                        <div className={`text-sm font-black font-mono-num mt-0.5 ${item.setup.side === 'BUY' ? 'text-[#089981]' : 'text-[#f23645]'}`}>
                           {item.setup.orderType.replace('_', ' ')} · {item.symbolCode}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => onAddToChart(item)}
-                        className="h-9 px-3 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap shrink-0"
+                        className="h-9 px-3.5 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5 shrink-0" />
                         <span>Gambar &amp; Order</span>
                       </button>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] px-3 py-2 text-center">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#2a2e39] px-3 py-2 text-center">
                         <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">Entry</span>
                         <span className="block text-sm font-bold font-mono-num text-[#ea580c] dark:text-[#fb923c] mt-0.5 truncate">
                           {formatPrice(item.setup.entryPrice, item.decimals)}
                         </span>
                       </div>
-                      <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] px-3 py-2 text-center">
+                      <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#2a2e39] px-3 py-2 text-center">
                         <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">Stop Loss</span>
                         <span className="block text-sm font-bold font-mono-num text-[#f23645] mt-0.5 truncate">
                           {item.setup.stopLoss ? formatPrice(item.setup.stopLoss, item.decimals) : '—'}
                         </span>
                       </div>
-                      <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] px-3 py-2 text-center">
-                        <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">Take Profit 1</span>
-                        <span className="block text-sm font-bold font-mono-num text-[#089981] mt-0.5 truncate">
-                          {item.setup.takeProfit ? formatPrice(item.setup.takeProfit, item.decimals) : '—'}
-                        </span>
-                      </div>
-                      <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e7eb] dark:border-[#2a2e39] px-3 py-2 text-center">
-                        <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">Risk : Reward</span>
-                        <span className="block text-sm font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5 truncate">
-                          {item.setup.riskReward || '—'}
-                        </span>
-                      </div>
                     </div>
+                    {(() => {
+                      const tpTargets =
+                        Array.isArray(item.setup.takeProfits) && item.setup.takeProfits.length > 0
+                          ? item.setup.takeProfits
+                          : [
+                              ...(item.setup.takeProfit
+                                ? [{ label: 'Take Profit 1', price: item.setup.takeProfit, riskReward: item.setup.riskReward }]
+                                : []),
+                              ...(item.setup.takeProfit2
+                                ? [{ label: 'Take Profit 2', price: item.setup.takeProfit2, riskReward: undefined }]
+                                : []),
+                              ...(item.setup.takeProfit3
+                                ? [{ label: 'Take Profit 3', price: item.setup.takeProfit3, riskReward: undefined }]
+                                : []),
+                            ];
+                      if (tpTargets.length === 0) {
+                        return (
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#2a2e39] px-3 py-2 text-center">
+                              <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">Take Profit</span>
+                              <span className="block text-sm font-bold font-mono-num text-[#089981] mt-0.5 truncate">—</span>
+                            </div>
+                            <div className="rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#2a2e39] px-3 py-2 text-center">
+                              <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">Risk : Reward</span>
+                              <span className="block text-sm font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5] mt-0.5 truncate">
+                                {item.setup.riskReward || '—'}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="divide-y divide-[#e5e5e5] dark:divide-[#2a2e39] rounded-lg bg-[#ffffff] dark:bg-[#131722] border border-[#e5e5e5] dark:border-[#2a2e39] overflow-hidden">
+                          {tpTargets.map((tp, idx) => (
+                            <div
+                              key={`${tp.label}_${tp.price}_${idx}`}
+                              className="px-3 py-2 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">
+                                  {tp.label}
+                                </span>
+                                <span className="block text-sm font-bold font-mono-num text-[#089981] truncate">
+                                  {formatPrice(tp.price, item.decimals)}
+                                </span>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <span className="block text-[10px] font-semibold text-[#737373] dark:text-[#9ca3af]">
+                                  Risk : Reward
+                                </span>
+                                <span className="block text-sm font-bold font-mono-num text-[#131722] dark:text-[#e5e5e5]">
+                                  {tp.riskReward || '—'}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -310,7 +385,7 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
                     <h3 className="text-xs font-extrabold text-[#131722] dark:text-[#e5e5e5]">
                       Level Kunci Area Mapping
                     </h3>
-                    <div className="divide-y divide-[#eef0f3] dark:divide-[#232836] rounded-xl border border-[#e5e7eb] dark:border-[#2a2e39] overflow-hidden">
+                    <div className="divide-y divide-[#e5e5e5] dark:divide-[#2a2e39] rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] overflow-hidden">
                       {item.keyLevels.map((lvl, idx) => (
                         <div
                           key={`${lvl.label}_${idx}`}
@@ -330,7 +405,9 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
                                     : 'text-[#131722] dark:text-[#e5e5e5]'
                             }`}
                           >
-                            {formatPrice(lvl.price, item.decimals)}
+                            {lvl.priceMax
+                              ? `${formatPrice(lvl.price, item.decimals)} – ${formatPrice(lvl.priceMax, item.decimals)}`
+                              : formatPrice(lvl.price, item.decimals)}
                           </span>
                         </div>
                       ))}
@@ -368,14 +445,14 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
                     type="button"
                     disabled={corrLoading}
                     onClick={() => void loadCorrelations()}
-                    className="h-8 px-3 rounded-lg bg-[#f4f5f7] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    className="h-8 px-3 rounded-full bg-[#f5f5f5] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2e3446] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3 h-3 ${corrLoading ? 'animate-spin' : ''}`} />
                     <span>Perbarui</span>
                   </button>
                 </div>
 
-                <div className="divide-y divide-[#eef0f3] dark:divide-[#232836] rounded-xl border border-[#e5e7eb] dark:border-[#2a2e39] overflow-hidden">
+                <div className="divide-y divide-[#e5e5e5] dark:divide-[#2a2e39] rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] overflow-hidden">
                   {corrLoading && correlations.length === 0 ? (
                     <div className="py-8 text-center text-xs text-[#737373] dark:text-[#9ca3af]">
                       Memuat kuotasi live instrumen korelasi...
@@ -441,14 +518,14 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
                     type="button"
                     disabled={isRefreshing}
                     onClick={() => onRefreshItem(item)}
-                    className="h-8 px-3 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    className="h-8 px-3 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`} />
                     <span>Perbarui Sekarang</span>
                   </button>
                 </div>
 
-                <div className="divide-y divide-[#eef0f3] dark:divide-[#232836] rounded-xl border border-[#e5e7eb] dark:border-[#2a2e39] overflow-hidden">
+                <div className="divide-y divide-[#e5e5e5] dark:divide-[#2a2e39] rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] overflow-hidden">
                   {item.revisions.map((rev) => {
                     const triggerLabel =
                       rev.trigger === 'initial'

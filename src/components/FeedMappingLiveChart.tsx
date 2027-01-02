@@ -298,11 +298,22 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
     if (setup.stopLoss) {
       addLine(setup.stopLoss, '#f23645', 'SL', LineStyle.Dashed, 1);
     }
-    if (setup.takeProfit) {
-      addLine(setup.takeProfit, '#089981', 'TP1', LineStyle.Dashed, 1);
-    }
-    if (setup.takeProfit2) {
-      addLine(setup.takeProfit2, '#059669', 'TP2', LineStyle.Dotted, 1);
+    if (Array.isArray(setup.takeProfits) && setup.takeProfits.length > 0) {
+      setup.takeProfits.forEach((tp, idx) => {
+        const color = idx === 0 ? '#089981' : idx === 1 ? '#059669' : '#047857';
+        const style = idx === 0 ? LineStyle.Dashed : LineStyle.Dotted;
+        addLine(tp.price, color, `TP${idx + 1}`, style, 1);
+      });
+    } else {
+      if (setup.takeProfit) {
+        addLine(setup.takeProfit, '#089981', 'TP1', LineStyle.Dashed, 1);
+      }
+      if (setup.takeProfit2) {
+        addLine(setup.takeProfit2, '#059669', 'TP2', LineStyle.Dotted, 1);
+      }
+      if (setup.takeProfit3) {
+        addLine(setup.takeProfit3, '#047857', 'TP3', LineStyle.Dotted, 1);
+      }
     }
   }, [setup]);
 

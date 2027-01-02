@@ -40,6 +40,12 @@ export interface FeedMappingSettings {
   lastAutoRunAt: number | null;
 }
 
+export interface FeedTakeProfitTarget {
+  label: string;
+  price: number;
+  riskReward?: string;
+}
+
 export interface FeedExtractedSetup {
   orderType: BacktestOrderType; // BUY, SELL, BUY_LIMIT, SELL_LIMIT, BUY_STOP, SELL_STOP
   side: 'BUY' | 'SELL';
@@ -48,6 +54,8 @@ export interface FeedExtractedSetup {
   stopLoss: number | null;
   takeProfit: number | null;
   takeProfit2?: number | null;
+  takeProfit3?: number | null;
+  takeProfits?: FeedTakeProfitTarget[];
   riskReward?: string;
   note?: string;
 }
@@ -55,6 +63,7 @@ export interface FeedExtractedSetup {
 export interface FeedKeyLevel {
   label: string;
   price: number;
+  priceMax?: number;
   kind: 'support' | 'resistance' | 'pivot' | 'entry' | 'sl' | 'tp' | 'zone';
 }
 

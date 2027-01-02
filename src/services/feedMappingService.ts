@@ -14,6 +14,7 @@ import {
   FeedScheduleInterval,
   FeedSessionKey,
   FeedSessionWindow,
+  FeedTakeProfitTarget,
   FeedWindowBar,
 } from '../types/feedMapping';
 import { BIQUOTE_SYMBOLS, TIMEFRAMES, findAnySymbol, resolveCanonicalSymbolCode } from '../constants/symbols';
@@ -161,11 +162,39 @@ export function normalizeGranularities(list?: unknown, fallback?: unknown): numb
   return picked.sort((a, b) => a - b);
 }
 
+export function formatShortTfCode(granularity: number): string {
+  const found = FEED_TIMEFRAME_OPTIONS.find((t) => t.value === granularity);
+  if (found) return found.label;
+  if (granularity < 3600) return `M${Math.max(1, Math.round(granularity / 60))}`;
+  if (granularity < 86400) return `H${Math.max(1, Math.round(granularity / 3600))}`;
+  if (granularity < 604800) return `D${Math.max(1, Math.round(granularity / 86400))}`;
+  return `W${Math.max(1, Math.round(granularity / 604800))}`;
+}
+
+export function formatFullDateTimeWib(ms: number): string {
+  try {
+    const dt = new Date(ms);
+    const datePart = dt.toLocaleDateString('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+    const timePart = dt.toLocaleTimeString('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).replace('.', ':');
+    return `${datePart}, ${timePart} WIB`;
+  } catch {
+    return '';
+  }
+}
+
 export function formatTimeframesSummary(granularities: number[]): string {
   const norm = normalizeGranularities(granularities);
-  return norm
-    .map((g) => FEED_TIMEFRAME_OPTIONS.find((t) => t.value === g)?.label || humanTf(undefined, g))
-    .join(', ');
+  return norm.map((g) => formatShortTfCode(g)).join(', ');
 }
 
 export function clampCustomIntervalValue(value: number, unit: 'minutes' | 'hours'): number {
@@ -216,7 +245,29 @@ export function loadFeedItems(): FeedMappingItem[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.slice(0, 40);
+    return parsed.slice(0, 40).map((item: FeedMappingItem) => {
+      if (!item || typeof item !== 'object') return item;
+      const decimals = typeof item.decimals === 'number' ? item.decimals : 2;
+      const refPrice =
+        Number(item.latestPrice) ||
+        Number(item.entryPriceRef) ||
+        Number(item.setup?.entryPrice) ||
+        0;
+      const commands = Array.isArray(item.rawCommands) ? item.rawCommands : [];
+      const text = typeof item.fullAnalysis === 'string' ? item.fullAnalysis : '';
+      const recomputedSetup = extractSetupFromMapping(text, commands, refPrice, decimals);
+      const nextSetup = recomputedSetup || item.setup || null;
+      const recomputedLevels = extractKeyLevels(commands, nextSetup, decimals, text, refPrice);
+      const nextLevels =
+        recomputedLevels.length >= (Array.isArray(item.keyLevels) ? item.keyLevels.length : 0)
+          ? recomputedLevels
+          : item.keyLevels;
+      return {
+        ...item,
+        setup: nextSetup,
+        keyLevels: Array.isArray(nextLevels) ? nextLevels : [],
+      };
+    });
   } catch {
     return [];
   }
@@ -553,14 +604,72 @@ export async function fetchLiveCorrelations(
 }
 
 function parseNumericToken(raw: string): number | null {
-  const cleaned = raw.replace(/[,_\s$]/g, '').trim();
+  let cleaned = String(raw || '')
+    .replace(/[$_\s]/g, '')
+    .replace(/[.,]+$/, '')
+    .trim();
+  if (!cleaned) return null;
+
+  const hasDot = cleaned.includes('.');
+  const hasComma = cleaned.includes(',');
+
+  if (hasDot && hasComma) {
+    // Whichever separator appears last is the decimal separator
+    if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+      cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (hasComma && !hasDot) {
+    // Single comma followed by 1-2 or 4+ digits -> decimal separator; 3 digits at end could be thousands
+    const parts = cleaned.split(',');
+    if (parts.length === 2 && parts[1].length !== 3) {
+      cleaned = `${parts[0]}.${parts[1]}`;
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (hasDot && !hasComma) {
+    const parts = cleaned.split('.');
+    // Indonesian thousands format like 47.393 or 3.576 -> only strip if multiple dots
+    if (parts.length > 2) {
+      cleaned = cleaned.replace(/\./g, '');
+    }
+  }
+
   const n = Number(cleaned);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+function stripMarkdownForParsing(raw: string): string {
+  return String(raw || '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/\*\*/g, '')
+    .replace(/__/g, '')
+    .replace(/`/g, '')
+    .replace(/(^|\s)\*(?=\S)|(?<=\S)\*(\s|$)/g, '$1$2')
+    .replace(/[•·▪◦]+/g, ' ');
+}
+
+function isPriceNearRef(val: number | null, referencePrice: number): val is number {
+  if (val === null || !Number.isFinite(val) || val <= 0) return false;
+  if (!(referencePrice > 0)) return true;
+  const ratio = val / referencePrice;
+  return ratio >= 0.4 && ratio <= 2.5;
+}
+
+function formatRiskRewardRatio(entry: number, sl: number | null, tp: number): string | undefined {
+  if (!sl || !Number.isFinite(entry) || !Number.isFinite(sl) || !Number.isFinite(tp)) return undefined;
+  const risk = Math.abs(entry - sl);
+  const reward = Math.abs(tp - entry);
+  if (!(risk > 0) || !(reward > 0)) return undefined;
+  const rr = reward / risk;
+  if (!Number.isFinite(rr) || rr <= 0 || rr >= 50) return undefined;
+  return `1:${rr.toFixed(2)}`;
+}
+
 /**
  * Extracts structured trade setup (BUY / SELL / BUY LIMIT / SELL LIMIT / BUY STOP / SELL STOP)
- * from AI analysis text and/or chart drawing commands.
+ * including multiple TP targets and individual Risk:Reward ratios from AI analysis text and/or chart drawing commands.
  */
 export function extractSetupFromMapping(
   text: string,
@@ -568,7 +677,7 @@ export function extractSetupFromMapping(
   referencePrice: number,
   decimals: number
 ): FeedExtractedSetup | null {
-  const sourceText = String(text || '');
+  const sourceText = stripMarkdownForParsing(text);
 
   // 1. Detect explicit order type
   let orderType: BacktestOrderType | null = null;
@@ -576,9 +685,15 @@ export function extractSetupFromMapping(
   else if (/\bSELL\s*LIMIT\b/i.test(sourceText)) orderType = 'SELL_LIMIT';
   else if (/\bBUY\s*STOP\b/i.test(sourceText)) orderType = 'BUY_STOP';
   else if (/\bSELL\s*STOP\b/i.test(sourceText)) orderType = 'SELL_STOP';
-  else if (/\b(?:SETUP|ORDER|POSISI|SINYAL|REKOMENDASI|ACTION|BIAS)\s*[:\-]?\s*BUY\b/i.test(sourceText) || /\bBUY\s+NOW\b/i.test(sourceText)) {
+  else if (
+    /\b(?:SETUP|ORDER(?:\s*TYPE)?|POSISI|SINYAL|REKOMENDASI|ACTION|ARAH|BIAS)\s*[:=\-]?\s*BUY\b/i.test(sourceText) ||
+    /\bBUY\s+NOW\b/i.test(sourceText)
+  ) {
     orderType = 'BUY';
-  } else if (/\b(?:SETUP|ORDER|POSISI|SINYAL|REKOMENDASI|ACTION|BIAS)\s*[:\-]?\s*SELL\b/i.test(sourceText) || /\bSELL\s+NOW\b/i.test(sourceText)) {
+  } else if (
+    /\b(?:SETUP|ORDER(?:\s*TYPE)?|POSISI|SINYAL|REKOMENDASI|ACTION|ARAH|BIAS)\s*[:=\-]?\s*SELL\b/i.test(sourceText) ||
+    /\bSELL\s+NOW\b/i.test(sourceText)
+  ) {
     orderType = 'SELL';
   }
 
@@ -587,11 +702,11 @@ export function extractSetupFromMapping(
     for (const cmd of commands) {
       const tool = String(cmd.tool || '').toLowerCase();
       const lbl = String(cmd.label || '').toUpperCase();
-      if (tool.includes('long_position') || lbl.includes('BUY LIMIT')) {
+      if (tool.includes('long_position') || lbl.includes('BUY LIMIT') || lbl.includes('BUY STOP')) {
         orderType = lbl.includes('LIMIT') ? 'BUY_LIMIT' : lbl.includes('STOP') ? 'BUY_STOP' : 'BUY';
         break;
       }
-      if (tool.includes('short_position') || lbl.includes('SELL LIMIT')) {
+      if (tool.includes('short_position') || lbl.includes('SELL LIMIT') || lbl.includes('SELL STOP')) {
         orderType = lbl.includes('LIMIT') ? 'SELL_LIMIT' : lbl.includes('STOP') ? 'SELL_STOP' : 'SELL';
         break;
       }
@@ -605,13 +720,13 @@ export function extractSetupFromMapping(
 
   const grabPrice = (patterns: RegExp[]): number | null => {
     for (const re of patterns) {
-      const m = sourceText.match(re);
-      if (m && m[1]) {
+      const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`;
+      const globalRe = new RegExp(re.source, flags);
+      let m: RegExpExecArray | null;
+      while ((m = globalRe.exec(sourceText)) !== null) {
+        if (!m[1]) continue;
         const val = parseNumericToken(m[1]);
-        if (val && referencePrice > 0) {
-          const ratio = val / referencePrice;
-          if (ratio >= 0.4 && ratio <= 2.5) return Number(val.toFixed(decimals));
-        } else if (val) {
+        if (isPriceNearRef(val, referencePrice)) {
           return Number(val.toFixed(decimals));
         }
       }
@@ -619,33 +734,99 @@ export function extractSetupFromMapping(
     return null;
   };
 
+  // Prefer structured line-level matches first (e.g. "- Entry: 3576.60")
   let entryPrice = grabPrice([
-    /\b(?:entry|ep|harga\s*masuk|area\s*entry|trigger)\s*(?:di|at|:|=|-)?\s*\$?(\d[\d.,]*)/i,
+    /^\s*(?:[-–—]|\d+[.)])?\s*(?:entry(?:\s*(?:price|point|zone|zona|area))?|ep|harga\s*masuk|area\s*entry|trigger)\s*(?:\([^)]*\))?\s*[:=\-]\s*(?:sekitar|di|at|~)?\s*\$?(\d[\d.,]*)/im,
+    /\b(?:entry(?:\s*(?:price|point|zone|zona|area))?|ep|harga\s*masuk|area\s*entry|trigger)\s*(?:\([^)]*\))?\s*(?:di|at|:|=|-|sekitar|~)+\s*\$?(\d[\d.,]*)/i,
   ]);
   let stopLoss = grabPrice([
-    /\b(?:stop\s*loss|sl|invalidasi)\s*(?:di|at|:|=|-)?\s*\$?(\d[\d.,]*)/i,
-  ]);
-  let takeProfit = grabPrice([
-    /\b(?:tp\s*1|take\s*profit\s*1|target\s*1|tp|take\s*profit)\s*(?:di|at|:|=|-)?\s*\$?(\d[\d.,]*)/i,
-  ]);
-  const takeProfit2 = grabPrice([
-    /\b(?:tp\s*2|take\s*profit\s*2|target\s*2)\s*(?:di|at|:|=|-)?\s*\$?(\d[\d.,]*)/i,
+    /^\s*(?:[-–—]|\d+[.)])?\s*(?:stop\s*loss|sl|invalidasi)\s*(?:\([^)]*\))?\s*[:=\-]\s*(?:sekitar|di|at|~)?\s*\$?(\d[\d.,]*)/im,
+    /\b(?:stop\s*loss|sl|invalidasi)\s*(?:\([^)]*\))?\s*(?:di|at|:|=|-|sekitar|~)+\s*\$?(\d[\d.,]*)/i,
   ]);
 
-  // Also check labels in commands if prices weren't matched in prose
+  // Extract ALL numbered and unnumbered TP targets from text
+  const rawTargets: Array<{ index: number; price: number; explicitLabel?: string }> = [];
+  const pushRawTarget = (index: number, price: number | null, explicitLabel?: string) => {
+    if (!isPriceNearRef(price, referencePrice)) return;
+    const rounded = Number(price.toFixed(decimals));
+    if (rawTargets.some((t) => Math.abs(t.price - rounded) < Math.pow(10, -decimals) * 0.5)) {
+      return;
+    }
+    rawTargets.push({ index, price: rounded, explicitLabel });
+  };
+
+  // 1) Numbered TP targets: TP1, TP 2, Take Profit 3, Target 1, etc.
+  const numberedTpRe = /\b(?:tp|take\s*profit|target(?:\s*profit)?)\s*(\d+)\s*(?:\([^)]*\))?\s*(?:di|at|:|=|-|sekitar|~)+\s*\$?(\d[\d.,]*)/gi;
+  let tpMatch: RegExpExecArray | null;
+  while ((tpMatch = numberedTpRe.exec(sourceText)) !== null) {
+    const idx = Number(tpMatch[1]);
+    if (!Number.isFinite(idx) || idx < 1 || idx > 10) continue;
+    pushRawTarget(idx, parseNumericToken(tpMatch[2]), `Take Profit ${idx}`);
+  }
+
+  // 2) Unnumbered TP targets (only if no numbered targets found yet, or to catch standalone TP)
+  if (rawTargets.length === 0) {
+    const singleTpRe = /\b(?:take\s*profit|tp)\s*(?:\([^)]*\))?\s*(?:di|at|:|=|-|sekitar|~)+\s*\$?(\d[\d.,]*)/gi;
+    while ((tpMatch = singleTpRe.exec(sourceText)) !== null) {
+      pushRawTarget(rawTargets.length + 1, parseNumericToken(tpMatch[1]));
+    }
+  }
+
+  // 3) Read explicit entry / sl / tp / tp1 / tp2 / tp3 fields from chart-draw commands
+  //    (especially `long_position` / `short_position` and nested `ai_sandbox.shapes[]`)
+  const inspectCommand = (cmd: any) => {
+    if (!cmd || typeof cmd !== 'object') return;
+    const tool = String(cmd.tool || cmd.kind || '').toLowerCase();
+    const lbl = String(cmd.label || '').toLowerCase();
+
+    if (tool === 'long_position' || tool === 'short_position') {
+      const cEntry = Number(cmd.entry ?? cmd.price ?? cmd.price1 ?? 0);
+      const cSl = Number(cmd.sl ?? cmd.stopLoss ?? 0);
+      const cTp = Number(cmd.tp ?? cmd.takeProfit ?? 0);
+      const cTp1 = Number(cmd.tp1 ?? 0);
+      const cTp2 = Number(cmd.tp2 ?? 0);
+      const cTp3 = Number(cmd.tp3 ?? 0);
+      if (!entryPrice && isPriceNearRef(cEntry, referencePrice)) {
+        entryPrice = Number(cEntry.toFixed(decimals));
+      }
+      if (!stopLoss && isPriceNearRef(cSl, referencePrice)) {
+        stopLoss = Number(cSl.toFixed(decimals));
+      }
+      if (isPriceNearRef(cTp1, referencePrice)) pushRawTarget(1, cTp1, 'Take Profit 1');
+      if (isPriceNearRef(cTp2, referencePrice)) pushRawTarget(2, cTp2, 'Take Profit 2');
+      if (isPriceNearRef(cTp3, referencePrice)) pushRawTarget(3, cTp3, 'Take Profit 3');
+      if (isPriceNearRef(cTp, referencePrice)) {
+        pushRawTarget(rawTargets.length + 1, cTp);
+      }
+      return;
+    }
+
+    const px = Number(cmd.price ?? cmd.price1 ?? cmd.pts?.[0]?.price ?? 0);
+    if (!isPriceNearRef(px, referencePrice)) return;
+    if (!entryPrice && /\b(entry|buy\s*limit|sell\s*limit|buy\s*stop|sell\s*stop)\b/.test(lbl)) {
+      entryPrice = Number(px.toFixed(decimals));
+    }
+    if (!stopLoss && /\b(sl|stop\s*loss|invalid)\b/.test(lbl)) {
+      stopLoss = Number(px.toFixed(decimals));
+    }
+    const lblTpNum = /\b(?:tp|take\s*profit|target)\s*(\d+)\b/.exec(lbl);
+    if (lblTpNum) {
+      const idx = Number(lblTpNum[1]);
+      if (idx >= 1 && idx <= 10) {
+        pushRawTarget(idx, px, `Take Profit ${idx}`);
+      }
+    } else if (/\b(tp|take\s*profit|target)\b/.test(lbl)) {
+      pushRawTarget(rawTargets.length + 1, px);
+    }
+  };
+
   if (Array.isArray(commands)) {
     for (const cmd of commands) {
-      const lbl = String(cmd.label || '').toLowerCase();
-      const px = Number(cmd.price ?? cmd.price1 ?? cmd.pts?.[0]?.price ?? 0);
-      if (!Number.isFinite(px) || px <= 0) continue;
-      if (!entryPrice && /\b(entry|buy|sell|limit|stop)\b/.test(lbl)) {
-        entryPrice = Number(px.toFixed(decimals));
-      }
-      if (!stopLoss && /\b(sl|stop\s*loss|invalid)\b/.test(lbl)) {
-        stopLoss = Number(px.toFixed(decimals));
-      }
-      if (!takeProfit && /\b(tp1|tp|take\s*profit|target)\b/.test(lbl)) {
-        takeProfit = Number(px.toFixed(decimals));
+      inspectCommand(cmd);
+      if (String(cmd?.tool || '').toLowerCase() === 'ai_sandbox' && Array.isArray(cmd?.shapes)) {
+        for (const sh of cmd.shapes) {
+          inspectCommand(sh);
+        }
       }
     }
   }
@@ -653,13 +834,48 @@ export function extractSetupFromMapping(
   const finalEntry = entryPrice ?? (referencePrice > 0 ? Number(referencePrice.toFixed(decimals)) : 0);
   if (!finalEntry) return null;
 
-  let riskReward: string | undefined;
-  if (stopLoss && takeProfit && Math.abs(finalEntry - stopLoss) > 0) {
-    const risk = Math.abs(finalEntry - stopLoss);
-    const reward = Math.abs(takeProfit - finalEntry);
-    const rr = reward / risk;
-    if (Number.isFinite(rr) && rr > 0 && rr < 30) {
-      riskReward = `1:${rr.toFixed(2)}`;
+  // Sort targets by direction from entry (closest to farthest), re-label cleanly as Take Profit 1, 2, 3...
+  const sortedTargets = rawTargets
+    .filter((t) => Math.abs(t.price - finalEntry) > 0)
+    .sort((a, b) => {
+      if (side === 'BUY') return a.price - b.price;
+      return b.price - a.price;
+    });
+
+  // Also grab any explicit R:R strings from text as fallback if stopLoss is missing
+  const explicitRrByTp = new Map<number, string>();
+  const rrPairRe = /\b1\s*:\s*(\d+(?:[.,]\d+)?)\s*(?:ke|to|for|at|->|→)?\s*(?:tp|target)\s*(\d+)\b/gi;
+  let rrMatch: RegExpExecArray | null;
+  while ((rrMatch = rrPairRe.exec(sourceText)) !== null) {
+    const rrNum = parseNumericToken(rrMatch[1]);
+    const tpIdx = Number(rrMatch[2]);
+    if (rrNum && tpIdx >= 1 && tpIdx <= 10) {
+      explicitRrByTp.set(tpIdx, `1:${rrNum.toFixed(2)}`);
+    }
+  }
+
+  const takeProfits: FeedTakeProfitTarget[] = sortedTargets.map((t, i) => {
+    const idx = i + 1;
+    const computedRr = formatRiskRewardRatio(finalEntry, stopLoss, t.price);
+    return {
+      label: `Take Profit ${idx}`,
+      price: t.price,
+      riskReward: computedRr || explicitRrByTp.get(idx),
+    };
+  });
+
+  const takeProfit = takeProfits[0]?.price ?? null;
+  const takeProfit2 = takeProfits[1]?.price ?? undefined;
+  const takeProfit3 = takeProfits[2]?.price ?? undefined;
+
+  let riskReward = takeProfits[0]?.riskReward;
+  if (!riskReward) {
+    const fallbackRrMatch = /\b(?:risk\s*[:/]?\s*reward|r\s*:\s*r)\b[^\n]{0,40}?\b1\s*:\s*(\d+(?:[.,]\d+)?)/i.exec(sourceText);
+    if (fallbackRrMatch && fallbackRrMatch[1]) {
+      const rrNum = parseNumericToken(fallbackRrMatch[1]);
+      if (rrNum && rrNum > 0 && rrNum < 50) {
+        riskReward = `1:${rrNum.toFixed(2)}`;
+      }
     }
   }
 
@@ -670,7 +886,9 @@ export function extractSetupFromMapping(
     entryPrice: finalEntry,
     stopLoss,
     takeProfit,
-    takeProfit2: takeProfit2 ?? undefined,
+    takeProfit2,
+    takeProfit3,
+    takeProfits: takeProfits.length > 0 ? takeProfits : undefined,
     riskReward,
   };
 }
@@ -678,41 +896,115 @@ export function extractSetupFromMapping(
 export function extractKeyLevels(
   commands: RawAiChartDrawingCommand[],
   setup: FeedExtractedSetup | null,
-  decimals: number
+  decimals: number,
+  analysisText: string = '',
+  referencePrice: number = 0
 ): FeedKeyLevel[] {
   const levels: FeedKeyLevel[] = [];
   const seen = new Set<string>();
-  const pushLevel = (label: string, price: number, kind: FeedKeyLevel['kind']) => {
+  const pushLevel = (
+    label: string,
+    price: number,
+    kind: FeedKeyLevel['kind'],
+    priceMax?: number
+  ) => {
     if (!Number.isFinite(price) || price <= 0) return;
     const rounded = Number(price.toFixed(decimals));
-    const key = `${kind}:${rounded}`;
+    const roundedMax =
+      priceMax && Number.isFinite(priceMax) && priceMax > 0
+        ? Number(priceMax.toFixed(decimals))
+        : undefined;
+    const low = roundedMax && roundedMax < rounded ? roundedMax : rounded;
+    const high = roundedMax && roundedMax !== rounded ? Math.max(rounded, roundedMax) : undefined;
+    const key = `${kind}:${low}:${high ?? ''}`;
     if (seen.has(key)) return;
     seen.add(key);
-    levels.push({ label: label.slice(0, 40), price: rounded, kind });
+    levels.push({ label: label.slice(0, 44), price: low, priceMax: high, kind });
   };
 
   if (setup) {
     pushLevel(`Entry (${setup.orderType.replace('_', ' ')})`, setup.entryPrice, 'entry');
     if (setup.stopLoss) pushLevel('Stop Loss', setup.stopLoss, 'sl');
-    if (setup.takeProfit) pushLevel('Take Profit 1', setup.takeProfit, 'tp');
-    if (setup.takeProfit2) pushLevel('Take Profit 2', setup.takeProfit2, 'tp');
+    if (Array.isArray(setup.takeProfits) && setup.takeProfits.length > 0) {
+      setup.takeProfits.forEach((tp, idx) => {
+        pushLevel(tp.label || `Take Profit ${idx + 1}`, tp.price, 'tp');
+      });
+    } else {
+      if (setup.takeProfit) pushLevel('Take Profit 1', setup.takeProfit, 'tp');
+      if (setup.takeProfit2) pushLevel('Take Profit 2', setup.takeProfit2, 'tp');
+      if (setup.takeProfit3) pushLevel('Take Profit 3', setup.takeProfit3, 'tp');
+    }
   }
+
+  const classifyKind = (lbl: string): FeedKeyLevel['kind'] => {
+    const lower = lbl.toLowerCase();
+    if (lower.includes('res') || lower.includes('supply') || lower.includes('swing high') || /\b(r1|r2|r3|bsl|pdh)\b/.test(lower)) return 'resistance';
+    if (lower.includes('sup') || lower.includes('demand') || lower.includes('swing low') || /\b(s1|s2|s3|ssl|pdl)\b/.test(lower)) return 'support';
+    if (lower.includes('ob') || lower.includes('fvg') || lower.includes('ifvg') || lower.includes('zone') || lower.includes('zona') || lower.includes('order block')) return 'zone';
+    if (/\bsl\b|stop\s*loss|invalid/.test(lower)) return 'sl';
+    if (/\btp\b|\btp\d|take\s*profit/.test(lower)) return 'tp';
+    if (/\bentry\b/.test(lower)) return 'entry';
+    return 'pivot';
+  };
+
+  // Parse "Level penting:" / "Key Levels:" section from analysis text (supports single prices & ranges)
+  if (analysisText) {
+    const cleanText = stripMarkdownForParsing(analysisText);
+    const lines = cleanText.split('\n');
+    let inLevelsSection = false;
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (/^(?:level\s*penting|level\s*kunci|key\s*levels?)\s*:?\s*$/i.test(line)) {
+        inLevelsSection = true;
+        continue;
+      }
+      if (inLevelsSection && /^[A-Za-z][A-Za-z\s]+:\s*$/.test(line)) {
+        inLevelsSection = false;
+        continue;
+      }
+      if (!inLevelsSection) continue;
+
+      const m = /^(?:[-–—]|\d+[.)])?\s*([^:\n]{2,42}):\s*\$?(\d[\d.,]*)(?:\s*[-–—]\s*\$?(\d[\d.,]*))?/.exec(line);
+      if (m) {
+        const lbl = m[1].trim();
+        const p1 = parseNumericToken(m[2]);
+        const p2 = m[3] ? parseNumericToken(m[3]) : null;
+        if (isPriceNearRef(p1, referencePrice)) {
+          pushLevel(lbl, p1, classifyKind(lbl), isPriceNearRef(p2, referencePrice) ? p2 : undefined);
+        }
+      }
+      if (levels.length >= 14) break;
+    }
+  }
+
+  const pushFromCommand = (cmd: any) => {
+    if (!cmd || typeof cmd !== 'object') return;
+    if (levels.length >= 14) return;
+    const tool = String(cmd.tool || cmd.kind || '').toLowerCase();
+    if (tool === 'long_position' || tool === 'short_position') return;
+    const lbl = String(cmd.label || cmd.tool || '').trim();
+    if (!lbl || /^(bos|choch|hh|hl|lh|ll|eq|ssl|bsl|text|polyline|line|arrow)$/i.test(lbl)) return;
+    const p1 = Number(cmd.price ?? cmd.price1 ?? cmd.pts?.[0]?.price ?? 0);
+    const p2 = Number(cmd.price2 ?? 0);
+    if (!isPriceNearRef(p1, referencePrice)) return;
+    pushLevel(
+      lbl,
+      p1,
+      classifyKind(lbl),
+      isPriceNearRef(p2, referencePrice) && Math.abs(p2 - p1) > 0 ? p2 : undefined
+    );
+  };
 
   if (Array.isArray(commands)) {
     for (const cmd of commands) {
-      const lbl = String(cmd.label || cmd.tool || '').trim();
-      const px = Number(cmd.price ?? cmd.price1 ?? cmd.pts?.[0]?.price ?? 0);
-      if (!Number.isFinite(px) || px <= 0) continue;
-      const lower = lbl.toLowerCase();
-      let kind: FeedKeyLevel['kind'] = 'pivot';
-      if (lower.includes('res') || lower.includes('supply') || lower.includes('r1') || lower.includes('r2')) kind = 'resistance';
-      else if (lower.includes('sup') || lower.includes('demand') || lower.includes('s1') || lower.includes('s2')) kind = 'support';
-      else if (lower.includes('ob') || lower.includes('fvg') || lower.includes('zone') || lower.includes('zona')) kind = 'zone';
-      else if (lower.includes('sl')) kind = 'sl';
-      else if (lower.includes('tp')) kind = 'tp';
-      else if (lower.includes('entry')) kind = 'entry';
-      pushLevel(lbl || 'Level', px, kind);
-      if (levels.length >= 10) break;
+      pushFromCommand(cmd);
+      if (String(cmd?.tool || '').toLowerCase() === 'ai_sandbox' && Array.isArray(cmd?.shapes)) {
+        for (const sh of cmd.shapes) {
+          pushFromCommand(sh);
+        }
+      }
+      if (levels.length >= 14) break;
     }
   }
 
@@ -874,7 +1166,7 @@ export async function generateFeedMappingItem(params: {
 
   const setup = extractSetupFromMapping(aiRes.response, commands, refPrice, symbolInfo.decimals);
   const bias = inferBias(aiRes.response, setup);
-  const keyLevels = extractKeyLevels(commands, setup, symbolInfo.decimals);
+  const keyLevels = extractKeyLevels(commands, setup, symbolInfo.decimals, aiRes.response, refPrice);
   const title = extractHeadline(aiRes.response, symbolInfo.code, tfLabel);
 
   const summaryClean = aiRes.response

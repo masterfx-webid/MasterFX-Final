@@ -7583,28 +7583,34 @@ export default function App() {
             price: item.setup.stopLoss,
           });
         }
-        if (item.setup.takeProfit && !commands.some((c) => /\btp\b|\btp1\b|take\s*profit/i.test(String(c.label || '')))) {
-          commands.push({
-            action: 'add',
-            tool: 'horizontal_line',
-            label: 'TP1 Target',
-            tone: 'bull',
-            color: '#089981',
-            style: 'dashed',
-            price: item.setup.takeProfit,
+        const tpList =
+          Array.isArray(item.setup.takeProfits) && item.setup.takeProfits.length > 0
+            ? item.setup.takeProfits
+            : [
+                ...(item.setup.takeProfit ? [{ label: 'TP1 Target', price: item.setup.takeProfit }] : []),
+                ...(item.setup.takeProfit2 ? [{ label: 'TP2 Target', price: item.setup.takeProfit2 }] : []),
+                ...(item.setup.takeProfit3 ? [{ label: 'TP3 Target', price: item.setup.takeProfit3 }] : []),
+              ];
+        tpList.forEach((tp, idx) => {
+          const tpNum = idx + 1;
+          const alreadyDrawn = commands.some((c) => {
+            const lbl = String(c.label || '');
+            return tpNum === 1
+              ? /\btp\b|\btp1\b|take\s*profit\s*1\b/i.test(lbl)
+              : new RegExp(`\\btp\\s*${tpNum}\\b|take\\s*profit\\s*${tpNum}\\b`, 'i').test(lbl);
           });
-        }
-        if (item.setup.takeProfit2 && !commands.some((c) => /\btp2\b/i.test(String(c.label || '')))) {
-          commands.push({
-            action: 'add',
-            tool: 'horizontal_line',
-            label: 'TP2 Target',
-            tone: 'bull',
-            color: '#059669',
-            style: 'dashed',
-            price: item.setup.takeProfit2,
-          });
-        }
+          if (!alreadyDrawn) {
+            commands.push({
+              action: 'add',
+              tool: 'horizontal_line',
+              label: `TP${tpNum} Target`,
+              tone: 'bull',
+              color: idx === 0 ? '#089981' : idx === 1 ? '#059669' : '#047857',
+              style: 'dashed',
+              price: tp.price,
+            });
+          }
+        });
       }
 
       const tfSec = Math.max(60, item.granularity || granularity || 3600);
