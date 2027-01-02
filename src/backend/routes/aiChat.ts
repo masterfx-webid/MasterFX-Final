@@ -36,6 +36,9 @@ export function cleanAiResponseText(raw: string): string {
 
   // Strip leaked reasoning/thinking blocks before parsing or cleaning
   text = text.replace(/<(?:think|thinking|reasoning)>[\s\S]*?<\/(?:think|thinking|reasoning)>/gi, '');
+  if (/^\s*<(?:think|thinking|reasoning)>/i.test(text) && text.includes('\n---\n')) {
+    text = text.split('\n---\n').slice(1).join('\n').trim();
+  }
 
   // Strip leaked chain-of-thought prefix separated by --- if present
   if (/^(?:The user is requesting|We need to|Let's analyze|Thinking:)/i.test(text.trim()) && text.includes('\n---\n')) {
@@ -113,9 +116,8 @@ export function cleanAiResponseText(raw: string): string {
     .replace(/&apos;/gi, "'")
     .replace(/&nbsp;/gi, ' ');
 
-  // Strip HTML tags like <i>, </i>, <b>, <span>, etc.
-  text = text.replace(/<\/?[a-zA-Z0-9]+(?:\s+[^>]*)?>/gi, '');
-  text = text.replace(/<[^>]*>/g, '');
+  // Strip real HTML tags only (never wipe text between numeric comparisons like "< 3570 ... > 3580")
+  text = text.replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>/g, '');
 
   // Remove stray markdown code fence markers if any
   text = text.replace(/```[a-zA-Z]*\n?/g, '').replace(/```/g, '');

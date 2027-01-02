@@ -7951,6 +7951,8 @@ export default function App() {
       candleTheme: AiCandleThemePalette;
       existingStrokes: PenStroke[];
       selectedStrokeId: string | null;
+      forceReplay?: boolean;
+      replayReplaceIds?: string[];
     }) => {
       if (aiSequenceRunningRef.current) return;
       aiSequenceRunningRef.current = true;
@@ -7969,19 +7971,26 @@ export default function App() {
         const steps = splitCommandsByTimeframe(params.rawCommands, currentTf);
         if (steps.length === 0) return;
 
+        const replaceIdSet = new Set(
+          Array.isArray(params.replayReplaceIds)
+            ? params.replayReplaceIds.filter((id) => typeof id === 'string' && id.length > 0)
+            : []
+        );
         let accumulatedStrokes: PenStroke[] = Array.isArray(params.existingStrokes)
-          ? [...params.existingStrokes]
+          ? params.existingStrokes.filter((s) => !replaceIdSet.has(s.id))
           : [];
         const symbolCode = currentSymbolRef.current?.code || currentSymbol.code;
         const pickedToolIds = new Set<string>();
-        const MAX_TOOL_PICKS_PER_SEQUENCE = 2;
+        const MAX_TOOL_PICKS_PER_SEQUENCE = Math.max(4, Math.min(8, steps.length + 1));
 
         for (let stepIdx = 0; stepIdx < steps.length; stepIdx++) {
           const step = steps[stepIdx];
           if (!step) continue;
 
           const shouldAnimateSwitch =
-            step.granularity !== currentTf || (step.isExplicitSwitch && steps.length === 1);
+            step.granularity !== currentTf ||
+            (step.isExplicitSwitch && steps.length === 1) ||
+            Boolean(params.forceReplay && (stepIdx === 0 || step.isExplicitSwitch));
 
           if (shouldAnimateSwitch) {
             await runAiTimeframeSwitchAnimation(step.granularity);
@@ -8110,7 +8119,7 @@ export default function App() {
             );
             for (const tid of nativeToolsInStep) {
               if (pickedToolIds.size >= MAX_TOOL_PICKS_PER_SEQUENCE) break;
-              if (pickedToolIds.has(tid)) continue;
+              if (pickedToolIds.has(tid) && !params.forceReplay) continue;
               pickedToolIds.add(tid);
               await runAiToolPickAnimation(tid);
               await sleep(150);

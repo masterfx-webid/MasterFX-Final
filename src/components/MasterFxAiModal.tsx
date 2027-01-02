@@ -101,6 +101,8 @@ export interface MasterFxAiModalProps {
     candleTheme: AiCandleThemePalette;
     existingStrokes: PenStroke[];
     selectedStrokeId: string | null;
+    forceReplay?: boolean;
+    replayReplaceIds?: string[];
   }) => void;
   onOpenAiSettings?: () => void;
 }
@@ -936,7 +938,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     [pendingDrawingConfirm, existingPenStrokes, onApplyAllChartDrawings, onApplyAiChartDrawings, onClose, setMessages]
   );
 
-  // Restore & draw a message's exact chart diagram when pressing "Chart (N)" in History
+  // Restore & replay a message's full AI cursor sequence (Timeframe Menu -> Drawing Tools Menu -> Chart Drawing)
   const handleShowMessageChartDrawings = useCallback(
     (msg: ChatMessage) => {
       const targetSymbolId = currentSymbol.id;
@@ -949,25 +951,83 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               s.points.some((p) => typeof p?.price === 'number' && Number.isFinite(p.price) && p.price > 0)
           )
         : [];
+      const savedRawCommands = Array.isArray(msg.chartDrawRaw)
+        ? (msg.chartDrawRaw as RawAiChartDrawingCommand[]).filter((c) => c && typeof c === 'object')
+        : [];
+      const isDarkUi =
+        typeof document !== 'undefined' &&
+        document.documentElement.classList.contains('dark');
+      const activeCandleTheme = resolveAiCandleThemePalette(chartSettings, isDarkUi);
+      const refPrice = livePrice && livePrice > 0 ? livePrice : candles[candles.length - 1]?.close || 0;
+      const liveExistingStrokes = existingPenStrokesRef.current;
 
+      // Primary path: ALWAYS replay via onRunAiMultiTimeframeSequence so the cursor opens
+      // Menu Timeframe -> switches TF -> opens Menu Alat Gambar -> picks tool -> draws on chart.
+      if (onRunAiMultiTimeframeSequence) {
+        let replayCommands: RawAiChartDrawingCommand[] = savedRawCommands;
+
+        // Legacy fallback when chartDrawRaw was not persisted: synthesize commands from savedStrokes
+        if (replayCommands.length === 0 && savedStrokes.length > 0) {
+          replayCommands = savedStrokes.map((s) => {
+            const tfMatch = typeof s.id === 'string' ? s.id.match(/^ai_plan_tf(\d+)_/) : null;
+            const inferredGran = tfMatch ? Number(tfMatch[1]) : granularity;
+            const pts = Array.isArray(s.points)
+              ? s.points
+                  .filter((p) => typeof p?.price === 'number' && Number.isFinite(p.price) && p.price > 0)
+                  .map((p) => ({
+                    price: p.price,
+                    time: typeof p.time === 'number' && Number.isFinite(p.time) ? p.time : undefined,
+                  }))
+              : [];
+            const p0 = pts[0];
+            const p1 = pts[pts.length - 1];
+            const cmd: RawAiChartDrawingCommand = {
+              action: 'add',
+              timeframe: Number.isFinite(inferredGran) && inferredGran > 0 ? inferredGran : granularity,
+              tool: s.toolId || 'rectangle',
+              label: s.labelText || undefined,
+              color: s.color || undefined,
+              price1: p0?.price,
+              price2: p1?.price,
+              time1: p0?.time,
+              time2: p1?.time,
+              pts: pts.length > 2 ? pts : undefined,
+            };
+            return cmd;
+          });
+        }
+
+        if (replayCommands.length > 0) {
+          const replaceIds = savedStrokes.map((s) => s.id).filter(Boolean);
+          onClose();
+          window.setTimeout(() => {
+            onRunAiMultiTimeframeSequence({
+              symbolId: targetSymbolId,
+              rawCommands: replayCommands,
+              referencePrice: refPrice,
+              candleTheme: activeCandleTheme,
+              existingStrokes: liveExistingStrokes,
+              selectedStrokeId: selectedPenStrokeIdRef.current,
+              forceReplay: true,
+              replayReplaceIds: replaceIds.length > 0 ? replaceIds : undefined,
+            });
+          }, 160);
+          return;
+        }
+      }
+
+      // Secondary fallback if multi-timeframe sequence callback is unavailable
       let strokesToDraw: PenStroke[] = savedStrokes.map((s) => ({
         ...s,
         hidden: false,
       }));
-      const liveExistingStrokes = existingPenStrokesRef.current;
-
-      // If compact storage omitted full strokes or prices were invalid, rebuild fresh from saved raw AI commands
-      if (strokesToDraw.length === 0 && Array.isArray(msg.chartDrawRaw) && msg.chartDrawRaw.length > 0) {
+      if (strokesToDraw.length === 0 && savedRawCommands.length > 0) {
         try {
-          const isDarkUi =
-            typeof document !== 'undefined' &&
-            document.documentElement.classList.contains('dark');
-          const activeCandleTheme = resolveAiCandleThemePalette(chartSettings, isDarkUi);
           const rebuilt = buildAiChartPenStrokes({
             symbolId: targetSymbolId,
             granularity,
-            referencePrice: livePrice && livePrice > 0 ? livePrice : candles[candles.length - 1]?.close || 0,
-            rawCommands: msg.chartDrawRaw,
+            referencePrice: refPrice,
+            rawCommands: savedRawCommands,
             candles,
             isDarkTheme: activeCandleTheme.isDark,
             candleTheme: activeCandleTheme,
@@ -1028,6 +1088,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       livePrice,
       candles,
       existingPenStrokes,
+      onRunAiMultiTimeframeSequence,
       onApplyAiChartDrawings,
       onApplyAllChartDrawings,
       onReplayAiChartDrawings,
@@ -1287,7 +1348,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         let appliedDrawCount = 0;
         let appliedDrawLabels: string[] = [];
         let savedDrawStrokes: PenStroke[] | undefined;
-        const savedDrawRaw =
+        let savedDrawRaw: RawAiChartDrawingCommand[] | undefined =
           response.chartDrawings && response.chartDrawings.length > 0
             ? response.chartDrawings
             : undefined;
@@ -1317,6 +1378,9 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
               : isNonDestructiveModify
                 ? mutationCommands
                 : response.chartDrawings || [];
+          if (seqCommands.length > 0) {
+            savedDrawRaw = seqCommands;
+          }
           const realDrawCount = seqCommands.filter((c) => c.action !== 'set_timeframe').length;
           const uniqueTfCount = new Set(
             seqCommands
@@ -2311,8 +2375,15 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
                   ) : (
                     messages.map((msg) => {
                       const isUser = msg.role === 'user';
-                      const rawDisplay = msg.displayedContent !== undefined ? msg.displayedContent : msg.content;
-                      const textToDisplay = isUser ? rawDisplay : stripAiChartDrawBlocks(rawDisplay);
+                      const rawDisplay =
+                        msg.displayedContent && msg.displayedContent.trim().length > 0
+                          ? msg.displayedContent
+                          : msg.content || '';
+                      const strippedDisplay = isUser ? rawDisplay : stripAiChartDrawBlocks(rawDisplay);
+                      const textToDisplay =
+                        !isUser && !msg.isTyping && !strippedDisplay.trim() && (msg.chartDrawCount || 0) > 0
+                          ? 'Siap, gambar analisa sudah diterapkan di chart.'
+                          : strippedDisplay;
                       const cleanCopyText = isUser ? msg.content : stripAiChartDrawBlocks(msg.content || rawDisplay);
                       const isThisMsgSpeaking = isSpeakingActive && speakingMessageId === msg.id;
                       const isTypingInitial = !isUser && msg.isTyping && (!textToDisplay || textToDisplay.trim().length === 0);
@@ -2475,6 +2546,48 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
 
                                   if (block.type === 'divider') {
                                     return <div key={bIdx} className="border-t border-[#e5e5e5] dark:border-[#2a2e39] my-2" />;
+                                  }
+
+                                  if (block.type === 'table' && block.headers && block.rows) {
+                                    return (
+                                      <div
+                                        key={bIdx}
+                                        className="my-2 w-full overflow-x-auto rounded-xl border border-[#e5e5e5] dark:border-[#2a2e39] bg-white/70 dark:bg-[#131722]/70"
+                                      >
+                                        <table className="w-full min-w-[260px] border-collapse text-left text-[11px] sm:text-[11.5px]">
+                                          <thead>
+                                            <tr className="bg-[#f5f5f5] dark:bg-[#1e222d] border-b border-[#e5e5e5] dark:border-[#2a2e39]">
+                                              {block.headers.map((h, hIdx) => (
+                                                <th
+                                                  key={hIdx}
+                                                  className="px-2.5 py-1.5 font-mono-num font-bold uppercase tracking-wide text-[10px] text-[#131722] dark:text-[#e5e5e5] whitespace-nowrap"
+                                                >
+                                                  <span dangerouslySetInnerHTML={{ __html: formatMarkdownInline(h) }} />
+                                                </th>
+                                              ))}
+                                            </tr>
+                                          </thead>
+                                          <tbody className="divide-y divide-[#e5e5e5] dark:divide-[#2a2e39]">
+                                            {block.rows.map((row, rIdx) => (
+                                              <tr key={rIdx} className="align-top">
+                                                {block.headers!.map((_, cIdx) => (
+                                                  <td
+                                                    key={cIdx}
+                                                    className="px-2.5 py-1.5 text-[#131722] dark:text-[#e5e5e5] leading-snug"
+                                                  >
+                                                    <span
+                                                      dangerouslySetInnerHTML={{
+                                                        __html: formatMarkdownInline(row[cIdx] || ''),
+                                                      }}
+                                                    />
+                                                  </td>
+                                                ))}
+                                              </tr>
+                                            ))}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    );
                                   }
 
                                   if (block.type === 'bullet') {
@@ -2830,8 +2943,22 @@ function formatMessageTime(ts?: Date | string | number): string {
 }
 
 interface ParsedMarkdownBlock {
-  type: 'header' | 'divider' | 'bullet' | 'paragraph';
+  type: 'header' | 'divider' | 'bullet' | 'paragraph' | 'table';
   text: string;
+  headers?: string[];
+  rows?: string[][];
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function isMarkdownTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') && !/^-+$/.test(trimmed)) return false;
+  const cells = splitMarkdownTableRow(trimmed);
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
 }
 
 function parseMarkdownToBlocks(text: string): ParsedMarkdownBlock[] {
@@ -2839,9 +2966,38 @@ function parseMarkdownToBlocks(text: string): ParsedMarkdownBlock[] {
   const rawLines = text.split('\n');
   const blocks: ParsedMarkdownBlock[] = [];
 
-  for (const raw of rawLines) {
+  for (let i = 0; i < rawLines.length; i++) {
+    const raw = rawLines[i];
     const trimmed = raw.trim();
     if (!trimmed) continue;
+
+    // Markdown table: | Col1 | Col2 | followed by optional blank line + |---|---| + data rows
+    if (trimmed.includes('|') && splitMarkdownTableRow(trimmed).length >= 2) {
+      let sepIdx = i + 1;
+      while (sepIdx < rawLines.length && !rawLines[sepIdx].trim()) sepIdx++;
+      if (sepIdx < rawLines.length && isMarkdownTableSeparator(rawLines[sepIdx])) {
+        const headers = splitMarkdownTableRow(trimmed);
+        const rows: string[][] = [];
+        let j = sepIdx + 1;
+        while (j < rawLines.length) {
+          const rowTrim = rawLines[j].trim();
+          if (!rowTrim) {
+            j++;
+            continue;
+          }
+          if (!rowTrim.includes('|')) break;
+          if (isMarkdownTableSeparator(rowTrim)) {
+            j++;
+            continue;
+          }
+          rows.push(splitMarkdownTableRow(rowTrim));
+          j++;
+        }
+        blocks.push({ type: 'table', text: '', headers, rows });
+        i = j - 1;
+        continue;
+      }
+    }
 
     // Horizontal divider
     if (/^[-*_]{3,}$/.test(trimmed)) {

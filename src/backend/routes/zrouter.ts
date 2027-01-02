@@ -2144,9 +2144,27 @@ function buildZrouterCandidateModels(
 
 function stripThinkingTags(raw: string): string {
   if (!raw) return '';
-  return raw
-    .replace(/<(?:think|thinking|reasoning)>[\s\S]*?<\/(?:think|thinking|reasoning)>/gi, '')
-    .trim();
+  let text = raw.replace(/<(?:think|thinking|reasoning)>[\s\S]*?<\/(?:think|thinking|reasoning)>/gi, '');
+  if (/^[\s]*<(?:think|thinking|reasoning)>/i.test(text) && text.includes('\n---\n')) {
+    text = text.split('\n---\n').slice(1).join('\n');
+  }
+  return text.trim();
+}
+
+function extractTextParts(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value
+      .map((part: any) => {
+        if (typeof part === 'string') return part;
+        if (part?.type === 'thinking' || part?.type === 'reasoning') return '';
+        if (typeof part?.text === 'string') return part.text;
+        if (typeof part?.content === 'string') return part.content;
+        return '';
+      })
+      .join('');
+  }
+  return '';
 }
 
 function extractChartDrawFromToolCalls(message: any): string {
@@ -2213,8 +2231,15 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
         if (typeof chunk?.model === 'string' && chunk.model.trim()) {
           resolvedModel = chunk.model.trim();
         }
-        const delta = chunk?.choices?.[0]?.delta?.content ?? chunk?.delta?.text ?? chunk?.choices?.[0]?.text;
-        if (typeof delta === 'string') text += delta;
+        const choice0 = chunk?.choices?.[0];
+        const deltaText =
+          extractTextParts(choice0?.delta?.content) ||
+          extractTextParts(choice0?.message?.content) ||
+          extractTextParts(choice0?.delta?.text) ||
+          extractTextParts(chunk?.delta?.text) ||
+          extractTextParts(choice0?.text) ||
+          (typeof chunk?.output_text === 'string' ? chunk.output_text : '');
+        if (deltaText) text += deltaText;
         if (chunk?.usage) {
           promptTokens = Number(chunk.usage.prompt_tokens ?? chunk.usage.input_tokens) || promptTokens;
           completionTokens = Number(chunk.usage.completion_tokens ?? chunk.usage.output_tokens) || completionTokens;
@@ -2242,21 +2267,10 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
   const rawContent =
     choiceMsg?.content ??
     data?.choices?.[0]?.text ??
+    data?.output_text ??
     data?.content;
 
-  let text =
-    typeof rawContent === 'string'
-      ? rawContent
-      : Array.isArray(rawContent)
-        ? rawContent
-            .map((part: any) => {
-              if (typeof part === 'string') return part;
-              if (part?.type === 'thinking' || part?.type === 'reasoning') return '';
-              if (typeof part?.text === 'string') return part.text;
-              return '';
-            })
-            .join('')
-        : '';
+  let text = extractTextParts(rawContent);
 
   text = stripThinkingTags(text);
   const toolDrawBlock = extractChartDrawFromToolCalls(choiceMsg);
@@ -2467,13 +2481,12 @@ async function readStreamingCompletionResponse(
       const choice = payload?.choices?.[0];
       const delta = choice?.delta || choice?.message;
       const chunkText =
-        typeof delta?.content === 'string'
-          ? delta.content
-          : Array.isArray(delta?.content)
-            ? delta.content.map((p: any) => (typeof p === 'string' ? p : p?.text || '')).join('')
-            : typeof choice?.text === 'string'
-              ? choice.text
-              : '';
+        extractTextParts(delta?.content) ||
+        extractTextParts(choice?.message?.content) ||
+        extractTextParts(delta?.text) ||
+        extractTextParts(payload?.delta?.text) ||
+        (typeof choice?.text === 'string' ? choice.text : '') ||
+        (typeof payload?.output_text === 'string' ? payload.output_text : '');
       const chunkReasoning =
         typeof delta?.reasoning_content === 'string'
           ? delta.reasoning_content
@@ -2558,8 +2571,9 @@ async function readStreamingCompletionResponse(
     maybeEmitStream(true);
   }
 
+  const finalText = stripThinkingTags(content);
   return {
-    text: content.trim(),
+    text: finalText,
     resolvedModel,
     promptTokens,
     completionTokens,

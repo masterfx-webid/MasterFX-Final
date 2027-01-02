@@ -41,7 +41,8 @@ import {
 } from './economicCalendarService';
 import { calculateSmcMtf, calculateRallySmcOnly } from './smcMtfEngine';
 import { getSymbolPipInfo } from '../utils/formatters';
-import { aggregateCandlesToTimeframe, loadCandlesCache } from '../utils/cache';
+import { aggregateCandlesToTimeframe, loadCandlesCache, saveCandlesCache } from '../utils/cache';
+import { fetchIsolatedLiveBars } from './feedMappingService';
 import {
   aiConfigService,
   ZrouterAccountInfo,
@@ -863,17 +864,143 @@ const MTF_CANDIDATES: Array<{ gran: number; label: string }> = [
   { gran: 604800, label: '1w' },
 ];
 
+function isPureSimpleGreeting(userMessage: string): boolean {
+  const cleanedGreeting = (userMessage || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[!?.,;:]+$/g, '')
+    .replace(/\s+/g, ' ');
+  return (
+    cleanedGreeting.length > 0 &&
+    cleanedGreeting.length <= 28 &&
+    /^(halo|hallo|hai|hi|hey|yo|p|ping|tes|test|oke|ok|siap|pagi|siang|sore|malam|selamat\s+(?:pagi|siang|sore|malam)|assalamu['’]?alaikum|apa\s+kabar|lagi\s+apa|gimana\s+kabar)$/i.test(
+      cleanedGreeting
+    )
+  );
+}
+
+const CORE_MTF_PRELOAD_GRANS = [60, 300, 900, 1800, 3600, 14400, 86400] as const;
+
+async function preloadMultiTimeframeBars(
+  symbolId: string,
+  symbolCode: string,
+  activeGranularity: number,
+  activeCandles: Candle[],
+  signal?: AbortSignal
+): Promise<{ barsByGran: Map<number, Candle[]>; fetchedLabels: string[]; totalReadyLabels: string[] }> {
+  const barsByGran = new Map<number, Candle[]>();
+  const fetchedLabels: string[] = [];
+  const totalReadyLabels: string[] = [];
+
+  if (activeCandles.length > 0) {
+    barsByGran.set(activeGranularity, activeCandles);
+  }
+
+  // Respect replay mode: if the active chart's latest candle is far behind live clock, do NOT fetch future bars
+  const lastActiveTime = activeCandles.length > 0 ? Number(activeCandles[activeCandles.length - 1].time || 0) : 0;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const likelyReplay =
+    lastActiveTime > 0 &&
+    nowSec - lastActiveTime > Math.max(activeGranularity * 25, 6 * 3600) &&
+    new Date(nowSec * 1000).getUTCDay() !== 0 &&
+    new Date(nowSec * 1000).getUTCDay() !== 6;
+
+  const missingGrans: Array<{ gran: number; label: string }> = [];
+  for (const gran of CORE_MTF_PRELOAD_GRANS) {
+    const meta = MTF_CANDIDATES.find((t) => t.gran === gran);
+    const label = meta?.label || humanTf('', gran);
+    if (gran === activeGranularity) {
+      if (activeCandles.length >= 6) totalReadyLabels.push(label);
+      continue;
+    }
+    try {
+      const cached = loadCandlesCache(symbolId, gran);
+      if (cached && cached.length >= 30) {
+        const lastCached = Number(cached[cached.length - 1]?.time || 0);
+        const withinReplayBound =
+          lastActiveTime === 0 || lastCached <= lastActiveTime + Math.max(gran, activeGranularity * 2);
+        const isFresh = nowSec - lastCached <= Math.max(gran * 3, 900);
+        if (withinReplayBound && (likelyReplay || isFresh)) {
+          barsByGran.set(gran, cached);
+          totalReadyLabels.push(label);
+          continue;
+        }
+        if (withinReplayBound) {
+          barsByGran.set(gran, cached);
+        }
+      }
+    } catch {
+      // ignore cache errors
+    }
+    if (!likelyReplay && symbolCode) {
+      missingGrans.push({ gran, label });
+    }
+  }
+
+  if (missingGrans.length > 0 && !signal?.aborted) {
+    const fetchOne = async (gran: number, label: string) => {
+      try {
+        const task = fetchIsolatedLiveBars(symbolCode, gran, 220);
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const timeout = new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), 3500);
+        });
+        const result = await Promise.race([task, timeout]).finally(() => {
+          if (timer) clearTimeout(timer);
+        });
+        if (!Array.isArray(result) || result.length < 6) return;
+        const normalized: Candle[] = result
+          .map((b) => ({
+            time: Number(b.time),
+            open: Number(b.open),
+            high: Number(b.high),
+            low: Number(b.low),
+            close: Number(b.close),
+            volume: b.volume ?? 0,
+          }))
+          .filter(
+            (c) =>
+              Number.isFinite(c.time) &&
+              c.time > 0 &&
+              Number.isFinite(c.open) &&
+              Number.isFinite(c.high) &&
+              Number.isFinite(c.low) &&
+              Number.isFinite(c.close)
+          )
+          .sort((a, b) => a.time - b.time);
+        if (normalized.length >= 6) {
+          barsByGran.set(gran, normalized);
+          fetchedLabels.push(label);
+          totalReadyLabels.push(label);
+          try {
+            saveCandlesCache(symbolId, gran, normalized);
+          } catch {
+            // ignore storage quota errors
+          }
+        }
+      } catch {
+        // non-blocking per timeframe
+      }
+    };
+
+    await Promise.all(missingGrans.map(({ gran, label }) => fetchOne(gran, label)));
+  }
+
+  return { barsByGran, fetchedLabels, totalReadyLabels };
+}
+
 /**
- * Synchronous 0ms Multi-Timeframe (MTF) analyzer.
- * Reads cached candles across timeframes and derives missing higher timeframes instantly
- * via aggregateCandlesToTimeframe — ZERO network requests, ZERO latency overhead.
+ * Multi-Timeframe (MTF) analyzer.
+ * Uses freshly preloaded live bars across M1/M5/M15/M30/H1/H4/D1 plus cached candles,
+ * and falls back to aggregateCandlesToTimeframe only when a timeframe has no direct bars.
  */
 function buildMultiTimeframeDigest(
   symbolId: string,
   activeGranularity: number,
   activeCandles: Candle[],
   dec: number,
-  effectiveLivePrice: number
+  effectiveLivePrice: number,
+  prefetchedByGran?: Map<number, Candle[]>
 ): MultiTimeframeDigest {
   const lastActiveTime = activeCandles.length > 0 ? activeCandles[activeCandles.length - 1].time : 0;
   const availableBases: Array<{ gran: number; candles: Candle[] }> = [];
@@ -883,10 +1010,24 @@ function buildMultiTimeframeDigest(
   }
 
   const cachedByGran = new Map<number, Candle[]>();
+  const sourceByGran = new Map<number, 'live' | 'cache'>();
   for (const tf of MTF_CANDIDATES) {
     if (tf.gran === activeGranularity) {
-      if (activeCandles.length > 0) cachedByGran.set(tf.gran, activeCandles);
+      if (activeCandles.length > 0) {
+        cachedByGran.set(tf.gran, activeCandles);
+        sourceByGran.set(tf.gran, 'live');
+      }
       continue;
+    }
+    const prefetched = prefetchedByGran?.get(tf.gran);
+    if (prefetched && prefetched.length >= 6) {
+      const lastP = prefetched[prefetched.length - 1]?.time || 0;
+      if (lastActiveTime === 0 || lastP <= lastActiveTime + Math.max(tf.gran, activeGranularity * 2)) {
+        cachedByGran.set(tf.gran, prefetched);
+        sourceByGran.set(tf.gran, 'live');
+        availableBases.push({ gran: tf.gran, candles: prefetched });
+        continue;
+      }
     }
     try {
       const c = loadCandlesCache(symbolId, tf.gran);
@@ -895,6 +1036,7 @@ function buildMultiTimeframeDigest(
         const lastC = c[c.length - 1]?.time || 0;
         if (lastActiveTime === 0 || lastC <= lastActiveTime + Math.max(tf.gran, activeGranularity * 2)) {
           cachedByGran.set(tf.gran, c);
+          sourceByGran.set(tf.gran, 'cache');
           availableBases.push({ gran: tf.gran, candles: c });
         }
       }
@@ -903,8 +1045,8 @@ function buildMultiTimeframeDigest(
     }
   }
 
-  // Prioritize key institutional timeframes (excluding active TF)
-  const priorityOrder = [60, 300, 900, 1800, 3600, 14400, 86400, 604800, 180];
+  // Prioritize ALL key institutional timeframes (excluding active TF)
+  const priorityOrder = [86400, 14400, 3600, 1800, 900, 300, 60, 604800, 180];
   const lines: string[] = [];
   let bullCount = 0;
   let bearCount = 0;
@@ -912,13 +1054,13 @@ function buildMultiTimeframeDigest(
   let htfBearCount = 0;
 
   for (const gran of priorityOrder) {
-    if (lines.length >= 7) break;
+    if (lines.length >= 8) break;
     if (gran === activeGranularity) continue;
     const meta = MTF_CANDIDATES.find((t) => t.gran === gran);
     if (!meta) continue;
 
     let bars = cachedByGran.get(gran) || null;
-    let sourceTag = 'cache';
+    let sourceTag: string = sourceByGran.get(gran) || 'cache';
 
     if (!bars || bars.length < 10) {
       // Attempt instant synchronous aggregation from the finest available lower-TF base
@@ -1609,7 +1751,8 @@ export class AiChatService {
   public buildUniversalMarketPrompt(
     userMessage: string,
     context: AppMarketContext,
-    history: ChatMessage[] = []
+    history: ChatMessage[] = [],
+    prefetchedMtfBars?: Map<number, Candle[]>
   ): string {
     const {
       currentSymbol,
@@ -1737,7 +1880,8 @@ export class AiChatService {
       granularity,
       candles || [],
       dec,
-      effectiveLivePrice
+      effectiveLivePrice,
+      prefetchedMtfBars
     );
     const sessionExtremes = historyDigest.sessionExtremes;
     const candleSummary = historyDigest.candleSummary;
@@ -2796,6 +2940,7 @@ ${antiRepetitionRule}
 - Jangan mengarang rilis kalender jika Hari Ini 0 agenda, dan jangan mengarang indikator yang berstatus NONAKTIF.
 - ATURAN AKURASI & ANTI-KONTRADIKSI WAJIB: (1) Bedakan "Active Dealing Range" (swing leg aktif) dengan rentang All-Time saat menyebut Premium/Discount! (2) Label HTF Bias & skor B/S di narasi maupun tabel WAJIB konsisten 100% dengan baris "FAKTA TERKUNCI" dan "ANALISA MULTI-TIMEFRAME" di bawah. (3) Periksa wick rejection, displacement, serta lokasi Premium/Discount di 20 candle terbaru sebelum memilih arah setup!
 ${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa lengkap dari SELURUH ${historyDigest.candleCount.toLocaleString('id-ID')} candle di chart (${historyDigest.rangeText}), lengkap dengan swing high/low, struktur BOS/CHoCH, displacement, dan Order Block belum termitigasi. DILARANG mengatakan "rangkaian candle singkat", "data candle terbatas", atau menolak menetapkan area kunci ketika data di bawah sudah tersedia!` : ''}
+${mtfDigest.htfBullCount + mtfDigest.htfBearCount > 0 ? `- PENTING MULTI-TIMEFRAME: Anda SUDAH menerima data LIVE multi-timeframe (D1, H4, H1, M30, M15, M5, M1) lengkap dengan bias, struktur (HH/HL/LH/LL), swing high/low beserta timestamp t=, zona PD, dan FVG/IFVG di bagian "1B. ANALISA MULTI-TIMEFRAME INSTAN (MTF)". DILARANG mengatakan "data candle yang tersedia hanya ${tfLabel}" atau "bias H4/H1/M15/M5 belum bisa ditetapkan"! Gunakan langsung angka & timestamp t= tiap timeframe untuk mapping multi-timeframe & perintah chart-draw.` : ''}
 
 ==================================================
 1. STATUS INSTRUMEN & ANALISA SELURUH RIWAYAT CANDLE (${historyDigest.candleCount.toLocaleString('id-ID')} BAR)
@@ -3030,8 +3175,32 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       },
     });
 
+    let prefetchedMtfBars: Map<number, Candle[]> | undefined;
+    if (!isPureSimpleGreeting(userMessage)) {
+      const mtfLoaded = await preloadMultiTimeframeBars(
+        context.currentSymbol.id,
+        symCode,
+        context.granularity,
+        Array.isArray(context.candles) ? context.candles : [],
+        signal
+      );
+      prefetchedMtfBars = mtfLoaded.barsByGran;
+      if (mtfLoaded.fetchedLabels.length > 0 || mtfLoaded.totalReadyLabels.length > 1) {
+        emit({
+          stage: 'SCAN',
+          level: 'success',
+          message: `Data multi-timeframe siap (${mtfLoaded.totalReadyLabels.length} TF)`,
+          detail: mtfLoaded.totalReadyLabels.join(', ').toUpperCase(),
+        });
+      }
+    }
+
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+
     const promptBuildStart = Date.now();
-    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history);
+    const prompt = this.buildUniversalMarketPrompt(userMessage, context, history, prefetchedMtfBars);
     const promptBuildMs = Math.max(1, Date.now() - promptBuildStart);
     const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
 
@@ -3605,9 +3774,8 @@ export function cleanAiResponseText(raw: string): string {
     .replace(/&apos;/gi, "'")
     .replace(/&nbsp;/gi, ' ');
 
-  // Strip HTML tags
-  text = text.replace(/<\/?[a-zA-Z0-9]+(?:\s+[^>]*)?>/gi, '');
-  text = text.replace(/<[^>]*>/g, '');
+  // Strip real HTML tags only (never wipe text between numeric comparisons like "< 3570 ... > 3580")
+  text = text.replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>/g, '');
 
   // Strip stray code block markers
   text = text.replace(/```[a-zA-Z]*\n?/g, '').replace(/```/g, '');
@@ -3674,6 +3842,9 @@ export function ensureMentorPersonaAndTraderName(
 ): string {
   if (!rawText || typeof rawText !== 'string') return '';
   let text = cleanAiResponseText(rawText);
+  if (!text.trim()) {
+    text = stripAiChartDrawBlocks(rawText).trim();
+  }
 
   const rawCleanName = (traderName || '').trim();
   const baseName = rawCleanName && rawCleanName.toLowerCase() !== 'trader'

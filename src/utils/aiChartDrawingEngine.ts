@@ -266,7 +266,7 @@ export interface AiChartDrawingResult {
 const CHART_DRAW_BLOCK_REGEX = /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\s*([\s\S]*?)```/gi;
 const CHART_DRAW_XML_REGEX =
   /<(?:chart[-_ ]?draw|mfx[-_ ]?draw)\b[^>]*>([\s\S]*?)<\/(?:chart[-_ ]?draw|mfx[-_ ]?draw)>/gi;
-const CHART_DRAW_UNCLOSED_REGEX = /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\b[\s\S]*$/i;
+const CHART_DRAW_UNCLOSED_REGEX = /```(?:chart[-_ ]?draw|mfx[-_ ]?draw)\s*(?:[\[{][\s\S]*|\s*)$/i;
 const CHART_DRAW_MANGLED_REGEX =
   /(?:^|\n)[ \t]*(?:chart[-_ ]?draw|mfx[-_ ]?draw|-draw|•\s*draw)[ \t]*\n+\s*(\[[\s\S]*\])\s*$/i;
 const CHART_DRAW_RAW_TRAILING_REGEX =
