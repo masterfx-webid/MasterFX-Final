@@ -468,7 +468,10 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `- Jika trader meminta mapping/gambar/tandai/setup/pola/analisis chart (mis. "market structure", "BOS/CHoCH", "ICT/SMC", "IFVG", "OB", "FVG", "liquidity", "supply & demand", "wyckoff", "elliott wave", "harmonic", "fibo/OTE", "trendline", "channel", "setup buy/sell", dll.), keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
     `- AKSES PENUH SEMUA ${DRAWING_TOOLS_LIST.length} ALAT GAMBAR RESMI (pilih alat PALING TEPAT dari menu Alat Gambar — setiap objek akan dipilih lewat menu & bisa digeser/diedit langsung oleh trader!):\n${buildFullOfficialToolsCatalogText()}`,
     `- PEMILIHAN ALAT PRESISI SESUAI STRATEGI (WAJIB — DILARANG pakai horizontal tak terbatas untuk struktur!):`,
-    `  * MARKET STRUCTURE (BOS/CHoCH/MSS/iBOS/iCHoCH/BSL/SSL/Sweep/EQH/EQL/Swing High-Low/Neckline/Proyeksi Potensi Struktur): WAJIB pakai \`"trendline"\` (atau \`"info_line"\` untuk info jarak pips/bar, atau \`"polyline"\`/\`"path"\` untuk alur swing zig-zag HH→HL→LH→LL & proyeksi struktur) dengan \`"bar1"\`/\`"time1"\` = candle swing asal, \`"bar2"\`/\`"time2"\` = candle break atau titik proyeksi, \`"extendLeft":false\`, \`"extendRight":false\`. DILARANG memakai \`horizontal\` atau \`horizontal_ray\` memanjang tak terbatas untuk Market Structure!`,
+    `  * MARKET STRUCTURE (BOS/CHoCH/MSS/iBOS/iCHoCH/BSL/SSL/Sweep/EQH/EQL/Swing High-Low/Neckline/Proyeksi Potensi Struktur): WAJIB pakai \`"trendline"\` (atau \`"info_line"\` untuk info jarak pips/bar, atau \`"polyline"\`/\`"path"\` untuk alur swing zig-zag HH→HL→LH→LL & proyeksi struktur) dengan \`"bar1"\`/\`"time1"\` = candle swing asal, dan \`"bar2"\`:`,
+    `    - Untuk break historis (\`BOS\`/\`CHoCH\`/\`MSS\` yang sudah ditembus di masa lalu): \`"bar2"\`/\`"time2"\` = candle break persis.`,
+    `    - Untuk level aktif (High/Low TF, BSL, SSL, EQH, EQL, Support, Resistance, potensi break ke depan): WAJIB proyeksikan maju sampai \`"bar2":10\` (+10 bar di depan candle terakhir seperti indikator SMC asli).`,
+    `    - Selalu \`"extendLeft":false\`. DILARANG memakai \`horizontal\` atau \`horizontal_ray\` memanjang tak terbatas untuk Market Structure!`,
     `  * \`horizontal\` HANYA jika trader secara eksplisit meminta level psikologis/ATH/ATL global penuh layar.`,
     `  * Trend/Saluran/Garpu: gunakan \`trendline\`, \`ray\`, \`extended_line\`, \`trend_angle\`, \`parallel_channel\`, \`regression_trend\`, \`flat_top_bottom\`, \`disjoint_channel\`, \`pitchfork\`, \`schiff_pitchfork\`, \`modified_schiff_pitchfork\`, \`inside_pitchfork\`.`,
     `  * Fib & Gann: gunakan \`fib_retracement\`, \`fib_extension\`, \`fib_channel\`, \`fib_timezone\`, \`fib_speed_fan\`, \`fib_trend_time\`, \`fib_circles\`, \`fib_spiral\`, \`fib_arcs\`, \`fib_wedge\`, \`pitchfan\`, \`gann_box\`, \`gann_square_fixed\`, \`gann_square\`, \`gann_fan\`.`,
@@ -478,18 +481,18 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `- DILARANG memakai \`"ai_sandbox"\`! Semua objek wajib berupa alat resmi individual agar dapat dipilih, digeser, diubah ukuran, dan diedit penuh di panel Edit Alat Gambar.`,
     `- ATURAN ANTI-TUMPUK, SIMETRI & KERAPIAN PROFESIONAL:`,
     `  * DILARANG MENUMPUK LABEL: Jika 2 level timeframe berbeda berada di harga sama/sangat dekat (mis. M15 Low & M5 Low), GABUNG jadi 1 garis & label ringkas \`"M15/M5 Low"\`! Jaga jarak vertikal & horizontal antar label agar bersih terbaca.`,
-    `  * ZONA KOMPAK & RAPI: OB/FVG/IFVG/Supply/Demand/Active Range WAJIB mulai tepat dari candle asal (\`"bar1"\`), lebar rapi (maks \`"bar2":8\` dengan \`"extendRight":false\`), \`"showBorder":false\`, \`"fillOpacity":0.08-0.13\`. Dilarang kotak raksasa memenuhi layar!`,
+    `  * ZONA AKTIF PROYEKSI KE DEPAN (bar index +10): OB/FVG/IFVG/Supply/Demand/Active Range WAJIB mulai tepat dari candle asal (\`"bar1"\`/\`"time1"\`) dan memanjang rapi maju ke \`"bar2":10\` (+10 bar di depan candle live, \`"extendRight":true\`) sejajar dengan indikator aplikasi lainnya, dengan \`"showBorder":false\`, \`"fillOpacity":0.08-0.13\`. Dilarang berhenti mendadak di tengah riwayat candle dan dilarang kotak raksasa vertikal memenuhi layar!`,
     `  * JANGAN TUTUPI HEADER SELL/BUY: Sisakan ruang aman di bagian paling atas chart.`,
     `  * TANPA BOX R:R OTOMATIS: JANGAN memunculkan \`long_position\` / \`short_position\` kecuali trader EKSPLISIT meminta entry/sinyal/setup buy/sell/RR/TP-SL! Bila diminta, gunakan \`"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true,"posFontSize":8\`.`,
-    `  * HIERARKI LABEL & WARNA: Label maksimal 1-3 kata (\`"H4 OB"\`, \`"BOS"\`, \`"CHoCH"\`, \`"HH"\`, \`"HL"\`, \`"BSL"\`), \`"fontSize":8-9\`, semua garis \`"width":1\`, selaras dengan tema candle (\`"tone"\`: \`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`).`,
+    `  * HIERARKI LABEL & WARNA (WAJIB BERMAKNA — DILARANG "Teks"/"Label"!): Setiap objek teks/garis/zona WAJIB mengisi properti \`"label"\` dengan istilah trading profesional singkat 1-3 kata (mis. \`"Bull OB"\`, \`"Bear OB"\`, \`"FVG"\`, \`"IFVG"\`, \`"BOS"\`, \`"CHoCH"\`, \`"HH"\`, \`"HL"\`, \`"LH"\`, \`"LL"\`, \`"BSL"\`, \`"SSL"\`, \`"EQH"\`, \`"EQL"\`, \`"H1 High"\`, \`"M15 Low"\`). DILARANG KERAS mengirim \`"label":""\`, \`"Teks"\`, \`"Text"\`, \`"Label"\`, atau \`"Catatan"\`! Gunakan \`"fontSize":8-9\`, semua garis \`"width":1\`, selaras tema candle (\`"tone"\`: \`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`).`,
     `  * ANCHOR CANDLE ASAL AKURAT (ANTI-MENGAMBANG WAJIB!):`,
     `    - SETIAP objek gambar (trendline, BOS/CHoCH, Swing High/Low, rectangle OB/FVG/IFVG, text, fibo, RR) WAJIB memakai \`"time1"\` (unix detik persis), \`"bar1"\`, dan \`"price1"\` yang benar-benar ada di DATA CANDLE timeframe aktif tersebut — langsung menempel pada wick High/Low atau body candle asal (bahkan jika candle asalnya jauh di kiri riwayat)!`,
     `    - DILARANG KERAS menggambar harga HTF (mis. H4 High / H1 High) yang berada di luar rentang harga candle TF aktif sebagai garis pendek mengambang di tengah layar! Jika ingin menandai level H4/H1/D1, WAJIB kirim \`{"action":"set_timeframe","timeframe":"4h"}\` (atau \`"1h"\`) terlebih dahulu agar gambar menempel persis pada candle timeframe asalnya.`,
     `    - Untuk zona OB/FVG/IFVG/Supply/Demand (\`rectangle\`), \`"price1"\` dan \`"price2"\` WAJIB memakai Low–High (atau body) persis dari candle asal di \`"bar1"\`/\`"time1"\`.`,
     `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai alat resmi individual ("rectangle", "triangle", "circle", "ellipse", "polyline", "path", "brush", "curve", "arc", "trendline", "text").`,
     `- AKSES GANTI TIMEFRAME & MULTI-TIMEFRAME (MTF): Anda MEMILIKI AKSES langsung untuk mengganti timeframe chart! Timeframe valid: "1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d", "1w".`,
-    `  * Jika trader meminta pindah timeframe (mis. "buka H1", "ganti ke 15 menit"), kirim {"action":"set_timeframe","timeframe":"1h"}.`,
-    `  * Jika trader meminta mapping/gambar multi-timeframe (mis. "mapping H4 dan M15", "analisa MTF H1 ke M5"), WAJIB letakkan {"action":"set_timeframe","timeframe":"4h"} sebelum objek gambar H4, lalu {"action":"set_timeframe","timeframe":"15m"} sebelum objek gambar M15 (atau beri properti "timeframe":"4h" pada tiap objek) agar chart berpindah timeframe secara berurutan dan setiap gambar ter-anchor tepat pada candle timeframe masing-masing!`,
+    `  * DEFAULT (jika trader TIDAK menyebut timeframe tertentu): analisa SELURUH timeframe secara top-down (W1, D1, H4, H1, M30, M15, M5, M3, M1) dan saat mapping letakkan \`{"action":"set_timeframe","timeframe":"..."}\` berurutan sebelum objek tiap timeframe agar tiap gambar menempel akurat pada candle aslinya.`,
+    `  * PERINTAH TIMEFRAME TERTENTU (mis. "analisa H1", "mapping M15 saja", "buka H4 dan M5"): IKUTI HANYA timeframe yang diminta! Jika berbeda dari timeframe aktif, awali dengan \`{"action":"set_timeframe","timeframe":"..."}\` dan jangan menambahkan timeframe lain yang tidak diminta.`,
     editHint,
   ]
     .filter(Boolean)
@@ -1131,6 +1134,35 @@ function parseStyle(v: unknown): 'solid' | 'dashed' | 'dotted' | undefined {
   return undefined;
 }
 
+const GENERIC_PLACEHOLDER_LABEL_RE =
+  /^(?:teks|text|label|tulisan|catatan|komentar|note|callout|title|judul|caption|isi\s*teks|placeholder|n\/?a|none|null|undefined|\.\.\.|-)$/i;
+
+function isGenericPlaceholderLabel(value: string | undefined | null): boolean {
+  if (!value) return true;
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  return !cleaned || GENERIC_PLACEHOLDER_LABEL_RE.test(cleaned);
+}
+
+function extractAiLabelText(obj: Record<string, unknown>, maxLen = 140): string | undefined {
+  const candidates = [
+    obj.label,
+    obj.text,
+    obj.title,
+    obj.content,
+    obj.caption,
+    obj.name,
+    obj.note,
+    obj.message,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue;
+    const cleaned = raw.replace(/\s+/g, ' ').trim();
+    if (!cleaned || GENERIC_PLACEHOLDER_LABEL_RE.test(cleaned)) continue;
+    return cleaned.slice(0, maxLen);
+  }
+  return undefined;
+}
+
 function parseSandboxShapes(raw: unknown): RawAiSandboxShapeCommand[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out: RawAiSandboxShapeCommand[] = [];
@@ -1151,8 +1183,8 @@ function parseSandboxShapes(raw: unknown): RawAiSandboxShapeCommand[] | undefine
       width: toNum(obj.width ?? obj.lineWidth),
       style: parseStyle(obj.style ?? obj.lineStyle),
       showBorder: toBool(obj.showBorder),
-      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 140) : undefined,
-      sublabel: typeof obj.sublabel === 'string' ? obj.sublabel.trim().slice(0, 140) : undefined,
+      label: extractAiLabelText(obj, 140),
+      sublabel: typeof obj.sublabel === 'string' && !isGenericPlaceholderLabel(obj.sublabel) ? obj.sublabel.trim().slice(0, 140) : undefined,
       textColor: resolveHex(obj.textColor),
       fontSize: toNum(obj.fontSize),
       bold: toBool(obj.bold),
@@ -1282,7 +1314,10 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
       target: typeof obj.target === 'string' ? obj.target.trim().slice(0, 80) : undefined,
       tool: tool ?? undefined,
       newTool: newTool ?? undefined,
-      label: typeof obj.label === 'string' ? obj.label.trim().slice(0, 140) : undefined,
+      label:
+        action === 'modify' && typeof obj.label === 'string' && obj.label.trim() === ''
+          ? ''
+          : extractAiLabelText(obj, 140),
       tone,
       color: resolveHex(obj.color),
       fillColor: resolveHex(obj.fillColor ?? obj.bgColor),
@@ -2192,9 +2227,7 @@ function normalizeSandboxPrimitive(
       granularity,
       Math.max(AI_DRAWING_FORWARD_BARS, typeof raw.bar2 === 'number' && raw.bar2 > 0 ? Math.min(20, raw.bar2) : AI_DRAWING_FORWARD_BARS)
     );
-    const t2 = isForwardShape && raw.extendRight !== false
-      ? Math.max(rawT2, forwardEdgeT)
-      : rawT2;
+    const t2 = isForwardShape ? Math.max(rawT2, forwardEdgeT) : rawT2;
     anchors.push({ time: t1, price: p1 });
     anchors.push({ time: t2, price: p2 });
   }
@@ -2271,7 +2304,8 @@ function convertCommandToPenStroke(
   const color = cmd.color || getToneColor(tone, effectiveDark, candleTheme);
   const fillColor = cmd.fillColor || cmd.color || getToneFillColor(tone, effectiveDark, candleTheme);
   const lineStyle = cmd.style === 'dotted' ? 'DOTTED' : cmd.style === 'dashed' ? 'DASHED' : 'SOLID';
-  const labelText = cmd.label?.trim() || '';
+  const rawCleanLabel = cmd.label?.replace(/\s+/g, ' ').trim() || '';
+  const labelText = isGenericPlaceholderLabel(rawCleanLabel) ? '' : rawCleanLabel;
   const originTfTag = formatShortGranularityTag(granularity);
   const originMeta = { sourceGranularity: granularity, timeframeTag: originTfTag };
 
@@ -2522,11 +2556,21 @@ function convertCommandToPenStroke(
         cmd.bar2 !== undefined ||
         (toolId === 'horizontal_ray' && cmd.extendRight !== true));
     if (isStructureBreakOrSwing) {
-      const t2 =
+      const lastCandleTime = candles.length > 0 ? Number(candles[candles.length - 1].time) : 0;
+      const isHistoricalBreakSegment =
+        Boolean(labelText && /\b(bos|ibos|choch|ichoch|mss|imss)\b/i.test(labelText)) &&
+        ((typeof cmd.bar2 === 'number' && Number.isFinite(cmd.bar2) && cmd.bar2 < 0) ||
+          (typeof cmd.time2 === 'number' && Number.isFinite(cmd.time2) && lastCandleTime > 0 && cmd.time2 <= lastCandleTime));
+      const forwardEdgeT = resolveTimeForOffset(candles, granularity, AI_DRAWING_FORWARD_BARS);
+      const rawEndT =
         cmd.time2 !== undefined || cmd.bar2 !== undefined
-          ? findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? 0, granularity)
-          : resolveTimeForOffset(candles, granularity, 6);
-      const safeT2 = t2 > t1 ? t2 : resolveTimeForOffset(candles, granularity, 8);
+          ? findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? AI_DRAWING_FORWARD_BARS, granularity)
+          : forwardEdgeT;
+      const safeT2 = isHistoricalBreakSegment
+        ? rawEndT > t1
+          ? rawEndT
+          : forwardEdgeT
+        : Math.max(rawEndT, forwardEdgeT);
       return {
         id: makeStrokeId(symbolId, 'struct_seg', idx),
         type: 'line',
@@ -2539,14 +2583,16 @@ function convertCommandToPenStroke(
         extendLeft: false,
         extendRight: false,
         showPriceLabels: false,
-        showLabel: cmd.showLabel !== undefined ? cmd.showLabel : Boolean(labelText),
+        showLabel: cmd.showLabel !== undefined ? cmd.showLabel && Boolean(labelText) : Boolean(labelText),
         labelText,
         textColor: cmd.textColor || color,
         fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 8.5,
         textBold: cmd.bold !== false,
         textHAlign: cmd.hAlign || 'center',
         textVAlign: cmd.vAlign || 'top',
-        aiManuallyBounded: true,
+        ...(isHistoricalBreakSegment
+          ? { aiManuallyBounded: true }
+          : { extendBarsForward: AI_DRAWING_FORWARD_BARS }),
         points: [makePoint(t1, snappedPx), makePoint(safeT2, snappedPx)],
       };
     }
@@ -2600,6 +2646,16 @@ function convertCommandToPenStroke(
     'anchored_vp',
   ]);
   if (singleAnnotationTools.has(toolId)) {
+    const requiresRealLabel =
+      toolId === 'text' ||
+      toolId === 'anchored_text' ||
+      toolId === 'note' ||
+      toolId === 'callout' ||
+      toolId === 'comment' ||
+      toolId === 'price_note';
+    if (requiresRealLabel && isGenericPlaceholderLabel(labelText)) {
+      return null;
+    }
     const isTableCornerHint = toolId === 'table' && (cmd.position || (cmd.price === undefined && cmd.price1 === undefined && cmd.bar1 === undefined && cmd.time1 === undefined));
     const tableAutoAnchor = isTableCornerHint
       ? resolveCornerAnchor(cmd.position || 'auto', candles, granularity, referencePrice)
@@ -2850,12 +2906,20 @@ function convertCommandToPenStroke(
     p2
   );
 
+  const lastCandleTime2Pt = candles.length > 0 ? Number(candles[candles.length - 1].time) : 0;
+  const isHistoricalFlatBreak =
+    isActuallyFlat &&
+    Boolean(labelText && /\b(bos|ibos|choch|ichoch|mss|imss)\b/i.test(labelText)) &&
+    ((typeof cmd.bar2 === 'number' && Number.isFinite(cmd.bar2) && cmd.bar2 < 0) ||
+      (typeof cmd.time2 === 'number' && Number.isFinite(cmd.time2) && lastCandleTime2Pt > 0 && cmd.time2 <= lastCandleTime2Pt));
+  const shouldForwardProjectFlatLevel = isActuallyFlat && !isHistoricalFlatBreak;
   const forwardTargetBars = Math.max(
     AI_DRAWING_FORWARD_BARS,
     typeof cmd.bar2 === 'number' && cmd.bar2 > 0 ? Math.round(cmd.bar2) : AI_DRAWING_FORWARD_BARS
   );
   const forwardTargetTime = resolveTimeForOffset(candles, granularity, forwardTargetBars);
-  const t2 = isForwardZone && !explicitNoExtend
+  // Active zones (OB/FVG/IFVG/Supply/Demand/Range) and active flat levels always project forward to bar index + 10
+  const t2 = isForwardZone || shouldForwardProjectFlatLevel
     ? Math.max(rawT2, forwardTargetTime)
     : rawT2;
 
@@ -2959,12 +3023,15 @@ function convertCommandToPenStroke(
     textVAlign: cmd.vAlign || 'top',
     extendLeft: typeof cmd.extendLeft === 'boolean' ? cmd.extendLeft : toolId === 'extended_line',
     extendRight: typeof cmd.extendRight === 'boolean' ? cmd.extendRight : toolId === 'ray' || toolId === 'extended_line',
-    ...(isForwardZone || isForwardFib
+    ...(isForwardZone || isForwardFib || shouldForwardProjectFlatLevel
       ? {
-          extendBarsForward: explicitNoExtend ? 0 : forwardTargetBars,
-          ...(explicitNoExtend ? { aiManuallyBounded: true } : {}),
+          extendBarsForward: forwardTargetBars,
         }
-      : {}),
+      : isHistoricalFlatBreak
+        ? { aiManuallyBounded: true }
+        : explicitNoExtend && !isBoxLike
+          ? { extendBarsForward: 0, aiManuallyBounded: true }
+          : {}),
     arrowHead: toolId === 'arrow' || toolId === 'arrow_marker',
     rightArrow: toolId === 'arrow' || toolId === 'arrow_marker',
     ...(toolMeta.baseType === 'fib'
@@ -3032,7 +3099,8 @@ function expandSandboxCommandToOfficialStrokes(
     if (sh.kind === 'zone' || sh.kind === 'rect') {
       const topP = Math.max(firstPt.price, lastPt.price);
       const botP = Math.min(firstPt.price, lastPt.price);
-      const endT = t1 > t0 ? t1 : resolveTimeForOffset(candles, granularity, 8);
+      const forwardEdgeT = resolveTimeForOffset(candles, granularity, AI_DRAWING_FORWARD_BARS);
+      const endT = Math.max(t1 > t0 ? t1 : forwardEdgeT, forwardEdgeT);
       results.push({
         id: makeStrokeId(symbolId, 'rect', strokeIdx),
         type: 'box',
@@ -3053,8 +3121,7 @@ function expandSandboxCommandToOfficialStrokes(
         textBold: sh.bold !== false,
         textHAlign: sh.labelAlign || 'left',
         textVAlign: sh.labelVAlign || 'top',
-        extendBarsForward: 0,
-        aiManuallyBounded: true,
+        extendBarsForward: AI_DRAWING_FORWARD_BARS,
         points: [makePoint(Math.min(t0, endT), topP), makePoint(Math.max(t0, endT), botP)],
       });
       if (sh.midline) {
@@ -3072,7 +3139,7 @@ function expandSandboxCommandToOfficialStrokes(
           extendRight: false,
           showLabel: false,
           labelText: '',
-          aiManuallyBounded: true,
+          extendBarsForward: AI_DRAWING_FORWARD_BARS,
           points: [makePoint(Math.min(t0, endT), midP), makePoint(Math.max(t0, endT), midP)],
         });
       }
@@ -3080,10 +3147,13 @@ function expandSandboxCommandToOfficialStrokes(
     }
 
     if (sh.kind === 'level' || sh.kind === 'line' || sh.kind === 'ray') {
-      const endT =
+      const forwardEdgeT = resolveTimeForOffset(candles, granularity, AI_DRAWING_FORWARD_BARS);
+      const isFlatLevel = sh.kind === 'level';
+      const rawEndT =
         sh.points.length >= 2 && typeof lastPt.time === 'number' && lastPt.time !== t0
           ? lastPt.time
-          : resolveTimeForOffset(candles, granularity, 6);
+          : forwardEdgeT;
+      const endT = isFlatLevel ? Math.max(rawEndT, forwardEdgeT) : rawEndT;
       const isLevelStruct = sh.kind === 'level' && (STRUCTURE_LEVEL_LABEL_REGEX.test(labelStr) || sh.extendRight !== true);
       const toolId = sh.kind === 'ray' && !isLevelStruct ? 'ray' : 'trendline';
       results.push({
@@ -3098,14 +3168,16 @@ function expandSandboxCommandToOfficialStrokes(
         extendLeft: false,
         extendRight: toolId === 'ray' && sh.extendRight === true,
         showPriceLabels: false,
-        showLabel: Boolean(labelStr),
-        labelText: labelStr,
+        showLabel: Boolean(labelStr) && !isGenericPlaceholderLabel(labelStr),
+        labelText: isGenericPlaceholderLabel(labelStr) ? '' : labelStr,
         textColor: sh.textColor || sh.color || defaultColor,
         fontSize: sh.fontSize || 8.5,
         textBold: sh.bold !== false,
         textHAlign: sh.labelAlign || 'center',
         textVAlign: sh.labelVAlign || 'top',
-        aiManuallyBounded: toolId === 'trendline',
+        ...(isFlatLevel && toolId === 'trendline'
+          ? { extendBarsForward: AI_DRAWING_FORWARD_BARS }
+          : { aiManuallyBounded: toolId === 'trendline' }),
         points: [
           makePoint(t0, firstPt.price),
           makePoint(endT, sh.kind === 'level' ? firstPt.price : lastPt.price),
@@ -3198,6 +3270,7 @@ function expandSandboxCommandToOfficialStrokes(
     }
 
     if (sh.kind === 'text' || sh.kind === 'badge' || sh.kind === 'callout') {
+      if (isGenericPlaceholderLabel(labelStr)) continue;
       const officialTool = sh.kind === 'callout' ? 'callout' : 'text';
       results.push({
         id: makeStrokeId(symbolId, officialTool, strokeIdx),

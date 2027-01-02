@@ -3247,6 +3247,19 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         return true;
       }
       if (stroke.type === 'box' && !toolId) return true;
+      if (
+        toolId === 'trendline' &&
+        typeof stroke.extendBarsForward === 'number' &&
+        stroke.extendBarsForward > 0 &&
+        Array.isArray(stroke.points) &&
+        stroke.points.length >= 2 &&
+        typeof stroke.points[0].price === 'number' &&
+        typeof stroke.points[1].price === 'number' &&
+        Math.abs(stroke.points[0].price - stroke.points[1].price) <=
+          Math.max(Math.abs(stroke.points[0].price) * 1e-6, 1e-8)
+      ) {
+        return true;
+      }
       return false;
     }, []);
 
@@ -4888,7 +4901,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           ctx.fill();
 
           const rawPinTxt = stroke.labelText?.trim() || '';
-          if (rawPinTxt || isSelected) {
+          const isAiEmptyPin =
+            isAiDrawing &&
+            (stroke.showLabel === false ||
+              !rawPinTxt ||
+              /^(?:teks|text|label|catatan|komentar)$/i.test(rawPinTxt));
+          if (!isAiEmptyPin && (rawPinTxt || isSelected)) {
             const lbl = rawPinTxt || 'Catatan';
             const fz = stroke.fontSize ?? 9.5;
             ctx.font = `${stroke.textItalic || !rawPinTxt ? 'italic ' : ''}${stroke.textBold ? '700' : '500'} ${fz}px "Plus Jakarta Sans", sans-serif`;
@@ -4988,6 +5006,15 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const topX = cx + 8;
           const topY = cy - 34;
           const rawTxt = stroke.labelText?.trim() || '';
+          if (
+            isAiDrawing &&
+            (stroke.showLabel === false ||
+              !rawTxt ||
+              /^(?:teks|text|label|catatan|komentar)$/i.test(rawTxt))
+          ) {
+            ctx.restore();
+            return;
+          }
           const txt = rawTxt || 'Catatan';
           const fz = stroke.fontSize ?? 10;
           ctx.save();
@@ -5151,6 +5178,15 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           const cxBox = snapTextCoord(p1Screen.x, activeDpr);
           const cyBox = snapTextCoord(p1Screen.y, activeDpr);
           const rawTxt = stroke.labelText?.trim() || '';
+          if (
+            isAiDrawing &&
+            (stroke.showLabel === false ||
+              !rawTxt ||
+              /^(?:teks|text|label|catatan|komentar)$/i.test(rawTxt))
+          ) {
+            ctx.restore();
+            return;
+          }
           const txt = rawTxt || 'Catatan';
           const fz = stroke.fontSize ?? 10;
           const lineH = Math.round(fz * 1.3);
@@ -5248,6 +5284,15 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         if (toolId === 'comment') {
           const bgCol = annCfg.textBgColor || DEFAULT_DRAWING_ACCENT_COLOR;
           const rawTxt = stroke.labelText?.trim() || '';
+          if (
+            isAiDrawing &&
+            (stroke.showLabel === false ||
+              !rawTxt ||
+              /^(?:teks|text|label|catatan|komentar)$/i.test(rawTxt))
+          ) {
+            ctx.restore();
+            return;
+          }
           const txt = rawTxt || 'Komentar';
           const fz = stroke.fontSize ?? 10;
           ctx.save();
@@ -5587,6 +5632,15 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         // 'text' & 'anchored_text'
         const rawTxt = stroke.labelText?.trim() || '';
+        if (
+          isAiDrawing &&
+          (stroke.showLabel === false ||
+            !rawTxt ||
+            /^(?:teks|text|label|tulisan|catatan|komentar|placeholder)$/i.test(rawTxt))
+        ) {
+          ctx.restore();
+          return;
+        }
         const displayText = rawTxt || 'Teks';
         const fz = stroke.fontSize ?? 10;
         ctx.save();

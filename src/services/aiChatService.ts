@@ -866,14 +866,74 @@ function isPureSimpleGreeting(userMessage: string): boolean {
   );
 }
 
-const CORE_MTF_PRELOAD_GRANS = [60, 300, 900, 1800, 3600, 14400, 86400] as const;
+const CORE_MTF_PRELOAD_GRANS = [60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800] as const;
+
+const TF_TOKEN_TO_GRAN: Record<string, number> = {
+  m1: 60, '1m': 60,
+  m3: 180, '3m': 180,
+  m5: 300, '5m': 300,
+  m15: 900, '15m': 900,
+  m30: 1800, '30m': 1800,
+  h1: 3600, '1h': 3600, j1: 3600, '1j': 3600, m60: 3600, '60m': 3600,
+  h4: 14400, '4h': 14400, j4: 14400, '4j': 14400, m240: 14400, '240m': 14400,
+  d1: 86400, '1d': 86400, daily: 86400, harian: 86400,
+  w1: 604800, '1w': 604800, weekly: 604800, mingguan: 604800,
+};
+
+/**
+ * Detects explicit timeframe(s) requested by the user in Indonesian or English
+ * (e.g. "analisa H1", "mapping H4 dan M15", "fokus 5 menit").
+ * Returns deduplicated granularities sorted top-down, or [] when no specific TF is requested
+ * (or when the user asks for "semua timeframe" / "all timeframe" / "MTF").
+ */
+export function detectRequestedTimeframes(userMessage: string): number[] {
+  const raw = String(userMessage || '').trim();
+  if (!raw) return [];
+  const lower = raw.toLowerCase();
+
+  if (/\b(semua\s+(?:timeframe|time\s*frame|tf)|seluruh\s+(?:timeframe|time\s*frame|tf)|all\s+(?:timeframe|time\s*frame|tf)s?|multi[\s-]*(?:timeframe|time\s*frame|tf)|mtf)\b/i.test(lower)) {
+    return [];
+  }
+
+  const found = new Set<number>();
+
+  // 1. Short explicit TF tokens (word-bounded so "4hari" or "m10" never false-match)
+  const shortRe = /\b(m1|1m|m3|3m|m5|5m|m15|15m|m30|30m|m60|60m|m240|240m|h1|1h|h4|4h|j1|1j|j4|4j|d1|1d|w1|1w|daily|harian|weekly|mingguan)\b/gi;
+  let m: RegExpExecArray | null;
+  while ((m = shortRe.exec(lower)) !== null) {
+    const token = m[1].toLowerCase();
+    const gran = TF_TOKEN_TO_GRAN[token];
+    if (gran) found.add(gran);
+  }
+
+  // 2. Natural Indonesian / English duration phrases ("5 menit", "1 jam", "4 hour", "1 hari", "1 minggu")
+  const phraseRules: Array<[RegExp, number]> = [
+    [/\b(?:tf|timeframe|time\s*frame|chart|di|ke|pada|untuk)?\s*\b1\s*(?:menit|mnt|min|minute|minutes)\b/i, 60],
+    [/\b3\s*(?:menit|mnt|min|minute|minutes)\b/i, 180],
+    [/\b5\s*(?:menit|mnt|min|minute|minutes)\b/i, 300],
+    [/\b15\s*(?:menit|mnt|min|minute|minutes)\b/i, 900],
+    [/\b30\s*(?:menit|mnt|min|minute|minutes)\b/i, 1800],
+    [/\b60\s*(?:menit|mnt|min|minute|minutes)\b/i, 3600],
+    [/\b240\s*(?:menit|mnt|min|minute|minutes)\b/i, 14400],
+    [/\b1\s*(?:jam|hr|hour|hours)\b/i, 3600],
+    [/\b4\s*(?:jam|hr|hour|hours)\b/i, 14400],
+    [/\b(?:tf|timeframe|time\s*frame|chart)\s+1\s*(?:hari|day)\b/i, 86400],
+    [/\b(?:tf|timeframe|time\s*frame|chart)\s+1\s*(?:minggu|week)\b/i, 604800],
+  ];
+  for (const [re, gran] of phraseRules) {
+    if (re.test(lower)) found.add(gran);
+  }
+
+  return Array.from(found).sort((a, b) => b - a);
+}
 
 async function preloadMultiTimeframeBars(
   symbolId: string,
   symbolCode: string,
   activeGranularity: number,
   activeCandles: Candle[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  requestedGrans: number[] = []
 ): Promise<{ barsByGran: Map<number, Candle[]>; fetchedLabels: string[]; totalReadyLabels: string[] }> {
   const barsByGran = new Map<number, Candle[]>();
   const fetchedLabels: string[] = [];
@@ -892,8 +952,13 @@ async function preloadMultiTimeframeBars(
     new Date(nowSec * 1000).getUTCDay() !== 0 &&
     new Date(nowSec * 1000).getUTCDay() !== 6;
 
+  // Prioritize explicitly requested timeframe(s) first, then preload ALL 9 official timeframes
+  const orderedGrans = Array.from(
+    new Set<number>([...requestedGrans, ...CORE_MTF_PRELOAD_GRANS])
+  );
+
   const missingGrans: Array<{ gran: number; label: string }> = [];
-  for (const gran of CORE_MTF_PRELOAD_GRANS) {
+  for (const gran of orderedGrans) {
     const meta = MTF_CANDIDATES.find((t) => t.gran === gran);
     const label = meta?.label || humanTf('', gran);
     if (gran === activeGranularity) {
@@ -987,7 +1052,8 @@ function buildMultiTimeframeDigest(
   activeCandles: Candle[],
   dec: number,
   effectiveLivePrice: number,
-  prefetchedByGran?: Map<number, Candle[]>
+  prefetchedByGran?: Map<number, Candle[]>,
+  requestedGrans: number[] = []
 ): MultiTimeframeDigest {
   const lastActiveTime = activeCandles.length > 0 ? activeCandles[activeCandles.length - 1].time : 0;
   const availableBases: Array<{ gran: number; candles: Candle[] }> = [];
@@ -1032,8 +1098,9 @@ function buildMultiTimeframeDigest(
     }
   }
 
-  // Prioritize ALL key institutional timeframes (excluding active TF)
-  const priorityOrder = [86400, 14400, 3600, 1800, 900, 300, 60, 604800, 180];
+  // Analyze ALL 9 official timeframes in clean institutional top-down order (including active TF tagged [AKTIF])
+  const priorityOrder = [604800, 86400, 14400, 3600, 1800, 900, 300, 180, 60];
+  const requestedSet = new Set(requestedGrans);
   const lines: string[] = [];
   let bullCount = 0;
   let bearCount = 0;
@@ -1041,8 +1108,6 @@ function buildMultiTimeframeDigest(
   let htfBearCount = 0;
 
   for (const gran of priorityOrder) {
-    if (lines.length >= 8) break;
-    if (gran === activeGranularity) continue;
     const meta = MTF_CANDIDATES.find((t) => t.gran === gran);
     if (!meta) continue;
 
@@ -1182,8 +1247,12 @@ function buildMultiTimeframeDigest(
       }
     }
 
+    const roleFlags: string[] = [];
+    if (gran === activeGranularity) roleFlags.push('AKTIF');
+    if (requestedSet.has(gran)) roleFlags.push('DIMINTA');
+    const roleTag = roleFlags.length > 0 ? ` ${roleFlags.join('/')}` : '';
     lines.push(
-      `• [${meta.label} · ${bn}b/${sourceTag}] Bias=${bias} Struct=${struct} PD=${tfPdTag} SwH=${latestH.price.toFixed(dec)}(t=${latestH.time}) SwL=${latestL.price.toFixed(dec)}(t=${latestL.time})${keyZone}`
+      `• [${meta.label.toUpperCase()}${roleTag} · ${bn}b/${sourceTag}] Bias=${bias} Struct=${struct} PD=${tfPdTag} SwH=${latestH.price.toFixed(dec)}(t=${latestH.time}) SwL=${latestL.price.toFixed(dec)}(t=${latestL.time})${keyZone}`
     );
   }
 
@@ -1906,14 +1975,52 @@ export class AiChatService {
 
     // Full-history deterministic analysis covering ALL loaded candles (never just the last 6 bars!)
     const historyDigest = analyzeFullCandleHistory(candles || [], dec, effectiveLivePrice);
+    const requestedGrans = detectRequestedTimeframes(userMessage);
+    const requestedTfLabels = requestedGrans.map((g) => humanTf(undefined, g).toUpperCase());
+    const hasExplicitTfFilter = requestedGrans.length > 0;
     const mtfDigest = buildMultiTimeframeDigest(
       currentSymbol.id,
       granularity,
       candles || [],
       dec,
       effectiveLivePrice,
-      prefetchedMtfBars
+      prefetchedMtfBars,
+      requestedGrans
     );
+
+    // When the user explicitly requests timeframe(s) different from active chart TF,
+    // provide full candle history/structure/OHLC details for those exact timeframe(s) too!
+    const requestedTfDetailSections: string[] = [];
+    if (hasExplicitTfFilter) {
+      for (const reqGran of requestedGrans) {
+        if (reqGran === granularity) continue;
+        let reqBars: Candle[] | undefined = prefetchedMtfBars?.get(reqGran);
+        if (!reqBars || reqBars.length < 10) {
+          try {
+            const cachedReq = loadCandlesCache(currentSymbol.id, reqGran);
+            if (cachedReq && cachedReq.length >= 6) reqBars = cachedReq;
+          } catch {}
+        }
+        if ((!reqBars || reqBars.length < 10) && candles && candles.length >= 12 && reqGran > granularity && reqGran % granularity === 0) {
+          const aggReq = aggregateCandlesToTimeframe(candles, reqGran);
+          if (aggReq.length >= 6) reqBars = aggReq;
+        }
+        if (reqBars && reqBars.length >= 6) {
+          const reqLabel = humanTf(undefined, reqGran).toUpperCase();
+          const reqDigest = analyzeFullCandleHistory(reqBars, dec, effectiveLivePrice);
+          const recent25 = reqDigest.candleSummary.split('\n').slice(-25).join('\n');
+          requestedTfDetailSections.push(
+            `[TIMEFRAME DIMINTA: ${reqLabel} (${reqBars.length} bar)]\n` +
+            `${reqDigest.sessionExtremes}\n${reqDigest.fullHistoryReport}\n` +
+            `• 25 Candle Terbaru ${reqLabel} (gunakan exact bar= & t= untuk gambar di TF ${reqLabel}):\n${recent25}`
+          );
+        }
+      }
+    }
+    const requestedTfDetailBlock =
+      requestedTfDetailSections.length > 0
+        ? `\n\n==================================================\n1C. DATA DETAIL TIMEFRAME YANG DIMINTA (${requestedTfLabels.join(', ')})\n==================================================\n${requestedTfDetailSections.join('\n\n')}`
+        : '';
     const sessionExtremes = historyDigest.sessionExtremes;
     const candleSummary = historyDigest.candleSummary;
 
@@ -2964,9 +3071,12 @@ ${intentRule}
 ${antiRepetitionRule}
 - Jika hanya menyapa ("Halo", "Pagi", dll.), balas hangat dan singkat tanpa laporan pasar panjang.
 - Jangan mengarang rilis kalender jika Hari Ini 0 agenda, dan jangan mengarang indikator yang berstatus NONAKTIF.
-- ATURAN AKURASI & ANTI-KONTRADIKSI WAJIB: (1) Bedakan "Active Dealing Range" (swing leg aktif) dengan rentang All-Time saat menyebut Premium/Discount! (2) Label HTF Bias & skor B/S di narasi maupun tabel WAJIB konsisten 100% dengan baris "FAKTA TERKUNCI" dan "ANALISA MULTI-TIMEFRAME" di bawah. (3) Periksa wick rejection, displacement, serta lokasi Premium/Discount di 20 candle terbaru sebelum memilih arah setup!
+- ATURAN AKURASI & ANTI-KONTRADIKSI WAJIB: (1) Bedakan "Active Dealing Range" (swing leg aktif) dengan rentang All-Time saat menyebut Premium/Discount! (2) Label HTF Bias & skor B/S di narasi maupun tabel WAJIB konsisten 100% dengan baris "FAKTA TERKUNCI" dan "ANALISA MULTI-TIMEFRAME" di bawah. (3) Periksa wick rejection, displacement, serta lokasi Premium/Discount di 60 candle terbaru sebelum memilih arah setup!
 ${historyDigest.hasSufficientHistory ? `- PENTING: Anda SUDAH menerima analisa lengkap dari SELURUH ${historyDigest.candleCount.toLocaleString('id-ID')} candle di chart (${historyDigest.rangeText}), lengkap dengan swing high/low, struktur BOS/CHoCH, displacement, dan Order Block belum termitigasi. DILARANG mengatakan "rangkaian candle singkat", "data candle terbatas", atau menolak menetapkan area kunci ketika data di bawah sudah tersedia!` : ''}
-${mtfDigest.htfBullCount + mtfDigest.htfBearCount > 0 ? `- PENTING MULTI-TIMEFRAME: Anda SUDAH menerima data LIVE multi-timeframe (D1, H4, H1, M30, M15, M5, M1) lengkap dengan bias, struktur (HH/HL/LH/LL), swing high/low beserta timestamp t=, zona PD, dan FVG/IFVG di bagian "1B. ANALISA MULTI-TIMEFRAME INSTAN (MTF)". DILARANG mengatakan "data candle yang tersedia hanya ${tfLabel}" atau "bias H4/H1/M15/M5 belum bisa ditetapkan"! Gunakan langsung angka & timestamp t= tiap timeframe untuk mapping multi-timeframe & perintah chart-draw.` : ''}
+${hasExplicitTfFilter
+  ? `- MODE TIMEFRAME SPESIFIK (IKUTI PERINTAH TRADER!): Trader secara eksplisit meminta timeframe **${requestedTfLabels.join(', ')}**. Fokuskan SELURUH analisa, kesimpulan, level kunci, setup (jika diminta), dan perintah chart-draw HANYA pada timeframe **${requestedTfLabels.join(', ')}** — jangan membahas atau menggambar timeframe lain yang tidak diminta! Jika berbeda dari timeframe aktif (${tfLabel}), awali blok chart-draw dengan \`{"action":"set_timeframe","timeframe":"..."}\` agar gambar menempel tepat pada candle timeframe tersebut.`
+  : `- MODE MULTI-TIMEFRAME PENUH (WAJIB DEFAULT!): Karena trader TIDAK menyebutkan timeframe khusus, setiap analisa pasar/chart WAJIB menganalisa SELURUH timeframe yang tersedia (W1, D1, H4, H1, M30, M15, M5, M3, M1) secara top-down dari bagian "1B. ANALISA MULTI-TIMEFRAME INSTAN (MTF)" di bawah — jelaskan bias, struktur, level kunci, serta keselarasan atau konflik antar-timeframe! DILARANG hanya menganalisa timeframe aktif (${tfLabel}) saja atau mengatakan "data candle hanya ${tfLabel}". Untuk mapping chart-draw, susun top-down dengan \`{"action":"set_timeframe","timeframe":"..."}\` per timeframe agar tiap objek menempel pada candle timeframe asalnya.`
+}
 
 ==================================================
 1. STATUS INSTRUMEN & ANALISA SELURUH RIWAYAT CANDLE (${historyDigest.candleCount.toLocaleString('id-ID')} BAR)
@@ -2981,9 +3091,9 @@ ${historyDigest.fullHistoryCandleAtlas ? `• Atlas Candle Penting Histori Jauh 
 ${candleSummary}${chartLayoutBlock}${existingDrawingsBlock}${drawingQualityBlock}
 
 ==================================================
-1B. ANALISA MULTI-TIMEFRAME INSTAN (MTF)
+1B. ANALISA MULTI-TIMEFRAME INSTAN (MTF — SEMUA TIMEFRAME)
 ==================================================
-${mtfDigest.text}
+${mtfDigest.text}${requestedTfDetailBlock}
 
 ==================================================
 2. INDIKATOR AKTIF DI LAYAR (${inv.activeList.length} Aktif)
@@ -3191,19 +3301,28 @@ ${buildAiChartDrawPromptInstruction(true)}`;
 
     let prefetchedMtfBars: Map<number, Candle[]> | undefined;
     if (!isPureSimpleGreeting(userMessage)) {
+      const requestedGrans = detectRequestedTimeframes(userMessage);
       const mtfLoaded = await preloadMultiTimeframeBars(
         context.currentSymbol.id,
         symCode,
         context.granularity,
         Array.isArray(context.candles) ? context.candles : [],
-        signal
+        signal,
+        requestedGrans
       );
       prefetchedMtfBars = mtfLoaded.barsByGran;
-      if (mtfLoaded.fetchedLabels.length > 0 || mtfLoaded.totalReadyLabels.length > 1) {
+      if (requestedGrans.length > 0) {
+        const reqNames = requestedGrans.map((g) => humanTf(undefined, g).toUpperCase()).join(', ');
         emit({
           stage: 'SCAN',
           level: 'success',
-          message: `Menyelaraskan multi-timeframe (${mtfLoaded.totalReadyLabels.join(', ').toUpperCase()})`,
+          message: `Menyelaraskan timeframe ${reqNames}`,
+        });
+      } else if (mtfLoaded.fetchedLabels.length > 0 || mtfLoaded.totalReadyLabels.length > 1) {
+        emit({
+          stage: 'SCAN',
+          level: 'success',
+          message: `Menyelaraskan semua timeframe (${mtfLoaded.totalReadyLabels.join(', ').toUpperCase()})`,
         });
       }
     }

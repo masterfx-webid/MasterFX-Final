@@ -863,6 +863,7 @@ export function buildAiInterpolatedStroke(stroke: PenStroke, progress: number): 
     const isRR = toolId === 'long_position' || toolId === 'short_position';
     return {
       ...stroke,
+      extendBarsForward: 0,
       points: [p0, curP1],
       ...(isRR && typeof stroke.tpPrice === 'number' && typeof p0.price === 'number'
         ? { tpPrice: lerpNum(p0.price, stroke.tpPrice, Math.max(0.04, geomT)) }
@@ -889,6 +890,7 @@ export function buildAiInterpolatedStroke(stroke: PenStroke, progress: number): 
 
   return {
     ...stroke,
+    extendBarsForward: 0,
     points: nextPts,
     ...(hasLabel
       ? {
