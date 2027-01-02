@@ -694,6 +694,7 @@ interface FullHistoryDigest {
   rangeText: string;
   sessionExtremes: string;
   fullHistoryReport: string;
+  fullHistoryCandleAtlas: string;
   detectedObSection: string;
   candleSummary: string;
   hasSufficientHistory: boolean;
@@ -926,7 +927,7 @@ async function preloadMultiTimeframeBars(
   if (missingGrans.length > 0 && !signal?.aborted) {
     const fetchOne = async (gran: number, label: string) => {
       try {
-        const task = fetchIsolatedLiveBars(symbolCode, gran, 220);
+        const task = fetchIsolatedLiveBars(symbolCode, gran, 400);
         let timer: ReturnType<typeof setTimeout> | null = null;
         const timeout = new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), 3500);
@@ -1231,6 +1232,7 @@ function analyzeFullCandleHistory(
       rangeText: 'Belum ada candle tersimpan',
       sessionExtremes: 'Rentang harga sedang disinkronkan.',
       fullHistoryReport: 'Belum ada riwayat candle yang termuat di chart.',
+      fullHistoryCandleAtlas: '',
       detectedObSection: '',
       candleSummary: 'Data candle sedang sinkronisasi.',
       hasSufficientHistory: false,
@@ -1284,10 +1286,10 @@ function analyzeFullCandleHistory(
   const zoneLabel = posPct >= 62 ? 'PREMIUM (Area Tinggi)' : posPct <= 38 ? 'DISCOUNT (Area Bawah)' : 'EQUILIBRIUM (Tengah)';
   const sessionExtremes = `All-Time Chart High=${globalHigh.toFixed(dec)} (bar=${barOff(globalHighIdx)}, t=${globalHighTime}, ${formatShortIdDateTime(globalHighTime)}) | Low=${globalLow.toFixed(dec)} (bar=${barOff(globalLowIdx)}, t=${globalLowTime}, ${formatShortIdDateTime(globalLowTime)}) | Range=${globalSpan.toFixed(dec)} | Posisi Harga=${posPct.toFixed(0)}% [${zoneLabel}]`;
 
-  // 4 chronological phases covering 100% of loaded history (with exact H/L origin bar & time)
+  // Up to 10 chronological phases covering 100% of loaded history (with exact H/L origin bar & time)
   const phaseLines: string[] = [];
   if (n >= 16) {
-    const phaseCount = Math.min(4, Math.floor(n / 4));
+    const phaseCount = Math.min(10, Math.max(4, Math.floor(n / 18)));
     const phaseSize = Math.floor(n / phaseCount);
     for (let p = 0; p < phaseCount; p++) {
       const sIdx = p * phaseSize;
@@ -1355,8 +1357,8 @@ function analyzeFullCandleHistory(
     else if (isLow) swings.push({ idx: i, time: c.time, price: c.low, kind: 'L' });
   }
 
-  const recentHighs = swings.filter((s) => s.kind === 'H').slice(-6);
-  const recentLows = swings.filter((s) => s.kind === 'L').slice(-6);
+  const recentHighs = swings.filter((s) => s.kind === 'H').slice(-12);
+  const recentLows = swings.filter((s) => s.kind === 'L').slice(-12);
 
   // Build chronological alternating swing sequence tagged HH / HL / LH / LL / EH / EL
   // so Market Structure drawings snap accurately onto real chart pivots.
@@ -1392,7 +1394,7 @@ function analyzeFullCandleHistory(
     }
     return { ...pt, tag };
   });
-  const recentTaggedChain = taggedSwings.slice(-10);
+  const recentTaggedChain = taggedSwings.slice(-20);
 
   // Determine structural trend & last BOS/CHoCH
   let structureState = 'TRANSISI / RANGING';
@@ -1455,7 +1457,7 @@ function analyzeFullCandleHistory(
     }
   }
   const prevBreakText = breakHistory.length >= 2 ? breakHistory[breakHistory.length - 2] : '';
-  const recentBreakPairsText = breakPairs.slice(-4).join(' | ');
+  const recentBreakPairsText = breakPairs.slice(-10).join(' | ');
 
   // Compute ACTIVE DEALING RANGE (most recent major swing leg) separately from ALL-TIME loaded range
   // so Premium/Discount NEVER gets confused when price rallies near the top of a recent leg!
@@ -1575,7 +1577,7 @@ function analyzeFullCandleHistory(
         if (a.touched !== b.touched) return a.touched ? 1 : -1;
         return a.distance - b.distance;
       })
-      .slice(0, 4);
+      .slice(0, 6);
 
   const topBullObs = pickTopObs(bullObs);
   const topBearObs = pickTopObs(bearObs);
@@ -1675,8 +1677,50 @@ function analyzeFullCandleHistory(
     ...(phaseLines.length > 0 ? [`• Alur Kronologis Seluruh History (${phaseLines.length} Fase):\n${phaseLines.join('\n')}`] : []),
   ];
 
-  // Compact per-candle telemetry for the last 20 candles (OHLC + body% + wick rejection + pattern cues)
-  const recentSlice = candles.slice(-20);
+  // Compact full-history milestone candle atlas for bars older than the last 60 (exact bar, t, OHLC, and structure role)
+  const recentStartIdx = Math.max(0, n - 60);
+  const milestoneIdxSet = new Set<number>();
+  if (recentStartIdx > 0) {
+    milestoneIdxSet.add(0);
+    milestoneIdxSet.add(globalHighIdx);
+    milestoneIdxSet.add(globalLowIdx);
+    for (const s of taggedSwings) {
+      if (s.idx < recentStartIdx) milestoneIdxSet.add(s.idx);
+    }
+    for (const ob of [...topBullObs, ...topBearObs]) {
+      if (ob.idx < recentStartIdx) milestoneIdxSet.add(ob.idx);
+    }
+    // Add evenly spaced anchor candles so AI sees the entire curve across history even in slow trending legs
+    const stride = Math.max(1, Math.floor(recentStartIdx / 14));
+    for (let i = 0; i < recentStartIdx; i += stride) {
+      milestoneIdxSet.add(i);
+    }
+  }
+  const swingTagByIdx = new Map<number, string>();
+  for (const s of taggedSwings) swingTagByIdx.set(s.idx, s.tag);
+  const atlasSorted = Array.from(milestoneIdxSet)
+    .filter((i) => i >= 0 && i < recentStartIdx)
+    .sort((a, b) => a - b)
+    .slice(-36);
+  const fullHistoryCandleAtlas = atlasSorted
+    .map((idx) => {
+      const c = candles[idx];
+      const dStr = formatShortIdDateTime(c.time);
+      const dir = c.close >= c.open ? 'B' : 'S';
+      const tags: string[] = [];
+      if (idx === globalHighIdx) tags.push('ALL-HI');
+      if (idx === globalLowIdx) tags.push('ALL-LO');
+      const sw = swingTagByIdx.get(idx);
+      if (sw) tags.push(sw);
+      const bodySize = Math.abs(c.close - c.open);
+      if (bodySize >= Math.max(avgBody * 1.6, localAvgRange * 0.85)) tags.push('DISP');
+      const tagStr = tags.length > 0 ? ` [${tags.join(',')}]` : '';
+      return `  [bar=${barOff(idx)},t=${c.time}] ${dStr}: O=${c.open.toFixed(dec)} H=${c.high.toFixed(dec)} L=${c.low.toFixed(dec)} C=${c.close.toFixed(dec)} ${dir}${tagStr}`;
+    })
+    .join('\n');
+
+  // Detailed per-candle telemetry for the last 60 candles (with exact bar offset & unix t= anchor!)
+  const recentSlice = candles.slice(-60);
   const candleLines = recentSlice.map((c, i) => {
     const t = formatShortIdDateTime(c.time);
     const dir = c.close >= c.open ? 'B' : 'S';
@@ -1698,7 +1742,7 @@ function analyzeFullCandleHistory(
       flags.push('ENG-S');
     }
     const barIndex = recentSlice.length - 1 - i;
-    const tag = barIndex === 0 ? '[LIVE]' : `[-${barIndex}]`;
+    const tag = barIndex === 0 ? `[bar=0,t=${c.time},LIVE]` : `[bar=-${barIndex},t=${c.time}]`;
     const flagStr = flags.length ? ` ${flags.join(',')}` : '';
     return `  ${tag} ${t}: O=${c.open.toFixed(dec)} H=${c.high.toFixed(dec)} L=${c.low.toFixed(dec)} C=${c.close.toFixed(dec)} ${dir} body=${bodyPct}%${flagStr}`;
   });
@@ -1708,6 +1752,7 @@ function analyzeFullCandleHistory(
     rangeText,
     sessionExtremes,
     fullHistoryReport: reportParts.join('\n'),
+    fullHistoryCandleAtlas,
     detectedObSection,
     candleSummary: candleLines.join('\n'),
     hasSufficientHistory: n >= 25,
@@ -2932,7 +2977,7 @@ ${mtfDigest.htfBullCount + mtfDigest.htfBearCount > 0 ? `- PENTING MULTI-TIMEFRA
 ${chartVisualLine ? `${chartVisualLine}\n` : ''}• Harga Live Terkini: ${effectiveLivePrice.toFixed(dec)} (${priceDirection})
 • Day Open: ${refOpen.toFixed(dec)} | ${sessionExtremes} | 1 ${pipUnit} = ${pipInfo.pipSize}
 ${historyDigest.fullHistoryReport}
-• 20 Candlestick Terbaru (B=Bull, S=Bear, body%=rasio body/range, DISP=Displacement Kuat, REJ-HI/LOW=Rejection Wick, IN=Inside Bar, ENG-B/S=Engulfing; untuk anchor zona lama gunakan bar/t full-history di atas!):
+${historyDigest.fullHistoryCandleAtlas ? `• Atlas Candle Penting Histori Jauh (sebelum bar -60, untuk anchor persis candle lama):\n${historyDigest.fullHistoryCandleAtlas}\n` : ''}• 60 Candlestick Terbaru Lengkap (gunakan exact bar= & t= untuk menempelkan gambar tepat di wick/body candle! B=Bull, S=Bear, body%=rasio body/range, DISP=Displacement Kuat, REJ-HI/LOW=Rejection Wick, IN=Inside Bar, ENG-B/S=Engulfing):
 ${candleSummary}${chartLayoutBlock}${existingDrawingsBlock}${drawingQualityBlock}
 
 ==================================================
@@ -3076,8 +3121,8 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     // and Alat Gambar rules are NEVER truncated out regardless of prompt size.
     const isProviderRich = true;
     const maxTotalChars = isChartDrawOrEdit
-      ? 22000
-      : isProviderRich ? 16500 : 12200;
+      ? 34000
+      : isProviderRich ? 24000 : 14500;
     const reservedHistory =
       historySection.length > 2800 ? `\n...${historySection.slice(-2795)}` : historySection;
     const tailBlock = `${reservedHistory ? `\n${reservedHistory}` : ''}\n${closingReminder}`;

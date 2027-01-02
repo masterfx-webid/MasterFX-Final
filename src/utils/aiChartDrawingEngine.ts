@@ -482,7 +482,10 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  * JANGAN TUTUPI HEADER SELL/BUY: Sisakan ruang aman di bagian paling atas chart.`,
     `  * TANPA BOX R:R OTOMATIS: JANGAN memunculkan \`long_position\` / \`short_position\` kecuali trader EKSPLISIT meminta entry/sinyal/setup buy/sell/RR/TP-SL! Bila diminta, gunakan \`"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true,"posFontSize":8\`.`,
     `  * HIERARKI LABEL & WARNA: Label maksimal 1-3 kata (\`"H4 OB"\`, \`"BOS"\`, \`"CHoCH"\`, \`"HH"\`, \`"HL"\`, \`"BSL"\`), \`"fontSize":8-9\`, semua garis \`"width":1\`, selaras dengan tema candle (\`"tone"\`: \`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`).`,
-    `  * ANCHOR CANDLE ASAL AKURAT: Wajib memakai \`"time1"\` (unix detik asli) dan/atau \`"bar1"\` serta \`"bar2"\` dari data Full-History di atas (bahkan jika candle asalnya jauh di kiri riwayat).`,
+    `  * ANCHOR CANDLE ASAL AKURAT (ANTI-MENGAMBANG WAJIB!):`,
+    `    - SETIAP objek gambar (trendline, BOS/CHoCH, Swing High/Low, rectangle OB/FVG/IFVG, text, fibo, RR) WAJIB memakai \`"time1"\` (unix detik persis), \`"bar1"\`, dan \`"price1"\` yang benar-benar ada di DATA CANDLE timeframe aktif tersebut — langsung menempel pada wick High/Low atau body candle asal (bahkan jika candle asalnya jauh di kiri riwayat)!`,
+    `    - DILARANG KERAS menggambar harga HTF (mis. H4 High / H1 High) yang berada di luar rentang harga candle TF aktif sebagai garis pendek mengambang di tengah layar! Jika ingin menandai level H4/H1/D1, WAJIB kirim \`{"action":"set_timeframe","timeframe":"4h"}\` (atau \`"1h"\`) terlebih dahulu agar gambar menempel persis pada candle timeframe asalnya.`,
+    `    - Untuk zona OB/FVG/IFVG/Supply/Demand (\`rectangle\`), \`"price1"\` dan \`"price2"\` WAJIB memakai Low–High (atau body) persis dari candle asal di \`"bar1"\`/\`"time1"\`.`,
     `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai alat resmi individual ("rectangle", "triangle", "circle", "ellipse", "polyline", "path", "brush", "curve", "arc", "trendline", "text").`,
     `- AKSES GANTI TIMEFRAME & MULTI-TIMEFRAME (MTF): Anda MEMILIKI AKSES langsung untuk mengganti timeframe chart! Timeframe valid: "1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d", "1w".`,
     `  * Jika trader meminta pindah timeframe (mis. "buka H1", "ganti ke 15 menit"), kirim {"action":"set_timeframe","timeframe":"1h"}.`,
@@ -1430,17 +1433,25 @@ function normalizeUnixSec(candidateTime: number | undefined): number | undefined
   return sec > 1_000_000_000 ? sec : undefined;
 }
 
+interface OriginCandleMatch {
+  time: number;
+  idx: number;
+  exactPrice: number;
+  dist: number;
+  matched: boolean;
+}
+
 /**
- * Scan the entire loaded candle history to locate the real origin candle matching a price level or zone,
- * preventing drawings without explicit time1/bar1 from collapsing onto the last few candles.
+ * Scan the ENTIRE loaded candle history to locate the real origin candle matching a price level or zone,
+ * preferring exact wick (High/Low) touches and explicitly flagging whether a real candle actually reaches that price.
  */
-function findOriginCandleTimeByPrice(
+function findOriginCandleMatchByPrice(
   candles: Candle[],
   price1: number,
   price2?: number
-): number | undefined {
+): OriginCandleMatch | undefined {
   const n = candles.length;
-  if (n === 0) return undefined;
+  if (n === 0 || !Number.isFinite(price1)) return undefined;
   const endIdx = n > 2 ? n - 2 : n - 1;
 
   if (typeof price2 === 'number' && Number.isFinite(price2) && Math.abs(price1 - price2) > 1e-8) {
@@ -1449,6 +1460,7 @@ function findOriginCandleTimeByPrice(
     const zoneSpan = Math.max(hi - lo, Math.abs(price1) * 0.0002, 1e-8);
     let bestIdx = -1;
     let bestScore = Infinity;
+    let bestEdgeErr = Infinity;
     for (let i = endIdx; i >= 0; i--) {
       const c = candles[i];
       const overlap = Math.min(c.high, hi) - Math.max(c.low, lo);
@@ -1459,37 +1471,120 @@ function findOriginCandleTimeByPrice(
         if (normalizedScore < bestScore) {
           bestScore = normalizedScore;
           bestIdx = i;
+          bestEdgeErr = edgeErr;
         }
         if (edgeErr <= zoneSpan * 0.2 && bodyRatio >= 0.8) {
           bestIdx = i;
+          bestEdgeErr = edgeErr;
           break;
         }
       }
     }
-    if (bestIdx >= 0) return Number(candles[bestIdx].time);
+    if (bestIdx >= 0) {
+      return {
+        time: Number(candles[bestIdx].time),
+        idx: bestIdx,
+        exactPrice: price1,
+        dist: bestEdgeErr,
+        matched: true,
+      };
+    }
   }
 
-  // Prefer the closest real candle wick/body across full loaded history
+  // Compute global range so matching tolerance scales naturally across Gold, Forex, Indices, and Crypto
+  let globalLow = Infinity;
+  let globalHigh = -Infinity;
+  let sumRange = 0;
+  for (let i = 0; i < n; i++) {
+    const c = candles[i];
+    if (Number.isFinite(c.low) && c.low < globalLow) globalLow = c.low;
+    if (Number.isFinite(c.high) && c.high > globalHigh) globalHigh = c.high;
+    if (Number.isFinite(c.high) && Number.isFinite(c.low)) {
+      sumRange += Math.max(0, c.high - c.low);
+    }
+  }
+  const avgRange = sumRange / Math.max(1, n);
+  const exactWickTol = Math.max(avgRange * 0.1, Math.abs(price1) * 0.00012, 1e-7);
+  const validMatchTol = Math.max(avgRange * 0.35, Math.abs(price1) * 0.00045, 1e-6);
+
+  // Pass 1: Prefer exact wick (High/Low) touches across 100% of loaded history (most recent exact extreme first)
   let bestIdx = -1;
   let bestDist = Infinity;
-  const exactTol = Math.max(Math.abs(price1) * 0.00018, 1e-7);
+  let bestPrice = price1;
   for (let i = endIdx; i >= 0; i--) {
     const c = candles[i];
-    const dist = Math.min(
-      Math.abs(c.high - price1),
-      Math.abs(c.low - price1),
-      Math.abs(c.open - price1),
-      Math.abs(c.close - price1)
-    );
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestIdx = i;
-      if (dist <= exactTol) {
-        break;
+    const wickCandidates = [c.high, c.low];
+    for (const w of wickCandidates) {
+      if (!Number.isFinite(w)) continue;
+      const d = Math.abs(w - price1);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+        bestPrice = w;
+      }
+    }
+    if (bestDist <= exactWickTol) {
+      return {
+        time: Number(candles[bestIdx].time),
+        idx: bestIdx,
+        exactPrice: bestPrice,
+        dist: bestDist,
+        matched: true,
+      };
+    }
+  }
+
+  // Pass 2: Also allow open/close body or inside-candle containment when price sits tightly inside a real candle
+  for (let i = endIdx; i >= 0; i--) {
+    const c = candles[i];
+    const ohlc = [c.high, c.low, c.open, c.close];
+    for (const v of ohlc) {
+      if (!Number.isFinite(v)) continue;
+      const d = Math.abs(v - price1);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+        bestPrice = v;
+      }
+    }
+    if (price1 >= c.low && price1 <= c.high && bestDist > 0) {
+      const nearestOhlc = ohlc.reduce((acc, v) =>
+        Math.abs(v - price1) < Math.abs(acc - price1) ? v : acc
+      );
+      if (Math.abs(nearestOhlc - price1) <= Math.max(avgRange * 0.35, exactWickTol)) {
+        return {
+          time: Number(c.time),
+          idx: i,
+          exactPrice: nearestOhlc,
+          dist: Math.abs(nearestOhlc - price1),
+          matched: true,
+        };
       }
     }
   }
-  return bestIdx >= 0 ? Number(candles[bestIdx].time) : undefined;
+
+  if (bestIdx < 0) return undefined;
+  const insideLoadedBand =
+    Number.isFinite(globalLow) &&
+    Number.isFinite(globalHigh) &&
+    price1 >= globalLow - validMatchTol &&
+    price1 <= globalHigh + validMatchTol;
+
+  return {
+    time: Number(candles[bestIdx].time),
+    idx: bestIdx,
+    exactPrice: bestDist <= validMatchTol ? bestPrice : price1,
+    dist: bestDist,
+    matched: insideLoadedBand && bestDist <= validMatchTol,
+  };
+}
+
+function findOriginCandleTimeByPrice(
+  candles: Candle[],
+  price1: number,
+  price2?: number
+): number | undefined {
+  return findOriginCandleMatchByPrice(candles, price1, price2)?.time;
 }
 
 /**
@@ -1500,7 +1595,7 @@ function snapPriceToCandleAnchor(
   candles: Candle[],
   timeSec: number,
   price: number,
-  toleranceRatio = 0.0018
+  toleranceRatio = 0.00045
 ): number {
   if (!candles || candles.length === 0 || !Number.isFinite(timeSec) || !Number.isFinite(price)) {
     return price;
@@ -1519,7 +1614,8 @@ function snapPriceToCandleAnchor(
       closest = v;
     }
   }
-  const tol = Math.max(Math.abs(price) * toleranceRatio, (c.high - c.low) * 0.25, 1e-7);
+  const candleRange = Math.max(0, c.high - c.low);
+  const tol = Math.max(Math.abs(price) * toleranceRatio, candleRange * 0.25, 1e-7);
   return minDiff <= tol ? closest : price;
 }
 
@@ -1560,6 +1656,15 @@ function findNearestCandleTime(
         if (idx >= 0) return Number(candles[idx].time);
       }
       return Math.floor(normalizedSec);
+    }
+    // Historical timestamp predates loaded chart history: try exact price match first,
+    // otherwise pin cleanly to the real LEFT EDGE of loaded history — NEVER dump mid-screen at bar=-24!
+    if (normalizedSec < first - gran * 5) {
+      if (typeof originPrice1 === 'number' && Number.isFinite(originPrice1)) {
+        const priceMatch = findOriginCandleMatchByPrice(candles, originPrice1, originPrice2);
+        if (priceMatch?.matched) return priceMatch.time;
+      }
+      return Math.floor(first);
     }
   }
   // If AI omitted explicit time1/bar1 (caller passes NaN fallbackOffset sentinel), snap via full-history price match
@@ -1760,21 +1865,21 @@ function organizeAiChartDrawingsLayout(
       return s;
     }
 
-    // 3. De-collide overlapping text/note/callout labels vertically
+    // 3. Gently de-collide overlapping text/note/callout labels without floating them far off their candle
     if ((s.toolId === 'text' || s.toolId === 'anchored_text' || s.toolId === 'note' || s.toolId === 'callout') && s.points[0]) {
       const pt = s.points[0];
       const tVal = typeof pt.time === 'number' ? pt.time : 0;
       let pVal = typeof pt.price === 'number' ? pt.price : referencePrice;
-      const collideThresholdP = span * 0.055;
-      const collideThresholdT = granSec * 12;
+      const collideThresholdP = span * 0.022;
+      const collideThresholdT = granSec * 8;
       let attempts = 0;
       while (
-        attempts < 6 &&
+        attempts < 2 &&
         usedNoteAnchors.some(
           (a) => Math.abs(a.time - tVal) < collideThresholdT && Math.abs(a.price - pVal) < collideThresholdP
         )
       ) {
-        pVal += (attempts % 2 === 0 ? 1 : -1) * collideThresholdP * Math.ceil((attempts + 1) / 2);
+        pVal += (attempts % 2 === 0 ? 1 : -1) * collideThresholdP;
         attempts += 1;
       }
       pt.price = pVal;
@@ -2383,16 +2488,34 @@ function convertCommandToPenStroke(
         ? cmd.price1
         : null;
     if (px === null) return null;
-    const t1 = findNearestCandleTime(
-      candles,
-      cmd.time1,
-      cmd.bar1 !== undefined ? cmd.bar1 : Number.NaN,
-      granularity,
-      px
-    );
+
+    const originMatch = findOriginCandleMatchByPrice(candles, px);
+    const hasExplicitValidBar =
+      cmd.bar1 !== undefined &&
+      Number.isFinite(cmd.bar1) &&
+      cmd.bar1 >= -(Math.max(0, candles.length - 1));
+    const t1 =
+      originMatch?.matched && cmd.time1 === undefined && !hasExplicitValidBar
+        ? originMatch.time
+        : findNearestCandleTime(
+            candles,
+            cmd.time1,
+            cmd.bar1 !== undefined ? cmd.bar1 : Number.NaN,
+            granularity,
+            px
+          );
+    const snappedPx =
+      originMatch?.matched && Math.abs(originMatch.exactPrice - px) <= Math.max(Math.abs(px) * 0.00045, 1e-6)
+        ? snapPriceToCandleAnchor(candles, t1, originMatch.exactPrice, 0.00045)
+        : snapPriceToCandleAnchor(candles, t1, px, 0.00045);
+
+    // Determine whether this level actually touches ANY candle inside the loaded chart history.
+    // Never turn an off-range HTF level (e.g. H4 High above all 15m bars) into a short floating segment mid-screen!
+    const touchesLoadedCandle = Boolean(originMatch?.matched);
     const isStructureBreakOrSwing =
       toolId !== 'cross_line' &&
       cmd.extendLeft !== true &&
+      touchesLoadedCandle &&
       ((Boolean(labelText) && STRUCTURE_LEVEL_LABEL_REGEX.test(labelText)) ||
         cmd.extendRight === false ||
         cmd.time2 !== undefined ||
@@ -2424,19 +2547,27 @@ function convertCommandToPenStroke(
         textHAlign: cmd.hAlign || 'center',
         textVAlign: cmd.vAlign || 'top',
         aiManuallyBounded: true,
-        points: [makePoint(t1, px), makePoint(safeT2, px)],
+        points: [makePoint(t1, snappedPx), makePoint(safeT2, snappedPx)],
       };
     }
+
+    // Off-range HTF levels (no loaded candle touches px) become clean full-width reference lines instead of floating short dashes
+    const isOffRangeExternalLevel = toolId !== 'cross_line' && !touchesLoadedCandle;
+    const effectiveToolId = isOffRangeExternalLevel ? 'horizontal' : toolId;
     return {
-      id: makeStrokeId(symbolId, toolId === 'horizontal_ray' ? 'hray' : toolId, idx),
+      id: makeStrokeId(symbolId, effectiveToolId === 'horizontal_ray' ? 'hray' : effectiveToolId, idx),
       type: 'horizontal',
-      toolId,
+      toolId: effectiveToolId,
       ...originMeta,
       color,
       width: 1,
       lineStyle: cmd.style ? lineStyle : 'DASHED',
-      lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.95,
-      extendLeft: typeof cmd.extendLeft === 'boolean' ? cmd.extendLeft : toolId === 'horizontal',
+      lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : isOffRangeExternalLevel ? 0.72 : 0.95,
+      extendLeft: isOffRangeExternalLevel
+        ? true
+        : typeof cmd.extendLeft === 'boolean'
+          ? cmd.extendLeft
+          : effectiveToolId === 'horizontal',
       extendRight: typeof cmd.extendRight === 'boolean' ? cmd.extendRight : true,
       showPriceLabels: cmd.showPriceLabels !== false,
       showLabel: cmd.showLabel !== undefined ? cmd.showLabel : Boolean(labelText),
@@ -2444,9 +2575,9 @@ function convertCommandToPenStroke(
       textColor: cmd.textColor || color,
       fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 8.5,
       textBold: cmd.bold !== false,
-      textHAlign: cmd.hAlign || (toolId === 'horizontal_ray' ? 'left' : 'right'),
+      textHAlign: cmd.hAlign || (effectiveToolId === 'horizontal_ray' ? 'left' : 'right'),
       textVAlign: cmd.vAlign || 'top',
-      points: [makePoint(t1, snapPriceToCandleAnchor(candles, t1, px))],
+      points: [makePoint(isOffRangeExternalLevel && candles.length > 0 ? Number(candles[0].time) : t1, snappedPx)],
     };
   }
 
@@ -2648,6 +2779,7 @@ function convertCommandToPenStroke(
   const p2 = cmd.price2 ?? (isFlatLineTool ? p1 : undefined);
   if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
 
+  const isActuallyFlat = isFlatLineTool && Math.abs(p1 - p2) <= Math.max(Math.abs(p1) * 1e-6, 1e-8);
   const isBoxLike = toolMeta.baseType === 'box';
   if (isBoxLike && Math.abs(p1 - p2) < 1e-10) return null;
 
@@ -2657,7 +2789,7 @@ function convertCommandToPenStroke(
   const granSec = Math.max(60, granularity || 300);
   const explicitNoExtend = cmd.extendRight === false;
 
-  const t1 = findNearestCandleTime(
+  let t1 = findNearestCandleTime(
     candles,
     cmd.time1,
     cmd.bar1 !== undefined ? cmd.bar1 : Number.NaN,
@@ -2665,6 +2797,47 @@ function convertCommandToPenStroke(
     p1,
     isBoxLike ? p2 : undefined
   );
+
+  // For flat structure/level trendlines (BOS, CHoCH, H1/M15 High/Low, EQH/EQL), verify candle touch so it NEVER floats detached
+  if (isActuallyFlat && candles.length > 0) {
+    const match = findOriginCandleMatchByPrice(candles, p1);
+    const t1Idx = findNearestCandleIndex(candles, t1);
+    const t1Candle = t1Idx >= 0 ? candles[t1Idx] : null;
+    const t1Tol = t1Candle ? Math.max((t1Candle.high - t1Candle.low) * 0.25, Math.abs(p1) * 0.00045, 1e-6) : 0;
+    const t1Touches = Boolean(t1Candle && p1 >= t1Candle.low - t1Tol && p1 <= t1Candle.high + t1Tol);
+    const t1BestDiff = t1Candle
+      ? Math.min(Math.abs(t1Candle.high - p1), Math.abs(t1Candle.low - p1), Math.abs(t1Candle.open - p1), Math.abs(t1Candle.close - p1))
+      : Infinity;
+    if (!t1Touches || (match?.matched && match.dist + 1e-6 < t1BestDiff * 0.5)) {
+      if (match?.matched) {
+        t1 = match.time;
+      } else {
+        // Off-range HTF level (no loaded candle touches p1) -> clean full-width dashed reference line, never a floating stub!
+        return {
+          id: makeStrokeId(symbolId, 'horizontal', idx),
+          type: 'horizontal',
+          toolId: 'horizontal',
+          ...originMeta,
+          color,
+          width: 1,
+          lineStyle: cmd.style ? lineStyle : 'DASHED',
+          lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.72,
+          extendLeft: true,
+          extendRight: true,
+          showPriceLabels: cmd.showPriceLabels !== false,
+          showLabel: cmd.showLabel !== undefined ? cmd.showLabel : Boolean(labelText),
+          labelText,
+          textColor: cmd.textColor || color,
+          fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 8.5,
+          textBold: cmd.bold !== false,
+          textHAlign: cmd.hAlign || 'right',
+          textVAlign: cmd.vAlign || 'top',
+          points: [makePoint(Number(candles[0].time), p1)],
+        };
+      }
+    }
+  }
+
   const rawT2 = findNearestCandleTime(
     candles,
     cmd.time2,
@@ -2686,10 +2859,12 @@ function convertCommandToPenStroke(
     ? Math.max(rawT2, forwardTargetTime)
     : rawT2;
 
-  const snappedP1 = isBoxLike ? p1 : snapPriceToCandleAnchor(candles, t1, p1, 0.0018);
-  const snappedP2 = isBoxLike || isFlatLineTool
-    ? isFlatLineTool ? snappedP1 : p2
-    : snapPriceToCandleAnchor(candles, rawT2, p2, 0.0018);
+  const snappedP1 = isBoxLike ? p1 : snapPriceToCandleAnchor(candles, t1, p1, 0.00045);
+  const snappedP2 = isBoxLike
+    ? p2
+    : isActuallyFlat
+      ? snappedP1
+      : snapPriceToCandleAnchor(candles, rawT2, p2, 0.00045);
 
   const ptFirst = isBoxLike
     ? makePoint(Math.min(t1, t2), Math.max(p1, p2))

@@ -8008,32 +8008,45 @@ export default function App() {
 
           if (step.commands.length === 0) continue;
 
-          // Fetch real candles for this target timeframe so anchors match the TF's true price/time bars
-          let stepCandles: Candle[] = [];
-          try {
-            const bars = await fetchIsolatedLiveBars(symbolCode, step.granularity, 200);
-            if (Array.isArray(bars) && bars.length > 0) {
-              stepCandles = bars.map((b) => ({
-                time: b.time,
-                open: b.open,
-                high: b.high,
-                low: b.low,
-                close: b.close,
-                volume: b.volume ?? 0,
-              }));
+          // Merge full cached/visible chart history with latest live bars so deep historical candle anchors are NEVER lost
+          const candleMap = new Map<number, Candle>();
+          const addCandlesToMap = (list: Candle[] | null | undefined) => {
+            if (!Array.isArray(list)) return;
+            for (const c of list) {
+              if (!c || !Number.isFinite(c.time) || c.time <= 0) continue;
+              if (!Number.isFinite(c.open) || !Number.isFinite(c.high) || !Number.isFinite(c.low) || !Number.isFinite(c.close)) continue;
+              candleMap.set(Math.floor(c.time), c);
             }
-          } catch {
-            // Fallback to cached candles for this TF, or visibleCandles if unavailable
+          };
+
+          const cachedForTf = getCachedCandlesInstant(params.symbolId, step.granularity);
+          addCandlesToMap(cachedForTf);
+          if (step.granularity === granularityRef.current) {
+            addCandlesToMap(visibleCandles);
           }
 
-          if (stepCandles.length === 0) {
-            const cached = getCachedCandlesInstant(params.symbolId, step.granularity);
-            if (cached && cached.length >= 10) {
-              stepCandles = cached;
-            } else {
-              stepCandles = visibleCandles;
+          try {
+            const bars = await fetchIsolatedLiveBars(symbolCode, step.granularity, 500);
+            if (Array.isArray(bars) && bars.length > 0) {
+              addCandlesToMap(
+                bars.map((b) => ({
+                  time: b.time,
+                  open: b.open,
+                  high: b.high,
+                  low: b.low,
+                  close: b.close,
+                  volume: b.volume ?? 0,
+                }))
+              );
             }
+          } catch {
+            // Keep merged cached/visible history when network fetch is unavailable
           }
+
+          const stepCandles: Candle[] =
+            candleMap.size > 0
+              ? Array.from(candleMap.values()).sort((a, b) => a.time - b.time)
+              : visibleCandles;
 
           const stepRefPrice =
             stepCandles.length > 0
