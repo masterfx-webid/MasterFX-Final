@@ -42,7 +42,13 @@ export type ProceduralMaterialKind =
   | 'sand'
   | 'snow'
   | 'metal'
-  | 'gold';
+  | 'gold'
+  | 'skin'
+  | 'hair'
+  | 'fabric'
+  | 'silk'
+  | 'glass'
+  | 'flat';
 
 export type ProceduralMood =
   | 'golden_hour'
@@ -173,9 +179,54 @@ export interface ProceduralGradeSpec {
   grain: number; // 0..0.08
 }
 
+export type ProceduralShapeKind =
+  | 'polygon'
+  | 'path'
+  | 'curve'
+  | 'rect'
+  | 'round_rect'
+  | 'ellipse'
+  | 'circle'
+  | 'arc'
+  | 'line';
+
+/**
+ * General-purpose declarative shape rendered with all 8 procedural CGI layers.
+ * Uses intuitive TOP-DOWN normalized coordinates: x=0 left..1 right, y=0 top..1 bottom.
+ */
+export interface ProceduralShapeSpec {
+  kind: ProceduralShapeKind;
+  color?: string;
+  secondaryColor?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  fill?: boolean;
+  material?: ProceduralMaterialKind;
+  points?: Array<{ x: number; y: number }>;
+  smooth?: boolean;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  rx?: number;
+  ry?: number;
+  r?: number;
+  radius?: number;
+  startAngle?: number;
+  endAngle?: number;
+  rotation?: number; // degrees
+  opacity?: number;
+  depth?: number; // 0 = hero foreground, 1 = hazy background
+  shadow?: boolean;
+  weathering?: number; // 0..1
+  normalStrength?: number; // 0..1.8
+  label?: string;
+}
+
 export interface ProceduralSceneSpec {
   title: string;
   seed: number;
+  mode?: 'landscape' | 'artwork';
   mood: ProceduralMood;
   skyTop: string;
   skyHorizon: string;
@@ -188,6 +239,7 @@ export interface ProceduralSceneSpec {
   normalStrength: number; // global 0..2.2
   ridges: ProceduralTerrainRidge[];
   elements: ProceduralSceneElement[];
+  shapes?: ProceduralShapeSpec[];
   instances: ProceduralInstanceGroup[];
   showPipelineBadge?: boolean;
 }
@@ -421,6 +473,12 @@ const MATERIAL_BASE_COLORS: Record<ProceduralMaterialKind, { main: RGB; alt: RGB
   snow:       { main: [236, 240, 246],alt: [194, 206, 224],bump: 1.2, spec: 0.34, shine: 28 },
   metal:      { main: [130, 138, 148],alt: [72, 78, 88],   bump: 1.6, spec: 0.65, shine: 46 },
   gold:       { main: [214, 168, 66], alt: [136, 94, 24],  bump: 1.8, spec: 0.72, shine: 52 },
+  skin:       { main: [232, 182, 144],alt: [192, 138, 102],bump: 0.65,spec: 0.22, shine: 20 },
+  hair:       { main: [218, 178, 88], alt: [162, 118, 42], bump: 1.9, spec: 0.42, shine: 28 },
+  fabric:     { main: [34, 48, 76],   alt: [20, 30, 50],   bump: 1.35,spec: 0.08, shine: 12 },
+  silk:       { main: [188, 32, 38],  alt: [122, 14, 20],  bump: 0.85,spec: 0.48, shine: 32 },
+  glass:      { main: [182, 218, 244],alt: [120, 168, 208],bump: 0.4, spec: 0.82, shine: 60 },
+  flat:       { main: [148, 163, 184],alt: [110, 126, 148],bump: 0.25,spec: 0.14, shine: 18 },
 };
 
 const materialTileCache = new Map<string, HTMLCanvasElement>();
@@ -526,6 +584,27 @@ function getNormalLitMaterialTile(
       } else if (material === 'plaster' || material === 'sand' || material === 'snow') {
         h = clamp(0.5 + (nMid - 0.5) * 0.5 + (nHi - 0.5) * 0.32, 0, 1);
         t = clamp(nLow * 0.65 + nHi * 0.25, 0, 1);
+      } else if (material === 'skin') {
+        const pores = valueNoise2D(u * 30, v * 30, seed + 61, 30, 30);
+        h = clamp(0.5 + (nMid - 0.5) * 0.22 + (pores - 0.5) * 0.18, 0, 1);
+        t = clamp(0.32 + (nLow - 0.5) * 0.3 + (pores - 0.5) * 0.12, 0, 1);
+      } else if (material === 'hair') {
+        const strands = Math.sin(u * Math.PI * 14 + nLow * 3.8 + v * 4.5);
+        const fine = valueNoise2D(u * 38, v * 10, seed + 97, 38, 10);
+        h = clamp(0.5 + strands * 0.28 + (fine - 0.5) * 0.26, 0, 1);
+        t = clamp(0.45 + strands * 0.25 + (nMid - 0.5) * 0.3, 0, 1);
+      } else if (material === 'fabric') {
+        const weave = ((Math.floor(u * 32) + Math.floor(v * 32)) % 2 === 0 ? 0.12 : -0.12);
+        const twill = Math.sin((u + v) * Math.PI * 24) * 0.08;
+        h = clamp(0.5 + weave + twill + (nHi - 0.5) * 0.18, 0, 1);
+        t = clamp(0.35 + (nLow - 0.5) * 0.24 + twill * 0.8, 0, 1);
+      } else if (material === 'silk') {
+        const sheen = Math.sin(v * Math.PI * 10 + nLow * 2.8) * 0.24;
+        h = clamp(0.5 + sheen + (nHi - 0.5) * 0.08, 0, 1);
+        t = clamp(0.4 + sheen * 0.9 + (nMid - 0.5) * 0.2, 0, 1);
+      } else if (material === 'glass' || material === 'flat') {
+        h = clamp(0.5 + (nLow - 0.5) * 0.1, 0, 1);
+        t = clamp(0.25 + (nLow - 0.5) * 0.22, 0, 1);
       } else {
         // metal / gold brushed lines
         const brush = valueNoise2D(u * 4, v * 36, seed + 71, 4, 36);
@@ -538,30 +617,40 @@ function getNormalLitMaterialTile(
       let g = lerp(mainRgb[1], altRgb[1], t);
       let b = lerp(mainRgb[2], altRgb[2], t);
 
-      // Step 2: Procedural Weathering (moss, grime streaks, mottled discoloration)
+      // Step 2: Procedural Weathering (moss/grime for exterior materials; gentle tonal variation only for skin/hair/fabric/silk/glass)
+      const isOrganicOrGarment =
+        material === 'skin' ||
+        material === 'hair' ||
+        material === 'fabric' ||
+        material === 'silk' ||
+        material === 'glass' ||
+        material === 'flat';
       if (wAmt > 0.02 && material !== 'water' && material !== 'snow' && material !== 'gold') {
-        const mottle = (nLow - 0.5) * 0.28 * wAmt;
+        const mottleScale = isOrganicOrGarment ? 0.1 : 0.28;
+        const mottle = (nLow - 0.5) * mottleScale * wAmt;
         r *= 1 + mottle;
-        g *= 1 + mottle * 0.9;
-        b *= 1 + mottle * 0.85;
+        g *= 1 + mottle * 0.92;
+        b *= 1 + mottle * 0.88;
 
-        // Vertical rain/damp streaks
-        const streak = valueNoise2D(u * 14, v * 2.5, seed + 173, 14, 3);
-        if (streak > 0.64) {
-          const sFactor = ((streak - 0.64) / 0.36) * 0.32 * wAmt;
-          r *= 1 - sFactor * 0.85;
-          g *= 1 - sFactor * 0.72;
-          b *= 1 - sFactor * 0.82;
-        }
+        if (!isOrganicOrGarment) {
+          // Vertical rain/damp streaks (architecture & terrain only)
+          const streak = valueNoise2D(u * 14, v * 2.5, seed + 173, 14, 3);
+          if (streak > 0.64) {
+            const sFactor = ((streak - 0.64) / 0.36) * 0.32 * wAmt;
+            r *= 1 - sFactor * 0.85;
+            g *= 1 - sFactor * 0.72;
+            b *= 1 - sFactor * 0.82;
+          }
 
-        // Moss & lichen patches (heavier on stone, terracotta, brick, bark, rock)
-        if (material === 'stone' || material === 'terracotta' || material === 'brick' || material === 'bark' || material === 'rock' || material === 'wood') {
-          const mossNoise = fbm2D(u * 5, v * 5, seed + 257, 3, true, 5);
-          if (mossNoise > 0.58) {
-            const mK = clamp(((mossNoise - 0.58) / 0.28) * 0.55 * wAmt, 0, 0.58);
-            r = lerp(r, 64, mK);
-            g = lerp(g, 96, mK);
-            b = lerp(b, 42, mK);
+          // Moss & lichen patches (heavier on stone, terracotta, brick, bark, rock)
+          if (material === 'stone' || material === 'terracotta' || material === 'brick' || material === 'bark' || material === 'rock' || material === 'wood') {
+            const mossNoise = fbm2D(u * 5, v * 5, seed + 257, 3, true, 5);
+            if (mossNoise > 0.58) {
+              const mK = clamp(((mossNoise - 0.58) / 0.28) * 0.55 * wAmt, 0, 0.58);
+              r = lerp(r, 64, mK);
+              g = lerp(g, 96, mK);
+              b = lerp(b, 42, mK);
+            }
           }
         }
       }
@@ -671,8 +760,16 @@ function buildGradingLut(
 
 // ---------- Subject Detection & Auto-Compiler for Non-Chart Scenes ----------
 
+const LANDSCAPE_ARCHITECTURE_SUBJECT_RE =
+  /\b(joglo|rumah|pendopo|gunung|bukit|pemandangan|lanskap|landscape|desa|sawah|pohon|hutan|pinus|kelapa|pantai|laut|ombak|danau|sungai|air\s*terjun|kota|gedung|menara|kastil|istana|candi|pura|masjid|gereja|pagoda|jembatan|perahu|kapal|taman|kebun|kafe|warung|kincir|mercusuar|piramida|gurun|salju|kutub|igloo|pemandangan\s+alam|tugu|monas)\b/i;
+
 const NON_CHART_CREATIVE_SUBJECT_RE =
-  /\b(joglo|rumah|pendopo|gunung|bukit|pemandangan|lanskap|landscape|desa|sawah|pohon|hutan|pinus|kelapa|pantai|laut|ombak|danau|sungai|air\s*terjun|matahari|senja|sunset|sunrise|fajar|malam|bulan|bintang|awan|pelangi|langit|kota|gedung|menara|kastil|istana|candi|pura|masjid|gereja|pagoda|jembatan|perahu|kapal|mobil|kereta|pesawat|kucing|anjing|burung|ikan|kuda|naga|bunga|taman|kebun|kafe|warung|kincir|mercusuar|piramida|gurun|salju|kutub|igloo|logo|ikon|icon|ilustrasi|sketsa|lukis\w*|pemandangan\s+alam|tugu|monas)\b/i;
+  /\b(joglo|rumah|pendopo|gunung|bukit|pemandangan|lanskap|landscape|desa|sawah|pohon|hutan|pinus|kelapa|pantai|laut|ombak|danau|sungai|air\s*terjun|matahari|senja|sunset|sunrise|fajar|malam|bulan|bintang|awan|pelangi|langit|kota|gedung|menara|kastil|istana|candi|pura|masjid|gereja|pagoda|jembatan|perahu|kapal|mobil|kereta|pesawat|motor|sepeda|kucing|anjing|burung|ikan|kuda|naga|bunga|taman|kebun|kafe|warung|kincir|mercusuar|piramida|gurun|salju|kutub|igloo|logo|ikon|icon|ilustrasi|sketsa|lukis\w*|potret|portrait|wajah|karakter|anime|kartun|robot|tokoh|orang|manusia|pahlawan|presiden|trump|biden|obama|jokowi|prabowo|messi|ronaldo|batman|spiderman|naruto|goku|pikachu|doraemon|pemandangan\s+alam|tugu|monas)\b/i;
+
+export function isLandscapeArchitectureSubject(text: string | undefined | null): boolean {
+  if (!text || typeof text !== 'string') return false;
+  return LANDSCAPE_ARCHITECTURE_SUBJECT_RE.test(text);
+}
 
 export function isNonChartCreativeSubject(text: string | undefined | null): boolean {
   if (!text || typeof text !== 'string') return false;
@@ -933,97 +1030,210 @@ export function normalizeProceduralSceneSpec(
   const num = (v: unknown, fb: number, lo: number, hi: number): number =>
     typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : fb;
 
-  const ridges: ProceduralTerrainRidge[] = Array.isArray(raw.ridges) && raw.ridges.length > 0
+  const validMaterials = new Set<string>(Object.keys(MATERIAL_BASE_COLORS));
+  const parseMat = (v: unknown, fb?: ProceduralMaterialKind): ProceduralMaterialKind | undefined => {
+    if (typeof v !== 'string') return fb;
+    const key = v.trim().toLowerCase();
+    if (validMaterials.has(key)) return key as ProceduralMaterialKind;
+    return fb;
+  };
+  const validShapeKinds = new Set<string>([
+    'polygon',
+    'path',
+    'curve',
+    'rect',
+    'round_rect',
+    'ellipse',
+    'circle',
+    'arc',
+    'line',
+  ]);
+  const shapes: ProceduralShapeSpec[] | undefined =
+    Array.isArray(raw.shapes) && raw.shapes.length > 0
+      ? raw.shapes.slice(0, 120).map((sh: any) => {
+          const rawKind = typeof sh?.kind === 'string' ? sh.kind.trim().toLowerCase() : '';
+          const mappedKind =
+            rawKind === 'polyline'
+              ? 'path'
+              : rawKind === 'rounded_rect' || rawKind === 'roundrect'
+                ? 'round_rect'
+                : rawKind === 'rectangle' || rawKind === 'box'
+                  ? 'rect'
+                  : rawKind === 'triangle'
+                    ? 'polygon'
+                    : validShapeKinds.has(rawKind)
+                      ? rawKind
+                      : Array.isArray(sh?.points) && sh.points.length >= 3
+                        ? 'polygon'
+                        : 'rect';
+          const pts = Array.isArray(sh?.points)
+            ? sh.points
+                .filter((p: any) => p && typeof p.x === 'number' && typeof p.y === 'number' && Number.isFinite(p.x) && Number.isFinite(p.y))
+                .slice(0, 64)
+                .map((p: any) => ({ x: clamp(p.x, -0.25, 1.25), y: clamp(p.y, -0.25, 1.25) }))
+            : undefined;
+          return {
+            kind: mappedKind as ProceduralShapeKind,
+            color: typeof sh?.color === 'string' ? sh.color : typeof sh?.fillColor === 'string' ? sh.fillColor : undefined,
+            secondaryColor: typeof sh?.secondaryColor === 'string' ? sh.secondaryColor : undefined,
+            strokeColor: typeof sh?.strokeColor === 'string' ? sh.strokeColor : undefined,
+            strokeWidth: typeof sh?.strokeWidth === 'number' ? clamp(sh.strokeWidth, 0.25, 18) : undefined,
+            fill: typeof sh?.fill === 'boolean' ? sh.fill : mappedKind !== 'line' && mappedKind !== 'arc',
+            material: parseMat(sh?.material, 'flat'),
+            points: pts,
+            smooth: Boolean(sh?.smooth),
+            x: typeof sh?.x === 'number' ? clamp(sh.x, -0.25, 1.25) : undefined,
+            y: typeof sh?.y === 'number' ? clamp(sh.y, -0.25, 1.25) : undefined,
+            w: typeof sh?.w === 'number' ? clamp(sh.w, 0.004, 1.5) : undefined,
+            h: typeof sh?.h === 'number' ? clamp(sh.h, 0.004, 1.5) : undefined,
+            rx: typeof sh?.rx === 'number' ? clamp(sh.rx, 0.002, 0.85) : undefined,
+            ry: typeof sh?.ry === 'number' ? clamp(sh.ry, 0.002, 0.85) : undefined,
+            r: typeof sh?.r === 'number' ? clamp(sh.r, 0.002, 0.85) : undefined,
+            radius: typeof sh?.radius === 'number' ? clamp(sh.radius, 0, 0.4) : undefined,
+            startAngle: typeof sh?.startAngle === 'number' ? sh.startAngle : undefined,
+            endAngle: typeof sh?.endAngle === 'number' ? sh.endAngle : undefined,
+            rotation: typeof sh?.rotation === 'number' ? sh.rotation : undefined,
+            opacity: typeof sh?.opacity === 'number' ? clamp(sh.opacity, 0.04, 1) : 1,
+            depth: typeof sh?.depth === 'number' ? clamp(sh.depth, 0, 1) : 0.12,
+            shadow: sh?.shadow !== false,
+            weathering: typeof sh?.weathering === 'number' ? clamp(sh.weathering, 0, 1) : undefined,
+            normalStrength: typeof sh?.normalStrength === 'number' ? clamp(sh.normalStrength, 0, 2) : undefined,
+            label: typeof sh?.label === 'string' ? sh.label.trim().slice(0, 48) : undefined,
+          };
+        })
+      : undefined;
+
+  const hasExplicitRidges = Array.isArray(raw.ridges) && raw.ridges.length > 0;
+  const hasExplicitElements = Array.isArray(raw.elements) && raw.elements.length > 0;
+  const subjectHint = String(raw.title || raw.subject || raw.prompt || fallbackPrompt || '');
+  const isArtworkMode =
+    raw.mode === 'artwork' ||
+    (Boolean(shapes && shapes.length > 0) && !hasExplicitRidges) ||
+    (!hasExplicitRidges && Boolean(subjectHint.trim()) && !isLandscapeArchitectureSubject(subjectHint));
+
+  const ridges: ProceduralTerrainRidge[] = hasExplicitRidges
     ? raw.ridges.slice(0, 6).map((r: any, i: number) => ({
         height: num(r?.height, 0.5 - i * 0.08, 0.08, 0.88),
         amp: num(r?.amp, 0.14, 0.01, 0.42),
         freq: num(r?.freq, 2.5 + i * 0.6, 0.8, 8),
         depth: num(r?.depth, clamp(0.85 - i * 0.24, 0.08, 0.96), 0, 1),
         color: typeof r?.color === 'string' ? r.color : undefined,
-        material: typeof r?.material === 'string' ? r.material as ProceduralMaterialKind : undefined,
+        material: parseMat(r?.material),
         snowLine: typeof r?.snowLine === 'number' ? r.snowLine : undefined,
         ridgeStyle: typeof r?.ridgeStyle === 'string' ? r.ridgeStyle : 'mountain',
         seed: typeof r?.seed === 'number' ? r.seed : base.seed + 17 * (i + 1),
       }))
-    : base.ridges;
+    : isArtworkMode
+      ? []
+      : base.ridges;
 
-  const elements: ProceduralSceneElement[] = Array.isArray(raw.elements) && raw.elements.length > 0
-    ? raw.elements.slice(0, 48).map((el: any, i: number) => ({
-        kind: (typeof el?.kind === 'string' ? el.kind.toLowerCase() : 'rect') as ProceduralElementKind,
-        x: num(el?.x, 0.5, -0.1, 1.1),
-        y: num(el?.y, 0.25, 0, 1),
-        w: num(el?.w, 0.2, 0.02, 1.1),
-        h: num(el?.h, 0.25, 0.02, 0.95),
-        depth: num(el?.depth, 0.2, 0, 1),
-        material: typeof el?.material === 'string' ? el.material as ProceduralMaterialKind : undefined,
-        secondaryMaterial: typeof el?.secondaryMaterial === 'string' ? el.secondaryMaterial as ProceduralMaterialKind : undefined,
-        color: typeof el?.color === 'string' ? el.color : undefined,
-        secondaryColor: typeof el?.secondaryColor === 'string' ? el.secondaryColor : undefined,
-        weathering: typeof el?.weathering === 'number' ? clamp(el.weathering, 0, 1) : undefined,
-        normalStrength: typeof el?.normalStrength === 'number' ? clamp(el.normalStrength, 0, 2.5) : undefined,
-        castShadow: el?.castShadow !== false,
-        label: typeof el?.label === 'string' ? el.label.trim().slice(0, 48) : undefined,
-        points: Array.isArray(el?.points)
-          ? el.points
-              .filter((p: any) => p && typeof p.x === 'number' && typeof p.y === 'number')
-              .slice(0, 40)
-              .map((p: any) => ({ x: clamp(p.x, -0.1, 1.1), y: clamp(p.y, -0.1, 1.1) }))
-          : undefined,
-        seed: typeof el?.seed === 'number' ? el.seed : base.seed + 31 * (i + 1),
-        litWindows: typeof el?.litWindows === 'boolean' ? el.litWindows : undefined,
-      }))
-    : base.elements;
+  const validElementKinds = new Set<string>([
+    'joglo', 'house', 'temple', 'pagoda', 'tower', 'bridge', 'boat',
+    'rect', 'polygon', 'circle', 'ellipse', 'arch', 'tree', 'pine', 'palm', 'path',
+  ]);
+  const elements: ProceduralSceneElement[] = hasExplicitElements
+    ? raw.elements
+        .slice(0, 48)
+        .filter((el: any) => !isArtworkMode || validElementKinds.has(String(el?.kind || '').toLowerCase()))
+        .map((el: any, i: number) => ({
+          kind: (typeof el?.kind === 'string' && validElementKinds.has(el.kind.toLowerCase())
+            ? el.kind.toLowerCase()
+            : 'rect') as ProceduralElementKind,
+          x: num(el?.x, 0.5, -0.1, 1.1),
+          y: num(el?.y, 0.25, 0, 1),
+          w: num(el?.w, 0.2, 0.02, 1.1),
+          h: num(el?.h, 0.25, 0.02, 0.95),
+          depth: num(el?.depth, 0.2, 0, 1),
+          material: parseMat(el?.material),
+          secondaryMaterial: parseMat(el?.secondaryMaterial),
+          color: typeof el?.color === 'string' ? el.color : undefined,
+          secondaryColor: typeof el?.secondaryColor === 'string' ? el.secondaryColor : undefined,
+          weathering: typeof el?.weathering === 'number' ? clamp(el.weathering, 0, 1) : undefined,
+          normalStrength: typeof el?.normalStrength === 'number' ? clamp(el.normalStrength, 0, 2.5) : undefined,
+          castShadow: el?.castShadow !== false,
+          label: typeof el?.label === 'string' ? el.label.trim().slice(0, 48) : undefined,
+          points: Array.isArray(el?.points)
+            ? el.points
+                .filter((p: any) => p && typeof p.x === 'number' && typeof p.y === 'number')
+                .slice(0, 40)
+                .map((p: any) => ({ x: clamp(p.x, -0.1, 1.1), y: clamp(p.y, -0.1, 1.1) }))
+            : undefined,
+          seed: typeof el?.seed === 'number' ? el.seed : base.seed + 31 * (i + 1),
+          litWindows: typeof el?.litWindows === 'boolean' ? el.litWindows : undefined,
+        }))
+    : isArtworkMode
+      ? []
+      : base.elements;
 
-  const instances: ProceduralInstanceGroup[] = Array.isArray(raw.instances) && raw.instances.length > 0
-    ? raw.instances.slice(0, 16).map((ig: any, i: number) => ({
-        kind: (typeof ig?.kind === 'string' ? ig.kind.toLowerCase() : 'grass') as ProceduralInstanceKind,
-        count: Math.round(num(ig?.count, 80, 1, 1800)),
-        xMin: num(ig?.xMin, 0, 0, 1),
-        xMax: num(ig?.xMax, 1, 0, 1),
-        yMin: num(ig?.yMin, 0, 0, 1),
-        yMax: num(ig?.yMax, 0.3, 0, 1),
-        depth: num(ig?.depth, 0.15, 0, 1),
-        scale: num(ig?.scale, 1, 0.3, 2.6),
-        color: typeof ig?.color === 'string' ? ig.color : undefined,
-        seed: typeof ig?.seed === 'number' ? ig.seed : base.seed + 43 * (i + 1),
-      }))
-    : base.instances;
+  const hasExplicitInstances = Array.isArray(raw.instances) && raw.instances.length > 0;
+  const instances: ProceduralInstanceGroup[] = hasExplicitInstances
+    ? raw.instances
+        .slice(0, 16)
+        .filter((ig: any) => {
+          if (!isArtworkMode) return true;
+          const k = String(ig?.kind || '').toLowerCase();
+          return k === 'stars' || k === 'particles' || k === 'clouds' || k === 'birds' || k === 'flowers';
+        })
+        .map((ig: any, i: number) => ({
+          kind: (typeof ig?.kind === 'string' ? ig.kind.toLowerCase() : 'particles') as ProceduralInstanceKind,
+          count: Math.round(num(ig?.count, isArtworkMode ? 48 : 80, 1, 1800)),
+          xMin: num(ig?.xMin, 0, 0, 1),
+          xMax: num(ig?.xMax, 1, 0, 1),
+          yMin: num(ig?.yMin, 0, 0, 1),
+          yMax: num(ig?.yMax, isArtworkMode ? 1 : 0.3, 0, 1),
+          depth: num(ig?.depth, 0.15, 0, 1),
+          scale: num(ig?.scale, 1, 0.3, 2.6),
+          color: typeof ig?.color === 'string' ? ig.color : undefined,
+          seed: typeof ig?.seed === 'number' ? ig.seed : base.seed + 43 * (i + 1),
+        }))
+    : isArtworkMode
+      ? [{ kind: 'particles', count: 54, xMin: 0, xMax: 1, yMin: 0, yMax: 1, depth: 0.55, scale: 0.85, color: '#fff4d6', seed: base.seed + 71 }]
+      : base.instances;
+
+  const resolvedWaterLevel =
+    isArtworkMode
+      ? undefined
+      : typeof raw.waterLevel === 'number' && raw.waterLevel > 0
+        ? clamp(raw.waterLevel, 0.05, 0.45)
+        : base.waterLevel;
 
   return {
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().slice(0, 60) : base.title,
     seed: typeof raw.seed === 'number' && Number.isFinite(raw.seed) ? Math.round(raw.seed) : base.seed,
+    mode: isArtworkMode ? 'artwork' : 'landscape',
     mood: validMood,
-    skyTop: typeof raw.skyTop === 'string' ? raw.skyTop : md.skyTop,
-    skyHorizon: typeof raw.skyHorizon === 'string' ? raw.skyHorizon : md.skyHorizon,
+    skyTop: typeof raw.skyTop === 'string' ? raw.skyTop : isArtworkMode ? '#1b2b44' : md.skyTop,
+    skyHorizon: typeof raw.skyHorizon === 'string' ? raw.skyHorizon : isArtworkMode ? '#334d70' : md.skyHorizon,
     groundColor: typeof raw.groundColor === 'string' ? raw.groundColor : base.groundColor,
-    waterLevel: typeof raw.waterLevel === 'number' && raw.waterLevel > 0 ? clamp(raw.waterLevel, 0.05, 0.45) : base.waterLevel,
+    waterLevel: resolvedWaterLevel,
     sun: {
-      x: num(sunObj.x, md.sun.x, 0.04, 0.96),
-      y: num(sunObj.y, md.sun.y, 0.25, 0.96),
-      elevation: num(sunObj.elevation, md.sun.elevation, 0.16, 1.25),
+      x: num(sunObj.x, isArtworkMode ? 0.28 : md.sun.x, 0.04, 0.96),
+      y: num(sunObj.y, isArtworkMode ? 0.82 : md.sun.y, 0.1, 0.96),
+      elevation: num(sunObj.elevation, isArtworkMode ? 0.68 : md.sun.elevation, 0.16, 1.25),
       color: typeof sunObj.color === 'string' ? sunObj.color : md.sun.color,
-      shadowStrength: num(sunObj.shadowStrength, md.sun.shadowStrength, 0, 0.72),
-      visible: typeof sunObj.visible === 'boolean' ? sunObj.visible : md.sun.visible,
-      godRays: typeof sunObj.godRays === 'boolean' ? sunObj.godRays : md.sun.godRays,
+      shadowStrength: num(sunObj.shadowStrength, isArtworkMode ? 0.34 : md.sun.shadowStrength, 0, 0.72),
+      visible: typeof sunObj.visible === 'boolean' ? sunObj.visible : isArtworkMode ? false : md.sun.visible,
+      godRays: typeof sunObj.godRays === 'boolean' ? sunObj.godRays : isArtworkMode ? false : md.sun.godRays,
     },
     fog: {
-      density: num(fogObj.density, md.fogDensity, 0, 1.4),
-      color: typeof fogObj.color === 'string' ? fogObj.color : md.fogColor,
-      ribbons: Math.round(num(fogObj.ribbons, base.fog.ribbons, 0, 4)),
+      density: num(fogObj.density, isArtworkMode ? 0.26 : md.fogDensity, 0, 1.4),
+      color: typeof fogObj.color === 'string' ? fogObj.color : isArtworkMode ? '#cbd5e1' : md.fogColor,
+      ribbons: Math.round(num(fogObj.ribbons, isArtworkMode ? 0 : base.fog.ribbons, 0, 4)),
     },
     grade: {
       mood: validMood,
       contrast: num(gradeObj.contrast, md.grade.contrast, 0.85, 1.35),
       saturation: num(gradeObj.saturation, md.grade.saturation, 0.6, 1.35),
-      warmth: num(gradeObj.warmth, md.grade.warmth, -0.25, 0.35),
-      vignette: num(gradeObj.vignette, md.grade.vignette, 0, 0.65),
-      bloom: num(gradeObj.bloom, md.grade.bloom, 0, 0.65),
-      grain: num(gradeObj.grain, md.grade.grain, 0, 0.07),
+      warmth: num(gradeObj.warmth, isArtworkMode ? 0.06 : md.grade.warmth, -0.25, 0.35),
+      vignette: num(gradeObj.vignette, isArtworkMode ? 0.26 : md.grade.vignette, 0, 0.65),
+      bloom: num(gradeObj.bloom, isArtworkMode ? 0.18 : md.grade.bloom, 0, 0.65),
+      grain: num(gradeObj.grain, isArtworkMode ? 0.018 : md.grade.grain, 0, 0.07),
     },
-    weathering: num(raw.weathering, base.weathering, 0, 1),
-    normalStrength: num(raw.normalStrength, base.normalStrength, 0, 2.2),
+    weathering: num(raw.weathering, isArtworkMode ? 0.22 : base.weathering, 0, 1),
+    normalStrength: num(raw.normalStrength, isArtworkMode ? 0.65 : base.normalStrength, 0, 2.2),
     ridges,
     elements,
+    shapes,
     instances,
     showPipelineBadge: raw.showPipelineBadge !== false,
   };
@@ -1653,7 +1863,315 @@ function renderElement(
 const sceneRenderCache = new Map<string, HTMLCanvasElement>();
 
 function buildSceneCacheKey(scene: ProceduralSceneSpec, W: number, H: number, progressBucket: number): string {
-  return `${scene.seed}|${scene.title}|${scene.mood}|${Math.round(W / 8)}x${Math.round(H / 8)}|p${progressBucket}`;
+  return `${scene.seed}|${scene.mode || 'landscape'}|${scene.shapes?.length || 0}|${scene.elements.length}|${scene.title}|${scene.mood}|${Math.round(W / 8)}x${Math.round(H / 8)}|p${progressBucket}`;
+}
+
+/**
+ * Renders arbitrary user-requested artwork / portrait / character / object shapes
+ * using intuitive top-down coordinates (x: 0 left..1 right, y: 0 top..1 bottom)
+ * through all 8 mathematical CGI layers (zero forced mountains, grass, or water!).
+ */
+function traceArtworkShapePath(
+  ctx: CanvasRenderingContext2D,
+  sh: ProceduralShapeSpec,
+  W: number,
+  H: number
+): boolean {
+  const minDim = Math.min(W, H);
+  ctx.beginPath();
+  if (sh.kind === 'circle') {
+    const cx = (sh.x ?? 0.5) * W;
+    const cy = (sh.y ?? 0.5) * H;
+    const rad = Math.max(2, (sh.r ?? sh.rx ?? 0.12) * minDim);
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    return true;
+  }
+  if (sh.kind === 'ellipse') {
+    const cx = (sh.x ?? 0.5) * W;
+    const cy = (sh.y ?? 0.5) * H;
+    const rx = Math.max(2, (sh.rx ?? (sh.w ?? 0.2) * 0.5) * W);
+    const ry = Math.max(2, (sh.ry ?? (sh.h ?? 0.2) * 0.5) * H);
+    ctx.ellipse(cx, cy, rx, ry, ((sh.rotation ?? 0) * Math.PI) / 180, 0, Math.PI * 2);
+    return true;
+  }
+  if (sh.kind === 'arc') {
+    const cx = (sh.x ?? 0.5) * W;
+    const cy = (sh.y ?? 0.5) * H;
+    const rad = Math.max(2, (sh.r ?? sh.rx ?? 0.1) * minDim);
+    const sA = ((sh.startAngle ?? 0) * Math.PI) / 180;
+    const eA = ((sh.endAngle ?? 180) * Math.PI) / 180;
+    ctx.arc(cx, cy, rad, sA, eA);
+    return true;
+  }
+  if (sh.kind === 'rect' || sh.kind === 'round_rect') {
+    const rx = (sh.x ?? 0.25) * W;
+    const ry = (sh.y ?? 0.25) * H;
+    const rw = Math.max(2, (sh.w ?? 0.2) * W);
+    const rh = Math.max(2, (sh.h ?? 0.2) * H);
+    const rad = sh.kind === 'round_rect' ? Math.max(0, (sh.radius ?? 0.03) * minDim) : 0;
+    if (rad > 0 && typeof ctx.roundRect === 'function') {
+      ctx.roundRect(rx, ry, rw, rh, rad);
+    } else {
+      ctx.rect(rx, ry, rw, rh);
+    }
+    return true;
+  }
+  if (sh.kind === 'line') {
+    if (Array.isArray(sh.points) && sh.points.length >= 2) {
+      ctx.moveTo(sh.points[0].x * W, sh.points[0].y * H);
+      for (let i = 1; i < sh.points.length; i++) {
+        ctx.lineTo(sh.points[i].x * W, sh.points[i].y * H);
+      }
+      return true;
+    }
+    const x1 = (sh.x ?? 0.2) * W;
+    const y1 = (sh.y ?? 0.5) * H;
+    const x2 = x1 + (sh.w ?? 0.3) * W;
+    const y2 = y1 + (sh.h ?? 0) * H;
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    return true;
+  }
+  if (Array.isArray(sh.points) && sh.points.length >= 2) {
+    const pts = sh.points.map((p) => ({ x: p.x * W, y: p.y * H }));
+    ctx.moveTo(pts[0].x, pts[0].y);
+    if (sh.smooth && pts.length >= 3) {
+      if (sh.kind === 'polygon') {
+        const last = pts[pts.length - 1];
+        ctx.moveTo((last.x + pts[0].x) / 2, (last.y + pts[0].y) / 2);
+        for (let i = 0; i < pts.length; i++) {
+          const next = pts[(i + 1) % pts.length];
+          const mx = (pts[i].x + next.x) / 2;
+          const my = (pts[i].y + next.y) / 2;
+          ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+        }
+        ctx.closePath();
+      } else {
+        for (let i = 1; i < pts.length - 1; i++) {
+          const mx = (pts[i].x + pts[i + 1].x) / 2;
+          const my = (pts[i].y + pts[i + 1].y) / 2;
+          ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+        }
+        const tail = pts[pts.length - 1];
+        ctx.lineTo(tail.x, tail.y);
+      }
+    } else {
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      if (sh.kind === 'polygon') ctx.closePath();
+    }
+    return true;
+  }
+  return false;
+}
+
+function renderArtworkShapes8Layers(
+  ctx: CanvasRenderingContext2D,
+  scene: ProceduralSceneSpec,
+  W: number,
+  H: number,
+  sunVec: { x: number; y: number; z: number },
+  fogRgb: RGB,
+  stages: {
+    geometry: number;
+    texture: number;
+    weathering: number;
+    instancing: number;
+    shadow: number;
+    fog: number;
+    grade: number;
+  }
+): void {
+  const effFogDensity = scene.fog.density * stages.fog;
+  const sunX = scene.sun.x * W;
+  const sunY = (1 - scene.sun.y) * H;
+  const shadowDx = (0.5 - scene.sun.x) * 18 * (0.45 + 0.55 * (1 - Math.sin(scene.sun.elevation)));
+  const shadowDy = Math.max(2, (1 - (1 - scene.sun.y)) * 12);
+
+  // Layer 1: Studio / atmospheric backdrop gradient + soft key-light glow
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, scene.skyTop);
+  bg.addColorStop(1, scene.skyHorizon);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const keyHalo = ctx.createRadialGradient(sunX, sunY, 8, W * 0.5, H * 0.45, Math.max(W, H) * 0.72);
+  keyHalo.addColorStop(0, rgbCss(parseHexColor(scene.sun.color), 0.24));
+  keyHalo.addColorStop(0.55, rgbCss(parseHexColor(scene.sun.color), 0.06));
+  keyHalo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = keyHalo;
+  ctx.fillRect(0, 0, W, H);
+
+  // Layer 6 (background instancing): subtle bokeh / stars / particles (never grass!)
+  if (stages.instancing > 0.05) {
+    for (const group of scene.instances) {
+      const irng = mulberry32(group.seed ?? scene.seed + 19);
+      const count = Math.round(group.count * stages.instancing);
+      if (group.kind === 'stars') {
+        for (let i = 0; i < count; i++) {
+          const sx = lerp(group.xMin ?? 0, group.xMax ?? 1, irng()) * W;
+          const sy = lerp(group.yMin ?? 0, group.yMax ?? 0.65, irng()) * H;
+          const sr = (0.7 + irng() * 1.8) * (group.scale ?? 1);
+          ctx.fillStyle = `rgba(255, 250, 232, ${(0.25 + irng() * 0.65).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (group.kind === 'particles') {
+        const pCol = parseHexColor(group.color || scene.sun.color);
+        for (let i = 0; i < count; i++) {
+          const px = lerp(group.xMin ?? 0, group.xMax ?? 1, irng()) * W;
+          const py = lerp(group.yMin ?? 0, group.yMax ?? 1, irng()) * H;
+          const pr = (1.8 + irng() * 5.2) * (group.scale ?? 1);
+          ctx.fillStyle = rgbCss(pCol, 0.08 + irng() * 0.14);
+          ctx.beginPath();
+          ctx.arc(px, py, pr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (group.kind === 'clouds') {
+        for (let i = 0; i < count; i++) {
+          const cx = lerp(group.xMin ?? 0.05, group.xMax ?? 0.95, irng()) * W;
+          const cy = lerp(group.yMin ?? 0.06, group.yMax ?? 0.36, irng()) * H;
+          const cw = W * (0.1 + irng() * 0.12) * (group.scale ?? 1);
+          const ch = cw * 0.28;
+          ctx.fillStyle = rgbCss(fogRgb, 0.24 + irng() * 0.2);
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, cw, ch, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (group.kind === 'birds') {
+        ctx.strokeStyle = rgbCss(blendWithFog('#1c2430', fogRgb, group.depth ?? 0.4, effFogDensity), 0.72);
+        for (let i = 0; i < count; i++) {
+          const bx = lerp(group.xMin ?? 0.08, group.xMax ?? 0.92, irng()) * W;
+          const by = lerp(group.yMin ?? 0.08, group.yMax ?? 0.35, irng()) * H;
+          const bs = (4 + irng() * 5) * (group.scale ?? 1);
+          ctx.lineWidth = Math.max(1, bs * 0.16);
+          ctx.beginPath();
+          ctx.moveTo(bx - bs, by + bs * 0.15);
+          ctx.quadraticCurveTo(bx - bs * 0.35, by - bs * 0.45, bx, by);
+          ctx.quadraticCurveTo(bx + bs * 0.35, by - bs * 0.45, bx + bs, by + bs * 0.15);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  // Layers 1-5 & 7: Ordered declarative shapes with shadow mapping, procedural textures, Sobel normal lighting, subtle weathering & depth fog
+  const shapes = scene.shapes || [];
+  const revealCount = Math.max(1, Math.ceil(shapes.length * stages.geometry));
+  for (let i = 0; i < Math.min(shapes.length, revealCount); i++) {
+    const sh = shapes[i];
+    const isStrokeOnly =
+      sh.kind === 'line' || sh.kind === 'arc' || sh.fill === false || (sh.kind === 'curve' && !sh.color);
+    const mat: ProceduralMaterialKind = sh.material || 'flat';
+    const baseColor = sh.color || '#cbd5e1';
+    const depth = clamp(sh.depth ?? 0.1, 0, 1);
+    const wAmt = (sh.weathering ?? scene.weathering) * stages.weathering;
+    const nStr = (sh.normalStrength ?? scene.normalStrength) * stages.texture;
+    const alpha = clamp(sh.opacity ?? 1, 0.04, 1);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Layer 2: Directional drop shadow from key light
+    if (!isStrokeOnly && sh.shadow !== false && stages.shadow > 0.08 && depth < 0.72) {
+      ctx.shadowColor = `rgba(10, 14, 24, ${(scene.sun.shadowStrength * 0.58 * stages.shadow).toFixed(3)})`;
+      ctx.shadowBlur = Math.max(2, (6 + (1 - depth) * 10) * stages.shadow);
+      ctx.shadowOffsetX = shadowDx * stages.shadow;
+      ctx.shadowOffsetY = shadowDy * stages.shadow;
+    }
+
+    const needRotate =
+      typeof sh.rotation === 'number' &&
+      Math.abs(sh.rotation) > 0.2 &&
+      sh.kind !== 'ellipse';
+    if (needRotate) {
+      const cx = (sh.x ?? 0.5) * W + ((sh.w ?? 0) * W) * (sh.kind === 'rect' || sh.kind === 'round_rect' ? 0.5 : 0);
+      const cy = (sh.y ?? 0.5) * H + ((sh.h ?? 0) * H) * (sh.kind === 'rect' || sh.kind === 'round_rect' ? 0.5 : 0);
+      ctx.translate(cx, cy);
+      ctx.rotate((sh.rotation! * Math.PI) / 180);
+      ctx.translate(-cx, -cy);
+    }
+
+    const traced = traceArtworkShapePath(ctx, sh, W, H);
+    if (!traced) {
+      ctx.restore();
+      continue;
+    }
+
+    if (!isStrokeOnly) {
+      if (stages.texture > 0.08 && mat !== 'flat') {
+        fillWithMaterial(
+          ctx,
+          mat,
+          baseColor,
+          sunVec,
+          scene.sun.color,
+          wAmt,
+          nStr,
+          scene.seed + i * 29,
+          fogRgb,
+          depth * 0.6,
+          effFogDensity,
+          0.95
+        );
+      } else {
+        ctx.fillStyle = rgbCss(blendWithFog(baseColor, fogRgb, depth * 0.6, effFogDensity));
+        ctx.fill();
+      }
+
+      // Layer 4: Subtle sculpted directional shading overlay so portraits/objects have crisp 3D volume
+      if (stages.texture > 0.14 && depth < 0.78) {
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.save();
+        ctx.clip();
+        const shadeGrad = ctx.createLinearGradient(
+          sunX > W * 0.5 ? W : 0,
+          0,
+          sunX > W * 0.5 ? 0 : W,
+          H
+        );
+        shadeGrad.addColorStop(0, rgbCss(parseHexColor(scene.sun.color), 0.12 * stages.texture));
+        shadeGrad.addColorStop(0.5, 'rgba(0,0,0,0)');
+        shadeGrad.addColorStop(1, `rgba(12, 16, 28, ${(0.18 * stages.texture).toFixed(3)})`);
+        ctx.fillStyle = shadeGrad;
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+    }
+
+    if (sh.strokeColor || isStrokeOnly) {
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.strokeStyle = rgbCss(
+        blendWithFog(sh.strokeColor || baseColor, fogRgb, depth * 0.5, effFogDensity)
+      );
+      ctx.lineWidth = Math.max(0.8, (sh.strokeWidth ?? 1.8) * (W / 420));
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
+
+    if (sh.label && stages.geometry > 0.75) {
+      const lx = (sh.x ?? (sh.points?.[0]?.x ?? 0.5)) * W;
+      const ly = (sh.y ?? (sh.points?.[0]?.y ?? 0.92)) * H;
+      ctx.shadowColor = 'rgba(0,0,0,0.45)';
+      ctx.shadowBlur = 4;
+      ctx.fillStyle = sh.strokeColor || '#f8fafc';
+      ctx.font = `700 ${Math.max(10, Math.round(W * 0.028))}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(sh.label, lx, ly);
+    }
+
+    ctx.restore();
+  }
 }
 
 export function getProceduralPipelineStageLabel(progress: number): string {
@@ -1710,6 +2228,12 @@ export function renderProceduralSceneToCanvas(
         z: 0.72 + Math.sin(scene.sun.elevation) * 0.45,
       };
       const effFogDensity = scene.fog.density * stages.fog;
+      const sunX = scene.sun.x * W;
+      const sunY = (1 - scene.sun.y) * H;
+
+      if (scene.mode === 'artwork' || (Array.isArray(scene.shapes) && scene.shapes.length > 0 && scene.ridges.length === 0)) {
+        renderArtworkShapes8Layers(ctx, scene, W, H, sunVec, fogRgb, stages);
+      } else {
 
       // === LAYER 1: Sky gradient, procedural stars/clouds & Sun disc ===
       const skyGrad = ctx.createLinearGradient(0, 0, 0, H * 0.85);
@@ -1735,8 +2259,6 @@ export function renderProceduralSceneToCanvas(
       }
 
       // Sun / moon glow + disc
-      const sunX = scene.sun.x * W;
-      const sunY = (1 - scene.sun.y) * H;
       if (scene.sun.visible) {
         const halo = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, Math.max(W, H) * 0.34);
         halo.addColorStop(0, scene.sun.color);
@@ -2020,6 +2542,8 @@ export function renderProceduralSceneToCanvas(
           }
         }
       }
+
+      } // end landscape vs artwork branch
 
       // === LAYER 8: God-rays, Sun Bloom, Filmic LUT Color Grading, Vignette & Grain ===
       if (stages.grade > 0.05) {

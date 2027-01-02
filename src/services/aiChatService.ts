@@ -3149,64 +3149,71 @@ ${appMenuGuideSection}`;
     if (isCreativeDrawRequest) {
       const reservedHist =
         historySection.length > 1600 ? `\n...${historySection.slice(-1595)}` : historySection;
+      const isLandscapeReq =
+        /\b(joglo|rumah|pendopo|gunung|bukit|pemandangan|lanskap|landscape|desa|sawah|pohon|hutan|pinus|kelapa|pantai|laut|ombak|danau|sungai|air\s*terjun|kota|gedung|menara|kastil|istana|candi|pura|masjid|gereja|pagoda|jembatan|perahu|kapal|taman|kebun|kafe|warung|kincir|mercusuar|piramida|gurun|salju|kutub|igloo|tugu|monas)\b/i.test(
+          userMessage
+        );
 
-      return `TUGAS GAMBAR PROSEDURAL 8-LAPISAN LANGSUNG DI KANVAS CHART (${symCode} ${tfLabel}):
+      if (isLandscapeReq) {
+        return `TUGAS GAMBAR PEMANDANGAN/ARSITEKTUR PROSEDURAL 8-LAPISAN (${symCode} ${tfLabel}):
 Permintaan ${traderCallName}: "${userMessage}"${reservedHist}
 
-ATURAN WAJIB (DILARANG MENOLAK!):
-- Permintaan ini TIDAK berkaitan dengan chart trading, maka WAJIB render sebagai karya seni prosedural 8-lapisan menggunakan tool "procedural_scene"!
-- DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual".
-- DILARANG mengganti gambar dengan kotak/segitiga datar sederhana atau ASCII art teks!
-- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia yang menyebut 8 lapisan prosedural yang sedang disusun, lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.
-
-8 LAPISAN CGI PROSEDURAL YANG WAJIB DIISI (100% dihitung dari kode, nol foto):
-1. Procedural geometry ("ridges" & "elements"): bentuk disusun dari kode (gunung/bukit fBm, joglo, rumah, candi, pagoda, jembatan, perahu, menara kota, pohon, dll.)
-2. Shadow mapping ("sun": { azimuth, elevation, intensity, color }): bayangan jatuh dari arah matahari & ambient occlusion
-3. Procedural texture ("material" pada tiap ridge/element): motif dihitung dari kode (wood, terracotta, stone, brick, plaster, grass, water, bark, rock, foliage, sand, snow, metal, gold)
-4. Normal mapping ("normalStrength": 0.4..1.4): pantulan cahaya & kedalaman permukaan diakalin dari heightmap Sobel
-5. Weathering ("weathering": 0..1): lumut, noda lembap, garis hujan, warna belang alami
-6. Instancing ("instances"): satu bentuk, ratusan/ribuan salinan (grass, roof_tile, tree, pine, palm, bush, flower, rock, cloud, bird, star, particle)
-7. Atmospheric fog ("fog": { density, color, height }): makin jauh makin pudar + kabut berlapis
-8. Color grading ("grade": { contrast, saturation, exposure, warmth, vignette, grain, bloom }): warna ala kamera filmis
-
-FORMAT WAJIB JSON (sesuaikan title, mood, ridges, elements, instances, sun, fog, grade persis dengan permintaan pengguna!):
-- mood valid: "golden_hour" | "daylight" | "misty_morning" | "sunset" | "night" | "vintage_film"
-- element kind valid: "joglo" | "house" | "temple" | "pagoda" | "tower" | "bridge" | "boat" | "tree" | "pine" | "palm" | "rock" | "bush" | "sun_orb" | "moon_orb" | "arch" | "wall"
-- koordinat x, y, w, h dinormalisasi 0..1 (x=0 kiri, x=1 kanan, y=0 atas, y=1 bawah; tanah biasanya y≈0.68..0.82).
+ATURAN WAJIB:
+- LANGSUNG gambar permintaan di atas memakai tool "procedural_scene" dengan "mode":"landscape"!
+- DILARANG menolak. Tulis 1-2 kalimat pengantar ramah Bahasa Indonesia lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.
+- PENTING KOORDINAT MODE LANDSCAPE: x=0 kiri..1 kanan, **y=0 BAWAH (tanah)..1 ATAS (langit)**!
+- "ridges": gunung/bukit fBm (height: 0.35..0.75, amp: 0.08..0.22, depth: 0.2..0.9, material: rock|grass|sand|snow)
+- "elements" kind valid: joglo | house | temple | pagoda | tower | bridge | boat | tree | pine | palm | arch | rect | circle | ellipse | polygon
+- "instances" kind valid: clouds (yMin:0.68..yMax:0.9), stars (yMin:0.55..0.98), birds (yMin:0.6..0.88), pines/trees/palms (yMin:0.18..0.34), grass (yMin:0.0..0.22), flowers, rocks, bushes, particles
+- 8 lapisan aktif otomatis: Procedural geometry, Shadow mapping (sun), Procedural texture, Normal mapping, Weathering, Instancing, Atmospheric fog, Color grading.
 
 CONTOH STRUKTUR:
+\`\`\`chart-draw
+[{"tool":"procedural_scene","scene":{"mode":"landscape","title":"Judul","mood":"golden_hour","skyTop":"#4c79a9","skyHorizon":"#f4c890","weathering":0.55,"normalStrength":0.95,"sun":{"x":0.78,"y":0.68,"elevation":0.42,"color":"#ffe0a1","shadowStrength":0.5,"visible":true,"godRays":true},"fog":{"density":0.7,"color":"#ecd0aa","ribbons":2},"grade":{"contrast":1.12,"saturation":1.1,"warmth":0.12,"vignette":0.28,"bloom":0.35,"grain":0.02},"ridges":[{"height":0.62,"amp":0.18,"freq":2.6,"depth":0.85,"material":"rock","ridgeStyle":"mountain"},{"height":0.4,"amp":0.1,"freq":3.2,"depth":0.48,"material":"grass"}],"elements":[{"kind":"joglo","x":0.5,"y":0.2,"w":0.38,"h":0.26,"depth":0.22,"material":"wood","secondaryMaterial":"terracotta"}],"instances":[{"kind":"clouds","count":8,"yMin":0.72,"yMax":0.9,"depth":0.88},{"kind":"pines","count":18,"yMin":0.22,"yMax":0.32,"depth":0.45},{"kind":"grass","count":900,"yMin":0,"yMax":0.2,"depth":0.1}]}}]
+\`\`\``;
+      }
+
+      return `TUGAS GAMBAR ILUSTRASI / POTRET PROSEDURAL 8-LAPISAN (${symCode} ${tfLabel}):
+Permintaan ${traderCallName}: "${userMessage}"${reservedHist}
+
+ATURAN WAJIB (DILARANG MENOLAK & DILARANG MENGGANTI DENGAN PEMANDANGAN!):
+- Permintaan ini BUKAN pemandangan gunung/rumah/rumput! Wajib gambar PERSIS objek/tokoh yang diminta: "${userMessage}"!
+- Gunakan tool "procedural_scene" dengan **"mode":"artwork"** dan array **"shapes"** (BUKAN "ridges", BUKAN "elements", BUKAN "grass", BUKAN "waterLevel"!).
+- Susun minimal 18-45 bentuk detail (lapisan belakang → badan/baju/latar → kepala/wajah → rambut/topi → alis/mata/hidung/mulut/detail → highlight/aksesoris) agar subjek LANGSUNG dikenali!
+- PENTING KOORDINAT MODE ARTWORK: **x=0 KIRI..1 KANAN, y=0 ATAS..1 BAWAH**!
+- 8 lapisan CGI otomatis bekerja di atas bentukmu: Procedural geometry (bentuk dari kode), Shadow mapping (bayangan arah cahaya), Procedural texture (skin/hair/fabric/silk/glass/metal/gold/wood/stone/flat), Normal mapping (pencahayaan & volume 3D), Weathering (variasi warna/serat halus), Instancing (partikel/bintang bokeh latar), Atmospheric fog (kedalaman latar), Color grading (LUT warna kamera filmis).
+
+JENIS SHAPE VALID pada "shapes":
+- "polygon": {"kind":"polygon","points":[{"x":0.3,"y":0.2},...],"smooth":true,"color":"#f2b98f","material":"skin","shadow":true,"depth":0.1}
+- "ellipse": {"kind":"ellipse","x":0.5,"y":0.42,"rx":0.15,"ry":0.19,"color":"#f2b98f","material":"skin"}
+- "circle": {"kind":"circle","x":0.44,"y":0.4,"r":0.02,"color":"#1e293b","material":"glass"}
+- "rect" / "round_rect": {"kind":"round_rect","x":0.25,"y":0.6,"w":0.5,"h":0.35,"radius":0.04,"color":"#1e293b","material":"fabric"}
+- "curve" / "line": {"kind":"curve","points":[{"x":0.42,"y":0.5},...],"smooth":true,"strokeColor":"#7c2d12","strokeWidth":2.2,"fill":false}
+- "material" valid: skin | hair | fabric | silk | glass | metal | gold | wood | stone | brick | terracotta | plaster | flat
+
+Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`:
 \`\`\`chart-draw
 [
   {
     "tool": "procedural_scene",
     "scene": {
-      "title": "Judul Karya Sesuai Permintaan",
-      "mood": "golden_hour",
-      "waterLevel": 0.8,
-      "weathering": 0.55,
-      "normalStrength": 0.95,
-      "sun": { "azimuth": -0.58, "elevation": 0.42, "intensity": 1.0, "color": "#ffd591" },
-      "fog": { "density": 0.42, "color": "#f6dfc2", "height": 0.52 },
-      "grade": { "contrast": 1.12, "saturation": 1.08, "exposure": 1.04, "warmth": 0.14, "vignette": 0.34, "grain": 0.08, "bloom": 0.38 },
-      "ridges": [
-        { "baseY": 0.46, "amplitude": 0.16, "frequency": 2.4, "depth": 0.88, "material": "rock", "tint": "#64748b", "roughness": 0.9 },
-        { "baseY": 0.58, "amplitude": 0.11, "frequency": 3.1, "depth": 0.56, "material": "grass", "tint": "#4d7c0f", "roughness": 0.85 },
-        { "baseY": 0.72, "amplitude": 0.05, "frequency": 2.2, "depth": 0.22, "material": "grass", "tint": "#3f6212", "roughness": 0.88 }
-      ],
-      "elements": [
-        { "kind": "joglo", "x": 0.5, "y": 0.72, "w": 0.34, "h": 0.25, "depth": 0.32, "material": "wood", "secondaryMaterial": "terracotta", "weathering": 0.58 }
-      ],
-      "instances": [
-        { "kind": "cloud", "count": 9, "yMin": 0.1, "yMax": 0.3, "scaleMin": 0.7, "scaleMax": 1.4, "depth": 0.9 },
-        { "kind": "pine", "count": 26, "yMin": 0.56, "yMax": 0.68, "scaleMin": 0.55, "scaleMax": 1.15, "depth": 0.55 },
-        { "kind": "grass", "count": 1200, "yMin": 0.71, "yMax": 0.96, "scaleMin": 0.6, "scaleMax": 1.35, "depth": 0.15 },
-        { "kind": "bird", "count": 8, "yMin": 0.14, "yMax": 0.36, "scaleMin": 0.6, "scaleMax": 1.1, "depth": 0.78 }
-      ]
+      "mode": "artwork",
+      "title": "Judul Sesuai Permintaan",
+      "mood": "daylight",
+      "skyTop": "#1e3a5f",
+      "skyHorizon": "#334155",
+      "normalStrength": 0.72,
+      "weathering": 0.22,
+      "sun": { "x": 0.26, "y": 0.82, "elevation": 0.68, "color": "#fff3d6", "shadowStrength": 0.34, "visible": false, "godRays": false },
+      "fog": { "density": 0.22, "color": "#cbd5e1", "ribbons": 0 },
+      "grade": { "contrast": 1.1, "saturation": 1.12, "warmth": 0.06, "vignette": 0.26, "bloom": 0.16, "grain": 0.018 },
+      "shapes": [ ...susun bentuk detail persis menggambarkan "${userMessage}"... ],
+      "instances": [ { "kind": "particles", "count": 40, "xMin": 0, "xMax": 1, "yMin": 0, "yMax": 1, "depth": 0.7, "color": "#fde68a" } ]
     }
   }
 ]
 \`\`\`
-Sesuaikan seluruh objek, warna, pencahayaan, kabut, pelapukan, dan jumlah salinan agar hasilnya sangat realistis, atmosferik, dan persis menggambarkan "${userMessage}"!`;
+Pastikan proporsi anatomi/bentuk, warna khas, dan ciri ikonik "${userMessage}" tergambar akurat & langsung mudah dikenali!`;
     }
 
     // Fast-path 2: General / trading code generation without refusal or bloated market context
