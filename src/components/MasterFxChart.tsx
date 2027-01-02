@@ -120,6 +120,7 @@ import {
   AiDrawingAnimationState,
   AiSparkParticle,
   buildAiCameraPlan,
+  buildAiInterpolatedStroke,
   createAiDrawingAnimationState,
   evaluateAiCameraFrame,
   getAiAnimSandboxShapeProgress,
@@ -359,8 +360,8 @@ interface MasterFxChartProps {
     openSettingsById?: (id: string) => void;
     selectById?: (id: string | null) => void;
     duplicateById?: (id: string) => void;
-    replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean; onAnimationComplete?: () => void }) => void;
-    applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string; onAnimationComplete?: () => void }) => void;
+    replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean; isFinalStroke?: boolean; onAnimationComplete?: () => void }) => void;
+    applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string; isFinalStroke?: boolean; onAnimationComplete?: () => void }) => void;
     clearAiPlanStrokes?: (targetSymbolId: string) => void;
     replayAiDrawAnimation?: (targetSymbolId?: string) => void;
     recordSmcHistory?: (
@@ -10111,46 +10112,71 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             const progress = getAiAnimStrokeProgress(activeAiAnim, stroke.id, aiNowMs);
             if (progress <= 0.002) return;
             if (progress < 0.998) {
-              const rawP0 = stroke.points[0] ? resolveStrokePointScreen(stroke.points[0], series) : null;
-              const rawP1 =
-                stroke.points.length > 1
-                  ? resolveStrokePointScreen(stroke.points[stroke.points.length - 1], series)
-                  : null;
-              const projPair =
-                rawP0 && rawP1
-                  ? applyAiForwardProjectionToPoints(stroke, [rawP0, rawP1], chart)
-                  : null;
-              const p0 = projPair ? projPair[0] : rawP0;
-              const p1 = projPair ? projPair[1] : rawP1;
-              ctx.beginPath();
-              if (stroke.toolId === 'horizontal') {
-                ctx.rect(0, 0, Math.max(24, chartDrawWidth * progress), height);
-              } else if (stroke.toolId === 'horizontal_ray' && p0 && Number.isFinite(p0.x)) {
-                const startX = Math.max(0, p0.x);
-                const revealW = Math.max(2, (chartDrawWidth - startX) * progress);
-                ctx.rect(startX - 4, 0, revealW + 8, height);
-              } else if (
-                stroke.toolId &&
-                singlePointAnnotationIds.has(stroke.toolId)
+              // For forward-projected AI boxes, interpolate right edge smoothly to final projected bar so zero pop occurs at 100%
+              let strokeForInterp = stroke;
+              if (
+                isAiForwardProjectedBox(stroke) &&
+                stroke.points.length === 2
               ) {
-                ctx.rect(0, 0, chartDrawWidth, height);
-                ctx.globalAlpha = Math.max(0.15, progress);
-              } else if (p0 && p1 && Number.isFinite(p0.x) && Number.isFinite(p1.x)) {
-                let minX = Math.min(p0.x, p1.x);
-                let maxX = Math.max(p0.x, p1.x);
-                if (stroke.extendLeft) minX = Math.min(minX, 0);
-                if (stroke.extendRight) maxX = Math.max(maxX, chartDrawWidth);
-                const spanW = Math.max(40, maxX - minX);
-                const revealRight = p0.x <= p1.x ? minX + spanW * progress : maxX;
-                const revealLeft = p0.x <= p1.x ? minX - 18 : maxX - spanW * progress - 18;
-                ctx.rect(revealLeft, 0, Math.max(6, revealRight - revealLeft + 24), height);
-              } else {
-                ctx.rect(0, 0, chartDrawWidth, height);
-                ctx.globalAlpha = Math.max(0.15, progress);
+                const activeCandles =
+                  sanitizedCandlesRef.current.length > 0
+                    ? sanitizedCandlesRef.current
+                    : candlesRef.current;
+                const gran = granularityRef.current > 0 ? granularityRef.current : 60;
+                const barsForward =
+                  typeof stroke.extendBarsForward === 'number' && stroke.extendBarsForward > 0
+                    ? stroke.extendBarsForward
+                    : 10;
+                const lastCandle = activeCandles[activeCandles.length - 1];
+                if (lastCandle) {
+                  const targetProjTime = lastCandle.time + barsForward * gran;
+                  const p0 = stroke.points[0];
+                  const p1 = stroke.points[1];
+                  const rightIdx =
+                    (typeof p1.time === 'number' ? p1.time : 0) >=
+                    (typeof p0.time === 'number' ? p0.time : 0)
+                      ? 1
+                      : 0;
+                  const existingRightTime = stroke.points[rightIdx].time;
+                  if (typeof existingRightTime === 'number' && targetProjTime > existingRightTime) {
+                    const nextPts = stroke.points.map((pt, idx) =>
+                      idx === rightIdx ? { ...pt, time: targetProjTime } : pt
+                    );
+                    strokeForInterp = {
+                      ...stroke,
+                      points: nextPts,
+                      aiManuallyBounded: true,
+                    };
+                  }
+                }
               }
-              ctx.clip();
-              ctx.globalAlpha = Math.max(0.28, Math.min(1, 0.35 + progress * 0.65));
-              drawPenStroke(ctx, stroke, chart, series, affine, metrics.dpr);
+
+              const animStroke = buildAiInterpolatedStroke(strokeForInterp, progress);
+              if (!animStroke) return;
+
+              if (stroke.toolId === 'horizontal' || stroke.toolId === 'horizontal_ray' || stroke.toolId === 'vertical') {
+                const rawP0 = stroke.points[0] ? resolveStrokePointScreen(stroke.points[0], series) : null;
+                ctx.beginPath();
+                if (stroke.toolId === 'horizontal') {
+                  const originX = rawP0 && Number.isFinite(rawP0.x) ? Math.max(0, Math.min(chartDrawWidth, rawP0.x)) : 0;
+                  const lineProgress = Math.min(1, progress / 0.72);
+                  const leftReveal = originX * (1 - lineProgress);
+                  const rightReveal = originX + (chartDrawWidth - originX) * lineProgress;
+                  ctx.rect(leftReveal - 4, 0, Math.max(8, rightReveal - leftReveal + 8), height);
+                } else if (stroke.toolId === 'horizontal_ray' && rawP0 && Number.isFinite(rawP0.x)) {
+                  const startX = Math.max(0, rawP0.x);
+                  const lineProgress = Math.min(1, progress / 0.72);
+                  const revealW = Math.max(2, (chartDrawWidth - startX) * lineProgress);
+                  ctx.rect(startX - 4, 0, revealW + 8, height);
+                } else {
+                  ctx.rect(0, 0, chartDrawWidth, Math.max(12, height * Math.min(1, progress / 0.72)));
+                }
+                ctx.clip();
+                drawPenStroke(ctx, animStroke, chart, series, affine, metrics.dpr);
+                return;
+              }
+
+              drawPenStroke(ctx, animStroke, chart, series, affine, metrics.dpr);
               return;
             }
           }
@@ -12777,7 +12803,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     );
 
     const startAiDrawAnimation = useCallback(
-      (targetSymbolId: string, aiStrokes: PenStroke[], onAnimationComplete?: () => void) => {
+      (
+        targetSymbolId: string,
+        aiStrokes: PenStroke[],
+        onAnimationComplete?: () => void,
+        options?: { isFinalStroke?: boolean }
+      ) => {
         if (aiDrawingRafRef.current !== null) {
           cancelAnimationFrame(aiDrawingRafRef.current);
           aiDrawingRafRef.current = null;
@@ -12920,6 +12951,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 itemBoundsList,
                 candleCount: activeCandles.length,
                 containerWidth: containerW,
+                includeOverview: options?.isFinalStroke !== false,
                 getCandlePriceBounds,
               });
               if (plan) {
@@ -12991,7 +13023,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                   targetMaxP > targetMinP
                 ) {
                   try {
-                    liveChart.priceScale('right').setVisibleRange({
+                    const rightScale = liveChart.priceScale('right');
+                    rightScale.applyOptions({ autoScale: false });
+                    rightScale.setVisibleRange({
                       from: targetMinP,
                       to: targetMaxP,
                     });
@@ -13170,7 +13204,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       (
         targetSymbolId: string,
         nextStrokes: PenStroke[],
-        options?: { animateIds?: string[]; label?: string; onAnimationComplete?: () => void }
+        options?: { animateIds?: string[]; label?: string; isFinalStroke?: boolean; onAnimationComplete?: () => void }
       ) => {
         if (!isSameSymbolId(targetSymbolId, symbolInfoRef.current.id)) {
           try {
@@ -13194,7 +13228,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         if (isSame) {
           if (strokesToAnimate.length > 0) {
-            startAiDrawAnimation(targetSymbolId, strokesToAnimate, options?.onAnimationComplete);
+            startAiDrawAnimation(targetSymbolId, strokesToAnimate, options?.onAnimationComplete, {
+              isFinalStroke: options?.isFinalStroke,
+            });
           } else {
             schedulePenCanvasRender();
             options?.onAnimationComplete?.();
@@ -13229,7 +13265,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         });
         smcOverlayRenderRef.current?.();
         if (strokesToAnimate.length > 0) {
-          startAiDrawAnimation(targetSymbolId, strokesToAnimate, options?.onAnimationComplete);
+          startAiDrawAnimation(targetSymbolId, strokesToAnimate, options?.onAnimationComplete, {
+            isFinalStroke: options?.isFinalStroke,
+          });
         } else {
           aiDrawingAnimRef.current = null;
           schedulePenCanvasRender();
@@ -13243,7 +13281,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       (
         targetSymbolId: string,
         aiStrokes: PenStroke[],
-        options?: { animate?: boolean; onAnimationComplete?: () => void }
+        options?: { animate?: boolean; isFinalStroke?: boolean; onAnimationComplete?: () => void }
       ) => {
         const isAiPlanStroke = (s: PenStroke) =>
           typeof s.id === 'string' && s.id.startsWith('ai_plan_');
@@ -13273,7 +13311,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const isSame = areStrokesEqual(current, next);
         if (isSame) {
           if (aiStrokes.length > 0 && options?.animate !== false) {
-            startAiDrawAnimation(targetSymbolId, aiStrokes, options?.onAnimationComplete);
+            startAiDrawAnimation(targetSymbolId, aiStrokes, options?.onAnimationComplete, {
+              isFinalStroke: options?.isFinalStroke,
+            });
           } else {
             schedulePenCanvasRender();
             options?.onAnimationComplete?.();
@@ -13301,7 +13341,9 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         });
         smcOverlayRenderRef.current?.();
         if (aiStrokes.length > 0 && options?.animate !== false) {
-          startAiDrawAnimation(targetSymbolId, aiStrokes, options?.onAnimationComplete);
+          startAiDrawAnimation(targetSymbolId, aiStrokes, options?.onAnimationComplete, {
+            isFinalStroke: options?.isFinalStroke,
+          });
         } else {
           aiDrawingAnimRef.current = null;
           schedulePenCanvasRender();

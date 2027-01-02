@@ -1388,6 +1388,7 @@ export const DrawingSelectionOverlay: React.FC<DrawingSelectionOverlayProps> = (
           {/* Settings Gear for Annotation tools or non-angle tools */}
           {!showAngleSnapBtn && !isPitchforkTool && (
             <button
+              id="btn_drawing_toolbar_settings"
               type="button"
               title="Pengaturan"
               aria-label="Pengaturan"

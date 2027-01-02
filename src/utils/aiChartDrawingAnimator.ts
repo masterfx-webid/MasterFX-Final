@@ -136,6 +136,7 @@ export function buildAiCameraPlan(params: {
   itemBoundsList: Array<AiCameraBounds | null>;
   candleCount: number;
   containerWidth: number;
+  includeOverview?: boolean;
   getCandlePriceBounds: (fromLogical: number, toLogical: number) => { minPrice: number; maxPrice: number } | null;
 }): AiCameraPlan | null {
   const {
@@ -145,6 +146,7 @@ export function buildAiCameraPlan(params: {
     itemBoundsList,
     candleCount,
     containerWidth,
+    includeOverview = true,
     getCandlePriceBounds,
   } = params;
 
@@ -332,24 +334,50 @@ export function buildAiCameraPlan(params: {
   }
 
   // Grand finale: smooth Zoom-to-Fit Overview showing the ENTIRE completed mapping cleanly
-  const overviewStart = Math.max(
-    keyframes.length > 0 ? keyframes[keyframes.length - 1].endMs + 40 : anim.totalDurationMs,
-    anim.totalDurationMs + 40
-  );
-  const overviewDuration = 950;
-  keyframes.push({
-    startMs: overviewStart,
-    endMs: overviewStart + overviewDuration,
-    fromLogical: overviewBounds.fromLogical,
-    toLogical: overviewBounds.toLogical,
-    minPrice: overviewBounds.minPrice,
-    maxPrice: overviewBounds.maxPrice,
-    actionLabel: 'Overview',
-    isOverview: true,
-  });
+  // (skipped for intermediate single-tool strokes so the camera flows seamlessly tool-to-tool)
+  let totalCameraDurationMs = keyframes.length > 0 ? keyframes[keyframes.length - 1].endMs : anim.totalDurationMs;
+  if (includeOverview) {
+    const overviewStart = Math.max(
+      keyframes.length > 0 ? keyframes[keyframes.length - 1].endMs + 40 : anim.totalDurationMs,
+      anim.totalDurationMs + 40
+    );
+    const overviewDuration = 950;
+    keyframes.push({
+      startMs: overviewStart,
+      endMs: overviewStart + overviewDuration,
+      fromLogical: overviewBounds.fromLogical,
+      toLogical: overviewBounds.toLogical,
+      minPrice: overviewBounds.minPrice,
+      maxPrice: overviewBounds.maxPrice,
+      actionLabel: 'Overview',
+      isOverview: true,
+    });
+    totalCameraDurationMs = overviewStart + overviewDuration;
+  } else if (keyframes.length === 0) {
+    // Still adjust vertical price scale smoothly even if the stroke fits horizontally
+    const firstB = validBounds[0];
+    const focusPrices = mergeWithCandles(initialRange.from, initialRange.to, firstB.minPrice, firstB.maxPrice);
+    const prevSpanP = Math.max(1e-6, initialPriceBounds.maxPrice - initialPriceBounds.minPrice);
+    if (
+      firstB.minPrice < initialPriceBounds.minPrice + prevSpanP * 0.08 ||
+      firstB.maxPrice > initialPriceBounds.maxPrice - prevSpanP * 0.12
+    ) {
+      const endMs = Math.max(360, Math.min(anim.totalDurationMs, 680));
+      keyframes.push({
+        startMs: 0,
+        endMs,
+        fromLogical: initialRange.from,
+        toLogical: initialRange.to,
+        minPrice: focusPrices.minPrice,
+        maxPrice: focusPrices.maxPrice,
+        actionLabel: 'Skala',
+      });
+      totalCameraDurationMs = endMs;
+    }
+  }
 
   return {
-    active: true,
+    active: keyframes.length > 0,
     cancelled: false,
     symbolId: anim.symbolId,
     initialFromLogical: initialRange.from,
@@ -358,7 +386,7 @@ export function buildAiCameraPlan(params: {
     initialMaxPrice: initialPriceBounds.maxPrice,
     keyframes,
     overviewBounds,
-    totalCameraDurationMs: overviewStart + overviewDuration,
+    totalCameraDurationMs,
   };
 }
 
@@ -668,10 +696,18 @@ export function createAiDrawingAnimationState(
       stroke.toolId === 'circle' ||
       stroke.toolId === 'ellipse' ||
       stroke.toolId === 'triangle';
-    const baseMs = isSinglePoint ? 720 : isMultiLeg ? 1850 : isComplex ? 1560 : 1380;
-    const basePauseMs = isSinglePoint ? 300 : 480;
-    const durationMs = Math.max(320, Math.round(baseMs * globalScale));
-    const pauseAfterMs = Math.max(120, Math.round(basePauseMs * globalScale));
+    const textLen = (stroke.labelText || '').trim().length;
+    const textTypingMs = textLen > 0 ? Math.min(1400, Math.max(380, textLen * 48)) : 0;
+    const baseMs = isSinglePoint
+      ? Math.max(780, textTypingMs + 280)
+      : isMultiLeg
+        ? 1950 + Math.round(textTypingMs * 0.45)
+        : isComplex
+          ? 1580 + Math.round(textTypingMs * 0.5)
+          : 1360 + Math.round(textTypingMs * 0.55);
+    const basePauseMs = isSinglePoint ? 240 : 340;
+    const durationMs = Math.max(360, Math.round(baseMs * globalScale));
+    const pauseAfterMs = Math.max(100, Math.round(basePauseMs * globalScale));
 
     items.push({
       stroke,
@@ -732,6 +768,135 @@ export function getAiAnimSandboxShapeProgress(
   if (elapsed <= 0) return 0;
   if (elapsed >= item.durationMs) return 1;
   return easeInOutCubic(elapsed / item.durationMs);
+}
+
+/**
+ * Slices a drawing label character-by-character so AI annotations type live like manual input.
+ */
+export function sliceAiTypedText(fullText: string, typingProgress: number, showCursor = true): string {
+  const clean = fullText || '';
+  if (!clean) return '';
+  if (typingProgress >= 0.99) return clean;
+  if (typingProgress <= 0.01) return '';
+  const charCount = Math.max(1, Math.min(clean.length, Math.ceil(clean.length * typingProgress)));
+  const partial = clean.slice(0, charCount);
+  if (!showCursor) return partial;
+  const blinkOn = Math.floor(performance.now() / 240) % 2 === 0;
+  return blinkOn ? `${partial}|` : partial;
+}
+
+const SINGLE_POINT_ANIM_TOOL_IDS = new Set([
+  'text',
+  'anchored_text',
+  'note',
+  'callout',
+  'comment',
+  'price_label',
+  'table',
+  'pin',
+  'flag',
+  'signpost',
+  'arrow_up',
+  'arrow_down',
+]);
+
+/**
+ * Builds an interpolated clone of `stroke` at animation `progress` (0..1) so every tool
+ * genuinely draws point-to-point (P1 -> P2 -> P3...) and types any label text manually.
+ */
+export function buildAiInterpolatedStroke(stroke: PenStroke, progress: number): PenStroke | null {
+  if (progress <= 0.015) return null;
+  if (progress >= 0.992) return stroke;
+
+  const toolId = stroke.toolId || '';
+  const rawLabel = (stroke.labelText || '').trim();
+  const hasLabel = rawLabel.length > 0 && stroke.showLabel !== false;
+  const isSingle = SINGLE_POINT_ANIM_TOOL_IDS.has(toolId) || stroke.points.length < 2;
+
+  // Geometry finishes first (0..0.68 when text exists), then text types smoothly like manual keyboard entry
+  const geomEnd = hasLabel ? (isSingle ? 0.14 : 0.68) : 1.0;
+  const geomT = Math.max(0, Math.min(1, progress / geomEnd));
+  const textT = hasLabel
+    ? isSingle
+      ? Math.max(0, Math.min(1, (progress - 0.12) / 0.84))
+      : Math.max(0, Math.min(1, (progress - 0.56) / 0.42))
+    : 1;
+
+  const typedLabel = hasLabel ? sliceAiTypedText(rawLabel, textT, textT > 0.01 && textT < 0.99) : stroke.labelText;
+
+  if (isSingle || toolId === 'horizontal' || toolId === 'horizontal_ray' || toolId === 'vertical') {
+    return {
+      ...stroke,
+      ...(hasLabel ? { labelText: typedLabel, showLabel: typedLabel.length > 0 } : {}),
+    };
+  }
+
+  const pts = stroke.points;
+  const lerpNum = (a: number, b: number, t: number) => a + (b - a) * t;
+  const lerpPt = (a: PenStroke['points'][number], b: PenStroke['points'][number], t: number) => ({
+    ...a,
+    x: lerpNum(a.x, b.x, t),
+    y: lerpNum(a.y, b.y, t),
+    time:
+      typeof a.time === 'number' && typeof b.time === 'number'
+        ? lerpNum(a.time, b.time, t)
+        : t < 0.5
+          ? a.time
+          : b.time,
+    price:
+      typeof a.price === 'number' && typeof b.price === 'number'
+        ? lerpNum(a.price, b.price, t)
+        : t < 0.5
+          ? a.price
+          : b.price,
+    logical:
+      typeof a.logical === 'number' && typeof b.logical === 'number'
+        ? lerpNum(a.logical, b.logical, t)
+        : null,
+  });
+
+  // 2-point tools (trendline, ray, arrow, rectangle, circle, ellipse, fib_retracement, long/short RR, etc.)
+  if (pts.length === 2) {
+    const p0 = pts[0];
+    const p1 = pts[1];
+    const curP1 = lerpPt(p0, p1, Math.max(0.02, geomT));
+    const isRR = toolId === 'long_position' || toolId === 'short_position';
+    return {
+      ...stroke,
+      points: [p0, curP1],
+      ...(isRR && typeof stroke.tpPrice === 'number' && typeof p0.price === 'number'
+        ? { tpPrice: lerpNum(p0.price, stroke.tpPrice, Math.max(0.04, geomT)) }
+        : {}),
+      ...(isRR && typeof stroke.slPrice === 'number' && typeof p0.price === 'number'
+        ? { slPrice: lerpNum(p0.price, stroke.slPrice, Math.max(0.04, geomT)) }
+        : {}),
+      ...(hasLabel
+        ? {
+            labelText: typedLabel,
+            showLabel: textT > 0.01 && typedLabel.length > 0,
+          }
+        : {}),
+    };
+  }
+
+  // Multi-point tools (polyline, path, triangle, parallel_channel, harmonic, H&S, Elliott): place vertex-by-vertex!
+  const legCount = pts.length - 1;
+  const scaled = geomT * legCount;
+  const activeLeg = Math.min(legCount - 1, Math.floor(scaled));
+  const legFrac = Math.max(0, Math.min(1, scaled - activeLeg));
+  const nextPts = pts.slice(0, activeLeg + 1);
+  nextPts.push(lerpPt(pts[activeLeg], pts[activeLeg + 1], Math.max(0.02, legFrac)));
+
+  return {
+    ...stroke,
+    points: nextPts,
+    ...(hasLabel
+      ? {
+          labelText: typedLabel,
+          showLabel: textT > 0.01 && typedLabel.length > 0,
+        }
+      : {}),
+  };
 }
 
 /**
@@ -1048,29 +1213,59 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
       cursorAngle = segAngle;
 
       if (!anchor.isPoint) {
+        // Placed anchor dot(s) so manual point-to-point clicks are clearly visible
+        ctx.save();
+        ctx.globalAlpha = 0.92 * fadeAlpha;
+        const drawAnchorDot = (ax: number, ay: number) => {
+          ctx.fillStyle = isDark ? '#0f172a' : '#ffffff';
+          ctx.strokeStyle = item.accentColor;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(ax, ay, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        };
+        drawAnchorDot(anchor.x0, anchor.y0);
+        if (item.sandboxShapeIndex === undefined && sPts.length >= 3) {
+          const legCount = sPts.length - 1;
+          const placedCount = Math.min(sPts.length - 1, Math.floor(t * legCount) + 1);
+          for (let vi = 1; vi < placedCount; vi++) {
+            const sp = resolvePointScreen(item.stroke, vi);
+            if (sp && Number.isFinite(sp.x) && Number.isFinite(sp.y)) {
+              drawAnchorDot(clampX(sp.x), clampY(sp.y));
+            }
+          }
+        }
+        ctx.restore();
+
+        // Subtle glowing trail leading directly into the cursor pen tip
         ctx.save();
         ctx.strokeStyle = item.accentColor;
         ctx.shadowColor = item.accentColor;
         ctx.shadowBlur = 6;
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = 0.78 * fadeAlpha;
+        ctx.lineWidth = 1.1;
+        ctx.globalAlpha = 0.72 * fadeAlpha;
         if (anchor.isBox) {
           const yTop = Math.min(anchor.y0, anchor.y1);
           const yBot = Math.max(anchor.y0, anchor.y1);
+          const curY = anchor.y0 + (anchor.y1 - anchor.y0) * t;
           ctx.beginPath();
-          ctx.moveTo(tipX, yTop);
-          ctx.lineTo(tipX, yBot);
+          ctx.arc(tipX, Math.max(yTop, Math.min(yBot, curY)), 4.5, 0, Math.PI * 2);
           ctx.stroke();
         } else {
-          const tailT = Math.max(0, t - 0.3);
           ctx.beginPath();
-          ctx.moveTo(
-            anchor.x0 + (anchor.x1 - anchor.x0) * tailT,
-            anchor.y0 + (anchor.y1 - anchor.y0) * tailT
-          );
-          ctx.lineTo(tipX, tipY);
+          ctx.arc(tipX, tipY, 4, 0, Math.PI * 2);
           ctx.stroke();
         }
+        ctx.restore();
+      } else {
+        // Pulsing anchor dot on single-point text/marker placement while typing
+        ctx.save();
+        ctx.globalAlpha = 0.85 * fadeAlpha;
+        ctx.fillStyle = item.accentColor;
+        ctx.beginPath();
+        ctx.arc(anchor.x0, anchor.y0, 3.2, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
 
@@ -1135,8 +1330,9 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
         ? cameraActionLabel === 'Geser Kiri' ||
           cameraActionLabel === 'Geser Kanan' ||
           cameraActionLabel === 'Zoom In' ||
-          cameraActionLabel === 'Zoom Out'
-          ? `${cameraActionLabel} · ${cursorLabel}`
+          cameraActionLabel === 'Zoom Out' ||
+          cameraActionLabel === 'Skala'
+          ? `${cameraActionLabel === 'Skala' ? 'Skala Harga' : cameraActionLabel} · ${cursorLabel}`
           : cursorLabel
         : cameraActionLabel === 'Overview' && isFadingOut
           ? 'Overview'

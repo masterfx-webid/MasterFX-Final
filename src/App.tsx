@@ -742,13 +742,14 @@ export default function App() {
     (
       symbolId: string,
       strokes: PenStroke[],
-      options?: { animate?: boolean; onAnimationComplete?: () => void }
+      options?: { animate?: boolean; isFinalStroke?: boolean; onAnimationComplete?: () => void }
     ) => {
       setIsAiAnalysisOpen(false);
       setActiveTab('chart');
       if (penHistoryActionsRef.current?.replaceAiPlanStrokes) {
         penHistoryActionsRef.current.replaceAiPlanStrokes(symbolId, strokes, {
           animate: options?.animate !== false,
+          isFinalStroke: options?.isFinalStroke,
           onAnimationComplete: options?.onAnimationComplete,
         });
         return;
@@ -773,7 +774,7 @@ export default function App() {
     (
       symbolId: string,
       nextStrokes: PenStroke[],
-      options?: { animateIds?: string[]; label?: string; onAnimationComplete?: () => void }
+      options?: { animateIds?: string[]; label?: string; isFinalStroke?: boolean; onAnimationComplete?: () => void }
     ) => {
       setIsAiAnalysisOpen(false);
       setActiveTab('chart');
@@ -7905,7 +7906,12 @@ export default function App() {
     (
       strokeId: string,
       toolLabel: string,
-      preferredTab: 'style' | 'text' | 'coordinates' | 'inputs' = 'style'
+      preferredTab: 'style' | 'text' | 'coordinates' | 'inputs' = 'style',
+      options?: {
+        selectStrokeOnChart?: () => void;
+        newLabelText?: string;
+        onApplyChanges?: () => void;
+      }
     ): Promise<void> => {
       return new Promise((resolve) => {
         const seqId = ++aiTfSeqRef.current;
@@ -7928,11 +7934,13 @@ export default function App() {
           toolLabel,
           preferredTab,
           isDark,
+          selectStrokeOnChart: options?.selectStrokeOnChart,
+          newLabelText: options?.newLabelText,
+          onApplyChanges: options?.onApplyChanges,
           openSettingsModal: () => {
             penHistoryActionsRef.current?.openSettingsById?.(strokeId);
           },
           confirmSettingsModal: () => {
-            // DrawingSettingsModal's #btn_drawing_settings_ok is clicked by cursor if present; ensure focus leaves cleanly
             const okBtn = document.querySelector('#btn_drawing_settings_ok') as HTMLButtonElement | null;
             if (okBtn) okBtn.click();
           },
@@ -7980,8 +7988,7 @@ export default function App() {
           ? params.existingStrokes.filter((s) => !replaceIdSet.has(s.id))
           : [];
         const symbolCode = currentSymbolRef.current?.code || currentSymbol.code;
-        const pickedToolIds = new Set<string>();
-        const MAX_TOOL_PICKS_PER_SEQUENCE = Math.max(6, Math.min(10, steps.length * 3));
+        let lastPickedToolId: string | null = null;
 
         for (let stepIdx = 0; stepIdx < steps.length; stepIdx++) {
           const step = steps[stepIdx];
@@ -8051,46 +8058,72 @@ export default function App() {
               candleTheme: params.candleTheme,
             });
             if (mutResult.changed) {
+              const previousStrokes = accumulatedStrokes;
               accumulatedStrokes = mutResult.nextStrokes;
               const animIds = [...mutResult.modifiedIds, ...mutResult.addedIds];
+              const isLastStep = stepIdx === steps.length - 1;
 
-              // Visibly open Edit Alat Gambar on the primary modified stroke so user sees AI configuring it
+              // Visibly select the original stroke, open Edit Alat Gambar via floating toolbar,
+              // type any new label char-by-char, then commit updated strokes when clicking OK
               const firstModifiedId = mutResult.modifiedIds[0];
-              if (firstModifiedId && stepIdx === 0) {
-                const modStroke = accumulatedStrokes.find((s) => s.id === firstModifiedId);
+              if (firstModifiedId) {
+                const modStroke = previousStrokes.find((s) => s.id === firstModifiedId)
+                  || accumulatedStrokes.find((s) => s.id === firstModifiedId);
                 const toolMeta = getDrawingToolMeta(modStroke?.toolId);
                 const modCmd = step.commands.find((c) => c.action === 'modify');
                 const preferredTab =
                   modCmd?.label !== undefined || modCmd?.fontSize !== undefined || modCmd?.hAlign !== undefined
                     ? 'text'
                     : 'style';
-                // Commit updated strokes first so the Edit modal displays the exact new styling
-                handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
-                  animateIds: [],
-                  label: `AI Edit ${tfShort}`,
-                });
-                await sleep(160);
+                let appliedOnConfirm = false;
                 await runAiEditToolAnimation(
                   firstModifiedId,
                   toolMeta?.label || modStroke?.labelText || 'Alat Gambar',
-                  preferredTab
+                  preferredTab,
+                  {
+                    selectStrokeOnChart: () => {
+                      penHistoryActionsRef.current?.selectById?.(firstModifiedId);
+                    },
+                    newLabelText: typeof modCmd?.label === 'string' ? modCmd.label : undefined,
+                    onApplyChanges: () => {
+                      appliedOnConfirm = true;
+                      handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
+                        animateIds: [],
+                        label: `AI Edit ${tfShort}`,
+                        isFinalStroke: isLastStep,
+                      });
+                    },
+                  }
                 );
-                await sleep(160);
+                if (!appliedOnConfirm) {
+                  handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
+                    animateIds: [],
+                    label: `AI Edit ${tfShort}`,
+                    isFinalStroke: isLastStep,
+                  });
+                }
+                await sleep(180);
               }
 
-              if (stepIdx < steps.length - 1 && animIds.length > 0) {
+              if (animIds.length > 0 && !firstModifiedId) {
                 await new Promise<void>((resolve) => {
+                  const safety = window.setTimeout(resolve, 18000);
                   handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
                     animateIds: animIds,
                     label: `AI MTF ${tfShort}`,
-                    onAnimationComplete: resolve,
+                    isFinalStroke: isLastStep,
+                    onAnimationComplete: () => {
+                      window.clearTimeout(safety);
+                      resolve();
+                    },
                   });
                 });
-                await sleep(220);
-              } else {
+                await sleep(200);
+              } else if (!firstModifiedId) {
                 handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
                   animateIds: animIds,
                   label: `AI MTF ${tfShort}`,
+                  isFinalStroke: isLastStep,
                 });
               }
             }
@@ -8109,48 +8142,46 @@ export default function App() {
           });
 
           if (drawResult.strokes.length > 0) {
-            // Visibly open Drawing Tools menu to pick each unique official tool used in this step
-            const nativeToolsInStep = Array.from(
-              new Set(
-                drawResult.strokes
-                  .map((s) => s.toolId)
-                  .filter((id): id is string => typeof id === 'string' && Boolean(getDrawingToolMeta(id)))
-              )
-            );
-            let pickedThisStep = 0;
-            for (const tid of nativeToolsInStep) {
-              if (pickedToolIds.size >= MAX_TOOL_PICKS_PER_SEQUENCE) break;
-              if (pickedThisStep >= 5) break;
-              if (pickedToolIds.has(tid) && !params.forceReplay) continue;
-              pickedToolIds.add(tid);
-              pickedThisStep += 1;
-              await runAiToolPickAnimation(tid);
-              await sleep(180);
-            }
-
             const stamp = Date.now().toString(36).slice(-4);
             const prefixedStrokes = drawResult.strokes.map((s, idx) => ({
               ...s,
               id: `${AI_PLAN_STROKE_ID_PREFIX}tf${step.granularity}_${stamp}_${idx}`,
             }));
-            const newIds = prefixedStrokes.map((s) => s.id);
-            accumulatedStrokes = [...accumulatedStrokes, ...prefixedStrokes];
 
-            if (stepIdx < steps.length - 1) {
-              // Wait until this step's drawing animation genuinely finishes (respecting user press-to-pause)
+            // Strictly ONE tool at a time: open Drawing Tools menu -> pick tool -> IMMEDIATELY draw it point-by-point
+            for (let sIdx = 0; sIdx < prefixedStrokes.length; sIdx++) {
+              const s = prefixedStrokes[sIdx];
+              const isNativeTool = Boolean(s.toolId && getDrawingToolMeta(s.toolId));
+              if (
+                isNativeTool &&
+                s.toolId &&
+                (s.toolId !== lastPickedToolId || (Boolean(params.forceReplay) && stepIdx === 0 && sIdx === 0))
+              ) {
+                await runAiToolPickAnimation(s.toolId);
+                lastPickedToolId = s.toolId;
+                await sleep(140);
+              }
+
+              accumulatedStrokes = [...accumulatedStrokes, s];
+              const isVeryLastStroke =
+                stepIdx === steps.length - 1 && sIdx === prefixedStrokes.length - 1;
+
               await new Promise<void>((resolve) => {
+                const safety = window.setTimeout(resolve, 20000);
                 handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
-                  animateIds: newIds,
+                  animateIds: [s.id],
                   label: `AI MTF ${tfShort}`,
-                  onAnimationComplete: resolve,
+                  isFinalStroke: isVeryLastStroke,
+                  onAnimationComplete: () => {
+                    window.clearTimeout(safety);
+                    resolve();
+                  },
                 });
               });
-              await sleep(320);
-            } else {
-              handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
-                animateIds: newIds,
-                label: `AI MTF ${tfShort}`,
-              });
+
+              if (!isVeryLastStroke) {
+                await sleep(180);
+              }
             }
           }
         }

@@ -6897,6 +6897,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               ) : null}
 
               <textarea
+                id="input_drawing_settings_text"
                 ref={textAreaRef}
                 rows={4}
                 value={draft.labelText || ''}

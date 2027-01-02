@@ -31,6 +31,9 @@ export interface AiToolEditTask {
   toolLabel: string;
   preferredTab?: 'style' | 'text' | 'coordinates' | 'inputs';
   isDark: boolean;
+  selectStrokeOnChart?: () => void;
+  newLabelText?: string;
+  onApplyChanges?: () => void;
   openSettingsModal: () => void;
   confirmSettingsModal: () => void;
   onDone: () => void;
@@ -445,60 +448,134 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
       const shortToolName = task.toolLabel.length > 16 ? `${task.toolLabel.slice(0, 15)}…` : task.toolLabel;
       const targetTabId = task.preferredTab || 'style';
 
-      // Open the DrawingSettingsModal directly on the edited stroke
-      task.openSettingsModal();
+      const setTextareaValueNative = (textarea: HTMLTextAreaElement, value: string) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        if (setter) {
+          setter.call(textarea, value);
+        } else {
+          textarea.value = value;
+        }
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      };
 
-      const attemptTab = (triesLeft: number) => {
+      const goToConfirm = (fromX: number, fromY: number) => {
+        const okSel = '#btn_drawing_settings_ok';
+        const okEl = document.querySelector(okSel) as HTMLElement | null;
+        const okRect = getVisibleRect(okSel);
+        if (!okRect) {
+          task.onApplyChanges?.();
+          task.confirmSettingsModal();
+          finishWithFade(task.onDone);
+          return;
+        }
+        const ox = okRect.left + okRect.width / 2;
+        const oy = okRect.top + okRect.height / 2;
+        animateMove(
+          fromX,
+          fromY,
+          ox,
+          oy,
+          420,
+          'Terapkan Edit',
+          () => {
+            if (cancelled) return;
+            clickAt(
+              ox,
+              oy,
+              'Terapkan Edit',
+              okEl,
+              () => {
+                task.onApplyChanges?.();
+                task.confirmSettingsModal();
+                finishWithFade(task.onDone);
+              },
+              220
+            );
+          }
+        );
+      };
+
+      const maybeTypeLabelText = (fromX: number, fromY: number) => {
+        if (cancelled) return;
+        if (task.newLabelText === undefined) {
+          schedule(() => goToConfirm(fromX, fromY), 240);
+          return;
+        }
+        const targetText = task.newLabelText;
+        const attemptTextarea = (triesLeft: number) => {
+          if (cancelled) return;
+          const textSel = '#input_drawing_settings_text';
+          const textEl = document.querySelector(textSel) as HTMLTextAreaElement | null;
+          const textRect = getVisibleRect(textSel);
+          if ((!textEl || !textRect) && triesLeft > 0) {
+            schedule(() => attemptTextarea(triesLeft - 1), 85);
+            return;
+          }
+          if (!textEl || !textRect) {
+            schedule(() => goToConfirm(fromX, fromY), 220);
+            return;
+          }
+          const ix = textRect.left + Math.min(textRect.width * 0.5, 110);
+          const iy = textRect.top + textRect.height / 2;
+          animateMove(
+            fromX,
+            fromY,
+            ix,
+            iy,
+            380,
+            'Ketik Label',
+            () => {
+              if (cancelled) return;
+              clickAt(
+                ix,
+                iy,
+                'Ketik Label',
+                textEl,
+                () => {
+                  try {
+                    textEl.focus();
+                  } catch {}
+                  setTextareaValueNative(textEl, '');
+                  let charIdx = 0;
+                  const typeNextChar = () => {
+                    if (cancelled) return;
+                    charIdx += 1;
+                    setTextareaValueNative(textEl, targetText.slice(0, charIdx));
+                    if (charIdx < targetText.length) {
+                      schedule(typeNextChar, 45);
+                    } else {
+                      schedule(() => goToConfirm(ix, iy), 240);
+                    }
+                  };
+                  if (targetText.length === 0) {
+                    schedule(() => goToConfirm(ix, iy), 200);
+                  } else {
+                    schedule(typeNextChar, 60);
+                  }
+                },
+                140
+              );
+            }
+          );
+        };
+        attemptTextarea(8);
+      };
+
+      const attemptTab = (fromX: number, fromY: number, triesLeft: number) => {
         if (cancelled) return;
         const tabSel = `#btn_drawing_settings_tab_${targetTabId}`;
         const tabEl = document.querySelector(tabSel) as HTMLElement | null;
         const tabRect = getVisibleRect(tabSel);
         if (!tabRect && triesLeft > 0) {
-          schedule(() => attemptTab(triesLeft - 1), 85);
+          schedule(() => attemptTab(fromX, fromY, triesLeft - 1), 85);
           return;
         }
-
-        const goToConfirm = (fromX: number, fromY: number) => {
-          const okSel = '#btn_drawing_settings_ok';
-          const okEl = document.querySelector(okSel) as HTMLElement | null;
-          const okRect = getVisibleRect(okSel);
-          if (!okRect) {
-            task.confirmSettingsModal();
-            finishWithFade(task.onDone);
-            return;
-          }
-          const ox = okRect.left + okRect.width / 2;
-          const oy = okRect.top + okRect.height / 2;
-          animateMove(
-            fromX,
-            fromY,
-            ox,
-            oy,
-            420,
-            'Terapkan Edit',
-            () => {
-              if (cancelled) return;
-              clickAt(
-                ox,
-                oy,
-                'Terapkan Edit',
-                okEl,
-                () => {
-                  task.confirmSettingsModal();
-                  finishWithFade(task.onDone);
-                },
-                220
-              );
-            }
-          );
-        };
-
         if (tabRect && tabEl) {
           const tx = tabRect.left + tabRect.width / 2;
           const ty = tabRect.top + tabRect.height / 2;
           animateMove(
-            startX,
-            startY,
+            fromX,
+            fromY,
             tx,
             ty,
             400,
@@ -512,19 +589,61 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
                 tabEl,
                 () => {
                   tabEl.click();
-                  schedule(() => goToConfirm(tx, ty), 260);
+                  schedule(() => maybeTypeLabelText(tx, ty), 220);
                 },
                 180
               );
-            },
-            true
+            }
           );
         } else {
-          goToConfirm(startX, startY);
+          maybeTypeLabelText(fromX, fromY);
         }
       };
 
-      schedule(() => attemptTab(8), 260);
+      // 1. Select the stroke on the chart first so the real floating toolbar pops up
+      if (task.selectStrokeOnChart) {
+        task.selectStrokeOnChart();
+        schedule(() => {
+          if (cancelled) return;
+          const gearSel = '#btn_drawing_toolbar_settings';
+          const gearEl = document.querySelector(gearSel) as HTMLElement | null;
+          const gearRect = getVisibleRect(gearSel);
+          if (gearEl && gearRect) {
+            const gx = gearRect.left + gearRect.width / 2;
+            const gy = gearRect.top + gearRect.height / 2;
+            animateMove(
+              startX,
+              startY,
+              gx,
+              gy,
+              420,
+              'Pengaturan Alat',
+              () => {
+                if (cancelled) return;
+                clickAt(
+                  gx,
+                  gy,
+                  'Pengaturan Alat',
+                  gearEl,
+                  () => {
+                    gearEl.click();
+                    schedule(() => attemptTab(gx, gy, 10), 280);
+                  },
+                  190
+                );
+              },
+              true
+            );
+          } else {
+            // Fallback for tools without the inline settings button in floating toolbar (e.g. angle snap / pitchfork)
+            task.openSettingsModal();
+            schedule(() => attemptTab(startX, startY, 10), 260);
+          }
+        }, 260);
+      } else {
+        task.openSettingsModal();
+        schedule(() => attemptTab(startX, startY, 10), 260);
+      }
     } else {
       // Default: 'timeframe' switch animation
       const triggerHit = getFirstVisibleHit(['#wheel_timeframe_selector', '#btn_header_timeframe_selector']);

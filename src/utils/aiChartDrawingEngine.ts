@@ -1441,36 +1441,39 @@ function findOriginCandleTimeByPrice(
 ): number | undefined {
   const n = candles.length;
   if (n === 0) return undefined;
+  const endIdx = n > 2 ? n - 2 : n - 1;
 
   if (typeof price2 === 'number' && Number.isFinite(price2) && Math.abs(price1 - price2) > 1e-8) {
     const lo = Math.min(price1, price2);
     const hi = Math.max(price1, price2);
-    const zoneSpan = hi - lo;
-    // Scan from newest back, excluding only the very live bar unless it's the sole match
+    const zoneSpan = Math.max(hi - lo, Math.abs(price1) * 0.0002, 1e-8);
     let bestIdx = -1;
     let bestScore = Infinity;
-    for (let i = n - 2; i >= 0; i--) {
+    for (let i = endIdx; i >= 0; i--) {
       const c = candles[i];
       const overlap = Math.min(c.high, hi) - Math.max(c.low, lo);
       if (overlap > 0) {
         const edgeErr = Math.abs(c.high - hi) + Math.abs(c.low - lo);
         const bodyRatio = overlap / Math.max(1e-9, Math.max(zoneSpan, c.high - c.low));
-        if (edgeErr <= zoneSpan * 0.45 || bodyRatio >= 0.7) {
+        const normalizedScore = edgeErr / zoneSpan - bodyRatio * 0.5;
+        if (normalizedScore < bestScore) {
+          bestScore = normalizedScore;
+          bestIdx = i;
+        }
+        if (edgeErr <= zoneSpan * 0.2 && bodyRatio >= 0.8) {
           bestIdx = i;
           break;
-        }
-        if (edgeErr < bestScore) {
-          bestScore = edgeErr;
-          bestIdx = i;
         }
       }
     }
     if (bestIdx >= 0) return Number(candles[bestIdx].time);
   }
 
+  // Prefer the closest real candle wick/body across full loaded history
   let bestIdx = -1;
   let bestDist = Infinity;
-  for (let i = n - 2; i >= 0; i--) {
+  const exactTol = Math.max(Math.abs(price1) * 0.00018, 1e-7);
+  for (let i = endIdx; i >= 0; i--) {
     const c = candles[i];
     const dist = Math.min(
       Math.abs(c.high - price1),
@@ -1481,12 +1484,43 @@ function findOriginCandleTimeByPrice(
     if (dist < bestDist) {
       bestDist = dist;
       bestIdx = i;
-      if (dist <= Math.max(Math.abs(price1) * 0.00012, 1e-7)) {
+      if (dist <= exactTol) {
         break;
       }
     }
   }
   return bestIdx >= 0 ? Number(candles[bestIdx].time) : undefined;
+}
+
+/**
+ * Gently snaps a drawing endpoint price to the nearest OHLC wick/body on its anchored candle
+ * when already close, so trendlines, structure breaks, and annotations kiss real candles cleanly.
+ */
+function snapPriceToCandleAnchor(
+  candles: Candle[],
+  timeSec: number,
+  price: number,
+  toleranceRatio = 0.0018
+): number {
+  if (!candles || candles.length === 0 || !Number.isFinite(timeSec) || !Number.isFinite(price)) {
+    return price;
+  }
+  const idx = findNearestCandleIndex(candles, timeSec);
+  if (idx < 0 || idx >= candles.length) return price;
+  const c = candles[idx];
+  const candidates = [c.high, c.low, c.open, c.close].filter((v) => Number.isFinite(v) && v > 0);
+  if (candidates.length === 0) return price;
+  let closest = price;
+  let minDiff = Infinity;
+  for (const v of candidates) {
+    const d = Math.abs(v - price);
+    if (d < minDiff) {
+      minDiff = d;
+      closest = v;
+    }
+  }
+  const tol = Math.max(Math.abs(price) * toleranceRatio, (c.high - c.low) * 0.25, 1e-7);
+  return minDiff <= tol ? closest : price;
 }
 
 function resolveTimeForOffset(candles: Candle[], granularity: number, offsetFromLast: number): number {
@@ -2000,14 +2034,12 @@ function normalizeSandboxPrimitive(
       typeof raw.label === 'string' && STRUCTURE_LEVEL_LABEL_REGEX.test(raw.label);
     const t1 =
       raw.time !== undefined || raw.time1 !== undefined || raw.bar !== undefined || raw.bar1 !== undefined
-        ? findNearestCandleTime(candles, raw.time ?? raw.time1, raw.bar ?? raw.bar1 ?? -18, granularity)
-        : isStructureLevel
-          ? findNearestCandleTime(candles, undefined, -18, granularity, px)
-          : null;
+        ? findNearestCandleTime(candles, raw.time ?? raw.time1, raw.bar ?? raw.bar1 ?? Number.NaN, granularity, px)
+        : findNearestCandleTime(candles, undefined, Number.NaN, granularity, px);
     anchors.push({ time: t1, price: px });
     // Support bounded 2-point horizontal segments (e.g., BOS/CHoCH from broken swing candle to breaking candle)
     if (raw.time2 !== undefined || raw.bar2 !== undefined) {
-      const t2 = findNearestCandleTime(candles, raw.time2, raw.bar2 ?? 0, granularity);
+      const t2 = findNearestCandleTime(candles, raw.time2, raw.bar2 ?? 0, granularity, px);
       anchors.push({ time: t2, price: px });
     } else if (isStructureLevel && raw.extendRight === false) {
       const t2 = findNearestCandleTime(candles, undefined, 0, granularity);
@@ -2020,23 +2052,35 @@ function normalizeSandboxPrimitive(
         ? raw.price1
         : null;
     if (px === null) return null;
-    const t = findNearestCandleTime(candles, raw.time ?? raw.time1, raw.bar ?? raw.bar1 ?? -4, granularity);
+    const t = findNearestCandleTime(
+      candles,
+      raw.time ?? raw.time1,
+      raw.bar ?? raw.bar1 ?? Number.NaN,
+      granularity,
+      px
+    );
     anchors.push({ time: t, price: px });
   } else {
     const p1 = raw.price1 ?? raw.price;
     const p2 = raw.price2 ?? raw.price1 ?? raw.price;
     if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
-    const clampedBar1 =
-      typeof raw.bar1 === 'number' && Number.isFinite(raw.bar1)
-        ? Math.max(-70, raw.bar1)
-        : raw.bar1;
-    const t1 = findNearestCandleTime(candles, raw.time1 ?? raw.time, clampedBar1 ?? raw.bar ?? -20, granularity);
+    const hasExplicitBar1 = typeof raw.bar1 === 'number' && Number.isFinite(raw.bar1);
+    const hasExplicitBar = typeof raw.bar === 'number' && Number.isFinite(raw.bar);
+    const t1 = findNearestCandleTime(
+      candles,
+      raw.time1 ?? raw.time,
+      hasExplicitBar1 ? raw.bar1! : hasExplicitBar ? raw.bar! : Number.NaN,
+      granularity,
+      p1,
+      resolvedKind === 'zone' || resolvedKind === 'rect' ? p2 : undefined
+    );
     const isForwardShape = resolvedKind === 'zone' || resolvedKind === 'rect';
     const rawT2 = findNearestCandleTime(
       candles,
       raw.time2,
       raw.bar2 ?? (isForwardShape ? AI_DRAWING_FORWARD_BARS : 6),
-      granularity
+      granularity,
+      p2
     );
     const forwardEdgeT = resolveTimeForOffset(
       candles,
@@ -2402,7 +2446,7 @@ function convertCommandToPenStroke(
       textBold: cmd.bold !== false,
       textHAlign: cmd.hAlign || (toolId === 'horizontal_ray' ? 'left' : 'right'),
       textVAlign: cmd.vAlign || 'top',
-      points: [makePoint(toolId === 'horizontal' ? null : t1, px)],
+      points: [makePoint(t1, snapPriceToCandleAnchor(candles, t1, px))],
     };
   }
 
@@ -2437,7 +2481,17 @@ function convertCommandToPenStroke(
     if (!isValidPrice(px, referencePrice)) return null;
     const t1 = tableAutoAnchor
       ? tableAutoAnchor.time
-      : findNearestCandleTime(candles, cmd.time1, cmd.bar1 ?? -4, granularity);
+      : findNearestCandleTime(
+          candles,
+          cmd.time1,
+          cmd.bar1 !== undefined ? cmd.bar1 : Number.NaN,
+          granularity,
+          px
+        );
+    const snappedAnnotationPx =
+      tableAutoAnchor || toolId === 'table'
+        ? px
+        : snapPriceToCandleAnchor(candles, t1, px, 0.0022);
     const isTwoPointAnnotation = toolId === 'price_note' || toolId === 'callout';
 
     // Build table annotation config from explicit rows/cols/cells or pipe/newline-delimited label
@@ -2502,8 +2556,8 @@ function convertCommandToPenStroke(
       textBold: toolId === 'table' ? false : cmd.bold !== false,
       ...(annotationConfig ? { annotationConfig } : {}),
       points: isTwoPointAnnotation
-        ? [makePoint(t1, px), makePoint(t2Annotation, p2Annotation)]
-        : [makePoint(t1, px)],
+        ? [makePoint(t1, snappedAnnotationPx), makePoint(t2Annotation, p2Annotation)]
+        : [makePoint(t1, snappedAnnotationPx)],
     };
   }
 
@@ -2632,15 +2686,20 @@ function convertCommandToPenStroke(
     ? Math.max(rawT2, forwardTargetTime)
     : rawT2;
 
+  const snappedP1 = isBoxLike ? p1 : snapPriceToCandleAnchor(candles, t1, p1, 0.0018);
+  const snappedP2 = isBoxLike || isFlatLineTool
+    ? isFlatLineTool ? snappedP1 : p2
+    : snapPriceToCandleAnchor(candles, rawT2, p2, 0.0018);
+
   const ptFirst = isBoxLike
     ? makePoint(Math.min(t1, t2), Math.max(p1, p2))
-    : makePoint(t1, p1);
+    : makePoint(t1, snappedP1);
   const ptSecond = isBoxLike
     ? makePoint(
         Math.max(t1, t2) > Math.min(t1, t2) ? Math.max(t1, t2) : forwardTargetTime,
         Math.min(p1, p2)
       )
-    : makePoint(t2 !== t1 ? t2 : resolveTimeForOffset(candles, granularity, AI_DRAWING_FORWARD_BARS), p2);
+    : makePoint(t2 !== t1 ? t2 : resolveTimeForOffset(candles, granularity, AI_DRAWING_FORWARD_BARS), snappedP2);
 
   const isBorderless2Pt = isBorderlessAiBoxTool(toolId, toolMeta.baseType);
 
