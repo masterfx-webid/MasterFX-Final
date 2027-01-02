@@ -129,11 +129,6 @@ import {
 } from '../utils/aiChartDrawingAnimator';
 import type { AiSandboxPrimitive } from '../utils/aiChartDrawingEngine';
 import {
-  PROCEDURAL_SCENE_TOOL_ID,
-  type ProceduralSceneSpec,
-  renderProceduralSceneToCanvas,
-} from '../utils/aiProceduralSceneEngine';
-import {
   DrawingSelectionOverlay,
   SelectionOverlayGeometry,
 } from './DrawingSelectionOverlay';
@@ -300,9 +295,6 @@ export interface PenStroke {
   slPrice?: number | null;
   visibility?: DrawingVisibilityConfig;
   sandboxShapes?: AiSandboxPrimitive[];
-  proceduralScene?: ProceduralSceneSpec;
-  /** Optional 0..1 progressive render pass value for ai_procedural_scene animation */
-  proceduralProgress?: number;
   /** Optional origin timeframe (seconds + short label) so AI & chart track cross-TF drawings */
   sourceGranularity?: number;
   timeframeTag?: string;
@@ -3530,50 +3522,6 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         ctx.stroke();
         ctx.restore();
       };
-
-      // 0a. Procedural 8-layer CGI Scene (100% code-generated, zoom/pan/selectable/draggable)
-      if (
-        toolId === PROCEDURAL_SCENE_TOOL_ID &&
-        stroke.proceduralScene &&
-        stroke.points.length >= 2
-      ) {
-        const sp0 = resolvePointScreen(stroke.points[0]);
-        const sp1 = resolvePointScreen(stroke.points[1]);
-        const bx = Math.min(sp0.x, sp1.x);
-        const by = Math.min(sp0.y, sp1.y);
-        const bw = Math.max(40, Math.abs(sp1.x - sp0.x));
-        const bh = Math.max(40, Math.abs(sp1.y - sp0.y));
-        const sceneProgress =
-          typeof stroke.proceduralProgress === 'number'
-            ? Math.max(0.02, Math.min(1, stroke.proceduralProgress))
-            : 1;
-        ctx.save();
-        ctx.globalAlpha = activeLineAlpha;
-        renderProceduralSceneToCanvas(
-          ctx,
-          stroke.proceduralScene,
-          bx,
-          by,
-          bw,
-          bh,
-          sceneProgress,
-          activeDpr
-        );
-        if (stroke.id === selectedStrokeIdRef.current) {
-          ctx.strokeStyle = '#ff6d00';
-          ctx.lineWidth = Math.max(1.5, snapLineWidth(1.5, activeDpr).width);
-          ctx.setLineDash([6, 4]);
-          ctx.beginPath();
-          if (typeof ctx.roundRect === 'function') {
-            ctx.roundRect(bx, by, bw, bh, 12);
-          } else {
-            ctx.rect(bx, by, bw, bh);
-          }
-          ctx.stroke();
-        }
-        ctx.restore();
-        return;
-      }
 
       // 0. Declarative AI Sandbox custom shapes (100% AI-composed, zoom/pan/4K-aware)
       if (toolId === 'ai_sandbox' && Array.isArray(stroke.sandboxShapes) && stroke.sandboxShapes.length > 0) {
@@ -13262,9 +13210,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         const activeId = targetSymbolId || symbolInfoRef.current.id;
         if (!isSameSymbolId(activeId, symbolInfoRef.current.id)) return;
         const isAiStroke = (s: PenStroke) =>
-          (typeof s.id === 'string' && s.id.startsWith('ai_plan_')) ||
-          s.toolId === 'ai_sandbox' ||
-          s.toolId === PROCEDURAL_SCENE_TOOL_ID;
+          (typeof s.id === 'string' && s.id.startsWith('ai_plan_')) || s.toolId === 'ai_sandbox';
 
         let pool = penStrokesRef.current;
         if (!pool.some(isAiStroke)) {

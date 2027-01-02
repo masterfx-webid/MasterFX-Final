@@ -3145,75 +3145,52 @@ ${appMenuGuideSection}`;
     const isPureChartEdit =
       isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage) && hasExistingDrawings;
 
-    // Fast-path 1: Non-chart creative illustration -> full 8-layer Procedural CGI Scene Engine
+    // Fast-path 1: Creative / freehand illustration on the chart canvas (joglo, landscape, animal, logo, etc.)
     if (isCreativeDrawRequest) {
+      const bounds = buildCreativeDrawCanvasBounds(candles, dec);
+      const bLeft = bounds ? bounds.barLeft : -44;
+      const bRight = bounds ? bounds.barRight : -4;
+      const bCenter = bounds ? bounds.barCenter : -24;
+      const pBottom = bounds ? bounds.priceBottom : Number((effectiveLivePrice * 0.996).toFixed(dec));
+      const pTop = bounds ? bounds.priceTop : Number((effectiveLivePrice * 1.004).toFixed(dec));
+      const pMid = bounds ? bounds.priceCenter : Number(effectiveLivePrice.toFixed(dec));
+      const pStep = bounds ? Number((bounds.priceSpan / 10).toFixed(dec)) : Number((effectiveLivePrice * 0.0008).toFixed(dec));
       const reservedHist =
         historySection.length > 1600 ? `\n...${historySection.slice(-1595)}` : historySection;
-      const isLandscapeReq =
-        /\b(joglo|rumah|pendopo|gunung|bukit|pemandangan|lanskap|landscape|desa|sawah|pohon|hutan|pinus|kelapa|pantai|laut|ombak|danau|sungai|air\s*terjun|kota|gedung|menara|kastil|istana|candi|pura|masjid|gereja|pagoda|jembatan|perahu|kapal|taman|kebun|kafe|warung|kincir|mercusuar|piramida|gurun|salju|kutub|igloo|tugu|monas)\b/i.test(
-          userMessage
-        );
 
-      if (isLandscapeReq) {
-        return `TUGAS GAMBAR PEMANDANGAN/ARSITEKTUR PROSEDURAL 8-LAPISAN (${symCode} ${tfLabel}):
+      return `TUGAS GAMBAR KREATIF LANGSUNG DI KANVAS CHART (${symCode} ${tfLabel}):
 Permintaan ${traderCallName}: "${userMessage}"${reservedHist}
 
-ATURAN WAJIB:
-- LANGSUNG gambar permintaan di atas memakai tool "procedural_scene" dengan "mode":"landscape"!
-- DILARANG menolak. Tulis 1-2 kalimat pengantar ramah Bahasa Indonesia lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.
-- PENTING KOORDINAT MODE LANDSCAPE: x=0 kiri..1 kanan, **y=0 BAWAH (tanah)..1 ATAS (langit)**!
-- "ridges": gunung/bukit fBm (height: 0.35..0.75, amp: 0.08..0.22, depth: 0.2..0.9, material: rock|grass|sand|snow)
-- "elements" kind valid: joglo | house | temple | pagoda | tower | bridge | boat | tree | pine | palm | arch | rect | circle | ellipse | polygon
-- "instances" kind valid: clouds (yMin:0.68..yMax:0.9), stars (yMin:0.55..0.98), birds (yMin:0.6..0.88), pines/trees/palms (yMin:0.18..0.34), grass (yMin:0.0..0.22), flowers, rocks, bushes, particles
-- 8 lapisan aktif otomatis: Procedural geometry, Shadow mapping (sun), Procedural texture, Normal mapping, Weathering, Instancing, Atmospheric fog, Color grading.
+ATURAN WAJIB (DILARANG MENOLAK!):
+- LANGSUNG gambar permintaan di atas secara visual, detail, proporsional, dan rapi langsung di atas kanvas chart!
+- DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual".
+- JANGAN mengganti gambar dengan ASCII art teks — WAJIB keluarkan blok \`\`\`chart-draw [...]\`\`\` yang valid!
+- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.
 
-CONTOH STRUKTUR:
-\`\`\`chart-draw
-[{"tool":"procedural_scene","scene":{"mode":"landscape","title":"Judul","mood":"golden_hour","skyTop":"#4c79a9","skyHorizon":"#f4c890","weathering":0.55,"normalStrength":0.95,"sun":{"x":0.78,"y":0.68,"elevation":0.42,"color":"#ffe0a1","shadowStrength":0.5,"visible":true,"godRays":true},"fog":{"density":0.7,"color":"#ecd0aa","ribbons":2},"grade":{"contrast":1.12,"saturation":1.1,"warmth":0.12,"vignette":0.28,"bloom":0.35,"grain":0.02},"ridges":[{"height":0.62,"amp":0.18,"freq":2.6,"depth":0.85,"material":"rock","ridgeStyle":"mountain"},{"height":0.4,"amp":0.1,"freq":3.2,"depth":0.48,"material":"grass"}],"elements":[{"kind":"joglo","x":0.5,"y":0.2,"w":0.38,"h":0.26,"depth":0.22,"material":"wood","secondaryMaterial":"terracotta"}],"instances":[{"kind":"clouds","count":8,"yMin":0.72,"yMax":0.9,"depth":0.88},{"kind":"pines","count":18,"yMin":0.22,"yMax":0.32,"depth":0.45},{"kind":"grass","count":900,"yMin":0,"yMax":0.2,"depth":0.1}]}}]
-\`\`\``;
-      }
+KOORDINAT KANVAS CHART YANG TERLIHAT SAAT INI (WAJIB pakai angka di dalam rentang ini agar pas di tengah layar!):
+- Rentang sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight} (bar negatif berada di atas area chart yang terlihat).
+- Rentang sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
+- Urutkan elemen "shapes" dari LAPISAN BELAKANG ke DEPAN (langit/gunung/awan/matahari → tanah/rumput → bangunan/dinding/tiang → atap/detail/pintu/jendela → pohon/semak/jalan/bunga → teks judul opsional).
 
-      return `TUGAS GAMBAR ILUSTRASI / POTRET PROSEDURAL 8-LAPISAN (${symCode} ${tfLabel}):
-Permintaan ${traderCallName}: "${userMessage}"${reservedHist}
+ALAT GAMBAR RESMI DARI MENU ALAT GAMBAR (WAJIB pakai alat resmi agar setiap objek bisa dipilih, digeser, dan diedit ulang oleh pengguna!):
+- "rectangle": {"tool":"rectangle","extendRight":false,"fillColor":"#bae6fd","fillOpacity":0.35,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...}
+- "triangle": {"tool":"triangle","fillColor":"#7c2d12","fillOpacity":0.9,"color":"#451a03","showBorder":true,"width":1.4,"pts":[{"bar":...,"price":...},{"bar":...,"price":...},{"bar":...,"price":...}]}
+- "circle": {"tool":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 = pusat, bar2/price2 = tepi/radius)
+- "ellipse": {"tool":"ellipse","fillColor":"#16a34a","fillOpacity":0.88,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...}
+- "polyline" / "path": {"tool":"polyline","color":"#5c3a21","width":2,"pts":[{"bar":...,"price":...},...]} (garis kontur/atap/jalan/sungai)
+- "brush": {"tool":"brush","color":"#15803d","width":2.5,"pts":[{"bar":...,"price":...},...]}
+- "trendline": {"tool":"trendline","color":"#5c3a21","width":2,"extendLeft":false,"extendRight":false,"bar1":...,"price1":...,"bar2":...,"price2":...}
+- "arc" / "curve" / "double_curve": {"tool":"curve","color":"#5c3a21","width":2,"pts":[{"bar":...,"price":...},...]}
+- "text": {"tool":"text","label":"...","textColor":"#78350f","fontSize":10,"bar1":...,"price1":...}
 
-ATURAN WAJIB (DILARANG MENOLAK & DILARANG MENGGANTI DENGAN PEMANDANGAN!):
-- Permintaan ini BUKAN pemandangan gunung/rumah/rumput! Wajib gambar PERSIS objek/tokoh yang diminta: "${userMessage}"!
-- Gunakan tool "procedural_scene" dengan **"mode":"artwork"** dan array **"shapes"** (BUKAN "ridges", BUKAN "elements", BUKAN "grass", BUKAN "waterLevel"!).
-- Susun minimal 18-45 bentuk detail (lapisan belakang → badan/baju/latar → kepala/wajah → rambut/topi → alis/mata/hidung/mulut/detail → highlight/aksesoris) agar subjek LANGSUNG dikenali!
-- PENTING KOORDINAT MODE ARTWORK: **x=0 KIRI..1 KANAN, y=0 ATAS..1 BAWAH**!
-- 8 lapisan CGI otomatis bekerja di atas bentukmu: Procedural geometry (bentuk dari kode), Shadow mapping (bayangan arah cahaya), Procedural texture (skin/hair/fabric/silk/glass/metal/gold/wood/stone/flat), Normal mapping (pencahayaan & volume 3D), Weathering (variasi warna/serat halus), Instancing (partikel/bintang bokeh latar), Atmospheric fog (kedalaman latar), Color grading (LUT warna kamera filmis).
-
-JENIS SHAPE VALID pada "shapes":
-- "polygon": {"kind":"polygon","points":[{"x":0.3,"y":0.2},...],"smooth":true,"color":"#f2b98f","material":"skin","shadow":true,"depth":0.1}
-- "ellipse": {"kind":"ellipse","x":0.5,"y":0.42,"rx":0.15,"ry":0.19,"color":"#f2b98f","material":"skin"}
-- "circle": {"kind":"circle","x":0.44,"y":0.4,"r":0.02,"color":"#1e293b","material":"glass"}
-- "rect" / "round_rect": {"kind":"round_rect","x":0.25,"y":0.6,"w":0.5,"h":0.35,"radius":0.04,"color":"#1e293b","material":"fabric"}
-- "curve" / "line": {"kind":"curve","points":[{"x":0.42,"y":0.5},...],"smooth":true,"strokeColor":"#7c2d12","strokeWidth":2.2,"fill":false}
-- "material" valid: skin | hair | fabric | silk | glass | metal | gold | wood | stone | brick | terracotta | plaster | flat
-
-Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`:
+CONTOH STRUKTUR JSON RINGKAS:
 \`\`\`chart-draw
 [
-  {
-    "tool": "procedural_scene",
-    "scene": {
-      "mode": "artwork",
-      "title": "Judul Sesuai Permintaan",
-      "mood": "daylight",
-      "skyTop": "#1e3a5f",
-      "skyHorizon": "#334155",
-      "normalStrength": 0.72,
-      "weathering": 0.22,
-      "sun": { "x": 0.26, "y": 0.82, "elevation": 0.68, "color": "#fff3d6", "shadowStrength": 0.34, "visible": false, "godRays": false },
-      "fog": { "density": 0.22, "color": "#cbd5e1", "ribbons": 0 },
-      "grade": { "contrast": 1.1, "saturation": 1.12, "warmth": 0.06, "vignette": 0.26, "bloom": 0.16, "grain": 0.018 },
-      "shapes": [ ...susun bentuk detail persis menggambarkan "${userMessage}"... ],
-      "instances": [ { "kind": "particles", "count": 40, "xMin": 0, "xMax": 1, "yMin": 0, "yMax": 1, "depth": 0.7, "color": "#fde68a" } ]
-    }
-  }
+  {"tool":"rectangle","extendRight":false,"fillColor":"#bae6fd","fillOpacity":0.35,"showBorder":false,"bar1":${bLeft},"price1":${pMid},"bar2":${bRight},"price2":${pTop}},
+  {"tool":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":${Math.round(bLeft + (bRight - bLeft) * 0.2)},"price1":${Number((pBottom + (pTop - pBottom) * 0.82).toFixed(dec))},"bar2":${Math.round(bLeft + (bRight - bLeft) * 0.25)},"price2":${Number((pBottom + (pTop - pBottom) * 0.86).toFixed(dec))}}
 ]
 \`\`\`
-Pastikan proporsi anatomi/bentuk, warna khas, dan ciri ikonik "${userMessage}" tergambar akurat & langsung mudah dikenali!`;
+Urutkan dari lapisan belakang ke depan (langit/gunung/matahari → tanah → bangunan → atap → detail → pohon → judul opsional). Buat komposisi selengkap dan seindah mungkin memakai alat resmi di atas!`;
     }
 
     // Fast-path 2: General / trading code generation without refusal or bloated market context
