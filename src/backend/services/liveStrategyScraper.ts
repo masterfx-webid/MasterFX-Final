@@ -413,10 +413,42 @@ interface DynamicQueryPlan {
   isTradingQuery: boolean;
 }
 
-function normalizeSymbolTerm(symbol?: string): string {
-  const cleaned = String(symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (!cleaned || cleaned.length < 3 || cleaned.length > 12) return '';
-  return cleaned;
+const KNOWN_BASE_SYMBOLS = new Set([
+  'XAUUSD', 'XAGUSD', 'XPTUSD', 'XPDUSD', 'WTIUSD', 'USOIL', 'UKOIL', 'BRENT',
+  'EURUSD', 'GBPUSD', 'USDJPY', 'USDCHF', 'USDCAD', 'AUDUSD', 'NZDUSD',
+  'EURGBP', 'EURJPY', 'EURCHF', 'EURCAD', 'EURAUD', 'EURNZD',
+  'GBPJPY', 'GBPCHF', 'GBPCAD', 'GBPAUD', 'GBPNZD',
+  'AUDJPY', 'AUDCAD', 'AUDCHF', 'AUDNZD', 'CADJPY', 'CADCHF', 'CHFJPY', 'NZDJPY', 'NZDCAD', 'NZDCHF',
+  'BTCUSD', 'ETHUSD', 'SOLUSD', 'BNBUSD', 'XRPUSD', 'ADAUSD', 'DOGEUSD',
+  'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
+  'US30', 'NAS100', 'US100', 'SPX500', 'US500', 'GER40', 'DAX40', 'UK100', 'JP225', 'DXY',
+]);
+
+export function normalizeSymbolTerm(symbol?: string): string {
+  const raw = String(symbol || '').trim().toUpperCase();
+  if (!raw) return '';
+  // Strip explicit dot/hash/dash broker suffixes first (e.g. XAUUSD.c, EURUSD.raw, XAUUSD-m)
+  let base = raw.split(/[.#\-/]/)[0].replace(/[^A-Z0-9]/g, '');
+  if (!base || base.length < 3 || base.length > 14) return '';
+
+  if (KNOWN_BASE_SYMBOLS.has(base)) return base;
+
+  // Strip common broker account suffixes appended directly (e.g. XAUUSDM, EURUSDPRO, BTCUSDC)
+  const suffixRe = /(MICRO|CENT|STD|RAW|ECN|PRO|ZERO|MINI|PLUS|VIP|Z|I|C|M|R|S)$/;
+  const stripped = base.replace(suffixRe, '');
+  if (stripped && stripped !== base && KNOWN_BASE_SYMBOLS.has(stripped)) {
+    return stripped;
+  }
+
+  // Generic 6-char FX/metal/crypto pair with a single trailing broker letter (e.g. XAUUSDM -> XAUUSD)
+  if (/^(XAU|XAG|EUR|GBP|USD|AUD|NZD|CAD|CHF|JPY|BTC|ETH)[A-Z]{3}[MCIZR]$/.test(base)) {
+    return base.slice(0, 6);
+  }
+  if (/^[A-Z]{6}(PRO|ECN|RAW|STD|MICRO|CENT)$/.test(base)) {
+    return base.slice(0, 6);
+  }
+
+  return base.length <= 12 ? base : base.slice(0, 12);
 }
 
 function buildDynamicQueryPlan(userMessage: string, symbol?: string): DynamicQueryPlan {
@@ -578,11 +610,40 @@ function scoreTextRelevance(
  */
 export function shouldRunLiveStrategyResearch(userMessage: string): boolean {
   const msg = String(userMessage || '').trim();
-  if (msg.length < 5) return false;
-  if (/^(halo|hai|hi|hello|pagi|siang|sore|malam|tes|test|ok|oke|siap|makasih|terima kasih|thanks|thank you)\b[!.\s]*$/i.test(msg)) {
+  if (msg.length < 6) return false;
+  if (/^(halo|hai|hi|hello|hey|p|yo|pagi|siang|sore|malam|tes|test|ok|oke|siap|mantap|bagus|sip|makasih|terima kasih|thanks|thank you|assalamualaikum|permisi)\b[!.,?\s]*$/i.test(msg)) {
     return false;
   }
-  if (/^(hapus|clear|bersihkan|reset|tutup|close|buka|open)\s+(chart|gambar|semua|drawing|menu|panel)?\s*$/i.test(msg)) {
+  if (/^(hapus|clear|bersihkan|reset|tutup|close|buka|open|undo|redo)\s*(chart|gambar|semua|drawing|menu|panel|terakhir)?\s*$/i.test(msg)) {
+    return false;
+  }
+  // Skip pure creative/decorative drawing commands without market/research intent
+  if (
+    /^(?:tolong\s+|coba\s+)?(?:gambar|gambarkan|buatkan\s+gambar|draw)\s+(?!.*(analisis|analisa|strategy|strategi|smc|ict|wyckoff|elliott|fib|harmonic|supply|demand|fvg|bos|choch|order\s*block|liq|struktur|trend|support|resistance|mapping|petakan|setup))/i.test(msg) &&
+    !/\b(riset|research|berita|news|terbaru|cari|search|cek\s+web|referensi|sumber)\b/i.test(msg)
+  ) {
+    return false;
+  }
+  // Skip pure chart edit commands (move/delete/recolor/resize existing drawing)
+  if (
+    /^(?:tolong\s+)?(?:ubah|ganti|geser|pindah|pindahkan|perbesar|perkecil|hapus|warnai|resize|move|edit|recolor)\b/i.test(msg) &&
+    !/\b(berita|news|riset|research|terbaru|web|internet|harga|strategi|analisa|analisis)\b/i.test(msg)
+  ) {
+    return false;
+  }
+  // Skip pure internal codebase / file / debugging questions
+  if (
+    /\b(src\/|api\/|scripts\/|package\.json|tsconfig|\.tsx?|\.jsx?|kode\s+proyek|file\s+proyek|bug\s+di|fungsi\s+|refactor|unit\s*test|lint|build\s+error)\b/i.test(msg) &&
+    !/\b(cari\s+di\s+web|web\s+search|internet|dokumentasi\s+resmi|latest|terbaru|cve|release)\b/i.test(msg)
+  ) {
+    return false;
+  }
+  // Skip pure arithmetic / risk-reward calculation questions
+  if (
+    /^(?:hitung|berapa|calc|calculate)\b/i.test(msg) &&
+    !/\b(harga\s+sekarang|live|terbaru|hari\s+ini|berita|news|riset|research|web)\b/i.test(msg) &&
+    /[\d]/.test(msg)
+  ) {
     return false;
   }
   return true;
@@ -958,5 +1019,390 @@ export async function fetchLiveStrategyReferences(
     elapsedMs,
     fromCache: false,
     promptBlock: buildPromptBlock(plan.primaryQuery, sources, uniqueDomains, elapsedMs),
+  };
+}
+
+// ---------- Agentic Tool Exports (Open-Web Search, Public Scrape, Deep Research) ----------
+
+async function searchWikipediaApi(
+  query: string,
+  locale: 'en' | 'id',
+  timeoutMs: number
+): Promise<DiscoveredCandidate[]> {
+  if (!query) return [];
+  const host = locale === 'id' ? 'id.wikipedia.org' : 'en.wikipedia.org';
+  const apiUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query.slice(0, 100))}&format=json&srlimit=3&utf8=1`;
+  const res = await safeFetchExternalText(apiUrl, timeoutMs);
+  if (!res) return [];
+  try {
+    const parsed = JSON.parse(res.text);
+    const items: any[] = Array.isArray(parsed?.query?.search) ? parsed.query.search : [];
+    const out: DiscoveredCandidate[] = [];
+    for (const item of items) {
+      const title = sanitizeUntrustedText(String(item?.title || ''), 140);
+      if (!title) continue;
+      const slug = encodeURIComponent(title.replace(/\s+/g, '_'));
+      const pageUrl = `https://${host}/wiki/${slug}`;
+      const snippet = sanitizeUntrustedText(String(item?.snippet || ''), 500);
+      const timestamp = typeof item?.timestamp === 'string' ? item.timestamp.slice(0, 10) : undefined;
+      out.push({
+        title,
+        url: pageUrl,
+        domain: host,
+        sourceName: `Wikipedia (${locale.toUpperCase()})`,
+        snippet: snippet || title,
+        publishedAt: timestamp,
+        score: 0,
+        scrapable: true,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function searchDuckDuckGoInstant(
+  query: string,
+  timeoutMs: number
+): Promise<DiscoveredCandidate[]> {
+  if (!query) return [];
+  const apiUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query.slice(0, 100))}&format=json&no_html=1&skip_disambig=1`;
+  const res = await safeFetchExternalText(apiUrl, timeoutMs);
+  if (!res) return [];
+  try {
+    const parsed = JSON.parse(res.text);
+    const out: DiscoveredCandidate[] = [];
+    const abstractText = sanitizeUntrustedText(String(parsed?.AbstractText || ''), 900);
+    const abstractUrl = String(parsed?.AbstractURL || '').trim();
+    const heading = sanitizeUntrustedText(String(parsed?.Heading || query), 140);
+    if (abstractText && abstractUrl && abstractUrl.startsWith('https://') && isScrapableArticleUrl(abstractUrl)) {
+      out.push({
+        title: heading,
+        url: abstractUrl,
+        domain: extractDomain(abstractUrl),
+        sourceName: sanitizeUntrustedText(String(parsed?.AbstractSource || extractDomain(abstractUrl)), 60),
+        snippet: abstractText,
+        score: 0,
+        scrapable: true,
+      });
+    }
+    const topics: any[] = Array.isArray(parsed?.RelatedTopics) ? parsed.RelatedTopics : [];
+    for (const t of topics) {
+      if (out.length >= 3) break;
+      const firstUrl = typeof t?.FirstURL === 'string' ? t.FirstURL.trim() : '';
+      const text = sanitizeUntrustedText(String(t?.Text || ''), 400);
+      if (!firstUrl || !text || !firstUrl.startsWith('https://') || !isScrapableArticleUrl(firstUrl)) continue;
+      out.push({
+        title: text.slice(0, 120),
+        url: firstUrl,
+        domain: extractDomain(firstUrl),
+        sourceName: extractDomain(firstUrl),
+        snippet: text,
+        score: 0,
+        scrapable: false,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export interface ScrapePageResult {
+  ok: boolean;
+  url: string;
+  domain: string;
+  title: string;
+  excerpt: string;
+  scrapedFullPage: boolean;
+  error?: string;
+}
+
+/**
+ * Safely fetches and extracts readable text from a single public HTTPS webpage.
+ * Enforces scheme, port, hostname, private/reserved IP, DNS, redirect hop, and content-type checks.
+ */
+export async function scrapePublicPage(
+  rawUrl: string,
+  timeoutMs = 4500
+): Promise<ScrapePageResult> {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || !trimmed.startsWith('https://')) {
+    return {
+      ok: false,
+      url: trimmed,
+      domain: '',
+      title: '',
+      excerpt: '',
+      scrapedFullPage: false,
+      error: 'Hanya URL publik berbasis https:// yang diizinkan.',
+    };
+  }
+  if (!isScrapableArticleUrl(trimmed)) {
+    return {
+      ok: false,
+      url: trimmed,
+      domain: extractDomain(trimmed),
+      title: '',
+      excerpt: '',
+      scrapedFullPage: false,
+      error: 'URL ditolak karena bukan halaman web publik yang dapat dibaca.',
+    };
+  }
+
+  const res = await safeFetchExternalText(trimmed, timeoutMs);
+  if (!res || !res.text) {
+    return {
+      ok: false,
+      url: trimmed,
+      domain: extractDomain(trimmed),
+      title: '',
+      excerpt: '',
+      scrapedFullPage: false,
+      error: 'Halaman tidak dapat diakses atau diblokir oleh situs tujuan.',
+    };
+  }
+
+  const extracted = extractReadableTextFromHtml(res.text);
+  // Handle JSON / plain text / markdown responses cleanly when HTML tags aren't present
+  let excerpt = extracted.excerpt;
+  let title = extracted.title;
+  if (!excerpt && res.text.length >= 60 && !/<html/i.test(res.text.slice(0, 600))) {
+    excerpt = sanitizeUntrustedText(res.text, 1600);
+    if (!title) title = extractDomain(res.finalUrl);
+  }
+  if (!excerpt) {
+    return {
+      ok: false,
+      url: res.finalUrl,
+      domain: extractDomain(res.finalUrl),
+      title: title || extractDomain(res.finalUrl),
+      excerpt: '',
+      scrapedFullPage: false,
+      error: 'Tidak ada konten teks terbaca (kemungkinan butuh JavaScript atau verifikasi browser).',
+    };
+  }
+
+  return {
+    ok: true,
+    url: res.finalUrl,
+    domain: extractDomain(res.finalUrl),
+    title: title || extractDomain(res.finalUrl),
+    excerpt: excerpt.slice(0, 1800),
+    scrapedFullPage: true,
+  };
+}
+
+export interface OpenWebSearchResult {
+  query: string;
+  results: LiveStrategySource[];
+  domains: string[];
+  elapsedMs: number;
+}
+
+/**
+ * Multi-engine open-web search combining Bing News RSS, Google News RSS,
+ * Wikipedia Search API, and DuckDuckGo Instant Answer API.
+ */
+export async function searchOpenWeb(
+  query: string,
+  opts: { locale?: 'en' | 'id' | 'both'; maxResults?: number; timeoutMs?: number } = {}
+): Promise<OpenWebSearchResult> {
+  const startedAt = Date.now();
+  const cleanQuery = String(query || '').trim().slice(0, 140);
+  if (!cleanQuery) {
+    return { query: '', results: [], domains: [], elapsedMs: 0 };
+  }
+  const locale = opts.locale || 'both';
+  const maxResults = Math.max(1, Math.min(opts.maxResults || 6, 10));
+  const perSourceMs = Math.min(Math.max(opts.timeoutMs || 3200, 1500), 6000);
+
+  const tasks: Array<Promise<DiscoveredCandidate[]>> = [
+    searchDuckDuckGoInstant(cleanQuery, perSourceMs),
+  ];
+  if (locale === 'en' || locale === 'both') {
+    tasks.push(
+      searchBingNewsRss(cleanQuery, 'en', perSourceMs),
+      searchGoogleNewsRss(cleanQuery, 'en', perSourceMs).then((r) => r.headlines),
+      searchWikipediaApi(cleanQuery, 'en', perSourceMs)
+    );
+  }
+  if (locale === 'id' || locale === 'both') {
+    tasks.push(
+      searchBingNewsRss(cleanQuery, 'id', perSourceMs),
+      searchGoogleNewsRss(cleanQuery, 'id', perSourceMs).then((r) => r.headlines),
+      searchWikipediaApi(cleanQuery, 'id', perSourceMs)
+    );
+  }
+
+  const batches = await Promise.all(tasks);
+  const rawKeywords = cleanQuery
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w))
+    .slice(0, 10);
+  const isTrading = TRADING_CONTEXT_RE.test(cleanQuery);
+
+  const seenUrls = new Set<string>();
+  const seenTitles = new Set<string>();
+  const candidates: DiscoveredCandidate[] = [];
+
+  for (const list of batches) {
+    for (const c of list) {
+      if (!c.url || !c.url.startsWith('https://')) continue;
+      const normUrl = c.url.split('#')[0];
+      const normTitle = c.title.toLowerCase().trim();
+      if (seenUrls.has(normUrl) || (normTitle && seenTitles.has(normTitle))) continue;
+      seenUrls.add(normUrl);
+      if (normTitle) seenTitles.add(normTitle);
+      const score = scoreTextRelevance(c.title, c.snippet, rawKeywords, isTrading) + (c.scrapable ? 2 : 0);
+      candidates.push({ ...c, score });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  const results: LiveStrategySource[] = [];
+  const domainCounts = new Map<string, number>();
+  for (const c of candidates) {
+    if (results.length >= maxResults) break;
+    const dCount = domainCounts.get(c.domain) || 0;
+    if (dCount >= 2) continue;
+    domainCounts.set(c.domain, dCount + 1);
+    results.push({
+      source: c.sourceName,
+      domain: c.domain,
+      title: c.title,
+      url: c.url,
+      excerpt: c.snippet || c.title,
+      publishedAt: c.publishedAt,
+      scrapedFullPage: false,
+    });
+  }
+
+  return {
+    query: cleanQuery,
+    results,
+    domains: Array.from(new Set(results.map((r) => r.domain))),
+    elapsedMs: Date.now() - startedAt,
+  };
+}
+
+export interface DeepResearchResult {
+  topic: string;
+  angles: string[];
+  sources: LiveStrategySource[];
+  domains: string[];
+  elapsedMs: number;
+  promptBlock: string;
+}
+
+/**
+ * Runs multi-angle deep research: executes 2–4 distinct search queries in parallel,
+ * deduplicates across publishers, and scrapes top full pages for deep cross-verification.
+ */
+export async function runDeepResearch(
+  topic: string,
+  angles: string[] = [],
+  symbol?: string,
+  onProgress?: (event: LiveStrategyResearchProgress) => void
+): Promise<DeepResearchResult> {
+  const startedAt = Date.now();
+  const cleanTopic = String(topic || '').trim().slice(0, 140);
+  const symTerm = normalizeSymbolTerm(symbol);
+  const angleSet = new Set<string>();
+  if (cleanTopic) {
+    angleSet.add(symTerm && !cleanTopic.toUpperCase().includes(symTerm) ? `${cleanTopic} ${symTerm}` : cleanTopic);
+  }
+  for (const a of angles.slice(0, 3)) {
+    const trimmed = String(a || '').trim().slice(0, 120);
+    if (trimmed.length >= 3) angleSet.add(trimmed);
+  }
+  if (angleSet.size === 1 && cleanTopic) {
+    angleSet.add(`${cleanTopic} analysis latest`);
+    angleSet.add(`${cleanTopic} definition overview`);
+  }
+  const activeAngles = Array.from(angleSet).slice(0, 4);
+
+  onProgress?.({
+    phase: 'discovering',
+    message: `Riset mendalam (${activeAngles.length} sudut pencarian)...`,
+    detail: activeAngles.join(' • '),
+  });
+
+  const searchBatches = await Promise.all(
+    activeAngles.map((q) => searchOpenWeb(q, { locale: 'both', maxResults: 6, timeoutMs: 3200 }))
+  );
+
+  const seenUrls = new Set<string>();
+  const pooled: LiveStrategySource[] = [];
+  for (const batch of searchBatches) {
+    for (const s of batch.results) {
+      const norm = s.url.split('#')[0];
+      if (seenUrls.has(norm)) continue;
+      seenUrls.add(norm);
+      pooled.push(s);
+    }
+  }
+
+  // Pick diverse top domains to read in full
+  const scrapable: LiveStrategySource[] = [];
+  const chosenDomains = new Set<string>();
+  for (const s of pooled) {
+    if (scrapable.length >= 6) break;
+    if (!isScrapableArticleUrl(s.url)) continue;
+    if (chosenDomains.has(s.domain)) continue;
+    chosenDomains.add(s.domain);
+    scrapable.push(s);
+  }
+
+  if (scrapable.length > 0) {
+    onProgress?.({
+      phase: 'scraping',
+      message: `Membaca ${scrapable.length} sumber lintas domain untuk verifikasi silang`,
+      detail: Array.from(chosenDomains).slice(0, 5).join(', '),
+    });
+  }
+
+  const scrapedOutcomes = await Promise.all(
+    scrapable.map(async (s) => {
+      const page = await scrapePublicPage(s.url, 3200);
+      if (page.ok && page.excerpt.length >= 100) {
+        return {
+          ...s,
+          url: page.url,
+          domain: page.domain,
+          title: page.title || s.title,
+          excerpt: page.excerpt,
+          scrapedFullPage: true,
+        };
+      }
+      return s;
+    })
+  );
+
+  const scrapedUrlSet = new Set(scrapedOutcomes.map((s) => s.url.split('#')[0]));
+  const supplementary = pooled.filter((s) => !scrapedUrlSet.has(s.url.split('#')[0])).slice(0, 3);
+  const sources = [...scrapedOutcomes, ...supplementary].slice(0, 8);
+  sources.sort((a, b) => Number(b.scrapedFullPage) - Number(a.scrapedFullPage));
+
+  const domains = Array.from(new Set(sources.map((s) => s.domain)));
+  const elapsedMs = Date.now() - startedAt;
+
+  onProgress?.({
+    phase: 'done',
+    message: `Riset mendalam selesai: ${sources.length} sumber dari ${domains.length} domain`,
+    detail: `${domains.slice(0, 6).join(', ')} • ${elapsedMs} ms`,
+  });
+
+  return {
+    topic: cleanTopic,
+    angles: activeAngles,
+    sources,
+    domains,
+    elapsedMs,
+    promptBlock: buildPromptBlock(cleanTopic, sources, domains, elapsedMs),
   };
 }

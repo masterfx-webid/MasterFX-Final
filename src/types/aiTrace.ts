@@ -1,7 +1,13 @@
 export type AiTraceStage =
   | 'INIT'
   | 'SCAN'
+  | 'PLAN'
+  | 'THINK'
+  | 'MEM'
+  | 'RAG'
+  | 'TOOL'
   | 'WEB'
+  | 'VERIFY'
   | 'CONTEXT'
   | 'SESSION'
   | 'CACHE'
@@ -57,6 +63,9 @@ export interface AiTraceCallbackPayload {
     completionTokens?: number;
     fallbackFrom?: string;
     fromCache?: boolean;
+    toolName?: string;
+    sourceCount?: number;
+    iterations?: number;
   };
 }
 

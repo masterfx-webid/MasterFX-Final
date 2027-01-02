@@ -6,6 +6,11 @@ import {
   shouldRunLiveStrategyResearch,
   type LiveStrategyResearchResult,
 } from '../services/liveStrategyScraper';
+import {
+  runAgenticAiChat,
+  type AgentMemoryEntry,
+  type AgentMode,
+} from '../services/aiAgentOrchestrator';
 
 export const AI_MODEL_READY_MESSAGE = 'Online';
 export const AI_MODEL_UNREACHABLE_MESSAGE = 'Offline';
@@ -338,6 +343,9 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     let symbol = '';
     let analysisType = '';
     let requestedZrouterModelParam = '';
+    let agentMode: AgentMode = 'off';
+    let memoryContext = '';
+    let memories: AgentMemoryEntry[] = [];
     let wantStream = (req.headers.get('accept') || '').toLowerCase().includes('text/event-stream');
 
     if (req.method === 'POST') {
@@ -349,6 +357,15 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
         analysisType = typeof body?.analysisType === 'string' ? body.analysisType : '';
         requestedZrouterModelParam =
           typeof body?.zrouterModel === 'string' ? body.zrouterModel.trim() : '';
+        if (body?.agentMode === 'auto' || body?.agentMode === 'deep' || body?.agentMode === 'off') {
+          agentMode = body.agentMode;
+        }
+        if (typeof body?.memoryContext === 'string') {
+          memoryContext = body.memoryContext.slice(0, 2000);
+        }
+        if (Array.isArray(body?.memories)) {
+          memories = body.memories.slice(0, 12);
+        }
         if (body?.stream === true) wantStream = true;
       } catch {
         // Fallback to query params
@@ -429,6 +446,89 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
           (async () => {
             try {
+              if (agentMode === 'auto' || agentMode === 'deep') {
+                const agentRes = await runAgenticAiChat(req, {
+                  prompt: prompt.trim(),
+                  userMessage: researchTarget,
+                  symbol: symbol || undefined,
+                  agentMode,
+                  requestedModel: requestedZrouterModelParam,
+                  memoryContext,
+                  memories,
+                  env,
+                  signal: abortCtrl.signal,
+                  onProgress: (ev) => sendEvent('trace', ev),
+                });
+
+                if (!agentRes.ok) {
+                  const err = agentRes as { ok: false; status: number; error: string };
+                  sendEvent('error', {
+                    status: 'error',
+                    httpStatus: err.status,
+                    provider: 'zrouter',
+                    message: (err.error || '').trim() || 'Gagal mendapatkan respons dari zrouter.dev.',
+                  });
+                  closeStream();
+                  return;
+                }
+
+                const cleanedAgent = cleanAiResponseText(agentRes.text) || agentRes.text.trim();
+                if (isDegenerateAiResponse(cleanedAgent)) {
+                  sendEvent('error', {
+                    status: 'error',
+                    httpStatus: 502,
+                    provider: 'zrouter',
+                    message: 'Respons zrouter.dev terlalu singkat. Silakan coba lagi.',
+                  });
+                  closeStream();
+                  return;
+                }
+
+                const agentResearchMeta =
+                  agentRes.sources.length > 0
+                    ? {
+                        query: agentRes.researchQuery || researchTarget.slice(0, 80),
+                        domains: Array.from(new Set(agentRes.sources.map((s) => s.domain))),
+                        elapsedMs: agentRes.researchElapsedMs,
+                        fromCache: false,
+                        sources: agentRes.sources.map((s) => ({
+                          source: s.source,
+                          domain: s.domain,
+                          title: s.title,
+                          url: s.url,
+                          publishedAt: s.publishedAt,
+                          scrapedFullPage: s.scrapedFullPage,
+                        })),
+                      }
+                    : undefined;
+
+                sendEvent('final', {
+                  status: true,
+                  engine: 'zrouter',
+                  provider: 'zrouter',
+                  service: `Mentor Trading MasterFX (${agentRes.modelName})`,
+                  model: agentRes.model,
+                  modelName: agentRes.modelName,
+                  ...(agentRes.fallbackFrom ? { fallbackFrom: agentRes.fallbackFrom } : {}),
+                  latencyMs: agentRes.elapsedMs,
+                  ...(agentRes.ttfbMs !== undefined ? { ttfbMs: agentRes.ttfbMs } : {}),
+                  response: cleanedAgent,
+                  usage: {
+                    promptTokens: agentRes.promptTokens,
+                    completionTokens: agentRes.completionTokens,
+                  },
+                  symbol,
+                  analysisType,
+                  timestamp: new Date().toISOString(),
+                  zrouterAccount: agentRes.account,
+                  agentMeta: agentRes.agentMeta,
+                  ...(agentResearchMeta ? { liveResearch: agentResearchMeta } : {}),
+                  ...(agentRes.sessionToken ? { zrouterSessionToken: agentRes.sessionToken } : {}),
+                });
+                closeStream();
+                return;
+              }
+
               let liveResearch: LiveStrategyResearchResult | null = null;
               if (shouldRunLiveStrategyResearch(researchTarget)) {
                 sendEvent('trace', {
@@ -586,6 +686,95 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     }
 
     // Standard JSON mode (backward compatible)
+    if (agentMode === 'auto' || agentMode === 'deep') {
+      const agentRes = await runAgenticAiChat(req, {
+        prompt: prompt.trim(),
+        userMessage: researchTarget,
+        symbol: symbol || undefined,
+        agentMode,
+        requestedModel: requestedZrouterModelParam,
+        memoryContext,
+        memories,
+        env,
+      });
+
+      if (!agentRes.ok) {
+        const fail = agentRes as { ok: false; status: number; error: string; setCookieHeader?: string };
+        const errHeaders: Record<string, string> = fail.setCookieHeader
+          ? { 'Set-Cookie': fail.setCookieHeader }
+          : {};
+        return new Response(
+          JSON.stringify({ status: 'error', provider: 'zrouter', message: fail.error }),
+          {
+            status: fail.status,
+            headers: {
+              ...corsHeadersForRequest(req, 'application/json; charset=utf-8', errHeaders),
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+            },
+          }
+        );
+      }
+
+      const cleanedAgent = cleanAiResponseText(agentRes.text) || agentRes.text.trim();
+      if (isDegenerateAiResponse(cleanedAgent)) {
+        return errorResponse('Respons zrouter.dev terlalu singkat. Silakan coba lagi.', 502);
+      }
+
+      const okHeaders: Record<string, string> = agentRes.setCookieHeader
+        ? { 'Set-Cookie': agentRes.setCookieHeader }
+        : {};
+      const agentResearchMeta =
+        agentRes.sources.length > 0
+          ? {
+              query: agentRes.researchQuery || researchTarget.slice(0, 80),
+              domains: Array.from(new Set(agentRes.sources.map((s) => s.domain))),
+              elapsedMs: agentRes.researchElapsedMs,
+              fromCache: false,
+              sources: agentRes.sources.map((s) => ({
+                source: s.source,
+                domain: s.domain,
+                title: s.title,
+                url: s.url,
+                publishedAt: s.publishedAt,
+                scrapedFullPage: s.scrapedFullPage,
+              })),
+            }
+          : undefined;
+
+      return new Response(
+        JSON.stringify({
+          status: true,
+          engine: 'zrouter',
+          provider: 'zrouter',
+          service: `Mentor Trading MasterFX (${agentRes.modelName})`,
+          model: agentRes.model,
+          modelName: agentRes.modelName,
+          ...(agentRes.fallbackFrom ? { fallbackFrom: agentRes.fallbackFrom } : {}),
+          latencyMs: agentRes.elapsedMs,
+          ...(agentRes.ttfbMs !== undefined ? { ttfbMs: agentRes.ttfbMs } : {}),
+          response: cleanedAgent,
+          usage: {
+            promptTokens: agentRes.promptTokens,
+            completionTokens: agentRes.completionTokens,
+          },
+          symbol,
+          analysisType,
+          timestamp: new Date().toISOString(),
+          zrouterAccount: agentRes.account,
+          agentMeta: agentRes.agentMeta,
+          ...(agentResearchMeta ? { liveResearch: agentResearchMeta } : {}),
+          ...(agentRes.sessionToken ? { zrouterSessionToken: agentRes.sessionToken } : {}),
+        }),
+        {
+          status: 200,
+          headers: {
+            ...corsHeadersForRequest(req, 'application/json; charset=utf-8', okHeaders),
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+          },
+        }
+      );
+    }
+
     let liveResearch: LiveStrategyResearchResult | null = null;
     if (shouldRunLiveStrategyResearch(researchTarget)) {
       liveResearch = await fetchLiveStrategyReferencesBounded(

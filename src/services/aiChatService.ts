@@ -22,6 +22,12 @@ import { newsPreloader } from './newsPreloader';
 import { articleDetailsCache, getInitialNews, headlinesCache, sanitizeArticleSummary } from './newsService';
 import { getRelevantAppMenuGuide, isAppMenuHelpQuery } from '../data/appMenuGuide';
 import {
+  applyMemoryUpdates,
+  buildMemoryPromptBlock,
+  extractAndSaveMemoriesFromUserMessage,
+  recallRelevantMemories,
+} from './aiMemoryService';
+import {
   getInitialEconomicEvents,
   getBaselineEconomicEvents,
   isEventToday,
@@ -90,6 +96,8 @@ export interface AiSendOptions {
   onTrace?: AiTraceCallback;
   skipCache?: boolean;
   zrouterModel?: string;
+  agentMode?: 'auto' | 'deep' | 'off';
+  disableAgent?: boolean;
 }
 
 /**
@@ -231,6 +239,16 @@ export interface AiChatResponse {
       publishedAt?: string;
       scrapedFullPage?: boolean;
     }>;
+  };
+  agentMeta?: {
+    mode?: 'auto' | 'deep' | 'off';
+    intent?: string;
+    planSteps?: string[];
+    toolsUsed?: string[];
+    iterations?: number;
+    verified?: boolean;
+    verificationNotes?: string[];
+    memoryUpdates?: Array<{ key: string; content: string; category?: string }>;
   };
 }
 
@@ -3108,12 +3126,43 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       signal.addEventListener('abort', onParentAbort, { once: true });
     }
 
+    const effectiveAgentMode: 'auto' | 'deep' | 'off' = options.disableAgent
+      ? 'off'
+      : options.agentMode || 'auto';
+
+    // Recall & capture durable user memories (secret-filtered in aiMemoryService)
+    const savedInlineMemories =
+      effectiveAgentMode !== 'off' ? extractAndSaveMemoriesFromUserMessage(userMessage) : [];
+    const recalledMemories =
+      effectiveAgentMode !== 'off' ? recallRelevantMemories(userMessage, 6) : [];
+    const memoryContext =
+      effectiveAgentMode !== 'off' ? buildMemoryPromptBlock(recalledMemories) : '';
+
+    if (savedInlineMemories.length > 0) {
+      emit({
+        stage: 'MEM',
+        level: 'success',
+        message: `Menyimpan ${savedInlineMemories.length} memori baru pengguna`,
+        detail: savedInlineMemories.map((m) => m.key).join(', '),
+      });
+    } else if (recalledMemories.length > 0) {
+      emit({
+        stage: 'MEM',
+        level: 'info',
+        message: `Memuat ${recalledMemories.length} memori relevan`,
+        detail: recalledMemories.slice(0, 3).map((m) => m.key).join(', '),
+      });
+    }
+
     const dispatchStart = Date.now();
     emit({
       stage: 'DISPATCH',
       level: 'info',
       message: `Menghubungkan ke ${providerLabel} (${selectedModel})`,
-      detail: 'Streaming live • tanpa batas waktu',
+      detail:
+        effectiveAgentMode !== 'off'
+          ? `Mode Agentic (${effectiveAgentMode}) • streaming live`
+          : 'Streaming live • tanpa batas waktu',
       meta: {
         provider: activeProvider,
         model: selectedModel,
@@ -3135,6 +3184,17 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           analysisType: activeProvider,
           aiProvider: activeProvider,
           zrouterModel: selectedModel,
+          agentMode: effectiveAgentMode,
+          ...(memoryContext ? { memoryContext } : {}),
+          ...(recalledMemories.length > 0
+            ? {
+                memories: recalledMemories.map((m) => ({
+                  key: m.key,
+                  content: m.content,
+                  category: m.category,
+                })),
+              }
+            : {}),
           stream: true,
         }),
         signal: controller.signal,
@@ -3271,6 +3331,17 @@ ${buildAiChartDrawPromptInstruction(true)}`;
             analysisType: activeProvider,
             aiProvider: activeProvider,
             zrouterModel: selectedModel,
+            agentMode: effectiveAgentMode,
+            ...(memoryContext ? { memoryContext } : {}),
+            ...(recalledMemories.length > 0
+              ? {
+                  memories: recalledMemories.map((m) => ({
+                    key: m.key,
+                    content: m.content,
+                    category: m.category,
+                  })),
+                }
+              : {}),
             stream: false,
           }),
           signal: controller.signal,
@@ -3406,6 +3477,38 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       // Always refresh live account usage in background without delaying chart drawing
       void aiConfigService.refreshZrouterStatus();
 
+      const memoryUpdates = Array.isArray(data?.agentMeta?.memoryUpdates)
+        ? data.agentMeta.memoryUpdates
+        : [];
+      if (memoryUpdates.length > 0) {
+        const savedCount = applyMemoryUpdates(memoryUpdates);
+        if (!streamedTraceSeen && savedCount > 0) {
+          emit({
+            stage: 'MEM',
+            level: 'success',
+            message: `Agent menyimpan ${savedCount} memori baru`,
+            detail: memoryUpdates
+              .slice(0, 3)
+              .map((m: any) => String(m?.key || ''))
+              .filter(Boolean)
+              .join(', '),
+          });
+        }
+      }
+
+      if (!streamedTraceSeen && data?.agentMeta?.verified !== undefined) {
+        emit({
+          stage: 'VERIFY',
+          level: data.agentMeta.verified ? 'success' : 'warn',
+          message: data.agentMeta.verified
+            ? `Terverifikasi (${data.agentMeta.iterations || 1} tahap)`
+            : 'Pemeriksaan selesai dengan catatan',
+          detail: Array.isArray(data.agentMeta.toolsUsed) && data.agentMeta.toolsUsed.length > 0
+            ? `Tool: ${data.agentMeta.toolsUsed.join(', ')}`
+            : undefined,
+        });
+      }
+
       const zrSuccess: AiChatResponse = {
         status: true,
         engine: 'zrouter',
@@ -3423,6 +3526,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         zrouterAccount: account,
         chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
         ...(data?.liveResearch ? { liveResearch: data.liveResearch } : {}),
+        ...(data?.agentMeta ? { agentMeta: data.agentMeta } : {}),
       };
       aiResponseCache.set(cacheKey, { data: zrSuccess, time: Date.now() });
       return zrSuccess;

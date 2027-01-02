@@ -2273,7 +2273,18 @@ function parseSseOrJsonCompletion(rawText: string, contentType: string): {
 }
 
 export interface ZrouterProgressEvent {
-  stage: 'SESSION' | 'DISPATCH' | 'STREAM' | 'RETRY' | 'FALLBACK';
+  stage:
+    | 'SESSION'
+    | 'DISPATCH'
+    | 'STREAM'
+    | 'RETRY'
+    | 'FALLBACK'
+    | 'PLAN'
+    | 'THINK'
+    | 'MEM'
+    | 'RAG'
+    | 'TOOL'
+    | 'VERIFY';
   level: 'info' | 'warn' | 'error' | 'success';
   message: string;
   detail?: string;
@@ -2284,6 +2295,9 @@ export interface ZrouterProgressEvent {
     latencyMs?: number;
     promptTokens?: number;
     completionTokens?: number;
+    toolName?: string;
+    sourceCount?: number;
+    iterations?: number;
   };
 }
 
@@ -3007,6 +3021,548 @@ export async function generateWithZrouter(
     if (!fail.retryable || activeSignal?.aborted) {
       return { ok: false, status: fail.status, error: fail.error };
     }
+  }
+
+  return { ok: false, status: lastError.status, error: lastError.error };
+}
+
+// ---------- Multi-step Agentic Function Calling Support ----------
+
+export interface ZrouterToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+export interface ZrouterToolDefinition {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export type ZrouterAgentMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: ZrouterToolCall[] }
+  | { role: 'tool'; tool_call_id: string; name?: string; content: string };
+
+export interface ZrouterAgentSessionContext {
+  gatewayUrl: string;
+  apiKey: string;
+  sessionId: string;
+  candidateModels: ZrouterModelMeta[];
+  primaryModelId: string;
+  sessionRecord: ZrouterSessionRecord;
+}
+
+export async function prepareZrouterAgentSession(
+  req: Request,
+  requestedModel?: string,
+  options: { env?: Env; onProgress?: (event: ZrouterProgressEvent) => void } = {}
+): Promise<
+  | { ok: true; ctx: ZrouterAgentSessionContext }
+  | { ok: false; status: number; error: string; setCookieHeader?: string }
+> {
+  if (!isCsrfSafeMutation(req)) {
+    return { ok: false, status: 403, error: 'Permintaan lintas origin ditolak.' };
+  }
+
+  const session = await resolveSessionFromRequest(req, options.env, true);
+  if (!session) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Belum login zrouter.dev. Silakan masukkan API key zr_... di Pengaturan AI.',
+    };
+  }
+
+  const cachedCatalog = zrouterCatalogBySession.get(session.record.sessionId);
+  let catalog: ZrouterCatalogSnapshot;
+  if (cachedCatalog && Date.now() - cachedCatalog.fetchedAt < CATALOG_TTL_MS && cachedCatalog.models.length > 0) {
+    catalog = cachedCatalog;
+  } else {
+    options.onProgress?.({
+      stage: 'SESSION',
+      level: 'info',
+      message: 'Memuat katalog model aktif zrouter.dev...',
+    });
+    const fetched = await fetchZrouterModelsWithKey(
+      session.record.apiKey,
+      session.record.sessionId,
+      false
+    );
+    catalog = fetched.ok
+      ? fetched.snapshot
+      : cachedCatalog || {
+          gatewayUrl: ZROUTER_DEFAULT_GATEWAY_URL,
+          models: ZROUTER_FALLBACK_MODELS,
+          rawTotalModels: ZROUTER_FALLBACK_MODELS.length,
+          fetchedAt: Date.now(),
+          source: 'fallback',
+        };
+  }
+
+  const safeRequested = sanitizeModelId(requestedModel);
+  const enrichedPool = enrichModelsWithAccountPlans(
+    catalog.models,
+    session.record.lastAccount,
+    getZrouterForbiddenSet(session.record.sessionId)
+  );
+  const unlockedPool = enrichedPool.filter((m) => !m.locked);
+  const defaultPool = unlockedPool.length > 0 ? unlockedPool : enrichedPool.length > 0 ? enrichedPool : catalog.models;
+  const defaultModelId =
+    defaultPool.find((m) => m.hasTokenPlan)?.id ||
+    defaultPool.find((m) => m.free)?.id ||
+    defaultPool[0]?.id ||
+    ZROUTER_DEFAULT_MODEL;
+  const primaryModelId = safeRequested || defaultModelId;
+  const candidateModels = buildZrouterCandidateModels(
+    catalog,
+    primaryModelId,
+    session.record.lastAccount,
+    session.record.sessionId
+  );
+
+  return {
+    ok: true,
+    ctx: {
+      gatewayUrl: catalog.gatewayUrl,
+      apiKey: session.record.apiKey,
+      sessionId: session.record.sessionId,
+      candidateModels,
+      primaryModelId,
+      sessionRecord: session.record,
+    },
+  };
+}
+
+export async function finalizeZrouterAgentSession(
+  req: Request,
+  ctx: ZrouterAgentSessionContext,
+  usage: { model: string; resolvedModel: string; promptTokens: number; completionTokens: number },
+  env?: Env
+): Promise<{
+  account: ZrouterAccountInfo | null;
+  setCookieHeader?: string;
+  sessionToken?: string | null;
+}> {
+  ctx.sessionRecord.usageLogs.push({
+    dateKey: toDateKeyUtc(new Date()),
+    model: usage.model,
+    resolved: usage.resolvedModel,
+    promptTokens: usage.promptTokens,
+    completionTokens: usage.completionTokens,
+    costUsd: 0,
+  });
+
+  void saveUsageLogs(ctx.sessionId, ctx.sessionRecord.usageLogs, env).catch(() => {});
+  void fetchZrouterAccount(ctx.apiKey, 4000)
+    .then((accRes) => {
+      if (accRes.ok) {
+        ctx.sessionRecord.lastAccount = accRes.account;
+      }
+    })
+    .catch(() => {});
+
+  const refreshed = await reSealSessionResponseHeaders(req, ctx.sessionRecord, env);
+  return {
+    account: ctx.sessionRecord.lastAccount,
+    setCookieHeader: refreshed.setCookieHeader,
+    sessionToken: refreshed.sessionToken,
+  };
+}
+
+function normalizeToolCalls(rawToolCalls: unknown): ZrouterToolCall[] {
+  if (!Array.isArray(rawToolCalls)) return [];
+  const out: ZrouterToolCall[] = [];
+  for (let i = 0; i < rawToolCalls.length; i++) {
+    const tc = rawToolCalls[i] as any;
+    const fnName = typeof tc?.function?.name === 'string' ? tc.function.name.trim() : '';
+    if (!fnName) continue;
+    const rawArgs = tc?.function?.arguments;
+    const argsStr =
+      typeof rawArgs === 'string'
+        ? rawArgs
+        : rawArgs && typeof rawArgs === 'object'
+          ? JSON.stringify(rawArgs)
+          : '{}';
+    const id = typeof tc?.id === 'string' && tc.id.trim() ? tc.id.trim() : `call_${Date.now()}_${i}`;
+    out.push({
+      id,
+      type: 'function',
+      function: { name: fnName, arguments: argsStr },
+    });
+  }
+  return out;
+}
+
+function flattenMessagesWithoutSystem(messages: ZrouterAgentMessage[]): Array<Record<string, unknown>> {
+  const sysParts: string[] = [];
+  const rest: Array<Record<string, unknown>> = [];
+  for (const m of messages) {
+    if (m.role === 'system') {
+      sysParts.push(m.content);
+    } else if (m.role === 'tool') {
+      rest.push({
+        role: 'user',
+        content: `[HASIL TOOL ${m.name || m.tool_call_id}]\n${m.content}`,
+      });
+    } else if (m.role === 'assistant') {
+      const content = m.content || (m.tool_calls?.length ? JSON.stringify(m.tool_calls) : '');
+      rest.push({ role: 'assistant', content });
+    } else {
+      rest.push({ role: 'user', content: m.content });
+    }
+  }
+  if (sysParts.length > 0) {
+    const sysBlob = sysParts.join('\n\n');
+    const firstUser = rest.find((r) => r.role === 'user');
+    if (firstUser && typeof firstUser.content === 'string') {
+      firstUser.content = `${sysBlob}\n\n${firstUser.content}`;
+    } else {
+      rest.unshift({ role: 'user', content: sysBlob });
+    }
+  }
+  return rest;
+}
+
+export async function callZrouterAgentStep(params: {
+  ctx: ZrouterAgentSessionContext;
+  messages: ZrouterAgentMessage[];
+  tools?: ZrouterToolDefinition[];
+  toolChoice?: 'auto' | 'none';
+  stream?: boolean;
+  temperature?: number;
+  parentSignal?: AbortSignal;
+  timeoutMs?: number;
+  onProgress?: (event: ZrouterProgressEvent) => void;
+  preferredModelIndex?: number;
+}): Promise<
+  | {
+      ok: true;
+      content: string;
+      toolCalls: ZrouterToolCall[];
+      toolsUnsupported: boolean;
+      model: string;
+      modelName: string;
+      modelIndex: number;
+      fallbackFrom?: string;
+      resolvedModel: string;
+      promptTokens: number;
+      completionTokens: number;
+      elapsedMs: number;
+      ttfbMs?: number;
+    }
+  | { ok: false; status: number; error: string; clearSessionCookie?: boolean }
+> {
+  const { ctx, messages, tools, toolChoice, parentSignal, onProgress } = params;
+  const startIndex = Math.max(0, Math.min(params.preferredModelIndex || 0, ctx.candidateModels.length - 1));
+  const useStream = Boolean(params.stream && (!tools || tools.length === 0));
+  let lastError: { status: number; error: string } = {
+    status: 502,
+    error: 'Server zrouter.dev gagal merespons. Silakan coba lagi.',
+  };
+
+  for (let i = startIndex; i < ctx.candidateModels.length; i++) {
+    if (parentSignal?.aborted) {
+      return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
+    }
+    const candidate = ctx.candidateModels[i];
+    const startedAt = Date.now();
+    const isReasoningModel = /^(?:o1|o3|o4|gpt-5|gpt-6)(?:[-.]|$)|(?:astra|thinking|reasoner|deepseek-r1|savant|claude-opus-5)/i.test(
+      candidate.id
+    );
+
+    if (i > startIndex) {
+      onProgress?.({
+        stage: 'FALLBACK',
+        level: 'warn',
+        message: `Fallback otomatis: ${ctx.candidateModels[i - 1].id} → ${candidate.id}`,
+        detail: lastError.error,
+        meta: { model: candidate.id, fallbackFrom: ctx.primaryModelId },
+      });
+    } else if (useStream) {
+      onProgress?.({
+        stage: 'DISPATCH',
+        level: 'info',
+        replaceKey: 'server-dispatch',
+        message: `Streaming langsung ke ${candidate.name || candidate.id}`,
+        detail: `Model ID: ${candidate.id} • Gateway zrouter.dev`,
+        meta: { model: candidate.id },
+      });
+    }
+
+    const doFetch = async (
+      includeTools: boolean,
+      flattenSystem: boolean,
+      includeTemp: boolean,
+      streamMode: boolean
+    ) => {
+      if (parentSignal?.aborted) {
+        const abortErr = new Error('Permintaan dibatalkan oleh klien.');
+        abortErr.name = 'AbortError';
+        return { err: abortErr };
+      }
+      const controller = new AbortController();
+      const tMs = params.timeoutMs && params.timeoutMs > 0 ? params.timeoutMs : 0;
+      const timer = tMs ? setTimeout(() => controller.abort(), tMs) : null;
+      const onAbort = () => controller.abort();
+      parentSignal?.addEventListener('abort', onAbort, { once: true });
+
+      const payloadMessages = flattenSystem
+        ? flattenMessagesWithoutSystem(messages)
+        : messages.map((m) => {
+            if (m.role === 'tool') {
+              return { role: 'tool', tool_call_id: m.tool_call_id, ...(m.name ? { name: m.name } : {}), content: m.content };
+            }
+            if (m.role === 'assistant' && m.tool_calls?.length) {
+              return { role: 'assistant', content: m.content ?? null, tool_calls: m.tool_calls };
+            }
+            return { role: m.role, content: m.content ?? '' };
+          });
+
+      const body: Record<string, unknown> = {
+        model: candidate.id,
+        messages: payloadMessages,
+        stream: streamMode,
+      };
+      if (includeTools && tools && tools.length > 0 && !flattenSystem) {
+        body.tools = tools;
+        body.tool_choice = toolChoice || 'auto';
+      }
+      if (includeTemp && !isReasoningModel) {
+        body.temperature = params.temperature ?? 0.35;
+      }
+
+      try {
+        const res = await fetch(`${ctx.gatewayUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${ctx.apiKey}`,
+            'Content-Type': 'application/json',
+            Accept: streamMode ? 'text/event-stream, application/json' : 'application/json',
+          },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+        if (timer) clearTimeout(timer);
+        parentSignal?.removeEventListener('abort', onAbort);
+        return { res };
+      } catch (err: any) {
+        if (timer) clearTimeout(timer);
+        parentSignal?.removeEventListener('abort', onAbort);
+        return { err };
+      }
+    };
+
+    let toolsUnsupported = false;
+    let usedTools = Boolean(tools && tools.length > 0);
+    let out = await doFetch(usedTools, isReasoningModel && !usedTools, !isReasoningModel, useStream);
+
+    if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
+      const firstErrText = await out.res.text().catch(() => '');
+      const firstErrMsg = extractUpstreamErrorMessage(firstErrText, out.res.status);
+      const mentionsTools = /\b(tool|tools|tool_choice|function_call|functions)\b/i.test(firstErrMsg);
+      const mentionsStream = /\bstream\b/i.test(firstErrMsg);
+      const mentionsParam = /\b(temperature|system|role|unsupported|invalid\s+parameter|not\s+supported)\b/i.test(firstErrMsg);
+
+      if (mentionsTools && usedTools) {
+        toolsUnsupported = true;
+        usedTools = false;
+        out = await doFetch(false, isReasoningModel, false, false);
+      } else if (mentionsStream || mentionsParam) {
+        out = await doFetch(
+          usedTools,
+          mentionsParam && /\b(system|role)\b/i.test(firstErrMsg) ? true : false,
+          false,
+          useStream && !mentionsStream
+        );
+      } else {
+        recordZrouterModelFailure(candidate.id, 60_000);
+        lastError = { status: out.res.status, error: firstErrMsg };
+        continue;
+      }
+    }
+
+    if ('err' in out) {
+      if (parentSignal?.aborted) {
+        return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
+      }
+      recordZrouterModelFailure(candidate.id, 30_000);
+      lastError = {
+        status: out.err?.name === 'AbortError' ? 504 : 502,
+        error: 'Koneksi ke server zrouter.dev gagal atau timeout.',
+      };
+      continue;
+    }
+
+    const { res } = out;
+    if (res.status === 401) {
+      await deleteSessionCaches(ctx.sessionId);
+      return {
+        ok: false,
+        status: 401,
+        error: 'API key zrouter.dev tidak valid atau sudah dicabut. Silakan login ulang di Pengaturan AI.',
+        clearSessionCookie: true,
+      };
+    }
+    if (res.status === 402) {
+      return {
+        ok: false,
+        status: 402,
+        error: 'Saldo / kuota zrouter.dev tidak mencukupi. Silakan top up di zrouter.dev.',
+      };
+    }
+    if (res.status === 403 || res.status === 404) {
+      markZrouterModelForbidden(ctx.sessionId, candidate.id);
+      const errText = await res.text().catch(() => '');
+      lastError = { status: res.status, error: extractUpstreamErrorMessage(errText, res.status) };
+      continue;
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      recordZrouterModelFailure(candidate.id, res.status === 429 ? 45_000 : 60_000);
+      lastError = {
+        status: res.status >= 500 ? 502 : res.status,
+        error: extractUpstreamErrorMessage(errText, res.status),
+      };
+      continue;
+    }
+
+    // Stream mode (used only for final synthesis when tools are omitted)
+    if (useStream) {
+      try {
+        const parsed = await readStreamingCompletionResponse(res, startedAt, candidate.id, onProgress);
+        let text = parsed.text.trim();
+        if ((!text || isDegenerateZrouterResponse(text)) && !parentSignal?.aborted) {
+          const retry = await doFetch(false, true, false, false);
+          if ('res' in retry && retry.res.ok) {
+            const p2 = await readStreamingCompletionResponse(retry.res, startedAt, candidate.id, onProgress);
+            if (p2.text.trim() && !isDegenerateZrouterResponse(p2.text.trim())) {
+              text = p2.text.trim();
+              parsed.promptTokens = p2.promptTokens || parsed.promptTokens;
+              parsed.completionTokens = p2.completionTokens || parsed.completionTokens;
+              parsed.resolvedModel = p2.resolvedModel || parsed.resolvedModel;
+            }
+          }
+        }
+        if (!text || isDegenerateZrouterResponse(text)) {
+          recordZrouterModelFailure(candidate.id, 45_000);
+          lastError = { status: 502, error: parsed.streamError || 'Respons zrouter.dev kosong.' };
+          continue;
+        }
+        const elapsedMs = Math.max(1, Date.now() - startedAt);
+        recordZrouterModelSuccess(candidate.id, elapsedMs);
+        return {
+          ok: true,
+          content: text,
+          toolCalls: [],
+          toolsUnsupported,
+          model: candidate.id,
+          modelName: candidate.name || candidate.id,
+          modelIndex: i,
+          ...(candidate.id !== ctx.primaryModelId ? { fallbackFrom: ctx.primaryModelId } : {}),
+          resolvedModel: parsed.resolvedModel || candidate.id,
+          promptTokens: parsed.promptTokens,
+          completionTokens: parsed.completionTokens,
+          elapsedMs,
+          ttfbMs: parsed.ttfbMs,
+        };
+      } catch (err: any) {
+        if (parentSignal?.aborted) {
+          return { ok: false, status: 499, error: 'Permintaan dibatalkan oleh klien.' };
+        }
+        recordZrouterModelFailure(candidate.id, 30_000);
+        lastError = { status: 502, error: `Stream zrouter.dev terputus: ${err?.message || 'gagal'}` };
+        continue;
+      }
+    }
+
+    // Non-stream JSON response (preserves structured tool_calls!)
+    const rawBody = await res.text().catch(() => '');
+    let data: any = null;
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      const parsedFallback = parseSseOrJsonCompletion(rawBody, res.headers.get('content-type') || '');
+      const elapsedMs = Math.max(1, Date.now() - startedAt);
+      if (parsedFallback.text.trim()) {
+        recordZrouterModelSuccess(candidate.id, elapsedMs);
+        return {
+          ok: true,
+          content: parsedFallback.text.trim(),
+          toolCalls: [],
+          toolsUnsupported,
+          model: candidate.id,
+          modelName: candidate.name || candidate.id,
+          modelIndex: i,
+          ...(candidate.id !== ctx.primaryModelId ? { fallbackFrom: ctx.primaryModelId } : {}),
+          resolvedModel: parsedFallback.resolvedModel || candidate.id,
+          promptTokens: parsedFallback.promptTokens,
+          completionTokens: parsedFallback.completionTokens,
+          elapsedMs,
+        };
+      }
+      lastError = { status: 502, error: 'Respons JSON zrouter.dev tidak valid.' };
+      continue;
+    }
+
+    const choiceMsg = data?.choices?.[0]?.message || data?.choices?.[0] || {};
+    const toolCalls = normalizeToolCalls(choiceMsg?.tool_calls);
+    const rawContent = choiceMsg?.content;
+    let content =
+      typeof rawContent === 'string'
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent
+              .map((p: any) =>
+                typeof p === 'string'
+                  ? p
+                  : p?.type === 'thinking' || p?.type === 'reasoning'
+                    ? ''
+                    : typeof p?.text === 'string'
+                      ? p.text
+                      : ''
+              )
+              .join('')
+          : '';
+    content = stripThinkingTags(content).trim();
+
+    if (toolCalls.length === 0) {
+      const toolDrawBlock = extractChartDrawFromToolCalls(choiceMsg);
+      if (toolDrawBlock && !/```(?:chart[-_ ]?draw|mfx[-_ ]?draw)/i.test(content)) {
+        content = `${content}\n\n${toolDrawBlock}`.trim();
+      }
+    }
+
+    if (!content && toolCalls.length === 0) {
+      recordZrouterModelFailure(candidate.id, 45_000);
+      lastError = { status: 502, error: 'Respons zrouter.dev kosong.' };
+      continue;
+    }
+
+    const elapsedMs = Math.max(1, Date.now() - startedAt);
+    recordZrouterModelSuccess(candidate.id, elapsedMs);
+    return {
+      ok: true,
+      content,
+      toolCalls,
+      toolsUnsupported,
+      model: candidate.id,
+      modelName: candidate.name || candidate.id,
+      modelIndex: i,
+      ...(candidate.id !== ctx.primaryModelId ? { fallbackFrom: ctx.primaryModelId } : {}),
+      resolvedModel: typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : candidate.id,
+      promptTokens: Number(data?.usage?.prompt_tokens ?? data?.usage?.input_tokens) || 0,
+      completionTokens: Number(data?.usage?.completion_tokens ?? data?.usage?.output_tokens) || 0,
+      elapsedMs,
+      ttfbMs: elapsedMs,
+    };
   }
 
   return { ok: false, status: lastError.status, error: lastError.error };

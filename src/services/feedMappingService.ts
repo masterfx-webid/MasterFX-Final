@@ -1129,6 +1129,7 @@ export async function generateAiMappingPrompt(
     undefined,
     {
       zrouterModel: modelId || undefined,
+      disableAgent: true,
     }
   );
 
@@ -1204,6 +1205,7 @@ export async function generateFeedMappingItem(params: {
     undefined,
     {
       zrouterModel: settings.selectedModelId || undefined,
+      disableAgent: true,
     }
   );
 

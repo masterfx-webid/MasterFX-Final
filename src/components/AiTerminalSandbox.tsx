@@ -20,7 +20,13 @@ export interface AiTerminalSandboxProps {
 const STAGE_TEXT_COLOR: Record<AiTraceStage, string> = {
   INIT: 'text-[#525252] dark:text-[#9ca3af]',
   SCAN: 'text-[#525252] dark:text-[#9ca3af]',
+  PLAN: 'text-[#ea580c] dark:text-[#fb923c]',
+  THINK: 'text-[#7c3aed] dark:text-[#a78bfa]',
+  MEM: 'text-[#db2777] dark:text-[#f472b6]',
+  RAG: 'text-[#2563eb] dark:text-[#60a5fa]',
+  TOOL: 'text-[#0891b2] dark:text-[#22d3ee]',
   WEB: 'text-[#0284c7] dark:text-[#38bdf8]',
+  VERIFY: 'text-[#059669] dark:text-[#34d399]',
   CONTEXT: 'text-[#525252] dark:text-[#9ca3af]',
   SESSION: 'text-[#525252] dark:text-[#9ca3af]',
   CACHE: 'text-[#059669] dark:text-[#34d399]',
@@ -232,15 +238,27 @@ export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
                     const activeStageLabel =
                       lastEv?.stage === 'STREAM'
                         ? 'AI sedang menulis respons'
-                        : lastEv?.stage === 'WEB'
-                          ? 'Mengumpulkan referensi web live'
-                          : lastEv?.stage === 'RETRY' || lastEv?.stage === 'FALLBACK'
-                            ? 'Beralih ke model cadangan'
-                            : lastEv?.stage === 'PARSE'
-                              ? 'Memvalidasi output & perintah chart'
-                              : lastEv?.stage === 'DRAW'
-                                ? 'Menggambar objek ke chart'
-                                : 'Menjalankan inferensi model';
+                        : lastEv?.stage === 'PLAN'
+                          ? 'Menyusun rencana multi-langkah'
+                          : lastEv?.stage === 'THINK'
+                            ? 'Menalar & merencanakan aksi'
+                            : lastEv?.stage === 'MEM'
+                              ? 'Mengakses memori persisten'
+                              : lastEv?.stage === 'RAG'
+                                ? 'Membaca & mencari file proyek'
+                                : lastEv?.stage === 'TOOL'
+                                  ? 'Menjalankan tool & function calling'
+                                  : lastEv?.stage === 'WEB'
+                                    ? 'Mengumpulkan referensi web live'
+                                    : lastEv?.stage === 'VERIFY'
+                                      ? 'Memverifikasi akurasi & sumber'
+                                      : lastEv?.stage === 'RETRY' || lastEv?.stage === 'FALLBACK'
+                                        ? 'Beralih ke model cadangan'
+                                        : lastEv?.stage === 'PARSE'
+                                          ? 'Memvalidasi output & perintah chart'
+                                          : lastEv?.stage === 'DRAW'
+                                            ? 'Menggambar objek ke chart'
+                                            : 'Menjalankan inferensi model';
                     return (
                       <div className="flex items-center gap-1.5 text-[10px] text-[#525252] dark:text-[#9ca3af] pt-0.5 tabular-nums">
                         <span className="inline-block w-1.5 h-3 bg-[#ea580c] dark:bg-[#fb923c] animate-pulse" />
