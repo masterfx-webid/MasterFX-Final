@@ -617,6 +617,13 @@ export function shouldRunLiveStrategyResearch(userMessage: string): boolean {
   if (/^(hapus|clear|bersihkan|reset|tutup|close|buka|open|undo|redo)\s*(chart|gambar|semua|drawing|menu|panel|terakhir)?\s*$/i.test(msg)) {
     return false;
   }
+  // Skip pure chart timeframe-switch commands
+  if (
+    /^(?:tolong\s+|coba\s+|silakan\s+)?(?:ganti|ubah|pindah|pindahkan|buka|set|switch|change|open)\s*(?:ke\s+|to\s+)?(?:(?:timeframe|time\s*frame|tf|chart)\s+)?(?:ke\s+|to\s+)?(?:1|3|5|15|30|60|240|m\d+|h\d+|j\d+|d1?|w1?|daily|weekly|harian|mingguan)[\s\w]*$/i.test(msg) &&
+    !/\b(analisa|analisis|mapping|berita|news|riset|research|terbaru|web|internet|strategi|setup|sinyal)\b/i.test(msg)
+  ) {
+    return false;
+  }
   // Skip pure creative/decorative drawing commands without market/research intent
   if (
     /^(?:tolong\s+|coba\s+)?(?:gambar|gambarkan|buatkan\s+gambar|draw)\s+(?!.*(analisis|analisa|strategy|strategi|smc|ict|wyckoff|elliott|fib|harmonic|supply|demand|fvg|bos|choch|order\s*block|liq|struktur|trend|support|resistance|mapping|petakan|setup))/i.test(msg) &&

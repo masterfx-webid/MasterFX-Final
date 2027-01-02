@@ -64,7 +64,7 @@ export interface AiSandboxPrimitive {
 
 export type AiDrawingTone = 'bull' | 'bear' | 'neutral' | 'gold' | 'violet';
 
-export type AiDrawingAction = 'add' | 'modify' | 'delete' | 'clear_all';
+export type AiDrawingAction = 'add' | 'modify' | 'delete' | 'clear_all' | 'set_timeframe';
 
 export interface RawAiChartDrawingPoint {
   price?: number;
@@ -109,6 +109,8 @@ export interface RawAiSandboxShapeCommand {
 
 export interface RawAiChartDrawingCommand {
   action?: AiDrawingAction;
+  /** Target timeframe for multi-timeframe drawing or action:'set_timeframe' (e.g. '1m','5m','15m','1h','4h','1d','1w') */
+  timeframe?: string | number;
   /** Target existing drawing: stroke id, label text, tool alias, 'selected', 'last', or 'all' */
   target?: string;
   /** Any tool ID from the app's DRAWING_TOOLS_LIST, or 'ai_sandbox' for custom declarative shapes */
@@ -444,6 +446,9 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `  * GAYA VISUAL HARMONIS TEMA CANDLE: Semua garis tipis \`"width":1\`. Semua zona/box \`"showBorder":false\` dengan fill transparan halus (\`"fillOpacity":0.09-0.14\`). Gunakan \`"tone"\` (\`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`) atau warna kontras bersih sesuai arah struktur.`,
     `  * KONSISTENSI DATA: Active Dealing Range (swing leg terakhir) ≠ All-Time range. HTF Bias & label struktur WAJIB selaras 100% dengan data real-time & MTF. Dilarang membuat garis diagonal acak atau teks melayang tanpa anchor candle.`,
     `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai "ai_sandbox" ("polygon", "polyline", "rect" dengan "extendRight":false, "circle", "ellipse", "line", "text", "smooth":true, warna hex nyata, "fillOpacity":0.45-0.95) dan/atau alat resmi.`,
+    `- AKSES GANTI TIMEFRAME & MULTI-TIMEFRAME (MTF): Anda MEMILIKI AKSES langsung untuk mengganti timeframe chart! Timeframe valid: "1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d", "1w".`,
+    `  * Jika trader meminta pindah timeframe (mis. "buka H1", "ganti ke 15 menit"), kirim {"action":"set_timeframe","timeframe":"1h"}.`,
+    `  * Jika trader meminta mapping/gambar multi-timeframe (mis. "mapping H4 dan M15", "analisa MTF H1 ke M5"), WAJIB letakkan {"action":"set_timeframe","timeframe":"4h"} sebelum objek gambar H4, lalu {"action":"set_timeframe","timeframe":"15m"} sebelum objek gambar M15 (atau beri properti "timeframe":"4h" pada tiap objek) agar chart berpindah timeframe secara berurutan dan setiap gambar ter-anchor tepat pada candle timeframe masing-masing!`,
     editHint,
   ]
     .filter(Boolean)
@@ -1174,18 +1179,36 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
     const obj = item as Record<string, unknown>;
     const rawAction = typeof obj.action === 'string' ? obj.action.trim().toLowerCase() : undefined;
     const action: AiDrawingAction =
-      rawAction === 'modify' || rawAction === 'edit' || rawAction === 'update' || rawAction === 'ubah'
-        ? 'modify'
-        : rawAction === 'delete' || rawAction === 'remove' || rawAction === 'hapus'
-          ? 'delete'
-          : rawAction === 'clear_all' || rawAction === 'clear' || rawAction === 'reset'
-            ? 'clear_all'
-            : 'add';
+      rawAction === 'set_timeframe' ||
+      rawAction === 'switch_timeframe' ||
+      rawAction === 'change_timeframe' ||
+      rawAction === 'ganti_timeframe' ||
+      rawAction === 'timeframe' ||
+      rawAction === 'tf'
+        ? 'set_timeframe'
+        : rawAction === 'modify' || rawAction === 'edit' || rawAction === 'update' || rawAction === 'ubah'
+          ? 'modify'
+          : rawAction === 'delete' || rawAction === 'remove' || rawAction === 'hapus'
+            ? 'delete'
+            : rawAction === 'clear_all' || rawAction === 'clear' || rawAction === 'reset'
+              ? 'clear_all'
+              : 'add';
+    const rawTf = obj.timeframe ?? obj.tf ?? obj.granularity;
+    const parsedTf =
+      typeof rawTf === 'string' && rawTf.trim()
+        ? rawTf.trim().slice(0, 24)
+        : typeof rawTf === 'number' && Number.isFinite(rawTf)
+          ? rawTf
+          : undefined;
     const shapes = parseSandboxShapes(obj.shapes);
     const rawTool = normalizeToolAlias(obj.tool ?? obj.toolId ?? obj.type);
     const tool = rawTool || (shapes && shapes.length > 0 ? SANDBOX_TOOL_ID : null);
     const newTool = normalizeToolAlias(obj.newTool ?? obj.convertTo);
-    if (action === 'add' && !tool) continue;
+    if (action === 'set_timeframe') {
+      if (parsedTf === undefined || parseAiTimeframeToGranularity(parsedTf) === null) continue;
+    } else if (action === 'add' && !tool) {
+      continue;
+    }
 
     const rawTone = typeof obj.tone === 'string' ? obj.tone.toLowerCase() : undefined;
     const tone: AiDrawingTone | undefined =
@@ -1210,6 +1233,7 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
 
     result.push({
       action,
+      timeframe: parsedTf,
       target: typeof obj.target === 'string' ? obj.target.trim().slice(0, 80) : undefined,
       tool: tool ?? undefined,
       newTool: newTool ?? undefined,
@@ -3377,3 +3401,206 @@ export function applyAiDrawingMutations(
     changed: modifiedIds.length > 0 || addedIds.length > 0 || deletedCount > 0,
   };
 }
+
+export interface AiTimeframeStep {
+  granularity: number;
+  commands: RawAiChartDrawingCommand[];
+  isExplicitSwitch: boolean;
+}
+
+const VALID_TIMEFRAME_SECONDS = new Set<number>([
+  60, 180, 300, 900, 1800, 3600, 14400, 86400, 604800,
+]);
+
+const GRANULARITY_SHORT_LABEL_MAP = new Map<number, string>([
+  [60, '1m'],
+  [180, '3m'],
+  [300, '5m'],
+  [900, '15m'],
+  [1800, '30m'],
+  [3600, '1h'],
+  [14400, '4h'],
+  [86400, '1d'],
+  [604800, '1w'],
+]);
+
+/** Maps numeric seconds or human timeframe strings to an official MasterFX chart granularity (or null if unsupported). */
+export function parseAiTimeframeToGranularity(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const n = Math.round(raw);
+    if (VALID_TIMEFRAME_SECONDS.has(n)) return n;
+    // Accept common TradingView minute integers (60 -> 1h, 240 -> 4h) only via string or exact match above
+    if (n === 240) return 14400;
+    if (n === 1440) return 86400;
+    if (n === 10080) return 604800;
+    return null;
+  }
+
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!s) return null;
+
+  // Numeric string handling (seconds or common TV minute aliases)
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    if (VALID_TIMEFRAME_SECONDS.has(n)) return n;
+    if (n === 1) return 60;
+    if (n === 3) return 180;
+    if (n === 5) return 300;
+    if (n === 15) return 900;
+    if (n === 30) return 1800;
+    if (n === 240) return 14400;
+    if (n === 1440) return 86400;
+    if (n === 10080) return 604800;
+    return null;
+  }
+
+  const compact = s.replace(/\s+/g, '');
+
+  if (
+    compact === '1m' || compact === 'm1' || compact === '1min' ||
+    s === '1 menit' || s === '1 minute' || s === '1 minutes'
+  ) return 60;
+
+  if (
+    compact === '3m' || compact === 'm3' || compact === '3min' ||
+    s === '3 menit' || s === '3 minute' || s === '3 minutes'
+  ) return 180;
+
+  if (
+    compact === '5m' || compact === 'm5' || compact === '5min' ||
+    s === '5 menit' || s === '5 minute' || s === '5 minutes'
+  ) return 300;
+
+  if (
+    compact === '15m' || compact === 'm15' || compact === '15min' ||
+    s === '15 menit' || s === '15 minute' || s === '15 minutes'
+  ) return 900;
+
+  if (
+    compact === '30m' || compact === 'm30' || compact === '30min' ||
+    s === '30 menit' || s === '30 minute' || s === '30 minutes'
+  ) return 1800;
+
+  if (
+    compact === '1h' || compact === 'h1' || compact === '1j' || compact === 'j1' ||
+    compact === '1hr' || compact === '1hour' || compact === '60m' || compact === 'm60' ||
+    s === '1 jam' || s === '1 hour' || s === '1 hours' || s === '60 menit' || s === 'hourly'
+  ) return 3600;
+
+  if (
+    compact === '4h' || compact === 'h4' || compact === '4j' || compact === 'j4' ||
+    compact === '4hr' || compact === '4hour' || compact === '240m' || compact === 'm240' ||
+    s === '4 jam' || s === '4 hour' || s === '4 hours' || s === '240 menit'
+  ) return 14400;
+
+  if (
+    compact === '1d' || compact === 'd1' || compact === 'd' ||
+    compact === 'daily' || compact === 'day' || compact === '1day' ||
+    s === '1 hari' || s === 'harian' || s === 'daily'
+  ) return 86400;
+
+  if (
+    compact === '1w' || compact === 'w1' || compact === 'w' ||
+    compact === 'weekly' || compact === 'week' || compact === '1week' ||
+    s === '1 minggu' || s === 'mingguan' || s === 'weekly'
+  ) return 604800;
+
+  return null;
+}
+
+/** Returns the lowercase MasterFX TimeframeModal button label ('1m'..'1w') for a granularity in seconds. */
+export function formatGranularityShortLabel(granularity: number): string {
+  const exact = GRANULARITY_SHORT_LABEL_MAP.get(Math.round(granularity));
+  if (exact) return exact;
+  let bestLabel = '15m';
+  let bestDiff = Infinity;
+  for (const [sec, label] of GRANULARITY_SHORT_LABEL_MAP.entries()) {
+    const diff = Math.abs(sec - granularity);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestLabel = label;
+    }
+  }
+  return bestLabel;
+}
+
+/** Detects explicit direct user requests like "ganti timeframe ke 15 menit" or "pindah ke H4". */
+export function parseDirectTimeframeSwitchFromUserMessage(userMessage: string): number | null {
+  const raw = String(userMessage || '').trim();
+  if (!raw || raw.length > 96) return null;
+  if (/\b(analisa|analisis|mapping|petakan|gambar|gambarkan|draw|setup|sinyal|signal|berita|news|riset|research|lalu|kemudian|dan|then|and)\b/i.test(raw)) {
+    return null;
+  }
+
+  const m = raw.match(
+    /^(?:tolong\s+|coba\s+|silakan\s+)?(?:ganti|ubah|pindah|pindahkan|buka|tampilkan|set|switch|change|open|go)\s*(?:ke\s+|to\s+)?(?:(?:timeframe|time\s*frame|tf|chart|grafik)\s+)?(?:ke\s+|to\s+)?(1\s*(?:menit|minute|minutes|min|m|jam|hour|hours|hr|h|j|hari|day|d|minggu|week|w)|3\s*(?:menit|minute|minutes|min|m)|5\s*(?:menit|minute|minutes|min|m)|15\s*(?:menit|minute|minutes|min|m)|30\s*(?:menit|minute|minutes|min|m)|60\s*(?:menit|min|m)|240\s*(?:menit|min|m)|4\s*(?:jam|hour|hours|hr|h|j)|(?:m(?:1|3|5|15|30|60|240)|h(?:1|4)|j(?:1|4)|d1|w1|daily|weekly|harian|mingguan|d|w))(?:\s*(?:ya|dong|nih|sekarang|pls|please|chart|timeframe|tf))?[!.,?\s]*$/i
+  );
+  if (!m || !m[1]) return null;
+  return parseAiTimeframeToGranularity(m[1]);
+}
+
+/** Splits an ordered list of AI chart drawing commands into sequential per-timeframe steps, merging consecutive same-TF commands. */
+export function splitCommandsByTimeframe(
+  commands: RawAiChartDrawingCommand[],
+  currentGranularity: number
+): AiTimeframeStep[] {
+  const safeDefaultTf = parseAiTimeframeToGranularity(currentGranularity) ?? 900;
+  const steps: AiTimeframeStep[] = [];
+  let activeTf = safeDefaultTf;
+
+  const pushOrGetStep = (granularity: number, isExplicitSwitch: boolean): AiTimeframeStep => {
+    const last = steps[steps.length - 1];
+    if (last && last.granularity === granularity) {
+      if (isExplicitSwitch) last.isExplicitSwitch = true;
+      return last;
+    }
+    const created: AiTimeframeStep = { granularity, commands: [], isExplicitSwitch };
+    steps.push(created);
+    return created;
+  };
+
+  for (const cmd of commands) {
+    if (!cmd) continue;
+    const cmdTf = cmd.timeframe !== undefined ? parseAiTimeframeToGranularity(cmd.timeframe) : null;
+
+    if (cmd.action === 'set_timeframe') {
+      if (cmdTf !== null) {
+        activeTf = cmdTf;
+        pushOrGetStep(activeTf, true);
+      }
+      continue;
+    }
+
+    if (cmdTf !== null && cmdTf !== activeTf) {
+      activeTf = cmdTf;
+      const step = pushOrGetStep(activeTf, true);
+      step.commands.push(cmd);
+      continue;
+    }
+
+    const step = pushOrGetStep(activeTf, false);
+    step.commands.push(cmd);
+  }
+
+  return steps;
+}
+
+/** Returns true when AI commands include an explicit set_timeframe action or target a timeframe different from currentGranularity. */
+export function hasAiTimeframeSwitchCommands(
+  commands: RawAiChartDrawingCommand[] | undefined,
+  currentGranularity: number
+): boolean {
+  if (!Array.isArray(commands) || commands.length === 0) return false;
+  const safeCurrent = parseAiTimeframeToGranularity(currentGranularity) ?? currentGranularity;
+  for (const cmd of commands) {
+    if (!cmd) continue;
+    if (cmd.action === 'set_timeframe') return true;
+    if (cmd.timeframe !== undefined) {
+      const target = parseAiTimeframeToGranularity(cmd.timeframe);
+      if (target !== null && target !== safeCurrent) return true;
+    }
+  }
+  return false;
+}
+

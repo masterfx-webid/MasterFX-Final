@@ -56,11 +56,15 @@ import { BTN_ACTIVE_FINTECH, BTN_TAB_ACTIVE_FINTECH, BTN_PRIMARY_FINTECH } from 
 import {
   applyAiDrawingMutations,
   buildAiChartPenStrokes,
+  hasAiTimeframeSwitchCommands,
   hasDestructiveDrawingCommands,
   isExplicitChartEditRequest,
   parseDirectDrawingEditFromUserMessage,
+  parseDirectTimeframeSwitchFromUserMessage,
   resolveAiCandleThemePalette,
   stripAiChartDrawBlocks,
+  type AiCandleThemePalette,
+  type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
 import type { PenStroke } from './MasterFxChart';
 
@@ -90,6 +94,14 @@ export interface MasterFxAiModalProps {
   existingPenStrokes?: PenStroke[];
   selectedPenStrokeId?: string | null;
   onClearAiExecutionPlan?: (symbolId: string) => void;
+  onRunAiMultiTimeframeSequence?: (params: {
+    symbolId: string;
+    rawCommands: RawAiChartDrawingCommand[];
+    referencePrice: number;
+    candleTheme: AiCandleThemePalette;
+    existingStrokes: PenStroke[];
+    selectedStrokeId: string | null;
+  }) => void;
   onOpenAiSettings?: () => void;
 }
 
@@ -176,6 +188,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
   existingPenStrokes = [],
   selectedPenStrokeId = null,
   onClearAiExecutionPlan,
+  onRunAiMultiTimeframeSequence,
   onOpenAiSettings,
 }) => {
   const symDisplay = currentSymbol.code;
@@ -1258,8 +1271,13 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             (c) => c.action === 'modify' || c.action === 'delete' || c.action === 'clear_all'
           )
         );
+        const directTfSwitch =
+          !hasMutationCommands && (!response.chartDrawings || response.chartDrawings.length === 0)
+            ? parseDirectTimeframeSwitchFromUserMessage(query)
+            : null;
+        const hasTimeframeSwitch = hasAiTimeframeSwitchCommands(response.chartDrawings, granularity);
         const directEditCommands =
-          !hasMutationCommands && isExplicitChartEditRequest(query)
+          !hasMutationCommands && directTfSwitch === null && isExplicitChartEditRequest(query)
             ? parseDirectDrawingEditFromUserMessage(query, currentPrice)
             : [];
         const mutationCommands = hasMutationCommands
@@ -1275,11 +1293,54 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             : undefined;
         let startPendingChartAnimation: (() => void) | null = null;
         let awaitingDrawingConfirm = false;
+        let shouldCloseAndRunSequence = false;
 
         const liveExistingStrokes = existingPenStrokesRef.current;
         const liveSelectedStrokeId = selectedPenStrokeIdRef.current;
 
-        if (
+        if (onRunAiMultiTimeframeSequence && (hasTimeframeSwitch || directTfSwitch !== null)) {
+          const seqCommands: RawAiChartDrawingCommand[] =
+            directTfSwitch !== null
+              ? [{ action: 'set_timeframe', timeframe: directTfSwitch }]
+              : response.chartDrawings || [];
+          const realDrawCount = seqCommands.filter((c) => c.action !== 'set_timeframe').length;
+          const uniqueTfCount = new Set(
+            seqCommands
+              .map((c) => c.timeframe)
+              .filter((tf): tf is string | number => tf !== undefined)
+              .map((tf) => String(tf).toLowerCase())
+          ).size;
+
+          shouldCloseAndRunSequence = true;
+          startPendingChartAnimation = () => {
+            onRunAiMultiTimeframeSequence({
+              symbolId: targetSymbolId,
+              rawCommands: seqCommands,
+              referencePrice: currentPrice,
+              candleTheme: activeCandleTheme,
+              existingStrokes: liveExistingStrokes,
+              selectedStrokeId: liveSelectedStrokeId,
+            });
+          };
+          if (realDrawCount > 0) {
+            appliedDrawCount = realDrawCount;
+            appliedDrawLabels =
+              uniqueTfCount > 1
+                ? [`Multi-Timeframe (${uniqueTfCount} TF)`]
+                : seqCommands
+                    .filter((c) => c.action !== 'set_timeframe')
+                    .map((c) => c.label || c.tool || 'Gambar')
+                    .slice(0, 6);
+          }
+          appendTraceEvent(runId, {
+            stage: 'DRAW',
+            level: 'info',
+            message:
+              realDrawCount > 0
+                ? `Menjalankan urutan gambar multi-timeframe AI (${realDrawCount} objek)`
+                : 'Mengganti timeframe chart dengan animasi AI',
+          });
+        } else if (
           mutationCommands.length > 0 &&
           liveExistingStrokes.length > 0 &&
           onApplyAllChartDrawings
@@ -1387,7 +1448,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           }
         }
 
-        if (appliedDrawCount > 0) {
+        if (appliedDrawCount > 0 && !shouldCloseAndRunSequence) {
           appendTraceEvent(
             runId,
             {
@@ -1427,7 +1488,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         isLoadingRef.current = false;
         setIsLoading(false);
 
-        if (appliedDrawCount > 0 && !awaitingDrawingConfirm) {
+        if ((appliedDrawCount > 0 || shouldCloseAndRunSequence) && !awaitingDrawingConfirm) {
           onClose();
           if (startPendingChartAnimation) {
             const runDraw = startPendingChartAnimation;
@@ -1581,6 +1642,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
       traderName,
       onApplyAiChartDrawings,
       onApplyAllChartDrawings,
+      onRunAiMultiTimeframeSequence,
       existingPenStrokes,
       selectedPenStrokeId,
       onClose,

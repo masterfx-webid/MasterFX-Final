@@ -447,6 +447,7 @@ export const ChartHeaderOverlay: React.FC<ChartHeaderOverlayProps> = React.memo(
           {/* Timeframe Selector */}
           {timeframeLabel && onOpenTimeframeModal && (
             <button
+              id="btn_header_timeframe_selector"
               type="button"
               onClick={onOpenTimeframeModal}
               title="Pilih timeframe"

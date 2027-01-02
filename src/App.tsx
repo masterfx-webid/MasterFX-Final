@@ -125,9 +125,17 @@ const AiSettingsPage = lazy(() => import('./components/AiSettingsPage').then((m)
 import { ChatMessage } from './services/aiChatService';
 import {
   AI_PLAN_STROKE_ID_PREFIX,
+  applyAiDrawingMutations,
   buildAiChartPenStrokes,
+  formatGranularityShortLabel,
   RawAiChartDrawingCommand,
+  splitCommandsByTimeframe,
+  type AiCandleThemePalette,
 } from './utils/aiChartDrawingEngine';
+import {
+  AiUiActionCursor,
+  type AiTimeframeSwitchTask,
+} from './components/AiUiActionCursor';
 import type { FeedMappingItem } from './types/feedMapping';
 import { fetchIsolatedLiveBars, resolveFeedSymbolInfo } from './services/feedMappingService';
 const OnboardingLandingPage = lazy(() => import('./components/OnboardingLandingPage').then((m) => ({ default: m.OnboardingLandingPage })));
@@ -515,6 +523,9 @@ export default function App() {
   // View & Modal States
   const [isPairPageOpen, setIsPairPageOpen] = useState<boolean>(false);
   const [isTimeframeModalOpen, setIsTimeframeModalOpen] = useState<boolean>(false);
+  const [aiTimeframeSwitchTask, setAiTimeframeSwitchTask] = useState<AiTimeframeSwitchTask | null>(null);
+  const aiTfSeqRef = useRef<number>(0);
+  const aiSequenceRunningRef = useRef<boolean>(false);
   const [isCalendarModalOpen, setIsCalendarModalOpen] = useState<boolean>(false);
   const [isTodayNewsModalOpen, setIsTodayNewsModalOpen] = useState<boolean>(false);
   const [isAiAnalysisOpen, setIsAiAnalysisOpen] = useState<boolean>(false);
@@ -7812,6 +7823,186 @@ export default function App() {
   const handleClosePairPage = useCallback(() => setIsPairPageOpen(false), []);
   const handleOpenTimeframeModal = useCallback(() => setIsTimeframeModalOpen(true), []);
   const handleCloseTimeframeModal = useCallback(() => setIsTimeframeModalOpen(false), []);
+
+  const runAiTimeframeSwitchAnimation = useCallback(
+    (targetGranularity: number): Promise<void> => {
+      return new Promise((resolve) => {
+        const seqId = ++aiTfSeqRef.current;
+        const targetLabel = formatGranularityShortLabel(targetGranularity);
+        let settled = false;
+
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(safetyTimer);
+          setAiTimeframeSwitchTask((prev) => (prev?.id === seqId ? null : prev));
+          resolve();
+        };
+
+        const safetyTimer = window.setTimeout(finish, 3800);
+
+        setAiTimeframeSwitchTask({
+          id: seqId,
+          targetGranularity,
+          targetLabel,
+          displayLabel: targetLabel.toUpperCase(),
+          isDark,
+          openTimeframeModal: () => setIsTimeframeModalOpen(true),
+          selectGranularityAndClose: (nextGran: number) => {
+            handleSelectGranularity(nextGran);
+            setIsTimeframeModalOpen(false);
+          },
+          onDone: finish,
+        });
+      });
+    },
+    [isDark, handleSelectGranularity]
+  );
+
+  const handleRunAiMultiTimeframeSequence = useCallback(
+    async (params: {
+      symbolId: string;
+      rawCommands: RawAiChartDrawingCommand[];
+      referencePrice: number;
+      candleTheme: AiCandleThemePalette;
+      existingStrokes: PenStroke[];
+      selectedStrokeId: string | null;
+    }) => {
+      if (aiSequenceRunningRef.current) return;
+      aiSequenceRunningRef.current = true;
+
+      const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+
+      try {
+        setIsAiAnalysisOpen(false);
+        setActiveTab('chart');
+        setIsTimeframeModalOpen(false);
+        await sleep(180);
+
+        let currentTf = granularityRef.current;
+        const steps = splitCommandsByTimeframe(params.rawCommands, currentTf);
+        if (steps.length === 0) return;
+
+        let accumulatedStrokes: PenStroke[] = Array.isArray(params.existingStrokes)
+          ? [...params.existingStrokes]
+          : [];
+        const symbolCode = currentSymbolRef.current?.code || currentSymbol.code;
+
+        for (let stepIdx = 0; stepIdx < steps.length; stepIdx++) {
+          const step = steps[stepIdx];
+          if (!step) continue;
+
+          const shouldAnimateSwitch =
+            step.granularity !== currentTf || (step.isExplicitSwitch && steps.length === 1);
+
+          if (shouldAnimateSwitch) {
+            await runAiTimeframeSwitchAnimation(step.granularity);
+            currentTf = step.granularity;
+            // Let the chart settle on the newly selected timeframe before drawing
+            await sleep(280);
+          }
+
+          if (step.commands.length === 0) continue;
+
+          // Fetch real candles for this target timeframe so anchors match the TF's true price/time bars
+          let stepCandles: Candle[] = [];
+          try {
+            const bars = await fetchIsolatedLiveBars(symbolCode, step.granularity, 200);
+            if (Array.isArray(bars) && bars.length > 0) {
+              stepCandles = bars.map((b) => ({
+                time: b.time,
+                open: b.open,
+                high: b.high,
+                low: b.low,
+                close: b.close,
+                volume: b.volume ?? 0,
+              }));
+            }
+          } catch {
+            // Fallback to cached candles for this TF, or visibleCandles if unavailable
+          }
+
+          if (stepCandles.length === 0) {
+            const cached = getCachedCandlesInstant(params.symbolId, step.granularity);
+            if (cached && cached.length >= 10) {
+              stepCandles = cached;
+            } else {
+              stepCandles = visibleCandles;
+            }
+          }
+
+          const stepRefPrice =
+            stepCandles.length > 0
+              ? stepCandles[stepCandles.length - 1].close
+              : params.referencePrice;
+
+          const hasMutations = step.commands.some(
+            (c) => c.action === 'modify' || c.action === 'delete' || c.action === 'clear_all'
+          );
+          const tfShort = formatGranularityShortLabel(step.granularity).toUpperCase();
+
+          if (hasMutations) {
+            const mutResult = applyAiDrawingMutations({
+              existingStrokes: accumulatedStrokes,
+              selectedStrokeId: params.selectedStrokeId,
+              symbolId: params.symbolId,
+              candles: stepCandles,
+              granularity: step.granularity,
+              referencePrice: stepRefPrice,
+              commands: step.commands,
+              isDarkTheme: params.candleTheme.isDark,
+              candleTheme: params.candleTheme,
+            });
+            if (mutResult.changed) {
+              accumulatedStrokes = mutResult.nextStrokes;
+              const animIds = [...mutResult.modifiedIds, ...mutResult.addedIds];
+              handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
+                animateIds: animIds,
+                label: `AI MTF ${tfShort}`,
+              });
+              if (stepIdx < steps.length - 1 && animIds.length > 0) {
+                await sleep(Math.min(4800, Math.max(1200, 900 + animIds.length * 600)));
+              }
+            }
+            continue;
+          }
+
+          const drawResult = buildAiChartPenStrokes({
+            symbolId: params.symbolId,
+            granularity: step.granularity,
+            referencePrice: stepRefPrice,
+            rawCommands: step.commands,
+            candles: stepCandles,
+            isDarkTheme: params.candleTheme.isDark,
+            candleTheme: params.candleTheme,
+            existingStrokes: accumulatedStrokes,
+          });
+
+          if (drawResult.strokes.length > 0) {
+            const stamp = Date.now().toString(36).slice(-4);
+            const prefixedStrokes = drawResult.strokes.map((s, idx) => ({
+              ...s,
+              id: `${AI_PLAN_STROKE_ID_PREFIX}tf${step.granularity}_${stamp}_${idx}`,
+            }));
+            const newIds = prefixedStrokes.map((s) => s.id);
+            accumulatedStrokes = [...accumulatedStrokes, ...prefixedStrokes];
+            handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
+              animateIds: newIds,
+              label: `AI MTF ${tfShort}`,
+            });
+
+            if (stepIdx < steps.length - 1) {
+              // Let the user watch AI finish drawing on this timeframe before switching to the next
+              await sleep(Math.min(5400, Math.max(1400, 1000 + prefixedStrokes.length * 650)));
+            }
+          }
+        }
+      } finally {
+        aiSequenceRunningRef.current = false;
+      }
+    },
+    [currentSymbol.code, handleApplyAllChartDrawings, runAiTimeframeSwitchAnimation, visibleCandles]
+  );
   const handleOpenChartSettings = useCallback(() => {
     setChartSettingsInitialTab('simbol');
     setIsChartSettingsOpen(true);
@@ -8772,6 +8963,7 @@ export default function App() {
             existingPenStrokes={penHistoryState.strokes}
             selectedPenStrokeId={penHistoryState.selectedStrokeId ?? null}
             onClearAiExecutionPlan={handleClearAiExecutionPlan}
+            onRunAiMultiTimeframeSequence={handleRunAiMultiTimeframeSequence}
             onOpenAiSettings={() => setIsAiSettingsOpen(true)}
           />
         </Suspense>
@@ -8836,6 +9028,9 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {/* Animated AI cursor overlay for switching chart timeframe via UI buttons */}
+      <AiUiActionCursor task={aiTimeframeSwitchTask} />
 
       {/* Modern Multi-Step Onboarding Landing Page (Welcome → Pengenalan Fitur → Keunggulan → Halaman Terakhir) */}
       <AnimatePresence>
