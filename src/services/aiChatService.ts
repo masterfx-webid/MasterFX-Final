@@ -3145,52 +3145,68 @@ ${appMenuGuideSection}`;
     const isPureChartEdit =
       isExplicitChartEditRequest(userMessage) && !isExplicitChartDrawRequest(userMessage) && hasExistingDrawings;
 
-    // Fast-path 1: Creative / freehand illustration on the chart canvas (joglo, landscape, animal, logo, etc.)
+    // Fast-path 1: Non-chart creative illustration -> full 8-layer Procedural CGI Scene Engine
     if (isCreativeDrawRequest) {
-      const bounds = buildCreativeDrawCanvasBounds(candles, dec);
-      const bLeft = bounds ? bounds.barLeft : -44;
-      const bRight = bounds ? bounds.barRight : -4;
-      const bCenter = bounds ? bounds.barCenter : -24;
-      const pBottom = bounds ? bounds.priceBottom : Number((effectiveLivePrice * 0.996).toFixed(dec));
-      const pTop = bounds ? bounds.priceTop : Number((effectiveLivePrice * 1.004).toFixed(dec));
-      const pMid = bounds ? bounds.priceCenter : Number(effectiveLivePrice.toFixed(dec));
-      const pStep = bounds ? Number((bounds.priceSpan / 10).toFixed(dec)) : Number((effectiveLivePrice * 0.0008).toFixed(dec));
       const reservedHist =
         historySection.length > 1600 ? `\n...${historySection.slice(-1595)}` : historySection;
 
-      return `TUGAS GAMBAR KREATIF LANGSUNG DI KANVAS CHART (${symCode} ${tfLabel}):
+      return `TUGAS GAMBAR PROSEDURAL 8-LAPISAN LANGSUNG DI KANVAS CHART (${symCode} ${tfLabel}):
 Permintaan ${traderCallName}: "${userMessage}"${reservedHist}
 
 ATURAN WAJIB (DILARANG MENOLAK!):
-- LANGSUNG gambar permintaan di atas secara visual, detail, proporsional, dan rapi langsung di atas kanvas chart!
+- Permintaan ini TIDAK berkaitan dengan chart trading, maka WAJIB render sebagai karya seni prosedural 8-lapisan menggunakan tool "procedural_scene"!
 - DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual".
-- JANGAN mengganti gambar dengan ASCII art teks — WAJIB keluarkan blok \`\`\`chart-draw [...]\`\`\` yang valid!
-- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.
+- DILARANG mengganti gambar dengan kotak/segitiga datar sederhana atau ASCII art teks!
+- Tulis pengantar singkat 1-2 kalimat ramah Bahasa Indonesia yang menyebut 8 lapisan prosedural yang sedang disusun, lalu akhiri dengan TEPAT 1 blok \`\`\`chart-draw [...]\`\`\`.
 
-KOORDINAT KANVAS CHART YANG TERLIHAT SAAT INI (WAJIB pakai angka di dalam rentang ini agar pas di tengah layar!):
-- Rentang sumbu X ("bar"): kiri = ${bLeft}, tengah = ${bCenter}, kanan = ${bRight} (bar negatif berada di atas area chart yang terlihat).
-- Rentang sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
-- Urutkan elemen "shapes" dari LAPISAN BELAKANG ke DEPAN (langit/gunung/awan/matahari → tanah/rumput → bangunan/dinding/tiang → atap/detail/pintu/jendela → pohon/semak/jalan/bunga → teks judul opsional).
+8 LAPISAN CGI PROSEDURAL YANG WAJIB DIISI (100% dihitung dari kode, nol foto):
+1. Procedural geometry ("ridges" & "elements"): bentuk disusun dari kode (gunung/bukit fBm, joglo, rumah, candi, pagoda, jembatan, perahu, menara kota, pohon, dll.)
+2. Shadow mapping ("sun": { azimuth, elevation, intensity, color }): bayangan jatuh dari arah matahari & ambient occlusion
+3. Procedural texture ("material" pada tiap ridge/element): motif dihitung dari kode (wood, terracotta, stone, brick, plaster, grass, water, bark, rock, foliage, sand, snow, metal, gold)
+4. Normal mapping ("normalStrength": 0.4..1.4): pantulan cahaya & kedalaman permukaan diakalin dari heightmap Sobel
+5. Weathering ("weathering": 0..1): lumut, noda lembap, garis hujan, warna belang alami
+6. Instancing ("instances"): satu bentuk, ratusan/ribuan salinan (grass, roof_tile, tree, pine, palm, bush, flower, rock, cloud, bird, star, particle)
+7. Atmospheric fog ("fog": { density, color, height }): makin jauh makin pudar + kabut berlapis
+8. Color grading ("grade": { contrast, saturation, exposure, warmth, vignette, grain, bloom }): warna ala kamera filmis
 
-ALAT GAMBAR RESMI DARI MENU ALAT GAMBAR (WAJIB pakai alat resmi agar setiap objek bisa dipilih, digeser, dan diedit ulang oleh pengguna!):
-- "rectangle": {"tool":"rectangle","extendRight":false,"fillColor":"#bae6fd","fillOpacity":0.35,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...}
-- "triangle": {"tool":"triangle","fillColor":"#7c2d12","fillOpacity":0.9,"color":"#451a03","showBorder":true,"width":1.4,"pts":[{"bar":...,"price":...},{"bar":...,"price":...},{"bar":...,"price":...}]}
-- "circle": {"tool":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 = pusat, bar2/price2 = tepi/radius)
-- "ellipse": {"tool":"ellipse","fillColor":"#16a34a","fillOpacity":0.88,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...}
-- "polyline" / "path": {"tool":"polyline","color":"#5c3a21","width":2,"pts":[{"bar":...,"price":...},...]} (garis kontur/atap/jalan/sungai)
-- "brush": {"tool":"brush","color":"#15803d","width":2.5,"pts":[{"bar":...,"price":...},...]}
-- "trendline": {"tool":"trendline","color":"#5c3a21","width":2,"extendLeft":false,"extendRight":false,"bar1":...,"price1":...,"bar2":...,"price2":...}
-- "arc" / "curve" / "double_curve": {"tool":"curve","color":"#5c3a21","width":2,"pts":[{"bar":...,"price":...},...]}
-- "text": {"tool":"text","label":"...","textColor":"#78350f","fontSize":10,"bar1":...,"price1":...}
+FORMAT WAJIB JSON (sesuaikan title, mood, ridges, elements, instances, sun, fog, grade persis dengan permintaan pengguna!):
+- mood valid: "golden_hour" | "daylight" | "misty_morning" | "sunset" | "night" | "vintage_film"
+- element kind valid: "joglo" | "house" | "temple" | "pagoda" | "tower" | "bridge" | "boat" | "tree" | "pine" | "palm" | "rock" | "bush" | "sun_orb" | "moon_orb" | "arch" | "wall"
+- koordinat x, y, w, h dinormalisasi 0..1 (x=0 kiri, x=1 kanan, y=0 atas, y=1 bawah; tanah biasanya y≈0.68..0.82).
 
-CONTOH STRUKTUR JSON RINGKAS:
+CONTOH STRUKTUR:
 \`\`\`chart-draw
 [
-  {"tool":"rectangle","extendRight":false,"fillColor":"#bae6fd","fillOpacity":0.35,"showBorder":false,"bar1":${bLeft},"price1":${pMid},"bar2":${bRight},"price2":${pTop}},
-  {"tool":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":${Math.round(bLeft + (bRight - bLeft) * 0.2)},"price1":${Number((pBottom + (pTop - pBottom) * 0.82).toFixed(dec))},"bar2":${Math.round(bLeft + (bRight - bLeft) * 0.25)},"price2":${Number((pBottom + (pTop - pBottom) * 0.86).toFixed(dec))}}
+  {
+    "tool": "procedural_scene",
+    "scene": {
+      "title": "Judul Karya Sesuai Permintaan",
+      "mood": "golden_hour",
+      "waterLevel": 0.8,
+      "weathering": 0.55,
+      "normalStrength": 0.95,
+      "sun": { "azimuth": -0.58, "elevation": 0.42, "intensity": 1.0, "color": "#ffd591" },
+      "fog": { "density": 0.42, "color": "#f6dfc2", "height": 0.52 },
+      "grade": { "contrast": 1.12, "saturation": 1.08, "exposure": 1.04, "warmth": 0.14, "vignette": 0.34, "grain": 0.08, "bloom": 0.38 },
+      "ridges": [
+        { "baseY": 0.46, "amplitude": 0.16, "frequency": 2.4, "depth": 0.88, "material": "rock", "tint": "#64748b", "roughness": 0.9 },
+        { "baseY": 0.58, "amplitude": 0.11, "frequency": 3.1, "depth": 0.56, "material": "grass", "tint": "#4d7c0f", "roughness": 0.85 },
+        { "baseY": 0.72, "amplitude": 0.05, "frequency": 2.2, "depth": 0.22, "material": "grass", "tint": "#3f6212", "roughness": 0.88 }
+      ],
+      "elements": [
+        { "kind": "joglo", "x": 0.5, "y": 0.72, "w": 0.34, "h": 0.25, "depth": 0.32, "material": "wood", "secondaryMaterial": "terracotta", "weathering": 0.58 }
+      ],
+      "instances": [
+        { "kind": "cloud", "count": 9, "yMin": 0.1, "yMax": 0.3, "scaleMin": 0.7, "scaleMax": 1.4, "depth": 0.9 },
+        { "kind": "pine", "count": 26, "yMin": 0.56, "yMax": 0.68, "scaleMin": 0.55, "scaleMax": 1.15, "depth": 0.55 },
+        { "kind": "grass", "count": 1200, "yMin": 0.71, "yMax": 0.96, "scaleMin": 0.6, "scaleMax": 1.35, "depth": 0.15 },
+        { "kind": "bird", "count": 8, "yMin": 0.14, "yMax": 0.36, "scaleMin": 0.6, "scaleMax": 1.1, "depth": 0.78 }
+      ]
+    }
+  }
 ]
 \`\`\`
-Urutkan dari lapisan belakang ke depan (langit/gunung/matahari → tanah → bangunan → atap → detail → pohon → judul opsional). Buat komposisi selengkap dan seindah mungkin memakai alat resmi di atas!`;
+Sesuaikan seluruh objek, warna, pencahayaan, kabut, pelapukan, dan jumlah salinan agar hasilnya sangat realistis, atmosferik, dan persis menggambarkan "${userMessage}"!`;
     }
 
     // Fast-path 2: General / trading code generation without refusal or bloated market context

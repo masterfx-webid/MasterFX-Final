@@ -12,6 +12,12 @@ import {
   normalizeAnnotationConfig,
   type PositionToolConfig,
 } from './drawingToolsEngine';
+import {
+  PROCEDURAL_SCENE_TOOL_ID,
+  buildProceduralSceneFromPrompt,
+  isNonChartCreativeSubject,
+  normalizeProceduralSceneSpec,
+} from './aiProceduralSceneEngine';
 
 export const AI_PLAN_STROKE_ID_PREFIX = 'ai_plan_';
 /** Match SMC/OB/FVG/Liq indicators in smcMtfEngine & smcCanvasRenderer (+10 bar index forward projection) */
@@ -192,6 +198,8 @@ export interface RawAiChartDrawingCommand {
   pts?: RawAiChartDrawingPoint[];
   /** Optional declarative custom shapes when tool === 'ai_sandbox' */
   shapes?: RawAiSandboxShapeCommand[];
+  /** Optional declarative 8-layer procedural CGI scene spec when tool === 'ai_procedural_scene' */
+  scene?: Record<string, any>;
 }
 
 export interface AiCandleThemePalette {
@@ -884,6 +892,18 @@ function normalizeToolAlias(rawTool: unknown): string | null {
   if (typeof rawTool !== 'string') return null;
   const s = rawTool.trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (!s) return null;
+  if (
+    s === PROCEDURAL_SCENE_TOOL_ID ||
+    s === 'procedural_scene' ||
+    s === 'procedural' ||
+    s === 'cgi_scene' ||
+    s === 'scene' ||
+    s === 'landscape' ||
+    s === 'pemandangan' ||
+    s === 'ilustrasi'
+  ) {
+    return PROCEDURAL_SCENE_TOOL_ID;
+  }
   if (s === SANDBOX_TOOL_ID || s === 'sandbox' || s === 'custom' || s === 'custom_sandbox' || s === 'diagram') {
     return SANDBOX_TOOL_ID;
   }
@@ -1246,6 +1266,7 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
             ((parsed as Record<string, unknown>).tool ||
               (parsed as Record<string, unknown>).toolId ||
               (parsed as Record<string, unknown>).action ||
+              (parsed as Record<string, unknown>).scene ||
               Array.isArray((parsed as Record<string, unknown>).shapes))
           ? [parsed]
           : [];
@@ -1278,8 +1299,14 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
           ? rawTf
           : undefined;
     const shapes = parseSandboxShapes(obj.shapes);
+    const rawScene =
+      obj.scene && typeof obj.scene === 'object' && !Array.isArray(obj.scene)
+        ? (obj.scene as Record<string, any>)
+        : undefined;
     const rawTool = normalizeToolAlias(obj.tool ?? obj.toolId ?? obj.type);
-    const tool = rawTool || (shapes && shapes.length > 0 ? SANDBOX_TOOL_ID : null);
+    const tool =
+      rawTool ||
+      (rawScene ? PROCEDURAL_SCENE_TOOL_ID : shapes && shapes.length > 0 ? SANDBOX_TOOL_ID : null);
     const newTool = normalizeToolAlias(obj.newTool ?? obj.convertTo);
     if (action === 'set_timeframe') {
       if (parsedTf === undefined || parseAiTimeframeToGranularity(parsedTf) === null) continue;
@@ -1366,6 +1393,7 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
         : undefined,
       pts: parsePointsArray(obj.pts ?? obj.points),
       shapes,
+      scene: rawScene,
     });
 
     if (result.length >= 200) break;
@@ -1848,6 +1876,11 @@ function organizeAiChartDrawingsLayout(
       points: raw.points.map((p) => ({ ...p })),
       ...(raw.positionConfig ? { positionConfig: { ...raw.positionConfig, statsItems: { ...raw.positionConfig.statsItems } } } : {}),
     };
+
+    // 0. Preserve procedural CGI scenes untouched so their frame stays locked
+    if (s.toolId === PROCEDURAL_SCENE_TOOL_ID) {
+      return s;
+    }
 
     // 1. Keep table strictly outside active candle zone AND away from RR boxes
     if (s.toolId === 'table' && s.points[0]) {
@@ -3319,8 +3352,93 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
   const strokes: PenStroke[] = [];
   const summaryLabels: string[] = [];
 
+  const buildProceduralStroke = (
+    sceneSpec: ReturnType<typeof normalizeProceduralSceneSpec>,
+    idx: number
+  ): PenStroke => {
+    const bounds = buildCreativeDrawCanvasBounds(candles, 4);
+    const barLeft = bounds ? bounds.barLeft : -44;
+    const barRight = bounds ? bounds.barRight : -3;
+    const safeSpan = Math.max(referencePrice * 0.008, 1e-4);
+    const priceTop = bounds ? bounds.priceTop : referencePrice + safeSpan * 0.5;
+    const priceBottom = bounds ? bounds.priceBottom : referencePrice - safeSpan * 0.5;
+    const tLeft = resolveTimeForOffset(candles, granularity, barLeft);
+    const tRight = resolveTimeForOffset(candles, granularity, barRight);
+    return {
+      id: makeStrokeId(symbolId, 'scene', idx),
+      type: 'box',
+      toolId: PROCEDURAL_SCENE_TOOL_ID,
+      color: '#d97706',
+      width: 1.5,
+      lineStyle: 'SOLID',
+      lineOpacity: 1,
+      fillEnabled: false,
+      showBorder: false,
+      showLabel: false,
+      labelText: sceneSpec.title || 'Procedural Scene',
+      aiManuallyBounded: true,
+      proceduralScene: sceneSpec,
+      points: [
+        { x: 0, y: 0, time: Math.min(tLeft, tRight), price: Math.max(priceTop, priceBottom), logical: null },
+        { x: 0, y: 0, time: Math.max(tLeft, tRight), price: Math.min(priceTop, priceBottom), logical: null },
+      ],
+    };
+  };
+
+  // Fallback auto-upgrade: if AI emitted only plain creative shapes for a non-chart subject
+  // (zero trading keywords), upgrade cleanly to the full 8-layer procedural CGI scene renderer.
+  const addCommands = rawCommands.filter((c) => !c.action || c.action === 'add');
+  const hasExplicitScene = addCommands.some((c) => c.tool === PROCEDURAL_SCENE_TOOL_ID);
+  if (!hasExplicitScene && addCommands.length >= 2) {
+    const creativeShapeTools = new Set([
+      'rectangle',
+      'triangle',
+      'circle',
+      'ellipse',
+      'polyline',
+      'path',
+      'brush',
+      'curve',
+      'double_curve',
+      'arc',
+      'trendline',
+      'arrow',
+      'text',
+    ]);
+    const allCreativeTools = addCommands.every((c) => c.tool && creativeShapeTools.has(c.tool));
+    const combinedLabels = addCommands
+      .map((c) => String(c.label || '').trim())
+      .filter(Boolean)
+      .join(' ');
+    const hasTradingTerms =
+      /\b(ob|fvg|ifvg|bos|ibos|choch|ichoch|mss|imss|bsl|ssl|eqh|eql|hh|hl|lh|ll|support|resistance|entry|tp|sl|r:r|rr|supply|demand|fib|fibonacci|liquidity|likuiditas|order\s*block|fair\s*value|swing|break|retest|zone|zona|setup|signal|sinyal|buy|sell|long|short|poi|ote|inducement|idm|breaker|mitigation|sweep|premium|discount|pdh|pdl|pwh|pwl|pmh|pml)\b/i.test(
+        combinedLabels
+      );
+    if (allCreativeTools && !hasTradingTerms && isNonChartCreativeSubject(combinedLabels)) {
+      const upgradedScene = buildProceduralSceneFromPrompt(combinedLabels);
+      const sceneStroke = buildProceduralStroke(upgradedScene, 0);
+      return {
+        strokes: [sceneStroke],
+        source: 'ai',
+        summaryLabels: [upgradedScene.title || 'Procedural Scene'],
+      };
+    }
+  }
+
   for (const cmd of rawCommands) {
     if (cmd.action && cmd.action !== 'add') continue;
+    if (cmd.tool === PROCEDURAL_SCENE_TOOL_ID) {
+      const normalizedScene = normalizeProceduralSceneSpec(
+        cmd.scene || (cmd as unknown as Record<string, any>),
+        cmd.label || ''
+      );
+      const sceneStroke = buildProceduralStroke(normalizedScene, strokes.length);
+      if (strokes.length < 200) {
+        strokes.push(sceneStroke);
+        summaryLabels.push(normalizedScene.title || 'Procedural Scene');
+      }
+      continue;
+    }
     // Deconstruct any legacy/LLM-emitted ai_sandbox shapes into real editable official tools
     if (cmd.tool === SANDBOX_TOOL_ID && Array.isArray(cmd.shapes) && cmd.shapes.length > 0) {
       const expanded = expandSandboxCommandToOfficialStrokes(

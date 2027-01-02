@@ -1,4 +1,8 @@
 import type { PenStroke } from '../components/MasterFxChart';
+import {
+  PROCEDURAL_SCENE_TOOL_ID,
+  getProceduralPipelineStageLabel,
+} from './aiProceduralSceneEngine';
 
 export interface AiDrawingAnimationItem {
   stroke: PenStroke;
@@ -571,6 +575,8 @@ function deriveShortToolLabel(stroke: PenStroke): string {
     case 'text':
     case 'anchored_text':
       return 'Label';
+    case PROCEDURAL_SCENE_TOOL_ID:
+      return 'Scene';
     case 'ai_sandbox':
       return 'Diagram';
     default:
@@ -698,15 +704,18 @@ export function createAiDrawingAnimationState(
       stroke.toolId === 'triangle';
     const textLen = (stroke.labelText || '').trim().length;
     const textTypingMs = textLen > 0 ? Math.min(1400, Math.max(380, textLen * 48)) : 0;
-    const baseMs = isSinglePoint
-      ? Math.max(780, textTypingMs + 280)
-      : isMultiLeg
-        ? 1950 + Math.round(textTypingMs * 0.45)
-        : isComplex
-          ? 1580 + Math.round(textTypingMs * 0.5)
-          : 1360 + Math.round(textTypingMs * 0.55);
-    const basePauseMs = isSinglePoint ? 240 : 340;
-    const durationMs = Math.max(360, Math.round(baseMs * globalScale));
+    const isProceduralScene = stroke.toolId === PROCEDURAL_SCENE_TOOL_ID;
+    const baseMs = isProceduralScene
+      ? 3400
+      : isSinglePoint
+        ? Math.max(780, textTypingMs + 280)
+        : isMultiLeg
+          ? 1950 + Math.round(textTypingMs * 0.45)
+          : isComplex
+            ? 1580 + Math.round(textTypingMs * 0.5)
+            : 1360 + Math.round(textTypingMs * 0.55);
+    const basePauseMs = isProceduralScene ? 220 : isSinglePoint ? 240 : 340;
+    const durationMs = Math.max(360, Math.round(baseMs * (isProceduralScene ? 1 : globalScale)));
     const pauseAfterMs = Math.max(100, Math.round(basePauseMs * globalScale));
 
     items.push({
@@ -809,6 +818,12 @@ export function buildAiInterpolatedStroke(stroke: PenStroke, progress: number): 
   if (progress >= 0.992) return stroke;
 
   const toolId = stroke.toolId || '';
+  if (toolId === PROCEDURAL_SCENE_TOOL_ID) {
+    return {
+      ...stroke,
+      proceduralProgress: Math.max(0.02, Math.min(1, progress)),
+    };
+  }
   const rawLabel = (stroke.labelText || '').trim();
   const hasLabel = rawLabel.length > 0 && stroke.showLabel !== false;
   const isSingle = SINGLE_POINT_ANIM_TOOL_IDS.has(toolId) || stroke.points.length < 2;
@@ -1326,19 +1341,33 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
   }
 
   if (cursorX !== null && cursorY !== null) {
+    const activeProceduralItem =
+      activeIdx >= 0 && anim.items[activeIdx]?.stroke.toolId === PROCEDURAL_SCENE_TOOL_ID
+        ? anim.items[activeIdx]
+        : null;
+    const activeProceduralStage = activeProceduralItem
+      ? getProceduralPipelineStageLabel(
+          Math.max(
+            0,
+            Math.min(1, (elapsedTotal - activeProceduralItem.startDelayMs) / Math.max(1, activeProceduralItem.durationMs))
+          )
+        )
+      : null;
     const displayLabel = paused
       ? 'Dijeda'
-      : cameraActionLabel && cameraActionLabel !== 'Overview'
-        ? cameraActionLabel === 'Geser Kiri' ||
-          cameraActionLabel === 'Geser Kanan' ||
-          cameraActionLabel === 'Zoom In' ||
-          cameraActionLabel === 'Zoom Out' ||
-          cameraActionLabel === 'Skala'
-          ? `${cameraActionLabel === 'Skala' ? 'Skala Harga' : cameraActionLabel} · ${cursorLabel}`
-          : cursorLabel
-        : cameraActionLabel === 'Overview' && isFadingOut
-          ? 'Overview'
-          : cursorLabel;
+      : activeProceduralStage
+        ? activeProceduralStage
+        : cameraActionLabel && cameraActionLabel !== 'Overview'
+          ? cameraActionLabel === 'Geser Kiri' ||
+            cameraActionLabel === 'Geser Kanan' ||
+            cameraActionLabel === 'Zoom In' ||
+            cameraActionLabel === 'Zoom Out' ||
+            cameraActionLabel === 'Skala'
+            ? `${cameraActionLabel === 'Skala' ? 'Skala Harga' : cameraActionLabel} · ${cursorLabel}`
+            : cursorLabel
+          : cameraActionLabel === 'Overview' && isFadingOut
+            ? 'Overview'
+            : cursorLabel;
     drawAiCursorPointer(
       ctx,
       cursorX,
