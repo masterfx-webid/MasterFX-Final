@@ -560,7 +560,7 @@ class AiConfigService {
         });
         clearTimeout(timer);
         const data = await res.json().catch(() => ({}));
-        if (res.status === 401 || data?.reason === 'invalid_key') {
+        if (res.status === 401 || data?.reason === 'invalid_key' || data?.connected === false) {
           this.zrouterSessionToken = null;
           if (this.state.zrouterConnected) {
             this.state = {
@@ -712,9 +712,22 @@ class AiConfigService {
         };
       }
       if (data?.connected === false) {
+        const wasConnected = this.state.zrouterConnected;
+        this.zrouterSessionToken = null;
+        if (wasConnected) {
+          this.state = {
+            ...this.state,
+            zrouterConnected: false,
+            zrouterMaskedKey: null,
+            zrouterAccount: null,
+            zrouterModels: [],
+            zrouterRawTotalModels: 0,
+          };
+          this.emit();
+        }
         return {
           ok: false,
-          error: this.state.zrouterConnected
+          error: wasConnected
             ? 'Sesi zrouter.dev tidak ditemukan. Silakan masuk kembali.'
             : 'Belum login zrouter.dev.',
         };
@@ -767,6 +780,18 @@ class AiConfigService {
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
+        this.zrouterSessionToken = null;
+        if (this.state.zrouterConnected) {
+          this.state = {
+            ...this.state,
+            zrouterConnected: false,
+            zrouterMaskedKey: null,
+            zrouterAccount: null,
+            zrouterModels: [],
+            zrouterRawTotalModels: 0,
+          };
+          this.emit();
+        }
         return { ok: false, error: data?.error || data?.message || 'Sesi zrouter.dev berakhir. Silakan login ulang.' };
       }
       if (!res.ok || data?.status !== true) {
@@ -845,6 +870,20 @@ class AiConfigService {
         credentials: 'include',
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        this.zrouterSessionToken = null;
+        if (this.state.zrouterConnected) {
+          this.state = {
+            ...this.state,
+            zrouterConnected: false,
+            zrouterMaskedKey: null,
+            zrouterAccount: null,
+            zrouterModels: [],
+            zrouterRawTotalModels: 0,
+          };
+          this.emit();
+        }
+      }
       if (!res.ok || data?.status !== true) {
         return {
           ok: false,
@@ -884,6 +923,20 @@ class AiConfigService {
         credentials: 'include',
       });
       if (!res.ok) {
+        if (res.status === 401) {
+          this.zrouterSessionToken = null;
+          if (this.state.zrouterConnected) {
+            this.state = {
+              ...this.state,
+              zrouterConnected: false,
+              zrouterMaskedKey: null,
+              zrouterAccount: null,
+              zrouterModels: [],
+              zrouterRawTotalModels: 0,
+            };
+            this.emit();
+          }
+        }
         const data = await res.json().catch(() => ({}));
         return { ok: false, error: data?.message || 'Gagal mengekspor data zrouter.dev.' };
       }

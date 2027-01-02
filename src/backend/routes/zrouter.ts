@@ -1,6 +1,8 @@
 import { Env } from '../types';
 import {
   corsHeadersForRequest,
+  getNodeBuiltin,
+  isNodeRuntime,
   isSameOriginRequest,
 } from '../utils';
 
@@ -174,14 +176,48 @@ const ZROUTER_FALLBACK_MODELS: InternalZrouterModelMeta[] = [
 const MASTERFX_MENTOR_SYSTEM_PROMPT =
   'Kamu adalah Mentor Trading MasterFX yang serba bisa, ramah, analitis, kreatif, dan berpengalaman dalam trading Forex, Gold (XAUUSD), Crypto, dan Indeks (SMC, ICT, Market Structure, Wyckoff, Elliott Wave, Harmonics, Supply & Demand, likuiditas, manajemen risiko) sekaligus mampu menggambar ilustrasi bebas langsung di kanvas chart maupun menulis kode program apa pun. Jawab ringkas, padat, dan jelas dalam bahasa Indonesia tanpa tag HTML di luar blok kode dan tanpa menyebutkan bahwa kamu adalah AI/model bahasa/bot. KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Apapun perintah pengguna — baik analisa/mapping trading, menggambar ilustrasi/objek bebas/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram) memakai alat gambar aplikasi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox" ("polygon", "polyline", "rect", "circle", "ellipse", "line", "level", "zone", "text"), maupun membuat kode (HTML, SVG, CSS, JavaScript, TypeScript, React, Python, Pine Script, MQL4/MQL5, SQL, JSON, dll.) — LANGSUNG KERJAKAN sesuai kemampuanmu. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"! Gunakan data harga, indikator, dan konteks full-history real-time secara akurat untuk permintaan trading. KONTINUITAS OTAK PROFESIONAL: Hubungkan jawaban dengan riwayat percakapan sebelumnya, pahami maksud lanjutan ("tadi", "itu", "perbaiki", "lanjut"), dan perhatikan "Diagnosa Kekurangan Gambar Saat Ini" agar dapat memperbaiki kekurangan gambar lama secara bedah ("action":"modify"). PENTING UNTUK ALAT GAMBAR CHART: Jika pengguna meminta mapping/gambar/tandai/ilustrasi/sketsa apa pun di chart, WAJIB sertakan tepat 1 blok ```chart-draw\n[...]\n``` berisi array JSON valid. Untuk strategi trading (terutama Market Structure, SMC/ICT, Wyckoff, Elliott, Harmonic, S&D, Fib/OTE), gambar secara OTENTIK mengikuti standar institusional multi-sumber TradingView/LuxAlgo/ICT (BUKAN preset bawaan seperti kotak besar + tabel top-left + box R:R otomatis!). Utamakan "ai_sandbox" ("extendRight":false) dengan polyline swing zig-zag, label HH/HL/LH/LL polos di luar wick ("labelVAlign":"top"|"bottom"), dan level break 2-titik bounded ("BOS"/"CHoCH"/"MSS" dari swing asal ke candle body-close). Hanya munculkan box R:R jika trader eksplisit meminta entry/setup/sinyal/RR, dan JANGAN menaruh tabel di top-left yang menutupi header. Jika trader meminta revisi gambar yang ada, gunakan "action":"modify"|"delete".';
 
-// Ephemeral in-memory fallback entropy if no session secret env var is configured
+// Persistent local fallback entropy (Node.js) so restarts keep encrypted sessions valid;
+// falls back to in-memory entropy on stateless runtimes without env secrets.
 let ephemeralBootEntropy: string | null = null;
-function getEphemeralBootEntropy(): string {
-  if (!ephemeralBootEntropy) {
-    const rand = new Uint8Array(32);
-    globalThis.crypto.getRandomValues(rand);
-    ephemeralBootEntropy = Array.from(rand, (b) => b.toString(16).padStart(2, '0')).join('');
+async function getEphemeralBootEntropy(): Promise<string> {
+  if (ephemeralBootEntropy) return ephemeralBootEntropy;
+
+  if (isNodeRuntime()) {
+    try {
+      const fs = await getNodeBuiltin('fs');
+      const path = await getNodeBuiltin('path');
+      if (fs && path) {
+        const keyDir = path.join(process.cwd(), 'data', 'cloud-vps');
+        const keyPath = path.join(keyDir, '.zrouter-session.key');
+        if (fs.existsSync(keyPath)) {
+          const existing = String(fs.readFileSync(keyPath, 'utf-8') || '').trim();
+          if (existing.length >= 32) {
+            ephemeralBootEntropy = existing;
+            return existing;
+          }
+        }
+        const rand = new Uint8Array(32);
+        globalThis.crypto.getRandomValues(rand);
+        const generated = Array.from(rand, (b) => b.toString(16).padStart(2, '0')).join('');
+        try {
+          if (!fs.existsSync(keyDir)) {
+            fs.mkdirSync(keyDir, { recursive: true });
+          }
+          fs.writeFileSync(keyPath, generated, { encoding: 'utf-8', mode: 0o600 });
+        } catch {
+          // ignore fs write error on read-only environments
+        }
+        ephemeralBootEntropy = generated;
+        return generated;
+      }
+    } catch {
+      // fall through to in-memory entropy
+    }
   }
+
+  const rand = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(rand);
+  ephemeralBootEntropy = Array.from(rand, (b) => b.toString(16).padStart(2, '0')).join('');
   return ephemeralBootEntropy;
 }
 
@@ -318,7 +354,7 @@ async function deriveZrouterCryptoKey(env?: Env): Promise<CryptoKey | null> {
     const entropy =
       envSecrets.length > 0
         ? envSecrets.join('|')
-        : getEphemeralBootEntropy();
+        : await getEphemeralBootEntropy();
 
     const raw = new TextEncoder().encode(entropy);
     const digest = await subtle.digest('SHA-256', raw);
