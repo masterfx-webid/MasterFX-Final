@@ -1418,6 +1418,7 @@ export const DrawingToolsBottomModal: React.FC<DrawingToolsBottomModalProps> = (
                   return (
                     <button
                       key={cat.id}
+                      id={`btn_draw_cat_${cat.id}`}
                       type="button"
                       onClick={() => setActiveCategory(cat.id)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border cursor-pointer transition-colors shrink-0 inline-flex items-center gap-1.5 ${

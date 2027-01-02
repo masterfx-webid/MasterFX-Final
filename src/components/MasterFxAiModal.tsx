@@ -1298,11 +1298,25 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
         const liveExistingStrokes = existingPenStrokesRef.current;
         const liveSelectedStrokeId = selectedPenStrokeIdRef.current;
 
-        if (onRunAiMultiTimeframeSequence && (hasTimeframeSwitch || directTfSwitch !== null)) {
+        const isNonDestructiveModify =
+          mutationCommands.length > 0 &&
+          liveExistingStrokes.length > 0 &&
+          !hasDestructiveDrawingCommands(mutationCommands);
+        const isFreshDraw =
+          Boolean(response.chartDrawings && response.chartDrawings.length > 0) &&
+          !hasMutationCommands &&
+          liveExistingStrokes.length === 0;
+
+        if (
+          onRunAiMultiTimeframeSequence &&
+          (hasTimeframeSwitch || directTfSwitch !== null || isNonDestructiveModify || isFreshDraw)
+        ) {
           const seqCommands: RawAiChartDrawingCommand[] =
             directTfSwitch !== null
               ? [{ action: 'set_timeframe', timeframe: directTfSwitch }]
-              : response.chartDrawings || [];
+              : isNonDestructiveModify
+                ? mutationCommands
+                : response.chartDrawings || [];
           const realDrawCount = seqCommands.filter((c) => c.action !== 'set_timeframe').length;
           const uniqueTfCount = new Set(
             seqCommands
@@ -1335,9 +1349,12 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
           appendTraceEvent(runId, {
             stage: 'DRAW',
             level: 'info',
-            message:
-              realDrawCount > 0
-                ? `Menjalankan urutan gambar multi-timeframe AI (${realDrawCount} objek)`
+            message: isNonDestructiveModify
+              ? `Membuka Edit Alat Gambar AI (${realDrawCount} penyesuaian)`
+              : realDrawCount > 0
+                ? uniqueTfCount > 1
+                  ? `Menjalankan mapping multi-timeframe AI (${realDrawCount} objek)`
+                  : `Membuka Menu Alat Gambar & menggambar (${realDrawCount} objek)`
                 : 'Mengganti timeframe chart dengan animasi AI',
           });
         } else if (

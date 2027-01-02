@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 export interface AiTimeframeSwitchTask {
+  kind?: 'timeframe';
   id: number;
   targetGranularity: number;
   targetLabel: string;
@@ -11,8 +12,34 @@ export interface AiTimeframeSwitchTask {
   onDone: () => void;
 }
 
+export interface AiToolPickTask {
+  kind: 'pick_drawing_tool';
+  id: number;
+  toolId: string;
+  toolLabel: string;
+  categoryId: string;
+  isDark: boolean;
+  openDrawingToolsModal: () => void;
+  closeDrawingToolsModal: () => void;
+  onDone: () => void;
+}
+
+export interface AiToolEditTask {
+  kind: 'edit_drawing_tool';
+  id: number;
+  strokeId: string;
+  toolLabel: string;
+  preferredTab?: 'style' | 'text' | 'coordinates' | 'inputs';
+  isDark: boolean;
+  openSettingsModal: () => void;
+  confirmSettingsModal: () => void;
+  onDone: () => void;
+}
+
+export type AiUiActionTask = AiTimeframeSwitchTask | AiToolPickTask | AiToolEditTask;
+
 interface AiUiActionCursorProps {
-  task: AiTimeframeSwitchTask | null;
+  task: AiUiActionTask | null;
 }
 
 function easeInOutCubic(t: number): number {
@@ -29,8 +56,7 @@ function getVisibleRect(selector: string): DOMRect | null {
   return rect;
 }
 
-function getTimeframeTriggerRect(): { rect: DOMRect; el: HTMLElement | null } | null {
-  const selectors = ['#wheel_timeframe_selector', '#btn_header_timeframe_selector'];
+function getFirstVisibleHit(selectors: string[]): { rect: DOMRect; el: HTMLElement | null } | null {
   for (const sel of selectors) {
     const el = document.querySelector(sel) as HTMLElement | null;
     if (!el) continue;
@@ -44,8 +70,8 @@ function getTimeframeTriggerRect(): { rect: DOMRect; el: HTMLElement | null } | 
 
 /**
  * Full-viewport overlay cursor that animates the MasterFX AI pointer gliding out
- * of the chart canvas to press the timeframe trigger button, open TimeframeModal,
- * move to the requested timeframe option, click it, and return seamlessly.
+ * of the chart canvas to press UI controls (Timeframe menu, Drawing Tools menu,
+ * or Edit Alat Gambar settings modal) — with automatic pause-on-touch and resume-on-release.
  */
 export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
   const [cursor, setCursor] = useState<{
@@ -262,104 +288,316 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
       }, 340);
     };
 
+    const clickAt = (x: number, y: number, label: string, el: HTMLElement | null, afterClick: () => void, holdMs = 240) => {
+      rippleCounter++;
+      setCursor({
+        x,
+        y,
+        alpha: 1,
+        label,
+        clicking: true,
+        rippleKey: rippleCounter,
+        angleDeg: -10,
+        paused: false,
+      });
+      pulseElement(el);
+      schedule(afterClick, holdMs);
+    };
+
+    const finishWithFade = (onFinish: () => void) => {
+      setCursor((prev) => (prev ? { ...prev, alpha: 0, clicking: false } : null));
+      schedule(() => {
+        setCursor(null);
+        onFinish();
+      }, 190);
+    };
+
     const startX = window.innerWidth * 0.52;
     const startY = window.innerHeight * 0.42;
-    const triggerHit = getTimeframeTriggerRect();
-    const triggerX = triggerHit ? triggerHit.rect.left + triggerHit.rect.width / 2 : window.innerWidth * 0.2;
-    const triggerY = triggerHit ? triggerHit.rect.top + triggerHit.rect.height / 2 : window.innerHeight - 96;
 
-    // 1. Glide out of chart to the timeframe button
-    animateMove(
-      startX,
-      startY,
-      triggerX,
-      triggerY,
-      540,
-      'Buka Timeframe',
-      () => {
-        if (cancelled) return;
-        // 2. Click ripple on timeframe button & actually open TimeframeModal
-        rippleCounter++;
-        setCursor({
-          x: triggerX,
-          y: triggerY,
-          alpha: 1,
-          label: 'Buka Timeframe',
-          clicking: true,
-          rippleKey: rippleCounter,
-          angleDeg: -10,
-          paused: false,
-        });
-        pulseElement(triggerHit?.el || null);
+    if (task.kind === 'pick_drawing_tool') {
+      const triggerHit = getFirstVisibleHit(['#btn_bottom_pen_tool']);
+      const triggerX = triggerHit ? triggerHit.rect.left + triggerHit.rect.width / 2 : window.innerWidth * 0.48;
+      const triggerY = triggerHit ? triggerHit.rect.top + triggerHit.rect.height / 2 : window.innerHeight - 96;
+      const shortToolName = task.toolLabel.length > 18 ? `${task.toolLabel.slice(0, 17)}…` : task.toolLabel;
 
-        schedule(() => {
-          task.openTimeframeModal();
+      // 1. Glide out of chart to the Drawing Tools button in BottomBar
+      animateMove(
+        startX,
+        startY,
+        triggerX,
+        triggerY,
+        460,
+        'Menu Alat Gambar',
+        () => {
+          if (cancelled) return;
+          clickAt(
+            triggerX,
+            triggerY,
+            'Menu Alat Gambar',
+            triggerHit?.el || null,
+            () => {
+              task.openDrawingToolsModal();
 
-          // 3. Wait for TimeframeModal spring animation to settle, then glide to target button
-          const attemptLocateTarget = (triesLeft: number) => {
-            if (cancelled) return;
-            const targetSel = `#btn_timeframe_${task.targetLabel}`;
-            const targetRect = getVisibleRect(targetSel);
-            const targetEl = document.querySelector(targetSel) as HTMLElement | null;
-
-            if (!targetRect && triesLeft > 0) {
-              schedule(() => attemptLocateTarget(triesLeft - 1), 90);
-              return;
-            }
-
-            if (!targetRect) {
-              // Fallback: still apply the timeframe cleanly
-              task.selectGranularityAndClose(task.targetGranularity);
-              setCursor(null);
-              task.onDone();
-              return;
-            }
-
-            const toX = targetRect.left + targetRect.width / 2;
-            const toY = targetRect.top + targetRect.height / 2;
-
-            // 4. Glide across the timeframe sheet to the target TF button
-            animateMove(
-              triggerX,
-              triggerY,
-              toX,
-              toY,
-              520,
-              `Pilih ${task.targetLabel.toUpperCase()}`,
-              () => {
+              // 2. Locate category tab button & click it so the exact tool appears
+              const attemptCategory = (triesLeft: number) => {
                 if (cancelled) return;
-                // 5. Click ripple + pulse on target TF option, then select & close
-                rippleCounter++;
-                setCursor({
-                  x: toX,
-                  y: toY,
-                  alpha: 1,
-                  label: `Pilih ${task.targetLabel.toUpperCase()}`,
-                  clicking: true,
-                  rippleKey: rippleCounter,
-                  angleDeg: -10,
-                  paused: false,
-                });
-                pulseElement(targetEl);
+                const catSel = `#btn_draw_cat_${task.categoryId}`;
+                const catEl = document.querySelector(catSel) as HTMLElement | null;
+                if (catEl) {
+                  try {
+                    catEl.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'instant' as ScrollBehavior });
+                  } catch {}
+                }
+                const catRect = getVisibleRect(catSel);
+                if (!catRect && triesLeft > 0) {
+                  schedule(() => attemptCategory(triesLeft - 1), 80);
+                  return;
+                }
 
-                schedule(() => {
+                const locateAndClickTool = (fromX: number, fromY: number, toolTriesLeft: number) => {
+                  if (cancelled) return;
+                  const toolSel = `#btn_draw_tool_${task.toolId}`;
+                  const toolEl = document.querySelector(toolSel) as HTMLElement | null;
+                  if (toolEl && toolTriesLeft === 7) {
+                    try {
+                      toolEl.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' as ScrollBehavior });
+                    } catch {}
+                  }
+                  const toolRect = getVisibleRect(toolSel);
+                  if (!toolRect && toolTriesLeft > 0) {
+                    schedule(() => locateAndClickTool(fromX, fromY, toolTriesLeft - 1), 80);
+                    return;
+                  }
+                  if (!toolRect) {
+                    task.closeDrawingToolsModal();
+                    finishWithFade(task.onDone);
+                    return;
+                  }
+                  const toX = toolRect.left + toolRect.width / 2;
+                  const toY = toolRect.top + toolRect.height / 2;
+                  animateMove(
+                    fromX,
+                    fromY,
+                    toX,
+                    toY,
+                    440,
+                    shortToolName,
+                    () => {
+                      if (cancelled) return;
+                      clickAt(
+                        toX,
+                        toY,
+                        shortToolName,
+                        toolEl,
+                        () => {
+                          task.closeDrawingToolsModal();
+                          finishWithFade(task.onDone);
+                        },
+                        250
+                      );
+                    }
+                  );
+                };
+
+                if (catRect && catEl) {
+                  const cx = catRect.left + catRect.width / 2;
+                  const cy = catRect.top + catRect.height / 2;
+                  animateMove(
+                    triggerX,
+                    triggerY,
+                    cx,
+                    cy,
+                    360,
+                    'Kategori Alat',
+                    () => {
+                      if (cancelled) return;
+                      clickAt(
+                        cx,
+                        cy,
+                        'Kategori Alat',
+                        catEl,
+                        () => {
+                          catEl.click();
+                          schedule(() => locateAndClickTool(cx, cy, 7), 180);
+                        },
+                        160
+                      );
+                    }
+                  );
+                } else {
+                  locateAndClickTool(triggerX, triggerY, 7);
+                }
+              };
+
+              schedule(() => attemptCategory(7), 320);
+            },
+            180
+          );
+        },
+        true
+      );
+    } else if (task.kind === 'edit_drawing_tool') {
+      const shortToolName = task.toolLabel.length > 16 ? `${task.toolLabel.slice(0, 15)}…` : task.toolLabel;
+      const targetTabId = task.preferredTab || 'style';
+
+      // Open the DrawingSettingsModal directly on the edited stroke
+      task.openSettingsModal();
+
+      const attemptTab = (triesLeft: number) => {
+        if (cancelled) return;
+        const tabSel = `#btn_drawing_settings_tab_${targetTabId}`;
+        const tabEl = document.querySelector(tabSel) as HTMLElement | null;
+        const tabRect = getVisibleRect(tabSel);
+        if (!tabRect && triesLeft > 0) {
+          schedule(() => attemptTab(triesLeft - 1), 85);
+          return;
+        }
+
+        const goToConfirm = (fromX: number, fromY: number) => {
+          const okSel = '#btn_drawing_settings_ok';
+          const okEl = document.querySelector(okSel) as HTMLElement | null;
+          const okRect = getVisibleRect(okSel);
+          if (!okRect) {
+            task.confirmSettingsModal();
+            finishWithFade(task.onDone);
+            return;
+          }
+          const ox = okRect.left + okRect.width / 2;
+          const oy = okRect.top + okRect.height / 2;
+          animateMove(
+            fromX,
+            fromY,
+            ox,
+            oy,
+            420,
+            'Terapkan Edit',
+            () => {
+              if (cancelled) return;
+              clickAt(
+                ox,
+                oy,
+                'Terapkan Edit',
+                okEl,
+                () => {
+                  task.confirmSettingsModal();
+                  finishWithFade(task.onDone);
+                },
+                220
+              );
+            }
+          );
+        };
+
+        if (tabRect && tabEl) {
+          const tx = tabRect.left + tabRect.width / 2;
+          const ty = tabRect.top + tabRect.height / 2;
+          animateMove(
+            startX,
+            startY,
+            tx,
+            ty,
+            400,
+            `Edit ${shortToolName}`,
+            () => {
+              if (cancelled) return;
+              clickAt(
+                tx,
+                ty,
+                `Edit ${shortToolName}`,
+                tabEl,
+                () => {
+                  tabEl.click();
+                  schedule(() => goToConfirm(tx, ty), 260);
+                },
+                180
+              );
+            },
+            true
+          );
+        } else {
+          goToConfirm(startX, startY);
+        }
+      };
+
+      schedule(() => attemptTab(8), 260);
+    } else {
+      // Default: 'timeframe' switch animation
+      const triggerHit = getFirstVisibleHit(['#wheel_timeframe_selector', '#btn_header_timeframe_selector']);
+      const triggerX = triggerHit ? triggerHit.rect.left + triggerHit.rect.width / 2 : window.innerWidth * 0.2;
+      const triggerY = triggerHit ? triggerHit.rect.top + triggerHit.rect.height / 2 : window.innerHeight - 96;
+
+      // 1. Glide out of chart to the timeframe button
+      animateMove(
+        startX,
+        startY,
+        triggerX,
+        triggerY,
+        540,
+        'Buka Timeframe',
+        () => {
+          if (cancelled) return;
+          clickAt(
+            triggerX,
+            triggerY,
+            'Buka Timeframe',
+            triggerHit?.el || null,
+            () => {
+              task.openTimeframeModal();
+
+              const attemptLocateTarget = (triesLeft: number) => {
+                if (cancelled) return;
+                const targetSel = `#btn_timeframe_${task.targetLabel}`;
+                const targetRect = getVisibleRect(targetSel);
+                const targetEl = document.querySelector(targetSel) as HTMLElement | null;
+
+                if (!targetRect && triesLeft > 0) {
+                  schedule(() => attemptLocateTarget(triesLeft - 1), 90);
+                  return;
+                }
+
+                if (!targetRect) {
                   task.selectGranularityAndClose(task.targetGranularity);
-                  // 6. Gentle fade out right as chart switches
-                  setCursor((prev) => (prev ? { ...prev, alpha: 0, clicking: false } : null));
-                  schedule(() => {
-                    setCursor(null);
-                    task.onDone();
-                  }, 210);
-                }, 280);
-              }
-            );
-          };
+                  setCursor(null);
+                  task.onDone();
+                  return;
+                }
 
-          schedule(() => attemptLocateTarget(8), 380);
-        }, 200);
-      },
-      true
-    );
+                const toX = targetRect.left + targetRect.width / 2;
+                const toY = targetRect.top + targetRect.height / 2;
+
+                animateMove(
+                  triggerX,
+                  triggerY,
+                  toX,
+                  toY,
+                  520,
+                  `Pilih ${task.targetLabel.toUpperCase()}`,
+                  () => {
+                    if (cancelled) return;
+                    clickAt(
+                      toX,
+                      toY,
+                      `Pilih ${task.targetLabel.toUpperCase()}`,
+                      targetEl,
+                      () => {
+                        task.selectGranularityAndClose(task.targetGranularity);
+                        finishWithFade(task.onDone);
+                      },
+                      280
+                    );
+                  }
+                );
+              };
+
+              schedule(() => attemptLocateTarget(8), 380);
+            },
+            200
+          );
+        },
+        true
+      );
+    }
 
     return () => {
       cancelled = true;
@@ -389,7 +627,7 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-[140] overflow-hidden select-none"
+      className="pointer-events-none fixed inset-0 z-[260] overflow-hidden select-none"
     >
       <div
         style={{

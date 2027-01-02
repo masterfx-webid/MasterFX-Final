@@ -1,7 +1,9 @@
 import type { Candle } from '../types';
 import type { PenStroke } from '../components/MasterFxChart';
 import {
+  DRAWING_CATEGORIES,
   DRAWING_TOOLS_LIST,
+  type DrawingCategoryId,
   type PenBaseDrawType,
 } from '../components/DrawingToolsBottomModal';
 import {
@@ -272,9 +274,36 @@ const CHART_DRAW_RAW_TRAILING_REGEX =
 const CHART_DRAW_JSON_FENCE_REGEX =
   /```json\s*([\[{][\s\S]*?"(?:tool|toolId|action|shapes|drawings|commands)"\s*:[\s\S]*[\]}])\s*```/gi;
 
-const APP_TOOL_BY_ID = new Map<string, { id: string; label: string; baseType: PenBaseDrawType }>(
-  DRAWING_TOOLS_LIST.map((t) => [t.id, { id: t.id, label: t.label, baseType: t.baseType }])
+const APP_TOOL_BY_ID = new Map<
+  string,
+  { id: string; label: string; category: DrawingCategoryId; baseType: PenBaseDrawType }
+>(
+  DRAWING_TOOLS_LIST.map((t) => [
+    t.id,
+    { id: t.id, label: t.label, category: t.category, baseType: t.baseType },
+  ])
 );
+
+/** Returns official menu metadata (id, label, category, baseType) for any tool in DrawingToolsBottomModal. */
+export function getDrawingToolMeta(
+  toolId: string | undefined | null
+): { id: string; label: string; category: DrawingCategoryId; baseType: PenBaseDrawType } | null {
+  if (!toolId) return null;
+  return APP_TOOL_BY_ID.get(toolId) ?? null;
+}
+
+const STRUCTURE_LEVEL_LABEL_REGEX =
+  /\b(bos|choch|mss|hh|hl|lh|ll|eqh|eql|bsl|ssl|liq|liquidity|sweep|high|low|pwh|pwl|pdh|pdl|pmh|pml|ifvg|fvg|ob|order\s*block|supply|demand|ote|active\s*range|range|m1|m3|m5|m15|m30|h1|h4|d1|w1)\b/i;
+
+function buildFullOfficialToolsCatalogText(): string {
+  const catOrder = DRAWING_CATEGORIES.filter((c) => c.id !== 'favorites');
+  return catOrder
+    .map((cat) => {
+      const ids = DRAWING_TOOLS_LIST.filter((t) => t.category === cat.id).map((t) => t.id);
+      return `    - ${cat.label} (${ids.length}): ${ids.join(', ')}`;
+    })
+    .join('\n');
+}
 
 const SANDBOX_TOOL_ID = 'ai_sandbox';
 
@@ -435,17 +464,25 @@ export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean =
     `ALAT GAMBAR CHART (STANDAR VISUAL INSTITUSIONAL — 100% akurat sesuai strategi yang diperintahkan, BUKAN preset bawaan aplikasi!):`,
     `- Pahami maksud trader & tata letak chart terlebih dahulu. JANGAN menggambar jika trader hanya menyapa, tanya menu/setting, berita, atau tidak butuh visual di chart.`,
     `- Jika trader meminta mapping/gambar/tandai/setup/pola/analisis chart (mis. "market structure", "BOS/CHoCH", "ICT/SMC", "IFVG", "OB", "FVG", "liquidity", "supply & demand", "wyckoff", "elliott wave", "harmonic", "fibo/OTE", "trendline", "channel", "setup buy/sell", dll.), keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
-    `- GAYA INSTITUSIONAL OTENTIK (UTAMA): JANGAN memaksakan pola bawaan (rectangle besar + horizontal ray full layar + box R:R + tabel top-left) untuk setiap strategi! Sesuaikan anatomi visual dengan standar TradingView / LuxAlgo / ICT / Wyckoff / Elliott / Harmonics:`,
-    `  * UNTUK STRUKTUR, SKEMATIK & ANOTASI PRESISI: Utamakan \`"tool":"ai_sandbox"\` (\`"extendRight":false\`) dengan kombinasi \`"polyline"\` (swing zig-zag), \`"level"\` 2-titik (\`"pts":[swingAsal, candleBreak]\` atau \`"bar1"/"bar2"\` + \`"extendRight":false\`, \`"labelAlign":"center"\` untuk BOS/CHoCH/MSS/BSL/SSL), \`"zone"\` (\`"showBorder":false\`, \`"midline":true\` untuk 50% CE/MT OB/FVG), \`"line"\`, \`"arrow"\`, dan \`"text"\` polos tanpa bingkai (\`"labelVAlign":"top"\` di atas high untuk HH/LH/BSL, \`"labelVAlign":"bottom"\` di bawah low untuk HL/LL/SSL).`,
-    `  * UNTUK ALAT NATIVE (6 kategori menu Alat Gambar): Tren (trendline, ray, horizontal, horizontal_ray, vertical, parallel_channel, pitchfork, dll.), Fib & Gann (fib_retracement, fib_extension, fib_channel, gann_box, dll.), Motif (xabcd, cypher, abcd, head_shoulders, triangle_pattern, three_drives, elliott_impulse, elliott_correction), Proyeksi (long_position, short_position, anchored_vwap, fixed_range_vp), Geometris (brush, path, polyline, rectangle, circle, ellipse, triangle, arc, curve, double_curve), Anotasi (text, anchored_text, note, price_note, callout, table).`,
-    `- ATURAN ANTI-TUMPUK & KERAPIAN LAYAR (WAJIB):`,
-    `  * TANPA BOX R:R OTOMATIS: JANGAN memunculkan \`long_position\` / \`short_position\` kecuali trader EKSPLISIT meminta entry/sinyal/setup buy/sell/RR/TP-SL! Bila diminta, gunakan \`"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true,"posFontSize":8\` dan taruh \`"bar1"\` rapi agar tidak menumpuk FVG/OB/candle.`,
-    `  * TANPA TABEL MENUTUPI HEADER: Jangan membuat \`table\` besar di \`top-left\` (area header & bar SELL/BUY!). Jika benar-benar diperlukan, gunakan \`"position":"bottom-left"\` maks 3 baris ringkas tanpa baris kosong.`,
-    `  * HIERARKI LABEL: Label singkat padat (maks 1-3 kata, mis. "BOS", "CHoCH", "HH", "HL", "H1 OB", "BSL"). Gunakan \`"fontSize":8-9\`, hindari teks panjang yang bertabrakan.`,
-    `  * ANCHOR CANDLE ASAL AKURAT: Setiap swing, BOS/CHoCH, OB, FVG, IFVG, Supply/Demand, Fib, atau Channel WAJIB memakai \`"time1"\` (unix detik asli) dan/atau \`"bar1"\` dari data Full-History di atas. Untuk garis/zona historis yang sudah selesai/ter-mitigasi atau garis break struktur, WAJIB set \`"extendRight":false\`.`,
-    `  * GAYA VISUAL HARMONIS TEMA CANDLE: Semua garis tipis \`"width":1\`. Semua zona/box \`"showBorder":false\` dengan fill transparan halus (\`"fillOpacity":0.09-0.14\`). Gunakan \`"tone"\` (\`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`) atau warna kontras bersih sesuai arah struktur.`,
-    `  * KONSISTENSI DATA: Active Dealing Range (swing leg terakhir) ≠ All-Time range. HTF Bias & label struktur WAJIB selaras 100% dengan data real-time & MTF. Dilarang membuat garis diagonal acak atau teks melayang tanpa anchor candle.`,
-    `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai "ai_sandbox" ("polygon", "polyline", "rect" dengan "extendRight":false, "circle", "ellipse", "line", "text", "smooth":true, warna hex nyata, "fillOpacity":0.45-0.95) dan/atau alat resmi.`,
+    `- AKSES PENUH SEMUA ${DRAWING_TOOLS_LIST.length} ALAT GAMBAR RESMI (pilih alat PALING TEPAT sesuai strategi — aplikasi akan membuka menu Alat Gambar & memilih alat tersebut!):\n${buildFullOfficialToolsCatalogText()}`,
+    `- PEMILIHAN ALAT PRESISI SESUAI STRATEGI (WAJIB — DILARANG asal pakai horizontal full-layar!):`,
+    `  * GARIS DARI UJUNG SWING SAMPAI CANDLE BREAK (BOS/CHoCH/MSS/BSL/SSL/Sweep/High/Low historis): WAJIB pakai \`"trendline"\` (atau \`"info_line"\` jika perlu info jarak pips/bar, atau \`ai_sandbox\` \`"level"\` 2-titik dengan \`"bar1"\` = candle ujung swing asal, \`"bar2"\` = candle break, \`"extendLeft":false\`, \`"extendRight":false\`). JANGAN memakai \`horizontal\` full-layar untuk break struktur atau swing High/Low!`,
+    `  * \`horizontal\` HANYA untuk level makro global absolut (mis. angka psikologis bulat atau ATH/ATL). Untuk level yang mulai dari candle tertentu ke kanan, pakai \`horizontal_ray\` (\`"extendLeft":false\`, \`"bar1"\` = candle asal).`,
+    `  * Trend/Saluran/Garpu: gunakan \`trendline\`, \`ray\`, \`extended_line\`, \`trend_angle\`, \`parallel_channel\`, \`regression_trend\`, \`flat_top_bottom\`, \`disjoint_channel\`, \`pitchfork\`, \`schiff_pitchfork\`, \`modified_schiff_pitchfork\`, \`inside_pitchfork\`.`,
+    `  * Fib & Gann: gunakan \`fib_retracement\`, \`fib_extension\`, \`fib_channel\`, \`fib_timezone\`, \`fib_speed_fan\`, \`fib_trend_time\`, \`fib_circles\`, \`fib_spiral\`, \`fib_arcs\`, \`fib_wedge\`, \`pitchfan\`, \`gann_box\`, \`gann_square_fixed\`, \`gann_square\`, \`gann_fan\`.`,
+    `  * Harmonic/Pola/Elliott/Siklus: gunakan \`xabcd\`, \`cypher\`, \`head_shoulders\`, \`abcd\`, \`triangle_pattern\`, \`three_drives\`, \`elliott_impulse\`, \`elliott_correction\`, \`elliott_triangle\`, \`elliott_double_combo\`, \`elliott_triple_combo\`, \`cyclic_lines\`, \`time_cycles\`, \`sine_line\`.`,
+    `  * Proyeksi/Volume/Pengukuran: gunakan \`long_position\`, \`short_position\`, \`forecast\`, \`bars_pattern\`, \`ghost_feed\`, \`projection\`, \`anchored_vwap\`, \`fixed_range_vp\`, \`anchored_vp\`, \`price_range\`, \`date_range\`, \`date_price_range\`.`,
+    `  * Geometris/Anotasi: gunakan \`rectangle\`, \`rotated_rectangle\`, \`circle\`, \`ellipse\`, \`triangle\`, \`arc\`, \`curve\`, \`double_curve\`, \`arrow\`, \`arrow_marker\`, \`arrow_up\`, \`arrow_down\`, \`polyline\`, \`path\`, \`brush\`, \`highlighter\`, \`text\`, \`anchored_text\`, \`note\`, \`price_note\`, \`pin\`, \`table\`, \`callout\`, \`comment\`, \`price_label\`, \`signpost\`, \`flag\`.`,
+    `  * \`ai_sandbox\` hanya pelengkap untuk skematik gabungan/ilustrasi bebas yang tidak terwakili 1 alat resmi.`,
+    `- AKSES EDIT ALAT GAMBAR: Anda dapat membuka panel Edit Alat Gambar dan menyetel properti (\`"action":"modify"\` dengan \`"color"\`, \`"fillColor"\`, \`"fillOpacity"\`, \`"style"\`, \`"width"\`, \`"extendLeft"\`, \`"extendRight"\`, \`"showBorder"\`, \`"showLabel"\`, \`"label"\`, \`"hAlign"\`, \`"vAlign"\`, \`"fontSize"\`, \`"fibReverse"\`, \`"posCompactStats"\`, dll.) agar setiap alat rapi sesuai strategi.`,
+    `- ATURAN ANTI-TUMPUK, SIMETRI & KERAPIAN PROFESIONAL (WAJIB SANGAT HATI-HATI!):`,
+    `  * DILARANG MENUMPUK LABEL: Jika 2 level timeframe berbeda berada di harga sama/sangat dekat (mis. M15 Low & M5 Low), GABUNG jadi 1 garis & label ringkas \`"M15/M5 Low"\`! Jaga jarak vertikal & horizontal antar label agar bersih terbaca.`,
+    `  * ZONA KOMPAK & RAPI: OB/FVG/IFVG/Supply/Demand/Active Range WAJIB mulai tepat dari candle asal (\`"bar1"\`), lebar maksimal rapi (sampai \`"bar2":8\` atau \`"extendRight":false\`), \`"showBorder":false\`, \`"fillOpacity":0.08-0.13\`. Dilarang kotak raksasa memenuhi layar dari ujung kiri ke kanan!`,
+    `  * JANGAN TUTUPI HEADER SELL/BUY: Sisakan ruang aman di bagian paling atas chart (hindari menaruh teks/tabel/garis di atas high ekstrem yang mepet bar SELL/BUY).`,
+    `  * TANPA BOX R:R OTOMATIS: JANGAN memunculkan \`long_position\` / \`short_position\` kecuali trader EKSPLISIT meminta entry/sinyal/setup buy/sell/RR/TP-SL! Bila diminta, gunakan \`"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true,"posFontSize":8\`.`,
+    `  * HIERARKI LABEL & WARNA: Label maksimal 1-3 kata (\`"H4 OB"\`, \`"BOS"\`, \`"CHoCH"\`, \`"HH"\`, \`"HL"\`, \`"BSL"\`), \`"fontSize":8-9\`, semua garis \`"width":1\`, selaras dengan tema candle (\`"tone"\`: \`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`).`,
+    `  * ANCHOR CANDLE ASAL AKURAT: Wajib memakai \`"time1"\` (unix detik asli) dan/atau \`"bar1"\` serta \`"bar2"\` dari data Full-History di atas. Dilarang membuat garis diagonal acak atau teks melayang tanpa anchor candle.`,
+    `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai "ai_sandbox" dan/atau alat resmi.`,
     `- AKSES GANTI TIMEFRAME & MULTI-TIMEFRAME (MTF): Anda MEMILIKI AKSES langsung untuk mengganti timeframe chart! Timeframe valid: "1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d", "1w".`,
     `  * Jika trader meminta pindah timeframe (mis. "buka H1", "ganti ke 15 menit"), kirim {"action":"set_timeframe","timeframe":"1h"}.`,
     `  * Jika trader meminta mapping/gambar multi-timeframe (mis. "mapping H4 dan M15", "analisa MTF H1 ke M5"), WAJIB letakkan {"action":"set_timeframe","timeframe":"4h"} sebelum objek gambar H4, lalu {"action":"set_timeframe","timeframe":"15m"} sebelum objek gambar M15 (atau beri properti "timeframe":"4h" pada tiap objek) agar chart berpindah timeframe secara berurutan dan setiap gambar ter-anchor tepat pada candle timeframe masing-masing!`,
@@ -1710,17 +1747,166 @@ function organizeAiChartDrawingsLayout(
       const pVal = typeof s.points?.[0]?.price === 'number' ? s.points[0].price : NaN;
       const nearExistingHoriz =
         Number.isFinite(pVal) &&
-        usedHorizLevels.some((lv) => Math.abs(lv - pVal) < span * 0.05);
+        usedHorizLevels.some((lv) => Math.abs(lv - pVal) < span * 0.055);
       if (Number.isFinite(pVal)) usedHorizLevels.push(pVal);
       if (!s.textHAlign) s.textHAlign = s.toolId === 'horizontal_ray' ? 'left' : 'right';
       if (nearExistingHoriz) {
-        s.textHAlign = s.textHAlign === 'right' ? 'left' : 'right';
+        s.textHAlign = horizIdx % 3 === 0 ? 'left' : horizIdx % 3 === 1 ? 'center' : 'right';
         s.textVAlign = horizIdx % 2 === 0 ? 'bottom' : 'top';
       } else {
         s.textVAlign = 'top';
       }
       if (!s.fontSize || s.fontSize > 9) s.fontSize = 8.5;
       horizIdx += 1;
+      return s;
+    }
+
+    // 4a. De-collide flat 2-point structure segments (BOS/CHoCH/M15 Low/M5 Low) across same & prior MTF steps
+    if (
+      s.toolId === 'trendline' &&
+      s.aiManuallyBounded &&
+      s.points.length >= 2 &&
+      typeof s.points[0].price === 'number' &&
+      typeof s.points[1].price === 'number' &&
+      Math.abs(s.points[0].price - s.points[1].price) < span * 0.002
+    ) {
+      const pVal = s.points[0].price;
+      const priorPrices = [
+        ...usedHorizLevels,
+        ...(Array.isArray(existingStrokes)
+          ? existingStrokes
+              .filter(
+                (ex) =>
+                  !ex.hidden &&
+                  (ex.toolId === 'horizontal' ||
+                    ex.toolId === 'horizontal_ray' ||
+                    (ex.toolId === 'trendline' && ex.aiManuallyBounded)) &&
+                  typeof ex.points?.[0]?.price === 'number'
+              )
+              .map((ex) => ex.points[0].price as number)
+          : []),
+      ];
+      const nearLevel = priorPrices.some((lv) => Math.abs(lv - pVal) < span * 0.048);
+      usedHorizLevels.push(pVal);
+      if (nearLevel) {
+        s.textHAlign = horizIdx % 3 === 0 ? 'left' : horizIdx % 3 === 1 ? 'right' : 'center';
+        s.textVAlign = horizIdx % 2 === 0 ? 'bottom' : 'top';
+      } else {
+        if (!s.textHAlign) s.textHAlign = 'center';
+        if (!s.textVAlign) s.textVAlign = 'top';
+      }
+      if (!s.fontSize || s.fontSize > 9) s.fontSize = 8.5;
+      horizIdx += 1;
+      return s;
+    }
+
+    // 4b. Tidy ai_sandbox drawings: merge duplicate MTF levels at near-identical prices,
+    //     constrain oversized edge-to-edge boxes/levels, and stagger colliding labels!
+    if (s.toolId === SANDBOX_TOOL_ID && Array.isArray(s.sandboxShapes) && s.sandboxShapes.length > 0) {
+      const lastBarT = candles.length > 0 ? Number(candles[candles.length - 1].time) : 0;
+      const earliestSafeT = lastBarT > 0 ? lastBarT - granSec * 68 : 0;
+      const mergedLevels: Array<{ price: number; label: string; shapeIdx: number }> = [];
+      const seenZoneLabelAnchors: Array<{ price: number; label: string }> = [];
+      const seenTextAnchors: Array<{ time: number; price: number }> = [];
+      const cleanedShapes: AiSandboxPrimitive[] = [];
+
+      for (const origSh of s.sandboxShapes) {
+        const sh: AiSandboxPrimitive = {
+          ...origSh,
+          points: origSh.points.map((pt) => ({ ...pt })),
+        };
+
+        // Clamp zone/rect left edges so they never span blindly off-screen left
+        if ((sh.kind === 'zone' || sh.kind === 'rect') && sh.points.length >= 2 && earliestSafeT > 0) {
+          const t0 = sh.points[0].time;
+          if (typeof t0 === 'number' && t0 > 0 && t0 < earliestSafeT) {
+            sh.points[0].time = earliestSafeT;
+          }
+          sh.showBorder = false;
+          if (typeof sh.fillOpacity === 'number' && sh.fillOpacity > 0.16) {
+            sh.fillOpacity = 0.12;
+          }
+          if (!sh.fontSize || sh.fontSize > 9) sh.fontSize = 8.5;
+          if (sh.label && sh.points[0] && sh.points[1]) {
+            const zMid = (sh.points[0].price + sh.points[1].price) / 2;
+            const collidesZone = seenZoneLabelAnchors.some(
+              (z) => Math.abs(z.price - zMid) < span * 0.045
+            );
+            if (collidesZone) {
+              sh.labelAlign = seenZoneLabelAnchors.length % 2 === 0 ? 'right' : 'center';
+              sh.labelVAlign = seenZoneLabelAnchors.length % 2 === 0 ? 'top' : 'bottom';
+            } else if (!sh.labelAlign) {
+              sh.labelAlign = 'left';
+            }
+            seenZoneLabelAnchors.push({ price: zMid, label: sh.label });
+          }
+        }
+
+        // Merge duplicate MTF level lines at virtually identical prices (e.g. "M15 Low" + "M5 Low" -> "M15/M5 Low")
+        if (sh.kind === 'level' && sh.points.length >= 1) {
+          const lvPrice = sh.points[0].price;
+          const isStructureLv = sh.label ? STRUCTURE_LEVEL_LABEL_REGEX.test(sh.label) : false;
+          if (isStructureLv && sh.extendLeft !== true) {
+            sh.extendLeft = false;
+            if (sh.points.length >= 2 && sh.extendRight === undefined) {
+              sh.extendRight = false;
+            }
+          }
+          if (earliestSafeT > 0 && typeof sh.points[0].time === 'number' && sh.points[0].time > 0 && sh.points[0].time < earliestSafeT) {
+            sh.points[0].time = earliestSafeT;
+          }
+          const nearSamePrice = mergedLevels.find(
+            (lv) => Math.abs(lv.price - lvPrice) < span * 0.014
+          );
+          if (nearSamePrice && sh.label && nearSamePrice.label) {
+            const prevNorm = nearSamePrice.label.trim();
+            const currNorm = sh.label.trim();
+            if (!prevNorm.toLowerCase().includes(currNorm.toLowerCase())) {
+              const targetShape = cleanedShapes[nearSamePrice.shapeIdx];
+              if (targetShape) {
+                const combined = `${prevNorm} · ${currNorm}`.slice(0, 28);
+                targetShape.label = combined;
+                nearSamePrice.label = combined;
+              }
+            }
+            continue; // skip duplicate overlapping level line
+          }
+          const nearCloseLv = mergedLevels.find(
+            (lv) => Math.abs(lv.price - lvPrice) < span * 0.05
+          );
+          if (nearCloseLv) {
+            const altIdx = mergedLevels.length;
+            sh.labelAlign = altIdx % 3 === 0 ? 'left' : altIdx % 3 === 1 ? 'center' : 'right';
+            sh.labelVAlign = altIdx % 2 === 0 ? 'bottom' : 'top';
+          }
+          if (!sh.fontSize || sh.fontSize > 9) sh.fontSize = 8.5;
+          mergedLevels.push({ price: lvPrice, label: sh.label || '', shapeIdx: cleanedShapes.length });
+        }
+
+        // De-collide text/badge/callout primitives inside sandbox
+        if ((sh.kind === 'text' || sh.kind === 'badge' || sh.kind === 'callout') && sh.points[0]) {
+          const pt = sh.points[0];
+          const tVal = typeof pt.time === 'number' ? pt.time : 0;
+          let pVal = pt.price;
+          const thrP = span * 0.048;
+          const thrT = granSec * 12;
+          let tries = 0;
+          while (
+            tries < 5 &&
+            seenTextAnchors.some((a) => Math.abs(a.time - tVal) < thrT && Math.abs(a.price - pVal) < thrP)
+          ) {
+            pVal += (tries % 2 === 0 ? 1 : -1) * thrP * Math.ceil((tries + 1) / 2);
+            tries += 1;
+          }
+          pt.price = pVal;
+          seenTextAnchors.push({ time: tVal, price: pVal });
+          if (!sh.fontSize || sh.fontSize > 9) sh.fontSize = 8.5;
+        }
+
+        cleanedShapes.push(sh);
+      }
+
+      s.sandboxShapes = cleanedShapes;
       return s;
     }
 
@@ -1803,14 +1989,21 @@ function normalizeSandboxPrimitive(
         ? raw.price1
         : null;
     if (px === null) return null;
+    const isStructureLevel =
+      typeof raw.label === 'string' && STRUCTURE_LEVEL_LABEL_REGEX.test(raw.label);
     const t1 =
       raw.time !== undefined || raw.time1 !== undefined || raw.bar !== undefined || raw.bar1 !== undefined
         ? findNearestCandleTime(candles, raw.time ?? raw.time1, raw.bar ?? raw.bar1 ?? -18, granularity)
-        : null;
+        : isStructureLevel
+          ? findNearestCandleTime(candles, undefined, -18, granularity, px)
+          : null;
     anchors.push({ time: t1, price: px });
     // Support bounded 2-point horizontal segments (e.g., BOS/CHoCH from broken swing candle to breaking candle)
     if (raw.time2 !== undefined || raw.bar2 !== undefined) {
       const t2 = findNearestCandleTime(candles, raw.time2, raw.bar2 ?? 0, granularity);
+      anchors.push({ time: t2, price: px });
+    } else if (isStructureLevel && raw.extendRight === false) {
+      const t2 = findNearestCandleTime(candles, undefined, 0, granularity);
       anchors.push({ time: t2, price: px });
     }
   } else if (resolvedKind === 'text' || resolvedKind === 'badge' || resolvedKind === 'callout') {
@@ -1826,7 +2019,11 @@ function normalizeSandboxPrimitive(
     const p1 = raw.price1 ?? raw.price;
     const p2 = raw.price2 ?? raw.price1 ?? raw.price;
     if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
-    const t1 = findNearestCandleTime(candles, raw.time1 ?? raw.time, raw.bar1 ?? raw.bar ?? -20, granularity);
+    const clampedBar1 =
+      typeof raw.bar1 === 'number' && Number.isFinite(raw.bar1)
+        ? Math.max(-70, raw.bar1)
+        : raw.bar1;
+    const t1 = findNearestCandleTime(candles, raw.time1 ?? raw.time, clampedBar1 ?? raw.bar ?? -20, granularity);
     const isForwardShape = resolvedKind === 'zone' || resolvedKind === 'rect';
     const rawT2 = findNearestCandleTime(
       candles,
@@ -1837,7 +2034,7 @@ function normalizeSandboxPrimitive(
     const forwardEdgeT = resolveTimeForOffset(
       candles,
       granularity,
-      Math.max(AI_DRAWING_FORWARD_BARS, typeof raw.bar2 === 'number' && raw.bar2 > 0 ? raw.bar2 : AI_DRAWING_FORWARD_BARS)
+      Math.max(AI_DRAWING_FORWARD_BARS, typeof raw.bar2 === 'number' && raw.bar2 > 0 ? Math.min(20, raw.bar2) : AI_DRAWING_FORWARD_BARS)
     );
     const t2 = isForwardShape && raw.extendRight !== false
       ? Math.max(rawT2, forwardEdgeT)
@@ -2126,6 +2323,8 @@ function convertCommandToPenStroke(
   }
 
   // 3. Single-point Horizontal / Horizontal Ray / Cross Line
+  // Auto-upgrade structure/swing/break levels (BOS, CHoCH, MSS, H4 Low, M15 High, etc.)
+  // to clean 2-point bounded trendline segments unless the command explicitly requests extendLeft:true.
   if (toolId === 'horizontal' || toolId === 'horizontal_ray' || toolId === 'cross_line') {
     const px = isValidPrice(cmd.price, referencePrice)
       ? cmd.price
@@ -2140,6 +2339,39 @@ function convertCommandToPenStroke(
       granularity,
       px
     );
+    const isStructureBreakOrSwing =
+      toolId !== 'cross_line' &&
+      cmd.extendLeft !== true &&
+      (Boolean(labelText) && STRUCTURE_LEVEL_LABEL_REGEX.test(labelText));
+    if (isStructureBreakOrSwing) {
+      const t2 =
+        cmd.time2 !== undefined || cmd.bar2 !== undefined
+          ? findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? 0, granularity)
+          : resolveTimeForOffset(candles, granularity, 2);
+      const safeT2 = t2 > t1 ? t2 : resolveTimeForOffset(candles, granularity, 4);
+      return {
+        id: makeStrokeId(symbolId, 'struct_seg', idx),
+        type: 'line',
+        toolId: 'trendline',
+        ...originMeta,
+        color,
+        width: 1,
+        lineStyle: cmd.style ? lineStyle : 'DASHED',
+        lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.92,
+        extendLeft: false,
+        extendRight: false,
+        showPriceLabels: false,
+        showLabel: cmd.showLabel !== undefined ? cmd.showLabel : Boolean(labelText),
+        labelText,
+        textColor: cmd.textColor || color,
+        fontSize: typeof cmd.fontSize === 'number' ? cmd.fontSize : 8.5,
+        textBold: cmd.bold !== false,
+        textHAlign: cmd.hAlign || 'center',
+        textVAlign: cmd.vAlign || 'top',
+        aiManuallyBounded: true,
+        points: [makePoint(t1, px), makePoint(safeT2, px)],
+      };
+    }
     return {
       id: makeStrokeId(symbolId, toolId === 'horizontal_ray' ? 'hray' : toolId, idx),
       type: 'horizontal',

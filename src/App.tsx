@@ -128,13 +128,14 @@ import {
   applyAiDrawingMutations,
   buildAiChartPenStrokes,
   formatGranularityShortLabel,
+  getDrawingToolMeta,
   RawAiChartDrawingCommand,
   splitCommandsByTimeframe,
   type AiCandleThemePalette,
 } from './utils/aiChartDrawingEngine';
 import {
   AiUiActionCursor,
-  type AiTimeframeSwitchTask,
+  type AiUiActionTask,
 } from './components/AiUiActionCursor';
 import type { FeedMappingItem } from './types/feedMapping';
 import { fetchIsolatedLiveBars, resolveFeedSymbolInfo } from './services/feedMappingService';
@@ -523,7 +524,7 @@ export default function App() {
   // View & Modal States
   const [isPairPageOpen, setIsPairPageOpen] = useState<boolean>(false);
   const [isTimeframeModalOpen, setIsTimeframeModalOpen] = useState<boolean>(false);
-  const [aiTimeframeSwitchTask, setAiTimeframeSwitchTask] = useState<AiTimeframeSwitchTask | null>(null);
+  const [aiUiTask, setAiUiTask] = useState<AiUiActionTask | null>(null);
   const aiTfSeqRef = useRef<number>(0);
   const aiSequenceRunningRef = useRef<boolean>(false);
   const [isCalendarModalOpen, setIsCalendarModalOpen] = useState<boolean>(false);
@@ -7836,13 +7837,14 @@ export default function App() {
           if (settled) return;
           settled = true;
           window.clearTimeout(safetyTimer);
-          setAiTimeframeSwitchTask((prev) => (prev?.id === seqId ? null : prev));
+          setAiUiTask((prev) => (prev?.id === seqId ? null : prev));
           resolve();
         };
 
         const safetyTimer = window.setTimeout(finish, 45000);
 
-        setAiTimeframeSwitchTask({
+        setAiUiTask({
+          kind: 'timeframe',
           id: seqId,
           targetGranularity,
           targetLabel,
@@ -7858,6 +7860,87 @@ export default function App() {
       });
     },
     [isDark, handleSelectGranularity]
+  );
+
+  const runAiToolPickAnimation = useCallback(
+    (toolId: string): Promise<void> => {
+      const meta = getDrawingToolMeta(toolId);
+      if (!meta) return Promise.resolve();
+      return new Promise((resolve) => {
+        const seqId = ++aiTfSeqRef.current;
+        let settled = false;
+
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(safetyTimer);
+          setIsPenToolbarOpen(false);
+          setIsPenMode(false);
+          setAiUiTask((prev) => (prev?.id === seqId ? null : prev));
+          resolve();
+        };
+
+        const safetyTimer = window.setTimeout(finish, 45000);
+
+        setAiUiTask({
+          kind: 'pick_drawing_tool',
+          id: seqId,
+          toolId: meta.id,
+          toolLabel: meta.label,
+          categoryId: meta.category,
+          isDark,
+          openDrawingToolsModal: () => setIsPenToolbarOpen(true),
+          closeDrawingToolsModal: () => {
+            setIsPenToolbarOpen(false);
+            setIsPenMode(false);
+          },
+          onDone: finish,
+        });
+      });
+    },
+    [isDark]
+  );
+
+  const runAiEditToolAnimation = useCallback(
+    (
+      strokeId: string,
+      toolLabel: string,
+      preferredTab: 'style' | 'text' | 'coordinates' | 'inputs' = 'style'
+    ): Promise<void> => {
+      return new Promise((resolve) => {
+        const seqId = ++aiTfSeqRef.current;
+        let settled = false;
+
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(safetyTimer);
+          setAiUiTask((prev) => (prev?.id === seqId ? null : prev));
+          resolve();
+        };
+
+        const safetyTimer = window.setTimeout(finish, 45000);
+
+        setAiUiTask({
+          kind: 'edit_drawing_tool',
+          id: seqId,
+          strokeId,
+          toolLabel,
+          preferredTab,
+          isDark,
+          openSettingsModal: () => {
+            penHistoryActionsRef.current?.openSettingsById?.(strokeId);
+          },
+          confirmSettingsModal: () => {
+            // DrawingSettingsModal's #btn_drawing_settings_ok is clicked by cursor if present; ensure focus leaves cleanly
+            const okBtn = document.querySelector('#btn_drawing_settings_ok') as HTMLButtonElement | null;
+            if (okBtn) okBtn.click();
+          },
+          onDone: finish,
+        });
+      });
+    },
+    [isDark]
   );
 
   const handleRunAiMultiTimeframeSequence = useCallback(
@@ -7878,6 +7961,8 @@ export default function App() {
         setIsAiAnalysisOpen(false);
         setActiveTab('chart');
         setIsTimeframeModalOpen(false);
+        setIsPenToolbarOpen(false);
+        setIsPenMode(false);
         await sleep(180);
 
         let currentTf = granularityRef.current;
@@ -7888,6 +7973,8 @@ export default function App() {
           ? [...params.existingStrokes]
           : [];
         const symbolCode = currentSymbolRef.current?.code || currentSymbol.code;
+        const pickedToolIds = new Set<string>();
+        const MAX_TOOL_PICKS_PER_SEQUENCE = 2;
 
         for (let stepIdx = 0; stepIdx < steps.length; stepIdx++) {
           const step = steps[stepIdx];
@@ -7957,6 +8044,31 @@ export default function App() {
             if (mutResult.changed) {
               accumulatedStrokes = mutResult.nextStrokes;
               const animIds = [...mutResult.modifiedIds, ...mutResult.addedIds];
+
+              // Visibly open Edit Alat Gambar on the primary modified stroke so user sees AI configuring it
+              const firstModifiedId = mutResult.modifiedIds[0];
+              if (firstModifiedId && stepIdx === 0) {
+                const modStroke = accumulatedStrokes.find((s) => s.id === firstModifiedId);
+                const toolMeta = getDrawingToolMeta(modStroke?.toolId);
+                const modCmd = step.commands.find((c) => c.action === 'modify');
+                const preferredTab =
+                  modCmd?.label !== undefined || modCmd?.fontSize !== undefined || modCmd?.hAlign !== undefined
+                    ? 'text'
+                    : 'style';
+                // Commit updated strokes first so the Edit modal displays the exact new styling
+                handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
+                  animateIds: [],
+                  label: `AI Edit ${tfShort}`,
+                });
+                await sleep(160);
+                await runAiEditToolAnimation(
+                  firstModifiedId,
+                  toolMeta?.label || modStroke?.labelText || 'Alat Gambar',
+                  preferredTab
+                );
+                await sleep(160);
+              }
+
               if (stepIdx < steps.length - 1 && animIds.length > 0) {
                 await new Promise<void>((resolve) => {
                   handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
@@ -7988,6 +8100,23 @@ export default function App() {
           });
 
           if (drawResult.strokes.length > 0) {
+            // Visibly open Drawing Tools menu to pick primary native official tool(s) used in this step
+            const nativeToolsInStep = Array.from(
+              new Set(
+                drawResult.strokes
+                  .map((s) => s.toolId)
+                  .filter((id): id is string => typeof id === 'string' && Boolean(getDrawingToolMeta(id)))
+              )
+            );
+            for (const tid of nativeToolsInStep) {
+              if (pickedToolIds.size >= MAX_TOOL_PICKS_PER_SEQUENCE) break;
+              if (pickedToolIds.has(tid)) continue;
+              pickedToolIds.add(tid);
+              await runAiToolPickAnimation(tid);
+              await sleep(150);
+              break; // pick one representative native tool per step to keep animations snappy
+            }
+
             const stamp = Date.now().toString(36).slice(-4);
             const prefixedStrokes = drawResult.strokes.map((s, idx) => ({
               ...s,
@@ -8015,10 +8144,19 @@ export default function App() {
           }
         }
       } finally {
+        setIsPenToolbarOpen(false);
+        setIsPenMode(false);
         aiSequenceRunningRef.current = false;
       }
     },
-    [currentSymbol.code, handleApplyAllChartDrawings, runAiTimeframeSwitchAnimation, visibleCandles]
+    [
+      currentSymbol.code,
+      handleApplyAllChartDrawings,
+      runAiEditToolAnimation,
+      runAiTimeframeSwitchAnimation,
+      runAiToolPickAnimation,
+      visibleCandles,
+    ]
   );
   const handleOpenChartSettings = useCallback(() => {
     setChartSettingsInitialTab('simbol');
@@ -9046,8 +9184,8 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* Animated AI cursor overlay for switching chart timeframe via UI buttons */}
-      <AiUiActionCursor task={aiTimeframeSwitchTask} />
+      {/* Animated AI cursor overlay for switching timeframe, picking drawing tools, and editing tool settings */}
+      <AiUiActionCursor task={aiUiTask} />
 
       {/* Modern Multi-Step Onboarding Landing Page (Welcome → Pengenalan Fitur → Keunggulan → Halaman Terakhir) */}
       <AnimatePresence>

@@ -1127,6 +1127,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 return (
                   <button
                     key={tab.id}
+                    id={`btn_drawing_settings_tab_${tab.id}`}
                     type="button"
                     onClick={() => {
                       setActiveTab(tab.id);
@@ -7377,6 +7378,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               Batal
             </button>
             <button
+              id="btn_drawing_settings_ok"
               type="button"
               onClick={handleConfirm}
               className={`h-[38px] min-w-[74px] px-5 rounded-full text-[13px] font-bold cursor-pointer transition-all ${BTN_PRIMARY_FINTECH}`}
