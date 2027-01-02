@@ -210,7 +210,6 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
               symbolCode={item.symbolCode}
               decimals={item.decimals}
               granularity={item.granularity}
-              timeframeLabel={item.timeframeLabel}
               bias={item.bias}
               rawCommands={item.rawCommands}
               setup={item.setup}

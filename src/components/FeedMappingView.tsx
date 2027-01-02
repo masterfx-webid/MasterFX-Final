@@ -551,7 +551,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                   Belum ada Feed Mapping AI
                 </h2>
                 <p className="text-xs text-[#737373] dark:text-[#9ca3af] leading-relaxed">
-                  Tekan tombol pengaturan di header untuk memilih model AI, perintah mapping, pair, serta jadwal sesi &amp; interval otomatis.
+                  Konfigurasi model AI, instrumen, dan jadwal sesi untuk menghasilkan analisis mapping pasar secara otomatis.
                 </p>
               </div>
               {!aiState.zrouterConnected && (
@@ -659,7 +659,6 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                         symbolCode={item.symbolCode}
                         decimals={item.decimals}
                         granularity={item.granularity}
-                        timeframeLabel={item.timeframeLabel}
                         bias={item.bias}
                         rawCommands={item.rawCommands}
                         setup={item.setup}

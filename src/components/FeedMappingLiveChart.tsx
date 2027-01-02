@@ -25,7 +25,6 @@ interface FeedMappingLiveChartProps {
   symbolCode: string;
   decimals: number;
   granularity: number;
-  timeframeLabel: string;
   maxBarsWindow?: number;
   bias: 'bullish' | 'bearish' | 'neutral';
   rawCommands?: RawAiChartDrawingCommand[];
@@ -152,7 +151,6 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
   symbolCode,
   decimals,
   granularity,
-  timeframeLabel,
   bias,
   rawCommands = [],
   setup = null,
@@ -173,7 +171,6 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
   onLivePriceUpdateRef.current = onLivePriceUpdate;
 
   const [bars, setBars] = useState<FeedWindowBar[]>([]);
-  const [livePrice, setLivePrice] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [overlayShapes, setOverlayShapes] = useState<OverlayShape[]>([]);
@@ -1050,7 +1047,6 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
       barsRef.current = fetched;
       setBars(fetched);
       const last = fetched[fetched.length - 1];
-      setLivePrice(last.close);
       onLivePriceUpdateRef.current?.(last.close);
       if (seriesRef.current && chartRef.current) {
         seriesRef.current.setData(
@@ -1127,7 +1123,6 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
           close: last.close,
         });
       }
-      setLivePrice(nextClose);
       onLivePriceUpdateRef.current?.(nextClose);
       recomputeRef.current();
     };
@@ -1375,18 +1370,6 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
           })}
         </svg>
       )}
-
-      {/* Top-left subtle live window tag */}
-      <div className="pointer-events-none absolute top-2 left-2 z-20 flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#131722]/78 text-white text-[10px] font-mono-num font-semibold backdrop-blur-sm">
-        <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
-        <span>LIVE · {timeframeLabel}</span>
-        {livePrice !== null && (
-          <>
-            <span className="text-white/50">·</span>
-            <span>{formatPrice(livePrice, decimals)}</span>
-          </>
-        )}
-      </div>
 
       {/* Bottom-left pair & directional bias badges matching TradingView feed card */}
       <div className="pointer-events-none absolute bottom-7 left-2 z-20 flex items-center gap-1.5">
