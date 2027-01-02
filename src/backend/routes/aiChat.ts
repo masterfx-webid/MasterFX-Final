@@ -2,11 +2,6 @@ import { errorResponse, corsHeadersForRequest } from '../utils';
 import { Env } from '../types';
 import { generateWithZrouter } from './zrouter';
 import {
-  fetchLiveStrategyReferences,
-  shouldRunLiveStrategyResearch,
-  type LiveStrategyResearchResult,
-} from '../services/liveStrategyScraper';
-import {
   runAgenticAiChat,
   type AgentMemoryEntry,
   type AgentMode,
@@ -302,42 +297,6 @@ function formatSseHeartbeat(): Uint8Array {
   return sseEncoder.encode(`: ping\n\n`);
 }
 
-async function fetchLiveStrategyReferencesBounded(
-  researchTarget: string,
-  symbol: string | undefined,
-  onProgress?: (prog: { phase: string; message: string; detail?: string }) => void,
-  maxWaitMs = 7500
-): Promise<LiveStrategyResearchResult | null> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    const task = fetchLiveStrategyReferences(researchTarget, symbol, onProgress).catch(() => null);
-    const timeout = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), maxWaitMs);
-    });
-    return await Promise.race([task, timeout]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-function buildLiveResearchMeta(liveResearch: LiveStrategyResearchResult | null) {
-  if (!liveResearch || liveResearch.sources.length === 0) return undefined;
-  return {
-    query: liveResearch.query,
-    domains: liveResearch.domains,
-    elapsedMs: liveResearch.elapsedMs,
-    fromCache: liveResearch.fromCache,
-    sources: liveResearch.sources.map((s) => ({
-      source: s.source,
-      domain: s.domain,
-      title: s.title,
-      url: s.url,
-      publishedAt: s.publishedAt,
-      scrapedFullPage: s.scrapedFullPage,
-    })),
-  };
-}
-
 export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<Response> {
   try {
     let prompt = '';
@@ -387,7 +346,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
 
     const researchTarget = userMessage || prompt.slice(0, 400);
 
-    // Real-time SSE mode: streams live web scraping, model dispatch, tokens, retries & fallbacks
+    // Real-time SSE mode: streams live reasoning progress, dispatch, retries & fallbacks
     if (wantStream) {
       const abortCtrl = new AbortController();
       const onReqAbort = () => abortCtrl.abort();
@@ -434,7 +393,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
             }
           };
 
-          // Keep reverse proxies (nginx / Cloud Run) from dropping idle SSE streams during web scan or reasoning TTFB
+          // Keep reverse proxies (nginx / Cloud Run) from dropping idle SSE streams during reasoning TTFB
           heartbeatTimer = setInterval(() => {
             if (closed || abortCtrl.signal.aborted) {
               if (heartbeatTimer) {
@@ -486,24 +445,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   return;
                 }
 
-                const agentResearchMeta =
-                  agentRes.sources.length > 0
-                    ? {
-                        query: agentRes.researchQuery || researchTarget.slice(0, 80),
-                        domains: Array.from(new Set(agentRes.sources.map((s) => s.domain))),
-                        elapsedMs: agentRes.researchElapsedMs,
-                        fromCache: false,
-                        sources: agentRes.sources.map((s) => ({
-                          source: s.source,
-                          domain: s.domain,
-                          title: s.title,
-                          url: s.url,
-                          publishedAt: s.publishedAt,
-                          scrapedFullPage: s.scrapedFullPage,
-                        })),
-                      }
-                    : undefined;
-
                 sendEvent('final', {
                   status: true,
                   engine: 'zrouter',
@@ -524,66 +465,10 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                   timestamp: new Date().toISOString(),
                   zrouterAccount: agentRes.account,
                   agentMeta: agentRes.agentMeta,
-                  ...(agentResearchMeta ? { liveResearch: agentResearchMeta } : {}),
                   ...(agentRes.sessionToken ? { zrouterSessionToken: agentRes.sessionToken } : {}),
                 });
                 closeStream();
                 return;
-              }
-
-              let liveResearch: LiveStrategyResearchResult | null = null;
-              if (shouldRunLiveStrategyResearch(researchTarget)) {
-                sendEvent('trace', {
-                  stage: 'WEB',
-                  level: 'info',
-                  replaceKey: 'live-web-research',
-                  message: 'Mencari sumber web baru secara live...',
-                  detail: 'Menelusuri hasil pencarian web & membaca halaman sumber secara langsung',
-                });
-                liveResearch = await fetchLiveStrategyReferencesBounded(
-                  researchTarget,
-                  symbol || undefined,
-                  (prog) => {
-                    if (prog.phase === 'done' || closed) return;
-                    sendEvent('trace', {
-                      stage: 'WEB',
-                      level: 'info',
-                      replaceKey: 'live-web-research',
-                      message: prog.message,
-                      detail: prog.detail,
-                    });
-                  },
-                  7500
-                );
-                if (liveResearch && liveResearch.sources.length > 0) {
-                  const domainsText = liveResearch.domains.join(', ');
-                  const fullCount = liveResearch.sources.filter((s) => s.scrapedFullPage).length;
-                  const topTitles = liveResearch.sources
-                    .slice(0, 3)
-                    .map((s) => `[${s.domain}] ${s.title}`)
-                    .join(' • ');
-                  sendEvent('trace', {
-                    stage: 'WEB',
-                    level: 'success',
-                    replaceKey: 'live-web-research',
-                    message: `Referensi web baru siap: ${liveResearch.sources.length} sumber (${domainsText})`,
-                    detail: [
-                      fullCount > 0 ? `${fullCount} halaman dibaca penuh` : 'pencarian live',
-                      `${liveResearch.elapsedMs} ms`,
-                      topTitles,
-                    ]
-                      .filter(Boolean)
-                      .join(' • '),
-                  });
-                } else {
-                  sendEvent('trace', {
-                    stage: 'WEB',
-                    level: 'warn',
-                    replaceKey: 'live-web-research',
-                    message: 'Tidak ada referensi web baru yang cocok ditemukan',
-                    detail: 'Lanjut memakai data candle live & kontrak visual chart.',
-                  });
-                }
               }
 
               if (abortCtrl.signal.aborted) {
@@ -597,12 +482,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                 return;
               }
 
-              const effectivePrompt =
-                liveResearch && liveResearch.promptBlock
-                  ? `${prompt.trim()}\n\n${liveResearch.promptBlock}`
-                  : prompt.trim();
-
-              const aiRes = await generateWithActiveAi(req, effectivePrompt, {
+              const aiRes = await generateWithActiveAi(req, prompt.trim(), {
                 env,
                 preferredProvider: 'zrouter',
                 zrouterModel: requestedZrouterModelParam,
@@ -634,7 +514,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                 return;
               }
 
-              const liveResearchMeta = buildLiveResearchMeta(liveResearch);
               sendEvent('final', {
                 status: true,
                 engine: 'zrouter',
@@ -654,7 +533,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
                 analysisType,
                 timestamp: new Date().toISOString(),
                 zrouterAccount: aiRes.zrouterAccount,
-                ...(liveResearchMeta ? { liveResearch: liveResearchMeta } : {}),
                 ...(aiRes.sessionToken ? { zrouterSessionToken: aiRes.sessionToken } : {}),
               });
               closeStream();
@@ -725,24 +603,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       const okHeaders: Record<string, string> = agentRes.setCookieHeader
         ? { 'Set-Cookie': agentRes.setCookieHeader }
         : {};
-      const agentResearchMeta =
-        agentRes.sources.length > 0
-          ? {
-              query: agentRes.researchQuery || researchTarget.slice(0, 80),
-              domains: Array.from(new Set(agentRes.sources.map((s) => s.domain))),
-              elapsedMs: agentRes.researchElapsedMs,
-              fromCache: false,
-              sources: agentRes.sources.map((s) => ({
-                source: s.source,
-                domain: s.domain,
-                title: s.title,
-                url: s.url,
-                publishedAt: s.publishedAt,
-                scrapedFullPage: s.scrapedFullPage,
-              })),
-            }
-          : undefined;
-
       return new Response(
         JSON.stringify({
           status: true,
@@ -764,7 +624,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
           timestamp: new Date().toISOString(),
           zrouterAccount: agentRes.account,
           agentMeta: agentRes.agentMeta,
-          ...(agentResearchMeta ? { liveResearch: agentResearchMeta } : {}),
           ...(agentRes.sessionToken ? { zrouterSessionToken: agentRes.sessionToken } : {}),
         }),
         {
@@ -777,22 +636,7 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       );
     }
 
-    let liveResearch: LiveStrategyResearchResult | null = null;
-    if (shouldRunLiveStrategyResearch(researchTarget)) {
-      liveResearch = await fetchLiveStrategyReferencesBounded(
-        researchTarget,
-        symbol || undefined,
-        undefined,
-        7500
-      );
-    }
-
-    const effectivePrompt =
-      liveResearch && liveResearch.promptBlock
-        ? `${prompt.trim()}\n\n${liveResearch.promptBlock}`
-        : prompt.trim();
-
-    const aiRes = await generateWithActiveAi(req, effectivePrompt, {
+    const aiRes = await generateWithActiveAi(req, prompt.trim(), {
       env,
       preferredProvider: 'zrouter',
       zrouterModel: requestedZrouterModelParam,
@@ -823,8 +667,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
     const okHeaders: Record<string, string> = aiRes.setCookieHeader
       ? { 'Set-Cookie': aiRes.setCookieHeader }
       : {};
-    const liveResearchMeta = buildLiveResearchMeta(liveResearch);
-
     const payload: Record<string, unknown> = {
       status: true,
       engine: 'zrouter',
@@ -844,7 +686,6 @@ export async function handleAiChat(req: Request, url: URL, env?: Env): Promise<R
       analysisType,
       timestamp: new Date().toISOString(),
       zrouterAccount: aiRes.zrouterAccount,
-      ...(liveResearchMeta ? { liveResearch: liveResearchMeta } : {}),
       ...(aiRes.sessionToken ? { zrouterSessionToken: aiRes.sessionToken } : {}),
     };
 

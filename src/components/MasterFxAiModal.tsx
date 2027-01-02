@@ -430,7 +430,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
     ): AiTracePipelineStep[] => {
       const setState = (key: AiTraceStepKey, state: AiTraceStepState) => ({ key, state });
       const updates: Partial<Record<AiTraceStepKey, AiTraceStepState>> = {};
-      if (stage === 'INIT' || stage === 'SCAN' || stage === 'WEB') {
+      if (stage === 'INIT' || stage === 'SCAN') {
         updates.context = 'active';
       } else if (stage === 'CONTEXT') {
         updates.context = 'done';
@@ -1196,8 +1196,7 @@ export const MasterFxAiModal: React.FC<MasterFxAiModalProps> = ({
             time: Date.now(),
             stage: 'INIT',
             level: 'info',
-            message: `Memulai proses AI untuk ${targetSymbolCode} (${tfLabel})`,
-            detail: `Engine: ${activeProviderName.toUpperCase()} • ${activeModelDisplay}`,
+            message: `Memulai analisa ${targetSymbolCode} (${tfLabel})`,
           },
         ],
       };

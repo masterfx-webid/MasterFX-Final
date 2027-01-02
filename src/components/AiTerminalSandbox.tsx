@@ -1,9 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type {
-  AiTraceLevel,
-  AiTraceRun,
-  AiTraceStage,
-} from '../types/aiTrace';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { AiTraceEvent, AiTraceRun } from '../types/aiTrace';
 
 export interface AiTerminalSandboxProps {
   runs: AiTraceRun[];
@@ -17,268 +13,313 @@ export interface AiTerminalSandboxProps {
   onClear?: () => void;
 }
 
-const STAGE_TEXT_COLOR: Record<AiTraceStage, string> = {
-  INIT: 'text-[#525252] dark:text-[#9ca3af]',
-  SCAN: 'text-[#525252] dark:text-[#9ca3af]',
-  PLAN: 'text-[#ea580c] dark:text-[#fb923c]',
-  THINK: 'text-[#7c3aed] dark:text-[#a78bfa]',
-  MEM: 'text-[#db2777] dark:text-[#f472b6]',
-  RAG: 'text-[#2563eb] dark:text-[#60a5fa]',
-  TOOL: 'text-[#0891b2] dark:text-[#22d3ee]',
-  WEB: 'text-[#0284c7] dark:text-[#38bdf8]',
-  VERIFY: 'text-[#059669] dark:text-[#34d399]',
-  CONTEXT: 'text-[#525252] dark:text-[#9ca3af]',
-  SESSION: 'text-[#525252] dark:text-[#9ca3af]',
-  CACHE: 'text-[#059669] dark:text-[#34d399]',
-  DISPATCH: 'text-[#ea580c] dark:text-[#fb923c]',
-  STREAM: 'text-[#0d9488] dark:text-[#2dd4bf]',
-  RETRY: 'text-[#d97706] dark:text-[#fbbf24]',
-  FALLBACK: 'text-[#d97706] dark:text-[#fbbf24]',
-  PARSE: 'text-[#0f766e] dark:text-[#5eead4]',
-  DRAW: 'text-[#ea580c] dark:text-[#fb923c]',
-  TTS: 'text-[#525252] dark:text-[#9ca3af]',
-  DONE: 'text-[#059669] dark:text-[#34d399]',
-  ABORT: 'text-[#d97706] dark:text-[#fbbf24]',
-  ERROR: 'text-[#dc2626] dark:text-[#f87171]',
+interface CleanWorkLine {
+  id: string;
+  text: string;
+  detail?: string;
+  tone: 'normal' | 'accent' | 'done' | 'warn' | 'error';
+}
+
+const SKIP_STAGES = new Set(['SESSION', 'CACHE', 'INIT']);
+
+function cleanMessageText(raw: string): string {
+  return String(raw || '')
+    .replace(/\s*\([^)]*(?:karakter|char|ms|gpt|deepseek|agnes|claude|gemini|zrouter)[^)]*\)/gi, '')
+    .replace(/\b(?:bypass cache|streaming live|mode agentic[^•]*|gateway zrouter\.dev|engine:\s*\S+)/gi, '')
+    .replace(/^(?:Rencana\s*\([^)]+\):\s*\d+\s*langkah)/i, 'Menyusun langkah analisa')
+    .replace(/^Menghubungkan ke ZRouter.*$/i, 'Memproses permintaan dengan AI')
+    .replace(/^Streaming langsung ke .*$/i, 'Menjalankan penalaran AI')
+    .replace(/^Memvalidasi respons\s*&\s*perintah gambar chart$/i, 'Menyiapkan jawaban dan gambar chart')
+    .replace(/^project_search\((.+)\)$/i, 'Mencari referensi kode $1')
+    .replace(/^project_read_file\((.+)\)$/i, 'Membaca file $1')
+    .replace(/^project_list_files\((.+)\)$/i, 'Memeriksa daftar file proyek')
+    .replace(/^calculate\((.+)\)$/i, 'Menghitung $1')
+    .replace(/^memory_recall.*$/i, 'Mengingat preferensi Anda')
+    .replace(/^memory_save.*$/i, 'Menyimpan catatan penting')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function cleanDetailText(stage: AiTraceEvent['stage'], raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return undefined;
+  if (stage === 'DISPATCH' || stage === 'CONTEXT' || stage === 'SESSION' || stage === 'CACHE' || stage === 'INIT') {
+    return undefined;
+  }
+  if (/^\d+\s*ms$/i.test(trimmed) || /token\s+\d+|ttfb|histori\s+\d+/i.test(trimmed)) {
+    return undefined;
+  }
+  if (/^model id:/i.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function buildCleanLines(run: AiTraceRun): CleanWorkLine[] {
+  const lines: CleanWorkLine[] = [];
+  const seen = new Set<string>();
+
+  for (const ev of run.events) {
+    if (SKIP_STAGES.has(ev.stage) && ev.level === 'info') continue;
+    const text = cleanMessageText(ev.message);
+    if (!text) continue;
+    const dedupeKey = `${ev.stage}:${text.toLowerCase()}`;
+    if (seen.has(dedupeKey) && !ev.replaceKey) continue;
+    seen.add(dedupeKey);
+
+    const detail = cleanDetailText(ev.stage, ev.detail);
+    let tone: CleanWorkLine['tone'] = 'normal';
+    if (ev.level === 'error' || ev.stage === 'ERROR') tone = 'error';
+    else if (ev.level === 'warn' || ev.stage === 'RETRY' || ev.stage === 'FALLBACK' || ev.stage === 'ABORT') tone = 'warn';
+    else if (ev.level === 'success' || ev.stage === 'DONE' || ev.stage === 'VERIFY') tone = 'done';
+    else if (ev.stage === 'THINK' || ev.stage === 'PLAN' || ev.stage === 'DRAW' || ev.stage === 'STREAM') tone = 'accent';
+
+    lines.push({
+      id: ev.id,
+      text,
+      detail,
+      tone,
+    });
+  }
+
+  return lines;
+}
+
+function activeLabelForRun(run: AiTraceRun): string {
+  const last = run.events.length > 0 ? run.events[run.events.length - 1] : null;
+  if (!last) return 'AI sedang menyiapkan analisa';
+  switch (last.stage) {
+    case 'SCAN':
+      return 'AI sedang membaca data chart';
+    case 'PLAN':
+      return 'AI sedang menyusun langkah analisa';
+    case 'THINK':
+      return 'AI sedang berpikir';
+    case 'MEM':
+      return 'AI sedang mengingat preferensi';
+    case 'RAG':
+      return 'AI sedang membaca file proyek';
+    case 'TOOL':
+      return 'AI sedang menghitung & memproses';
+    case 'STREAM':
+      return 'AI sedang menulis jawaban';
+    case 'DRAW':
+      return 'AI sedang menggambar di chart';
+    case 'PARSE':
+    case 'VERIFY':
+      return 'AI sedang merapikan hasil';
+    case 'RETRY':
+    case 'FALLBACK':
+      return 'AI sedang menyesuaikan proses';
+    default:
+      return 'AI sedang bekerja';
+  }
+}
+
+const TypedLine: React.FC<{
+  line: CleanWorkLine;
+  animate: boolean;
+  onTypingProgress?: () => void;
+}> = ({ line, animate, onTypingProgress }) => {
+  const fullText = line.detail ? `${line.text}\n${line.detail}` : line.text;
+  const [visibleLen, setVisibleLen] = useState<number>(() => (animate ? 0 : fullText.length));
+
+  useEffect(() => {
+    if (!animate) {
+      setVisibleLen(fullText.length);
+      return;
+    }
+    if (visibleLen >= fullText.length) return;
+    const step = fullText.length > 100 ? 4 : fullText.length > 55 ? 3 : 2;
+    const timer = window.setTimeout(() => {
+      setVisibleLen((prev) => Math.min(fullText.length, prev + step));
+      onTypingProgress?.();
+    }, 18);
+    return () => window.clearTimeout(timer);
+  }, [animate, fullText.length, onTypingProgress, visibleLen]);
+
+  // Keep instant sync if the same replaceKey updates to a longer string
+  useEffect(() => {
+    if (!animate) {
+      setVisibleLen(fullText.length);
+    }
+  }, [animate, fullText]);
+
+  const isTyping = animate && visibleLen < fullText.length;
+  const shown = fullText.slice(0, visibleLen);
+  const newlineIdx = shown.indexOf('\n');
+  const mainShown = newlineIdx >= 0 ? shown.slice(0, newlineIdx) : shown;
+  const detailShown = newlineIdx >= 0 ? shown.slice(newlineIdx + 1) : '';
+
+  const prefixColor =
+    line.tone === 'error'
+      ? 'text-[#dc2626] dark:text-[#f87171]'
+      : line.tone === 'warn'
+        ? 'text-[#d97706] dark:text-[#fbbf24]'
+        : line.tone === 'done'
+          ? 'text-[#059669] dark:text-[#34d399]'
+          : line.tone === 'accent'
+            ? 'text-[#ea580c] dark:text-[#fb923c]'
+            : 'text-[#737373] dark:text-[#8a8a8a]';
+
+  const textColor =
+    line.tone === 'error'
+      ? 'text-[#dc2626] dark:text-[#fca5a5]'
+      : line.tone === 'warn'
+        ? 'text-[#b45309] dark:text-[#fcd34d]'
+        : 'text-[#131722] dark:text-[#e5e5e5]';
+
+  const prefix =
+    line.tone === 'done' ? '✓' : line.tone === 'error' ? '!' : line.tone === 'warn' ? '•' : '›';
+
+  return (
+    <div className="min-w-0 break-words [overflow-wrap:anywhere] leading-[1.65]">
+      <div className="flex items-start gap-2">
+        <span className={`shrink-0 font-bold select-none ${prefixColor}`}>{prefix}</span>
+        <div className="min-w-0 flex-1">
+          <span className={textColor}>{mainShown}</span>
+          {isTyping && !detailShown && (
+            <span className="inline-block w-[6px] h-[12px] ml-0.5 align-middle bg-[#ea580c] dark:bg-[#fb923c] animate-pulse" />
+          )}
+          {detailShown && (
+            <div className="text-[11px] text-[#737373] dark:text-[#9ca3af] mt-0.5 leading-relaxed">
+              {detailShown}
+              {isTyping && (
+                <span className="inline-block w-[6px] h-[11px] ml-0.5 align-middle bg-[#ea580c] dark:bg-[#fb923c] animate-pulse" />
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 };
 
-const LEVEL_TEXT_COLOR: Record<AiTraceLevel, string> = {
-  info: 'text-[#131722] dark:text-[#e5e5e5]',
-  warn: 'text-[#b45309] dark:text-[#fcd34d]',
-  error: 'text-[#dc2626] dark:text-[#fca5a5]',
-  success: 'text-[#047857] dark:text-[#6ee7b7]',
-};
-
-function formatTraceTime(ts: number): string {
-  try {
-    const d = new Date(ts);
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    const ss = String(d.getSeconds()).padStart(2, '0');
-    return `${hh}:${mm}:${ss}`;
-  } catch {
-    return '--:--:--';
-  }
-}
-
-function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return '0 ms';
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} dtk`;
-}
-
-function formatRunStatusLabel(status: AiTraceRun['status']): string {
-  switch (status) {
-    case 'running':
-      return 'proses';
-    case 'done':
-      return 'selesai';
-    case 'aborted':
-      return 'dijeda';
-    case 'error':
-      return 'gagal';
-    default:
-      return '';
-  }
-}
-
-function runStatusColor(status: AiTraceRun['status']): string {
-  switch (status) {
-    case 'running':
-      return 'text-[#ea580c] dark:text-[#fb923c]';
-    case 'done':
-      return 'text-[#059669] dark:text-[#34d399]';
-    case 'aborted':
-      return 'text-[#d97706] dark:text-[#fbbf24]';
-    case 'error':
-      return 'text-[#dc2626] dark:text-[#f87171]';
-    default:
-      return 'text-[#737373] dark:text-[#8a8a8a]';
-  }
-}
-
-export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({
-  runs,
-}) => {
-  const [nowTs, setNowTs] = useState<number>(() => Date.now());
+export const AiTerminalSandbox: React.FC<AiTerminalSandboxProps> = ({ runs }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  const mountedRunIdsRef = useRef<Set<string>>(new Set(runs.filter((r) => r.status !== 'running').map((r) => r.id)));
+  const [dotCount, setDotCount] = useState(1);
 
   const hasRunning = runs.some((r) => r.status === 'running');
-  const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
-  const totalEventCount = runs.reduce((acc, r) => acc + r.events.length, 0);
 
-  // Live elapsed timer while any run is actively executing
+  const processedRuns = useMemo(
+    () =>
+      runs.map((run) => ({
+        run,
+        lines: buildCleanLines(run),
+        animateLines: run.status === 'running' || !mountedRunIdsRef.current.has(run.id),
+      })),
+    [runs]
+  );
+
+  // Subtle animated dots for active typing indicator
   useEffect(() => {
     if (!hasRunning) return;
-    setNowTs(Date.now());
-    const id = window.setInterval(() => setNowTs(Date.now()), 120);
+    const id = window.setInterval(() => {
+      setDotCount((prev) => (prev % 3) + 1);
+    }, 420);
     return () => window.clearInterval(id);
   }, [hasRunning]);
 
-  // Track whether user scrolled up to read older terminal lines
-  const handleScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    stickToBottomRef.current = distanceFromBottom < 48;
-  };
-
-  // Auto-scroll to bottom when new output arrives if user is near bottom
-  useEffect(() => {
+  const scrollToBottomIfNeeded = () => {
     if (!stickToBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [runs.length, totalEventCount, lastRun?.status]);
+  };
 
-  // Scroll to bottom on initial mount
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  };
+
+  useEffect(() => {
+    scrollToBottomIfNeeded();
+  }, [processedRuns.length, runs]);
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
   }, []);
 
+  const dots = '.'.repeat(dotCount);
+
   return (
     <div
       ref={scrollRef}
       onScroll={handleScroll}
-      aria-label="Output terminal AI"
-      className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden px-3.5 sm:px-4 pt-1 pb-3 font-mono-num text-[11px] sm:text-[11.5px] leading-[1.6] text-[#131722] dark:text-[#e5e5e5] select-text"
+      aria-label="Proses kerja AI"
+      className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden px-3.5 sm:px-4 pt-2 pb-4 font-mono-num text-[11.5px] sm:text-[12px] text-[#131722] dark:text-[#e5e5e5] select-text"
     >
-      {runs.length === 0 ? (
-        <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center px-3">
-          <p className="text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] mb-1">
-            Terminal siap
+      {processedRuns.length === 0 ? (
+        <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center px-4">
+          <p className="text-[12px] font-sans font-semibold text-[#131722] dark:text-[#e5e5e5] mb-1">
+            AI siap bekerja
           </p>
-          <p className="text-[10.5px] font-sans text-[#737373] dark:text-[#8a8a8a] max-w-xs leading-relaxed">
-            Kirim perintah di bawah untuk menampilkan alur proses AI secara langsung di terminal ini.
+          <p className="text-[11px] font-sans text-[#737373] dark:text-[#8a8a8a] max-w-xs leading-relaxed">
+            Saat Anda mengirim perintah, proses berpikir dan langkah kerja AI akan tampil di sini secara langsung.
           </p>
         </div>
       ) : (
         <div className="space-y-5 pb-1">
-          {runs.map((run) => {
-            const elapsedMs =
-              run.status === 'running'
-                ? Math.max(0, nowTs - run.startedAt)
-                : typeof run.latencyMs === 'number' && run.endedAt
-                  ? Math.max(run.latencyMs, run.endedAt - run.startedAt)
-                  : run.endedAt
-                    ? Math.max(0, run.endedAt - run.startedAt)
-                    : run.latencyMs || 0;
-
-            return (
-              <div key={run.id} className="space-y-1.5 min-w-0">
-                <div className="break-words [overflow-wrap:anywhere]">
-                  <span className="text-[#ea580c] dark:text-[#fb923c] font-bold mr-1.5">
-                    &gt;
-                  </span>
-                  <span className="font-sans font-semibold text-[#131722] dark:text-[#f1f5f9]">
-                    {run.query}
-                  </span>
-                </div>
-
-                <div className="text-[10px] text-[#737373] dark:text-[#8a8a8a] break-words [overflow-wrap:anywhere]">
-                  <span>
-                    {run.symbol} · {run.timeframe} · {run.provider} · {run.model}
-                  </span>
-                  {typeof run.candleCount === 'number' && (
-                    <span> · {run.candleCount} candle</span>
-                  )}
-                  {typeof run.promptChars === 'number' && (
-                    <span> · {run.promptChars.toLocaleString('id-ID')} ch</span>
-                  )}
-                  {(run.promptTokens || run.completionTokens) ? (
-                    <span>
-                      {' '}
-                      · {run.promptTokens || 0}/{run.completionTokens || 0} tok
-                    </span>
-                  ) : null}
-                  {run.drawCount && run.drawCount > 0 ? (
-                    <span> · {run.drawCount} gambar</span>
-                  ) : null}
-                  {run.fromCache ? (
-                    <span className="text-[#059669] dark:text-[#34d399]"> · cache</span>
-                  ) : null}
-                  <span className={`font-semibold ${runStatusColor(run.status)}`}>
-                    {' '}
-                    · {formatRunStatusLabel(run.status)} ({formatDuration(elapsedMs)})
-                  </span>
-                </div>
-
-                <div className="space-y-1 pt-0.5 min-w-0">
-                  {run.events.map((ev) => (
-                    <div
-                      key={ev.id}
-                      className="min-w-0 break-words [overflow-wrap:anywhere]"
-                    >
-                      <span className="text-[10px] text-[#737373] dark:text-[#7f8798] tabular-nums mr-2">
-                        {formatTraceTime(ev.time)}
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold tracking-wide mr-2 ${
-                          STAGE_TEXT_COLOR[ev.stage]
-                        }`}
-                      >
-                        {ev.stage}
-                      </span>
-                      <span className={LEVEL_TEXT_COLOR[ev.level]}>
-                        {ev.message}
-                      </span>
-                      {ev.detail && (
-                        <div className="pl-2 text-[10px] text-[#525252] dark:text-[#9ca3af] leading-normal break-words [overflow-wrap:anywhere]">
-                          {ev.detail}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-
-                  {run.status === 'running' && (() => {
-                    const lastEv = run.events.length > 0 ? run.events[run.events.length - 1] : null;
-                    const activeStageLabel =
-                      lastEv?.stage === 'STREAM'
-                        ? 'AI sedang menulis respons'
-                        : lastEv?.stage === 'PLAN'
-                          ? 'Menyusun rencana multi-langkah'
-                          : lastEv?.stage === 'THINK'
-                            ? 'Menalar & merencanakan aksi'
-                            : lastEv?.stage === 'MEM'
-                              ? 'Mengakses memori persisten'
-                              : lastEv?.stage === 'RAG'
-                                ? 'Membaca & mencari file proyek'
-                                : lastEv?.stage === 'TOOL'
-                                  ? 'Menjalankan tool & function calling'
-                                  : lastEv?.stage === 'WEB'
-                                    ? 'Mengumpulkan referensi web live'
-                                    : lastEv?.stage === 'VERIFY'
-                                      ? 'Memverifikasi akurasi & sumber'
-                                      : lastEv?.stage === 'RETRY' || lastEv?.stage === 'FALLBACK'
-                                        ? 'Beralih ke model cadangan'
-                                        : lastEv?.stage === 'PARSE'
-                                          ? 'Memvalidasi output & perintah chart'
-                                          : lastEv?.stage === 'DRAW'
-                                            ? 'Menggambar objek ke chart'
-                                            : 'Menjalankan inferensi model';
-                    return (
-                      <div className="flex items-center gap-1.5 text-[10px] text-[#525252] dark:text-[#9ca3af] pt-0.5 tabular-nums">
-                        <span className="inline-block w-1.5 h-3 bg-[#ea580c] dark:bg-[#fb923c] animate-pulse" />
-                        <span className="font-semibold text-[#131722] dark:text-[#e5e5e5]">
-                          {activeStageLabel}
-                        </span>
-                        <span>· {formatDuration(elapsedMs)}</span>
-                      </div>
-                    );
-                  })()}
-
-                  {run.status === 'error' && run.errorMessage && (
-                    <div className="text-[10.5px] text-[#dc2626] dark:text-[#f87171] pt-0.5 break-words [overflow-wrap:anywhere]">
-                      Error: {run.errorMessage}
-                    </div>
-                  )}
-                </div>
+          {processedRuns.map(({ run, lines, animateLines }) => (
+            <div key={run.id} className="space-y-2 min-w-0">
+              <div className="break-words [overflow-wrap:anywhere] flex items-start gap-2">
+                <span className="shrink-0 text-[#ea580c] dark:text-[#fb923c] font-bold">&gt;</span>
+                <span className="font-sans font-semibold text-[#131722] dark:text-[#f1f5f9] leading-snug">
+                  {run.query}
+                </span>
               </div>
-            );
-          })}
+
+              <div className="space-y-1.5 pl-1 min-w-0">
+                {lines.map((line) => (
+                  <TypedLine
+                    key={line.id}
+                    line={line}
+                    animate={animateLines && run.status === 'running'}
+                    onTypingProgress={scrollToBottomIfNeeded}
+                  />
+                ))}
+
+                {run.status === 'running' && (
+                  <div className="flex items-center gap-2 pt-0.5 text-[11.5px] text-[#525252] dark:text-[#a1a1aa]">
+                    <span className="inline-block w-[6px] h-[13px] bg-[#ea580c] dark:bg-[#fb923c] animate-pulse shrink-0" />
+                    <span className="font-sans">
+                      {activeLabelForRun(run)}
+                      <span className="inline-block w-4 text-left">{dots}</span>
+                    </span>
+                  </div>
+                )}
+
+                {run.status === 'done' && (
+                  <div className="flex items-center gap-2 pt-0.5 text-[11px] text-[#059669] dark:text-[#34d399]">
+                    <span className="font-bold">✓</span>
+                    <span className="font-sans">
+                      Selesai{run.drawCount && run.drawCount > 0 ? ` · ${run.drawCount} gambar diterapkan` : ''}
+                    </span>
+                  </div>
+                )}
+
+                {run.status === 'aborted' && (
+                  <div className="flex items-center gap-2 pt-0.5 text-[11px] text-[#d97706] dark:text-[#fbbf24]">
+                    <span className="font-bold">•</span>
+                    <span className="font-sans">Dihentikan</span>
+                  </div>
+                )}
+
+                {run.status === 'error' && run.errorMessage && (
+                  <div className="flex items-start gap-2 pt-0.5 text-[11px] text-[#dc2626] dark:text-[#f87171] break-words [overflow-wrap:anywhere]">
+                    <span className="font-bold shrink-0">!</span>
+                    <span className="font-sans">{run.errorMessage}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>

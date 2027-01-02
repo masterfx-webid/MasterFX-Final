@@ -6,7 +6,6 @@ export type AiTraceStage =
   | 'MEM'
   | 'RAG'
   | 'TOOL'
-  | 'WEB'
   | 'VERIFY'
   | 'CONTEXT'
   | 'SESSION'

@@ -227,19 +227,6 @@ export interface AiChatResponse {
   fromCache?: boolean;
   zrouterAccount?: ZrouterAccountInfo | null;
   chartDrawings?: RawAiChartDrawingCommand[];
-  liveResearch?: {
-    query?: string;
-    domains?: string[];
-    elapsedMs?: number;
-    sources?: Array<{
-      source: string;
-      domain: string;
-      title: string;
-      url: string;
-      publishedAt?: string;
-      scrapedFullPage?: boolean;
-    }>;
-  };
   agentMeta?: {
     mode?: 'auto' | 'deep' | 'off';
     intent?: string;
@@ -3150,8 +3137,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     emit({
       stage: 'SCAN',
       level: 'info',
-      message: `Memindai data pasar ${symCode} (${tfLabel})`,
-      detail: `${candleCount} candle • ${activeIndicatorCount} indikator aktif`,
+      message: `Membaca data chart ${symCode} (${tfLabel})`,
       meta: {
         candleCount,
         indicatorCount: activeIndicatorCount,
@@ -3172,8 +3158,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         emit({
           stage: 'SCAN',
           level: 'success',
-          message: `Data multi-timeframe siap (${mtfLoaded.totalReadyLabels.length} TF)`,
-          detail: mtfLoaded.totalReadyLabels.join(', ').toUpperCase(),
+          message: `Menyelaraskan multi-timeframe (${mtfLoaded.totalReadyLabels.join(', ').toUpperCase()})`,
         });
       }
     }
@@ -3182,16 +3167,13 @@ ${buildAiChartDrawPromptInstruction(true)}`;
       throw createAbortError();
     }
 
-    const promptBuildStart = Date.now();
     const prompt = this.buildUniversalMarketPrompt(userMessage, context, history, prefetchedMtfBars);
-    const promptBuildMs = Math.max(1, Date.now() - promptBuildStart);
     const targetTraderName = (context.userName || context.userFullName || 'Master').trim();
 
     emit({
       stage: 'CONTEXT',
       level: 'info',
-      message: `Prompt analisa siap dikirim (${prompt.length.toLocaleString('id-ID')} karakter)`,
-      detail: `Histori ${history.length} pesan • ${promptBuildMs} ms`,
+      message: 'Menyiapkan konteks analisa',
       meta: {
         promptChars: prompt.length,
       },
@@ -3240,8 +3222,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
           emit({
             stage: 'CACHE',
             level: 'success',
-            message: `Respons diambil dari cache singkat (${selectedModel})`,
-            detail: '0 ms upstream • masih segar (< 15 dtk)',
+            message: 'Menampilkan hasil analisa terbaru',
             meta: {
               provider: activeProvider,
               model: cached.data.model || selectedModel,
@@ -3259,12 +3240,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         }
         aiResponseCache.delete(cacheKey);
       }
-    } else {
-      emit({
-        stage: 'CACHE',
-        level: 'info',
-        message: 'Bypass cache untuk memproses permintaan terbaru',
-      });
     }
 
     if (signal?.aborted) {
@@ -3310,11 +3285,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     emit({
       stage: 'DISPATCH',
       level: 'info',
-      message: `Menghubungkan ke ${providerLabel} (${selectedModel})`,
-      detail:
-        effectiveAgentMode !== 'off'
-          ? `Mode Agentic (${effectiveAgentMode}) • streaming live`
-          : 'Streaming live • tanpa batas waktu',
+      message: 'Memproses analisa dengan AI...',
       meta: {
         provider: activeProvider,
         model: selectedModel,
@@ -3542,8 +3513,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         emit({
           stage: 'FALLBACK',
           level: 'warn',
-          message: `Fallback model: ${String(data.fallbackFrom)} → ${resolvedModel}`,
-          detail: `Latensi ${latencyMs.toLocaleString('id-ID')} ms`,
+          message: 'Beralih ke model cadangan untuk menyelesaikan analisa',
           meta: {
             model: resolvedModel,
             fallbackFrom: String(data.fallbackFrom),
@@ -3552,54 +3522,10 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         });
       }
 
-      if (!streamedTraceSeen && Array.isArray(data?.liveResearch?.sources) && data.liveResearch.sources.length > 0) {
-        const srcs = data.liveResearch.sources as Array<{
-          source?: string;
-          domain?: string;
-          title?: string;
-          url?: string;
-          scrapedFullPage?: boolean;
-        }>;
-        const domainNames = Array.from(
-          new Set(
-            srcs
-              .map((s) => String(s.domain || s.source || '').trim())
-              .filter(Boolean)
-          )
-        ).join(', ');
-        const scrapedCount = srcs.filter((s) => s.scrapedFullPage).length;
-        const rMs =
-          typeof data.liveResearch.elapsedMs === 'number'
-            ? `${Math.round(data.liveResearch.elapsedMs)} ms`
-            : '';
-        emit({
-          stage: 'WEB',
-          level: 'success',
-          message: `Referensi web baru: ${srcs.length} sumber (${domainNames || 'Web'})`,
-          detail: [
-            scrapedCount > 0 ? `${scrapedCount} halaman dibaca penuh` : 'pencarian live',
-            rMs,
-            data.liveResearch.query ? `query: "${String(data.liveResearch.query).slice(0, 60)}"` : '',
-          ]
-            .filter(Boolean)
-            .join(' • '),
-        });
-      }
-
       emit({
         stage: 'PARSE',
         level: 'info',
-        message: 'Memvalidasi respons & perintah gambar chart',
-        detail: [
-          `${data.response.length.toLocaleString('id-ID')} char`,
-          ttfbMs !== undefined ? `TTFB ${ttfbMs.toLocaleString('id-ID')} ms` : '',
-          `${latencyMs.toLocaleString('id-ID')} ms`,
-          promptTokens || completionTokens
-            ? `Token ${promptTokens || 0} in / ${completionTokens || 0} out`
-            : '',
-        ]
-          .filter(Boolean)
-          .join(' • '),
+        message: 'Menyusun jawaban dan perintah chart',
         meta: {
           model: resolvedModel,
           latencyMs,
@@ -3677,7 +3603,6 @@ ${buildAiChartDrawPromptInstruction(true)}`;
         fromCache: false,
         zrouterAccount: account,
         chartDrawings: chartDrawings.length > 0 ? chartDrawings : undefined,
-        ...(data?.liveResearch ? { liveResearch: data.liveResearch } : {}),
         ...(data?.agentMeta ? { agentMeta: data.agentMeta } : {}),
       };
       aiResponseCache.set(cacheKey, { data: zrSuccess, time: Date.now() });
