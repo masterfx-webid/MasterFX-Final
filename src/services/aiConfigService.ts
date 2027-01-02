@@ -311,6 +311,7 @@ class AiConfigService {
   // Opaque encrypted session token kept strictly in JS memory (never written to localStorage/sessionStorage).
   // Long-lived persistence across refreshes & Workers isolates uses the server's HttpOnly AES-256-GCM cookie.
   private zrouterSessionToken: string | null = null;
+  private zrouterAuthEpoch = 0;
   private zrouterCatalogPromise: Promise<ZrouterModelMeta[]> | null = null;
   private zrouterRestorePromise: Promise<boolean> | null = null;
 
@@ -493,12 +494,16 @@ class AiConfigService {
       return this.zrouterCatalogPromise;
     }
     const run = (async () => {
+      const startEpoch = this.zrouterAuthEpoch;
       try {
         const res = await fetch(`/api/ai/zrouter/models${forceRefresh ? '?refresh=true' : ''}`, {
           method: 'GET',
           headers: this.getRequestHeaders(),
           credentials: 'include',
         });
+        if (startEpoch !== this.zrouterAuthEpoch) {
+          return this.state.zrouterModels;
+        }
         if (res.status === 401) {
           this.zrouterSessionToken = null;
           this.state = {
@@ -549,6 +554,8 @@ class AiConfigService {
       return this.zrouterRestorePromise;
     }
     const run = (async () => {
+      const startEpoch = this.zrouterAuthEpoch;
+      const hadTokenAtStart = Boolean(this.zrouterSessionToken);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 6000);
       try {
@@ -559,8 +566,19 @@ class AiConfigService {
           signal: controller.signal,
         });
         clearTimeout(timer);
+        if (startEpoch !== this.zrouterAuthEpoch) {
+          return this.state.zrouterConnected;
+        }
         const data = await res.json().catch(() => ({}));
         if (res.status === 401 || data?.reason === 'invalid_key' || data?.connected === false) {
+          // Never wipe a live session that was created after this restore started
+          if (!hadTokenAtStart && this.zrouterSessionToken && this.state.zrouterConnected) {
+            return true;
+          }
+          // If server says no_session purely because a cookie wasn't sent yet while we still hold an active token, keep memory session intact
+          if (data?.reason === 'no_session' && this.zrouterSessionToken && this.state.zrouterConnected) {
+            return true;
+          }
           this.zrouterSessionToken = null;
           if (this.state.zrouterConnected) {
             this.state = {
@@ -655,6 +673,7 @@ class AiConfigService {
           error: data?.error || data?.message || 'API key zrouter.dev gagal diverifikasi.',
         };
       }
+      this.zrouterAuthEpoch += 1;
       this.applyZrouterSessionToken(data?.sessionToken);
       const account: ZrouterAccountInfo | null = data?.account || null;
       const models: ZrouterModelMeta[] = Array.isArray(data?.models) ? data.models : [];
@@ -688,12 +707,16 @@ class AiConfigService {
     account?: ZrouterAccountInfo | null;
     error?: string;
   }> {
+    const startEpoch = this.zrouterAuthEpoch;
     try {
       const res = await fetch('/api/ai/zrouter/status', {
         method: 'GET',
         headers: this.getRequestHeaders(),
         credentials: 'include',
       });
+      if (startEpoch !== this.zrouterAuthEpoch) {
+        return { ok: this.state.zrouterConnected, account: this.state.zrouterAccount };
+      }
       const data = await res.json().catch(() => ({}));
       if (res.status === 401 || data?.reason === 'invalid_key') {
         this.zrouterSessionToken = null;
@@ -780,19 +803,11 @@ class AiConfigService {
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
-        this.zrouterSessionToken = null;
-        if (this.state.zrouterConnected) {
-          this.state = {
-            ...this.state,
-            zrouterConnected: false,
-            zrouterMaskedKey: null,
-            zrouterAccount: null,
-            zrouterModels: [],
-            zrouterRawTotalModels: 0,
-          };
-          this.emit();
-        }
-        return { ok: false, error: data?.error || data?.message || 'Sesi zrouter.dev berakhir. Silakan login ulang.' };
+        // Do not kick the user out of an active login solely because the secondary usage endpoint returned 401.
+        return {
+          ok: false,
+          error: data?.error || data?.message || 'Riwayat pemakaian sementara tidak dapat diakses pada sesi ini.',
+        };
       }
       if (!res.ok || data?.status !== true) {
         return { ok: false, error: data?.error || data?.message || 'Gagal memuat laporan pemakaian zrouter.dev.' };
@@ -871,18 +886,11 @@ class AiConfigService {
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
-        this.zrouterSessionToken = null;
-        if (this.state.zrouterConnected) {
-          this.state = {
-            ...this.state,
-            zrouterConnected: false,
-            zrouterMaskedKey: null,
-            zrouterAccount: null,
-            zrouterModels: [],
-            zrouterRawTotalModels: 0,
-          };
-          this.emit();
-        }
+        return {
+          ok: false,
+          items: [],
+          error: data?.message || 'Riwayat transaksi sementara tidak dapat diakses pada sesi ini.',
+        };
       }
       if (!res.ok || data?.status !== true) {
         return {
@@ -923,20 +931,6 @@ class AiConfigService {
         credentials: 'include',
       });
       if (!res.ok) {
-        if (res.status === 401) {
-          this.zrouterSessionToken = null;
-          if (this.state.zrouterConnected) {
-            this.state = {
-              ...this.state,
-              zrouterConnected: false,
-              zrouterMaskedKey: null,
-              zrouterAccount: null,
-              zrouterModels: [],
-              zrouterRawTotalModels: 0,
-            };
-            this.emit();
-          }
-        }
         const data = await res.json().catch(() => ({}));
         return { ok: false, error: data?.message || 'Gagal mengekspor data zrouter.dev.' };
       }
@@ -994,6 +988,7 @@ class AiConfigService {
   }
 
   public async logoutZrouter(): Promise<void> {
+    this.zrouterAuthEpoch += 1;
     const token = this.zrouterSessionToken;
     this.zrouterSessionToken = null;
     persistAiPrefs({

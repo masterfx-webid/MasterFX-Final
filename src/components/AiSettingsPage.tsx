@@ -264,7 +264,6 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
       const countText =
         res.models && res.models.length > 0 ? ` ${res.models.length} model aktif tersedia.` : '';
       setSuccessMsg(`Berhasil masuk ke zrouter.dev.${countText}`);
-      void loadZrouterUsageReport(zrouterSince, zrouterUntil);
     } finally {
       setIsZrouterLoggingIn(false);
     }
@@ -657,23 +656,34 @@ export const AiSettingsPage: React.FC<AiSettingsPageProps> = ({ isOpen, onClose 
                 <ZrouterBrandIcon className="w-10 h-10 shrink-0 rounded-xl" />
                 <div className="min-w-0 flex-1">
                   <h2 className="text-[15px] font-extrabold tracking-tight text-[#131722] dark:text-[#e5e5e5] leading-tight">
-                    Hubungkan Akun zrouter.dev
+                    Hubungkan Akun{' '}
+                    <span className="whitespace-nowrap">zrouter.dev</span>
                   </h2>
                   <p className="text-xs text-[#737373] dark:text-[#8a8a8a] mt-1 leading-relaxed">
-                    Masukkan API key <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">zr_...</span> untuk mengakses model zrouter.dev (kode, mapping chart, dan analisa) serta memantau pemakaian secara real-time.
+                    Masukkan API key{' '}
+                    <span className="font-mono-num font-semibold text-[#131722] dark:text-[#e5e5e5]">zr_...</span>{' '}
+                    untuk mengakses model{' '}
+                    <span className="whitespace-nowrap">zrouter.dev</span>{' '}
+                    (kode, mapping chart, dan analisa) serta memantau pemakaian secara real-time.
                   </p>
                 </div>
               </div>
 
-              <form onSubmit={(e) => void handleZrouterLogin(e)} className="space-y-3">
+              <form onSubmit={(e) => void handleZrouterLogin(e)} autoComplete="off" className="space-y-3">
                 <div className="relative">
                   <input
                     id="input_zrouter_api_key"
+                    name="zrouter_api_key"
                     type={showZrouterKey ? 'text' : 'password'}
                     value={zrouterKeyInput}
                     onChange={(e) => setZrouterKeyInput(e.target.value)}
-                    autoComplete="off"
+                    autoComplete="new-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
                     spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-form-type="other"
                     placeholder="zr_xxxxxxxx_xxxxxxxxxxxxxxxx"
                     className="w-full h-11 fintech-input focus:border-[#ea580c] dark:focus:border-[#fb923c] pl-3.5 pr-11 rounded-xl text-[13px] font-mono-num text-[#131722] dark:text-[#e5e5e5] placeholder-[#8a8a8a] outline-none select-text"
                   />
