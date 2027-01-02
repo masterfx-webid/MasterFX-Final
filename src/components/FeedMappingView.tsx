@@ -34,6 +34,7 @@ import {
   FEED_INTERVAL_OPTIONS,
   FEED_TIMEFRAME_OPTIONS,
   clampCustomIntervalValue,
+  evaluateAiAutoMarketTrigger,
   formatHourMin,
   formatFullDateTimeWib,
   formatScheduleIntervalLabel,
@@ -44,6 +45,7 @@ import {
   getActiveSessionLabel,
   isScheduleDue,
   isTradingMappingPrompt,
+  isWithinEnabledFeedSession,
   loadFeedItems,
   loadFeedSettings,
   normalizeGranularities,
@@ -113,6 +115,11 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const modelDropdownRef = useRef<HTMLDivElement | null>(null);
   const autoRunningRef = useRef<boolean>(false);
+  const aiCheckingRef = useRef<boolean>(false);
+  const itemsRef = useRef<FeedMappingItem[]>(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   const symbolOptions: SymbolInfo[] = useMemo(() => {
     return availableSymbols && availableSymbols.length > 0 ? availableSymbols : BIQUOTE_SYMBOLS;
@@ -370,18 +377,61 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
     }
   }, []);
 
-  // Real session & interval scheduler (checks every 30s while tab is active)
+  // Real session, fixed-interval, & AI market-driven scheduler (checks every 30s while tab is active)
   useEffect(() => {
     if (!isActive) return;
     const tick = window.setInterval(() => {
       const now = Date.now();
       setNowTick(now);
-      if (
-        !autoRunningRef.current &&
-        !isGenerating &&
-        aiState.zrouterConnected &&
-        isScheduleDue(settings, now)
-      ) {
+      if (autoRunningRef.current || isGenerating || !aiState.zrouterConnected) return;
+
+      if (settings.interval === 'ai_auto') {
+        if (
+          aiCheckingRef.current ||
+          !settings.autoUpdateEnabled ||
+          !(settings.customPrompt || '').trim() ||
+          !isWithinEnabledFeedSession(settings, now)
+        ) {
+          return;
+        }
+        const targetCode = (settings.symbolCode || 'XAUUSD').toUpperCase();
+        const latestForPair =
+          itemsRef.current.find((it) => it.symbolCode.toUpperCase() === targetCode) || null;
+        aiCheckingRef.current = true;
+        void evaluateAiAutoMarketTrigger({
+          settings,
+          latestItem: latestForPair,
+          nowMs: now,
+        })
+          .then((evalRes) => {
+            if (!evalRes.checked) return;
+            const updatedMeta = {
+              lastAiCheckAt: now,
+              lastAiDecisionReason: evalRes.reason,
+            };
+            setSettings((prev) => {
+              const next = { ...prev, ...updatedMeta };
+              saveFeedSettings(next);
+              return next;
+            });
+            setDraftSettings((prev) =>
+              prev.interval === 'ai_auto' ? { ...prev, ...updatedMeta } : prev
+            );
+            if (evalRes.shouldPublish && !autoRunningRef.current) {
+              autoRunningRef.current = true;
+              setStatusInfo(`Otomatis AI: ${evalRes.reason}`);
+              void handleGenerateNow({ ...settings, ...updatedMeta }, 'scheduled').finally(() => {
+                autoRunningRef.current = false;
+              });
+            }
+          })
+          .finally(() => {
+            aiCheckingRef.current = false;
+          });
+        return;
+      }
+
+      if (isScheduleDue(settings, now)) {
         autoRunningRef.current = true;
         void handleGenerateNow(settings, 'scheduled').finally(() => {
           autoRunningRef.current = false;
@@ -1568,6 +1618,26 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                       {formatScheduleIntervalLabel(draftSettings)}
                     </span>
                   </div>
+                  {/* Featured AI Market-Driven Auto Option */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraftSettings((prev) => ({
+                        ...prev,
+                        interval: 'ai_auto',
+                        autoUpdateEnabled: true,
+                      }))
+                    }
+                    className={`w-full h-11 px-3.5 rounded-xl border flex items-center justify-center gap-2 text-[11.5px] font-bold cursor-pointer transition-colors ${
+                      draftSettings.interval === 'ai_auto'
+                        ? 'bg-[#fff7ed] dark:bg-[#2a2018] border-[#ea580c] text-[#ea580c] dark:text-[#fb923c]'
+                        : 'bg-[#f8f9fb] dark:bg-[#1e222d] border-[#e5e7eb] dark:border-[#2e3446] text-[#374151] dark:text-[#d1d5db]'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Otomatis (Analisis AI)</span>
+                  </button>
+
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {FEED_INTERVAL_OPTIONS.map((opt) => {
                       const active = draftSettings.interval === opt.value;
@@ -1594,6 +1664,24 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                       );
                     })}
                   </div>
+
+                  {/* AI Auto Explanation Box */}
+                  {draftSettings.interval === 'ai_auto' && (
+                    <div className="rounded-xl bg-[#f8f9fb] dark:bg-[#1e222d] border border-[#ea580c]/35 p-3 space-y-1.5">
+                      <p className="text-[11px] leading-relaxed text-[#374151] dark:text-[#d1d5db]">
+                        AI memantau kondisi market live pada sesi yang dicentang (volatilitas, breakout, pergerakan terhadap ATR, pergantian sesi, serta level entry/SL/TP sebelumnya) dan hanya memunculkan mapping baru saat ada momentum penting.
+                      </p>
+                      {draftSettings.lastAiDecisionReason && (
+                        <p className="text-[10.5px] font-medium text-[#ea580c] dark:text-[#fb923c] leading-snug">
+                          Evaluasi terakhir
+                          {draftSettings.lastAiCheckAt
+                            ? ` (${formatFullDateTimeWib(draftSettings.lastAiCheckAt)})`
+                            : ''}
+                          : {draftSettings.lastAiDecisionReason}
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {/* Custom Interval Input Row (e.g., 5 menit, 15 menit, 2 jam) */}
                   {draftSettings.interval === 'custom' && (

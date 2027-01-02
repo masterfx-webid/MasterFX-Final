@@ -171,6 +171,8 @@ export function getDefaultFeedSettings(): FeedMappingSettings {
     },
     autoUpdateEnabled: true,
     lastAutoRunAt: null,
+    lastAiCheckAt: null,
+    lastAiDecisionReason: '',
   };
 }
 
@@ -254,6 +256,14 @@ export function loadFeedSettings(): FeedMappingSettings {
         london: { ...defaults.sessions.london, ...(parsed.sessions?.london || {}) },
         newyork: { ...defaults.sessions.newyork, ...(parsed.sessions?.newyork || {}) },
       },
+      lastAiCheckAt:
+        typeof parsed.lastAiCheckAt === 'number' && Number.isFinite(parsed.lastAiCheckAt)
+          ? parsed.lastAiCheckAt
+          : null,
+      lastAiDecisionReason:
+        typeof parsed.lastAiDecisionReason === 'string'
+          ? parsed.lastAiDecisionReason.slice(0, 220)
+          : '',
     };
   } catch {
     return defaults;
@@ -393,8 +403,20 @@ export function getActiveSessionLabel(
   };
 }
 
+export function isWithinEnabledFeedSession(
+  settings: FeedMappingSettings,
+  nowMs: number = Date.now()
+): boolean {
+  const anySessionEnabled = (['asia', 'london', 'newyork'] as FeedSessionKey[]).some(
+    (k) => settings.sessions[k]?.enabled
+  );
+  if (!anySessionEnabled) return true;
+  const active = detectActiveFeedSessions(settings.sessions, new Date(nowMs));
+  return active.length > 0;
+}
+
 export function getScheduleIntervalMs(settings: FeedMappingSettings): number | null {
-  if (settings.interval === 'manual') return null;
+  if (settings.interval === 'manual' || settings.interval === 'ai_auto') return null;
   if (settings.interval === 'custom') {
     const unit = settings.customIntervalUnit === 'hours' ? 'hours' : 'minutes';
     const val = clampCustomIntervalValue(settings.customIntervalValue, unit);
@@ -406,6 +428,7 @@ export function getScheduleIntervalMs(settings: FeedMappingSettings): number | n
 
 export function formatScheduleIntervalLabel(settings: FeedMappingSettings): string {
   if (settings.interval === 'manual') return 'Manual saja';
+  if (settings.interval === 'ai_auto') return 'Otomatis • AI';
   if (settings.interval === 'custom') {
     const unit = settings.customIntervalUnit === 'hours' ? 'hours' : 'minutes';
     const val = clampCustomIntervalValue(settings.customIntervalValue, unit);
@@ -415,7 +438,9 @@ export function formatScheduleIntervalLabel(settings: FeedMappingSettings): stri
 }
 
 export function getNextScheduledRunAt(settings: FeedMappingSettings): number | null {
-  if (!settings.autoUpdateEnabled || settings.interval === 'manual') return null;
+  if (!settings.autoUpdateEnabled || settings.interval === 'manual' || settings.interval === 'ai_auto') {
+    return null;
+  }
   const ms = getScheduleIntervalMs(settings);
   if (!ms) return null;
   const base = settings.lastAutoRunAt || Date.now();
@@ -423,14 +448,10 @@ export function getNextScheduledRunAt(settings: FeedMappingSettings): number | n
 }
 
 export function isScheduleDue(settings: FeedMappingSettings, nowMs: number = Date.now()): boolean {
-  if (!settings.autoUpdateEnabled || settings.interval === 'manual') return false;
-  const anySessionEnabled = (['asia', 'london', 'newyork'] as FeedSessionKey[]).some(
-    (k) => settings.sessions[k]?.enabled
-  );
-  if (anySessionEnabled) {
-    const active = detectActiveFeedSessions(settings.sessions, new Date(nowMs));
-    if (active.length === 0) return false;
+  if (!settings.autoUpdateEnabled || settings.interval === 'manual' || settings.interval === 'ai_auto') {
+    return false;
   }
+  if (!isWithinEnabledFeedSession(settings, nowMs)) return false;
   if (!settings.lastAutoRunAt) return true;
   if (settings.interval === 'session') {
     const active = detectActiveFeedSessions(settings.sessions, new Date(nowMs));
@@ -1324,4 +1345,278 @@ export async function generateFeedMappingItem(params: {
     boostCount: 0,
     boostedByMe: false,
   };
+}
+
+export interface AiAutoMarketEvaluation {
+  checked: boolean;
+  shouldPublish: boolean;
+  reason: string;
+  urgency?: 'low' | 'medium' | 'high';
+}
+
+const AI_AUTO_MIN_CHECK_COOLDOWN_MS = 3 * 60_000;
+const AI_AUTO_PERIODIC_RECHECK_MS = 20 * 60_000;
+
+function computeCandleTelemetry(bars: FeedWindowBar[], refPrice: number) {
+  const count = bars.length;
+  const slice = bars.slice(-24);
+  const ranges = slice.map((b) => Math.max(0, b.high - b.low));
+  const avgRange = ranges.length > 0 ? ranges.reduce((a, b) => a + b, 0) / ranges.length : 0;
+  const recent3 = bars.slice(-3);
+  const recentRange =
+    recent3.length > 0
+      ? recent3.reduce((a, b) => a + Math.max(0, b.high - b.low), 0) / recent3.length
+      : 0;
+  const volatilityRatio = avgRange > 0 ? recentRange / avgRange : 1;
+
+  const prevWindow = count > 22 ? bars.slice(-22, -2) : bars.slice(0, Math.max(1, count - 1));
+  const prevHigh = prevWindow.length > 0 ? Math.max(...prevWindow.map((b) => b.high)) : refPrice;
+  const prevLow = prevWindow.length > 0 ? Math.min(...prevWindow.map((b) => b.low)) : refPrice;
+  const breakoutHigh = prevWindow.length >= 6 && refPrice > prevHigh;
+  const breakdownLow = prevWindow.length >= 6 && refPrice < prevLow;
+
+  const lastBar = bars[count - 1];
+  const lastBody = Math.abs(lastBar.close - lastBar.open);
+  const lastFullRange = Math.max(0, lastBar.high - lastBar.low);
+  const upperWick = Math.max(0, lastBar.high - Math.max(lastBar.open, lastBar.close));
+  const lowerWick = Math.max(0, Math.min(lastBar.open, lastBar.close) - lastBar.low);
+  const hasRejectionWick =
+    lastFullRange > 0 && Math.max(upperWick, lowerWick) / lastFullRange >= 0.58;
+  const momentumBar = avgRange > 0 && lastBody >= avgRange * 1.15;
+
+  return {
+    atrApprox: avgRange,
+    volatilityRatio: Number(volatilityRatio.toFixed(2)),
+    breakoutHigh,
+    breakdownLow,
+    prevHigh,
+    prevLow,
+    hasRejectionWick,
+    momentumBar,
+  };
+}
+
+function parseAiGatekeeperJson(raw: string): {
+  publish: boolean;
+  reason: string;
+  urgency: 'low' | 'medium' | 'high';
+} | null {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return null;
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) return null;
+  try {
+    const parsed = JSON.parse(jsonMatch[0]);
+    if (typeof parsed?.publish !== 'boolean') return null;
+    const urgencyRaw = String(parsed?.urgency || '').toLowerCase();
+    const urgency: 'low' | 'medium' | 'high' =
+      urgencyRaw === 'high' ? 'high' : urgencyRaw === 'medium' ? 'medium' : 'low';
+    const reason = String(parsed?.reason || '')
+      .replace(/\s+/g, ' ')
+      .replace(/["<>`]/g, '')
+      .trim()
+      .slice(0, 160);
+    return {
+      publish: parsed.publish,
+      reason: reason || (parsed.publish ? 'Momentum market signifikan terdeteksi AI.' : 'Kondisi market belum berubah signifikan.'),
+      urgency,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Evaluates live market conditions and asks the selected AI model whether
+ * a new Feed Mapping should automatically appear/refresh right now.
+ * Uses a zero-cost candle pre-filter + cooldown to avoid wasteful API calls.
+ */
+export async function evaluateAiAutoMarketTrigger(params: {
+  settings: FeedMappingSettings;
+  latestItem: FeedMappingItem | null;
+  nowMs?: number;
+}): Promise<AiAutoMarketEvaluation> {
+  const { settings, latestItem } = params;
+  const nowMs = params.nowMs ?? Date.now();
+  const userPrompt = (settings.customPrompt || '').trim();
+
+  if (!settings.autoUpdateEnabled || settings.interval !== 'ai_auto' || !userPrompt) {
+    return { checked: false, shouldPublish: false, reason: '' };
+  }
+  if (!isWithinEnabledFeedSession(settings, nowMs)) {
+    return { checked: false, shouldPublish: false, reason: '' };
+  }
+
+  // Respect minimum cooldown between AI market evaluations
+  const lastCheckAt = settings.lastAiCheckAt || 0;
+  if (lastCheckAt > 0 && nowMs - lastCheckAt < AI_AUTO_MIN_CHECK_COOLDOWN_MS) {
+    return { checked: false, shouldPublish: false, reason: '' };
+  }
+
+  // If no mapping exists yet for this pair, publish immediately without extra gatekeeper call
+  if (!latestItem) {
+    return {
+      checked: true,
+      shouldPublish: true,
+      reason: 'Belum ada mapping aktif untuk pair ini, AI langsung membuat analisa awal.',
+      urgency: 'high',
+    };
+  }
+
+  const symbolInfo = resolveFeedSymbolInfo(settings.symbolCode);
+  const granularities = normalizeGranularities(settings.granularities, settings.granularity);
+  const primaryTf = granularities[0] || 3600;
+  const tfLabel = humanTf(undefined, primaryTf);
+
+  let bars: FeedWindowBar[] = [];
+  let livePrice = latestItem.latestPrice || latestItem.entryPriceRef;
+  try {
+    const [fetchedBars, quote] = await Promise.all([
+      fetchIsolatedLiveBars(symbolInfo.code, primaryTf, 60),
+      fetchIsolatedLiveQuote(symbolInfo.code),
+    ]);
+    bars = fetchedBars;
+    if (quote?.price && Number.isFinite(quote.price)) {
+      livePrice = quote.price;
+    } else if (bars.length > 0) {
+      livePrice = bars[bars.length - 1].close;
+    }
+  } catch {
+    return { checked: false, shouldPublish: false, reason: '' };
+  }
+
+  if (bars.length < 15 || !Number.isFinite(livePrice) || livePrice <= 0) {
+    return { checked: false, shouldPublish: false, reason: '' };
+  }
+
+  const telemetry = computeCandleTelemetry(bars, livePrice);
+  const refPrice = latestItem.entryPriceRef > 0 ? latestItem.entryPriceRef : livePrice;
+  const priceDelta = livePrice - refPrice;
+  const priceMovePct = refPrice > 0 ? (priceDelta / refPrice) * 100 : 0;
+  const moveInAtr = telemetry.atrApprox > 0 ? Math.abs(priceDelta) / telemetry.atrApprox : 0;
+  const minutesSinceLastPost = Math.max(0, Math.round((nowMs - latestItem.createdAt) / 60_000));
+  const sessionInfo = getActiveSessionLabel(settings.sessions, new Date(nowMs));
+  const sessionChanged = sessionInfo.key !== latestItem.sessionKey;
+
+  let setupStatus = 'belum_ada_setup';
+  const prevSetup = latestItem.setup;
+  if (prevSetup) {
+    const isBuy = prevSetup.side === 'BUY';
+    if (typeof prevSetup.stopLoss === 'number') {
+      const slHit = isBuy ? livePrice <= prevSetup.stopLoss : livePrice >= prevSetup.stopLoss;
+      if (slHit) setupStatus = 'sl_tersentuh';
+    }
+    if (setupStatus === 'belum_ada_setup' && typeof prevSetup.takeProfit === 'number') {
+      const tpHit = isBuy ? livePrice >= prevSetup.takeProfit : livePrice <= prevSetup.takeProfit;
+      if (tpHit) setupStatus = 'tp_tersentuh';
+    }
+    if (setupStatus === 'belum_ada_setup' && prevSetup.orderMode === 'pending' && prevSetup.entryPrice > 0) {
+      const distAtr =
+        telemetry.atrApprox > 0 ? Math.abs(livePrice - prevSetup.entryPrice) / telemetry.atrApprox : 99;
+      if (distAtr <= 0.35) setupStatus = 'harga_mendekati_entry';
+    }
+  }
+
+  const marketShifted =
+    moveInAtr >= 1.0 ||
+    telemetry.breakoutHigh ||
+    telemetry.breakdownLow ||
+    telemetry.volatilityRatio >= 1.35 ||
+    telemetry.hasRejectionWick ||
+    telemetry.momentumBar ||
+    sessionChanged ||
+    setupStatus === 'sl_tersentuh' ||
+    setupStatus === 'tp_tersentuh' ||
+    setupStatus === 'harga_mendekati_entry';
+
+  const periodicDue =
+    lastCheckAt === 0
+      ? minutesSinceLastPost >= 15
+      : nowMs - lastCheckAt >= AI_AUTO_PERIODIC_RECHECK_MS;
+
+  if (!marketShifted && !periodicDue) {
+    return {
+      checked: false,
+      shouldPublish: false,
+      reason: `Market masih stabil (gerak ${moveInAtr.toFixed(1)}× ATR, volatilitas ${telemetry.volatilityRatio}×).`,
+    };
+  }
+
+  const snapshot = {
+    pair: symbolInfo.code,
+    timeframe: tfLabel,
+    session: sessionInfo.label,
+    sessionChanged,
+    livePrice: Number(livePrice.toFixed(symbolInfo.decimals)),
+    lastMappingPrice: Number(refPrice.toFixed(symbolInfo.decimals)),
+    priceMovePct: Number(priceMovePct.toFixed(3)),
+    moveInAtr: Number(moveInAtr.toFixed(2)),
+    volatilityRatio: telemetry.volatilityRatio,
+    breakoutHigh: telemetry.breakoutHigh,
+    breakdownLow: telemetry.breakdownLow,
+    hasRejectionWick: telemetry.hasRejectionWick,
+    momentumBar: telemetry.momentumBar,
+    minutesSinceLastPost,
+    previousBias: latestItem.bias,
+    setupStatus,
+  };
+
+  const gatePrompt = [
+    'Anda adalah evaluator kondisi market otomatis untuk Feed Mapping MasterFX.',
+    'Tugas: putuskan apakah PERLU memunculkan mapping analisa baru sekarang berdasarkan perubahan kondisi market nyata (hindari spam saat market sideways/sepi).',
+    `Data market live: ${JSON.stringify(snapshot)}`,
+    'Balas HANYA 1 objek JSON valid tanpa markdown/kode:',
+    '{"publish": true|false, "urgency": "low"|"medium"|"high", "reason": "alasan singkat bahasa Indonesia maksimal 16 kata"}',
+  ].join('\n');
+
+  try {
+    const res = await aiChatService.sendChatMessage(
+      gatePrompt,
+      {
+        currentSymbol: symbolInfo,
+        granularity: primaryTf,
+        livePrice,
+        candles: bars.slice(-20).map((b) => ({
+          time: b.time,
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+          volume: b.volume,
+        })),
+        smcSettings: DEFAULT_SMC_MTF_SETTINGS,
+      },
+      [],
+      undefined,
+      {
+        zrouterModel: settings.selectedModelId || undefined,
+        disableAgent: true,
+        skipCache: true,
+      }
+    );
+
+    const parsed = parseAiGatekeeperJson(res.response);
+    if (!parsed) {
+      return {
+        checked: true,
+        shouldPublish: false,
+        reason: 'Evaluasi AI belum valid, menunggu perubahan market berikutnya.',
+        urgency: 'low',
+      };
+    }
+
+    return {
+      checked: true,
+      shouldPublish: parsed.publish,
+      reason: parsed.reason,
+      urgency: parsed.urgency,
+    };
+  } catch {
+    return {
+      checked: true,
+      shouldPublish: false,
+      reason: 'Gagal memeriksa kondisi market ke AI, mencoba lagi nanti.',
+      urgency: 'low',
+    };
+  }
 }

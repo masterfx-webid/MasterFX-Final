@@ -5,6 +5,7 @@ export type FeedSessionKey = 'asia' | 'london' | 'newyork';
 
 export type FeedScheduleInterval =
   | 'manual'
+  | 'ai_auto'
   | 'custom'
   | '1h'
   | '2h'
@@ -38,6 +39,8 @@ export interface FeedMappingSettings {
   sessions: Record<FeedSessionKey, FeedSessionWindow>;
   autoUpdateEnabled: boolean;
   lastAutoRunAt: number | null;
+  lastAiCheckAt?: number | null;
+  lastAiDecisionReason?: string;
 }
 
 export interface FeedTakeProfitTarget {
