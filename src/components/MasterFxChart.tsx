@@ -360,7 +360,7 @@ interface MasterFxChartProps {
     selectById?: (id: string | null) => void;
     duplicateById?: (id: string) => void;
     replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean; onAnimationComplete?: () => void }) => void;
-    applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string }) => void;
+    applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string; onAnimationComplete?: () => void }) => void;
     clearAiPlanStrokes?: (targetSymbolId: string) => void;
     replayAiDrawAnimation?: (targetSymbolId?: string) => void;
     recordSmcHistory?: (
@@ -2689,6 +2689,22 @@ export const MasterFxChart = memo<MasterFxChartProps>(
     const aiCameraActionLabelRef = useRef<AiCameraActionLabel | null>(null);
     const aiSparkParticlesRef = useRef<AiSparkParticle[]>([]);
     const aiDrawingRafRef = useRef<number | null>(null);
+    const aiAnimPausedRef = useRef<boolean>(false);
+    const aiAnimPausedAtMsRef = useRef<number | null>(null);
+    const aiAnimResumeTimerRef = useRef<number | null>(null);
+    const aiWheelPauseTimerRef = useRef<number | null>(null);
+    const aiActiveTouchCountRef = useRef<number>(0);
+    const aiActivePointerIdsRef = useRef<Set<number>>(new Set());
+    const aiCameraResumeBlendRef = useRef<{
+      fromLogical: number;
+      toLogical: number;
+      minPrice: number | null;
+      maxPrice: number | null;
+      startedAtMs: number;
+      durationMs: number;
+    } | null>(null);
+    const pauseAiAnimationRef = useRef<(() => void) | null>(null);
+    const scheduleResumeAiAnimationRef = useRef<((delayMs?: number) => void) | null>(null);
     const isSameSymbolId = (a?: string | null, b?: string | null): boolean =>
       String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
     useEffect(() => {
@@ -2701,6 +2717,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         if (aiDrawingRafRef.current !== null) {
           cancelAnimationFrame(aiDrawingRafRef.current);
           aiDrawingRafRef.current = null;
+        }
+        if (aiAnimResumeTimerRef.current !== null) {
+          window.clearTimeout(aiAnimResumeTimerRef.current);
+          aiAnimResumeTimerRef.current = null;
+        }
+        if (aiWheelPauseTimerRef.current !== null) {
+          window.clearTimeout(aiWheelPauseTimerRef.current);
+          aiWheelPauseTimerRef.current = null;
         }
       };
     }, []);
@@ -10038,7 +10062,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         isSameSymbolId(aiDrawingAnimRef.current.symbolId, symbolInfoRef.current.id)
           ? aiDrawingAnimRef.current
           : null;
-      const aiNowMs = activeAiAnim ? performance.now() : 0;
+      const aiNowMs = activeAiAnim
+        ? aiAnimPausedRef.current && aiAnimPausedAtMsRef.current !== null
+          ? aiAnimPausedAtMsRef.current
+          : performance.now()
+        : 0;
 
       const activeAiAnimIdSet = activeAiAnim
         ? new Set(activeAiAnim.items.map((it) => it.stroke.id))
@@ -10220,6 +10248,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             isDark: isDarkAi,
             particles: aiSparkParticlesRef.current,
             cameraActionLabel: aiCameraActionLabelRef.current,
+            paused: aiAnimPausedRef.current,
             resolvePointScreen: (stroke, ptIndex) => {
               const pt = stroke.points[ptIndex];
               if (!pt) return null;
@@ -12753,6 +12782,17 @@ export const MasterFxChart = memo<MasterFxChartProps>(
           cancelAnimationFrame(aiDrawingRafRef.current);
           aiDrawingRafRef.current = null;
         }
+        if (aiAnimResumeTimerRef.current !== null) {
+          window.clearTimeout(aiAnimResumeTimerRef.current);
+          aiAnimResumeTimerRef.current = null;
+        }
+        if (aiWheelPauseTimerRef.current !== null) {
+          window.clearTimeout(aiWheelPauseTimerRef.current);
+          aiWheelPauseTimerRef.current = null;
+        }
+        aiAnimPausedRef.current = false;
+        aiAnimPausedAtMsRef.current = null;
+        aiCameraResumeBlendRef.current = null;
         aiSparkParticlesRef.current = [];
         aiCameraPlanRef.current = null;
         aiCameraActionLabelRef.current = null;
@@ -12894,35 +12934,66 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         const tick = () => {
           const nowMs = performance.now();
+          const isPaused = aiAnimPausedRef.current;
           let cameraStillMoving = false;
           const plan = aiCameraPlanRef.current;
 
-          if (plan && plan.active && !plan.cancelled && isSameSymbolId(plan.symbolId, symbolInfoRef.current.id)) {
+          if (isPaused) {
+            // While user is holding/touching/panning, yield 100% chart camera control to user
+            cameraStillMoving = Boolean(plan && plan.active && !plan.cancelled);
+          } else if (plan && plan.active && !plan.cancelled && isSameSymbolId(plan.symbolId, symbolInfoRef.current.id)) {
             const sample = evaluateAiCameraFrame(plan, nowMs, animState.startedAtMs);
             const liveChart = chartRef.current;
             if (sample && liveChart) {
               try {
+                let targetFrom = sample.fromLogical;
+                let targetTo = sample.toLogical;
+                let targetMinP = sample.minPrice;
+                let targetMaxP = sample.maxPrice;
+
+                const blend = aiCameraResumeBlendRef.current;
+                if (blend) {
+                  const rawBt = (nowMs - blend.startedAtMs) / Math.max(1, blend.durationMs);
+                  if (rawBt >= 1) {
+                    aiCameraResumeBlendRef.current = null;
+                  } else {
+                    const c = Math.max(0, Math.min(1, rawBt));
+                    const be = c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+                    targetFrom = blend.fromLogical + (targetFrom - blend.fromLogical) * be;
+                    targetTo = blend.toLogical + (targetTo - blend.toLogical) * be;
+                    if (
+                      blend.minPrice !== null &&
+                      blend.maxPrice !== null &&
+                      Number.isFinite(targetMinP) &&
+                      Number.isFinite(targetMaxP)
+                    ) {
+                      targetMinP = blend.minPrice + (targetMinP - blend.minPrice) * be;
+                      targetMaxP = blend.maxPrice + (targetMaxP - blend.maxPrice) * be;
+                    }
+                  }
+                }
+
                 if (
-                  Number.isFinite(sample.fromLogical) &&
-                  Number.isFinite(sample.toLogical) &&
-                  sample.toLogical - sample.fromLogical >= 2
+                  Number.isFinite(targetFrom) &&
+                  Number.isFinite(targetTo) &&
+                  targetTo - targetFrom >= 2
                 ) {
                   const nextRange = {
-                    from: sample.fromLogical,
-                    to: sample.toLogical,
+                    from: targetFrom,
+                    to: targetTo,
                   };
                   liveChart.timeScale().setVisibleLogicalRange(nextRange);
                   userVisibleLogicalRangeRef.current = nextRange;
                 }
                 if (
-                  Number.isFinite(sample.minPrice) &&
-                  Number.isFinite(sample.maxPrice) &&
-                  sample.maxPrice > sample.minPrice
+                  Number.isFinite(targetMinP) &&
+                  Number.isFinite(targetMaxP) &&
+                  targetMaxP > targetMinP
                 ) {
                   try {
                     liveChart.priceScale('right').setVisibleRange({
-                      from: sample.minPrice,
-                      to: sample.maxPrice,
+                      from: targetMinP,
+                      to: targetMaxP,
                     });
                   } catch {
                     // Keep drawing animation running even if price scale range adjustment is unavailable
@@ -12933,6 +13004,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                   plan.active = false;
                   aiCameraPlanRef.current = null;
                   aiCameraActionLabelRef.current = null;
+                  aiCameraResumeBlendRef.current = null;
                 } else {
                   cameraStillMoving = true;
                 }
@@ -12940,6 +13012,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
                 plan.cancelled = true;
                 aiCameraPlanRef.current = null;
                 aiCameraActionLabelRef.current = null;
+                aiCameraResumeBlendRef.current = null;
               }
             }
           }
@@ -12952,12 +13025,15 @@ export const MasterFxChart = memo<MasterFxChartProps>(
             frameFailed = true;
           }
 
-          if (!frameFailed && (aiDrawingAnimRef.current?.active || cameraStillMoving)) {
+          if (!frameFailed && (isPaused || aiDrawingAnimRef.current?.active || cameraStillMoving)) {
             aiDrawingRafRef.current = requestAnimationFrame(tick);
           } else {
             aiDrawingRafRef.current = null;
             aiDrawingAnimRef.current = null;
             aiCameraActionLabelRef.current = null;
+            aiAnimPausedRef.current = false;
+            aiAnimPausedAtMsRef.current = null;
+            aiCameraResumeBlendRef.current = null;
             try {
               renderPenCanvasRef.current?.();
             } catch (err) {
@@ -12972,6 +13048,74 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       },
       []
     );
+
+    pauseAiAnimationRef.current = () => {
+      const hasActiveAnim =
+        Boolean(aiDrawingAnimRef.current?.active) ||
+        Boolean(aiCameraPlanRef.current?.active && !aiCameraPlanRef.current.cancelled);
+      if (!hasActiveAnim) return;
+      if (aiAnimResumeTimerRef.current !== null) {
+        window.clearTimeout(aiAnimResumeTimerRef.current);
+        aiAnimResumeTimerRef.current = null;
+      }
+      if (!aiAnimPausedRef.current) {
+        aiAnimPausedRef.current = true;
+        aiAnimPausedAtMsRef.current = performance.now();
+        aiCameraActionLabelRef.current = null;
+        aiCameraResumeBlendRef.current = null;
+        renderPenCanvasRef.current?.();
+      }
+    };
+
+    scheduleResumeAiAnimationRef.current = (delayMs = 380) => {
+      if (!aiAnimPausedRef.current) return;
+      if (aiActiveTouchCountRef.current > 0 || aiActivePointerIdsRef.current.size > 0) return;
+      if (aiAnimResumeTimerRef.current !== null) {
+        window.clearTimeout(aiAnimResumeTimerRef.current);
+      }
+      aiAnimResumeTimerRef.current = window.setTimeout(() => {
+        aiAnimResumeTimerRef.current = null;
+        if (!aiAnimPausedRef.current) return;
+        if (aiActiveTouchCountRef.current > 0 || aiActivePointerIdsRef.current.size > 0) return;
+
+        const pausedAt = aiAnimPausedAtMsRef.current ?? performance.now();
+        const pausedDelta = Math.max(0, performance.now() - pausedAt);
+        if (aiDrawingAnimRef.current) {
+          aiDrawingAnimRef.current.startedAtMs += pausedDelta;
+        }
+
+        // Smoothly ease camera back from wherever the user released the chart
+        const liveChart = chartRef.current;
+        if (liveChart && aiCameraPlanRef.current?.active && !aiCameraPlanRef.current.cancelled) {
+          try {
+            const vr = liveChart.timeScale().getVisibleLogicalRange();
+            if (vr && Number.isFinite(vr.from) && Number.isFinite(vr.to) && vr.to - vr.from >= 2) {
+              let minP: number | null = null;
+              let maxP: number | null = null;
+              try {
+                const pr = liveChart.priceScale('right').getVisibleRange();
+                if (pr && Number.isFinite(pr.from) && Number.isFinite(pr.to) && pr.to > pr.from) {
+                  minP = pr.from;
+                  maxP = pr.to;
+                }
+              } catch {}
+              aiCameraResumeBlendRef.current = {
+                fromLogical: vr.from,
+                toLogical: vr.to,
+                minPrice: minP,
+                maxPrice: maxP,
+                startedAtMs: performance.now(),
+                durationMs: 320,
+              };
+            }
+          } catch {}
+        }
+
+        aiAnimPausedRef.current = false;
+        aiAnimPausedAtMsRef.current = null;
+        renderPenCanvasRef.current?.();
+      }, delayMs);
+    };
 
     const handleReplayAiDrawAnimation = useCallback(
       (targetSymbolId?: string) => {
@@ -13026,7 +13170,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       (
         targetSymbolId: string,
         nextStrokes: PenStroke[],
-        options?: { animateIds?: string[]; label?: string }
+        options?: { animateIds?: string[]; label?: string; onAnimationComplete?: () => void }
       ) => {
         if (!isSameSymbolId(targetSymbolId, symbolInfoRef.current.id)) {
           try {
@@ -13037,6 +13181,7 @@ export const MasterFxChart = memo<MasterFxChartProps>(
               localStorage.setItem(storageKey, JSON.stringify(nextStrokes));
             }
           } catch {}
+          options?.onAnimationComplete?.();
           return;
         }
         const current = penStrokesRef.current;
@@ -13049,9 +13194,10 @@ export const MasterFxChart = memo<MasterFxChartProps>(
 
         if (isSame) {
           if (strokesToAnimate.length > 0) {
-            startAiDrawAnimation(targetSymbolId, strokesToAnimate);
+            startAiDrawAnimation(targetSymbolId, strokesToAnimate, options?.onAnimationComplete);
           } else {
             schedulePenCanvasRender();
+            options?.onAnimationComplete?.();
           }
           return;
         }
@@ -13083,10 +13229,11 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         });
         smcOverlayRenderRef.current?.();
         if (strokesToAnimate.length > 0) {
-          startAiDrawAnimation(targetSymbolId, strokesToAnimate);
+          startAiDrawAnimation(targetSymbolId, strokesToAnimate, options?.onAnimationComplete);
         } else {
           aiDrawingAnimRef.current = null;
           schedulePenCanvasRender();
+          options?.onAnimationComplete?.();
         }
       },
       [persistPenStrokes, recordChartHistory, schedulePenCanvasRender, startAiDrawAnimation]
@@ -14178,11 +14325,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       };
 
       const handlePointerDown = (e: PointerEvent) => {
-        if (aiCameraPlanRef.current) {
-          aiCameraPlanRef.current.cancelled = true;
-          aiCameraPlanRef.current = null;
-          aiCameraActionLabelRef.current = null;
-        }
+        aiActivePointerIdsRef.current.add(e.pointerId);
+        pauseAiAnimationRef.current?.();
         isUserDraggingRef.current = true;
         lastUserInteractAtMsRef.current = Date.now();
         if (verticalSettleRaf !== null) {
@@ -14247,11 +14391,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
         isUserDraggingRef.current = true;
         lastUserInteractAtMsRef.current = Date.now();
-        if (aiCameraPlanRef.current) {
-          aiCameraPlanRef.current.cancelled = true;
-          aiCameraPlanRef.current = null;
-          aiCameraActionLabelRef.current = null;
-        }
+        aiActiveTouchCountRef.current = te.touches.length;
+        pauseAiAnimationRef.current?.();
         if (te.touches.length >= 2) {
           hasUserAdjustedZoomRef.current = true;
           if (selectedStrokeIdRef.current && isDrawingToolbarVisibleRef.current) {
@@ -14291,8 +14432,12 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         }
       };
 
-      const handleTouchEndSync = () => {
-        isUserDraggingRef.current = false;
+      const handleTouchEndSync = (te: TouchEvent) => {
+        aiActiveTouchCountRef.current = te.touches.length;
+        if (te.touches.length === 0) {
+          isUserDraggingRef.current = false;
+          scheduleResumeAiAnimationRef.current?.(380);
+        }
         lastUserInteractAtMsRef.current = Date.now();
         touchPanOrigin = null;
       };
@@ -14301,19 +14446,23 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         // Keep active Crosshair-First target parked when pointer leaves so touch aiming or HUD clicks never wipe it
       };
 
-      const handlePointerCancel = () => {
+      const handlePointerCancel = (e: PointerEvent) => {
+        aiActivePointerIdsRef.current.delete(e.pointerId);
         isUserDraggingRef.current = false;
         lastUserInteractAtMsRef.current = Date.now();
         tapOrigin = null;
         chartPanOrigin = null;
         touchPanOrigin = null;
+        scheduleResumeAiAnimationRef.current?.(380);
         updatePriceBadgePosition();
         scheduleVerticalSettleSync();
       };
 
       const handlePointerUp = (e: PointerEvent) => {
+        aiActivePointerIdsRef.current.delete(e.pointerId);
         isUserDraggingRef.current = false;
         lastUserInteractAtMsRef.current = Date.now();
+        scheduleResumeAiAnimationRef.current?.(380);
         updatePriceBadgePosition();
         scheduleVerticalSettleSync();
 
@@ -14387,11 +14536,14 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       };
 
       const handleWheel = (e: WheelEvent) => {
-        if (aiCameraPlanRef.current) {
-          aiCameraPlanRef.current.cancelled = true;
-          aiCameraPlanRef.current = null;
-          aiCameraActionLabelRef.current = null;
+        pauseAiAnimationRef.current?.();
+        if (aiWheelPauseTimerRef.current !== null) {
+          window.clearTimeout(aiWheelPauseTimerRef.current);
         }
+        aiWheelPauseTimerRef.current = window.setTimeout(() => {
+          aiWheelPauseTimerRef.current = null;
+          scheduleResumeAiAnimationRef.current?.(160);
+        }, 550);
         lastUserInteractAtMsRef.current = Date.now();
         if (Math.abs(e.deltaY) > 0 || e.ctrlKey) {
           hasUserAdjustedZoomRef.current = true;
@@ -14414,6 +14566,16 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         scheduleVerticalSettleSync();
       };
 
+      const handleWindowPointerEnd = (e: PointerEvent) => {
+        if (aiActivePointerIdsRef.current.has(e.pointerId)) {
+          aiActivePointerIdsRef.current.delete(e.pointerId);
+          if (aiActivePointerIdsRef.current.size === 0 && aiActiveTouchCountRef.current === 0) {
+            isUserDraggingRef.current = false;
+            scheduleResumeAiAnimationRef.current?.(380);
+          }
+        }
+      };
+
       container.addEventListener('pointerdown', handlePointerDown, { passive: true });
       container.addEventListener('pointermove', handlePointerMove, { passive: true });
       container.addEventListener('touchstart', handleTouchStartSync, { passive: true });
@@ -14425,6 +14587,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
       container.addEventListener('pointerleave', handlePointerLeave, { passive: true });
       container.addEventListener('wheel', handleWheel, { passive: true });
       container.addEventListener('dblclick', handleDblClick, { passive: true });
+      window.addEventListener('pointerup', handleWindowPointerEnd, { passive: true });
+      window.addEventListener('pointercancel', handleWindowPointerEnd, { passive: true });
 
       return () => {
         if (verticalSettleRaf !== null) {
@@ -14446,6 +14610,8 @@ export const MasterFxChart = memo<MasterFxChartProps>(
         container.removeEventListener('pointerleave', handlePointerLeave);
         container.removeEventListener('wheel', handleWheel);
         container.removeEventListener('dblclick', handleDblClick);
+        window.removeEventListener('pointerup', handleWindowPointerEnd);
+        window.removeEventListener('pointercancel', handleWindowPointerEnd);
         chart.remove();
         chartRef.current = null;
         mainSeriesRef.current = null;

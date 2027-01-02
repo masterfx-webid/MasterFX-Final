@@ -56,6 +56,7 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
     clicking: boolean;
     rippleKey: number;
     angleDeg: number;
+    paused?: boolean;
   } | null>(null);
 
   const rafRef = useRef<number | null>(null);
@@ -78,12 +79,123 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
 
     let cancelled = false;
     let rippleCounter = 1;
+    let isPaused = false;
+    let pausedAtMs = 0;
+    let resumeTimerId: number | null = null;
+    const activePointerIds = new Set<number>();
+    let activeTouches = 0;
+
+    // Pause-aware timer queue so step delays freeze while the user holds the screen
+    const pendingTasks: Array<{
+      fn: () => void;
+      remainingMs: number;
+      startedAtMs: number;
+      timerId: number | null;
+    }> = [];
+    const activeMoveShifts: Array<(pausedDelta: number) => void> = [];
+
+    const setPausedState = (nextPaused: boolean) => {
+      if (cancelled || isPaused === nextPaused) return;
+      isPaused = nextPaused;
+      if (isPaused) {
+        pausedAtMs = performance.now();
+        for (const item of pendingTasks) {
+          if (item.timerId !== null) {
+            window.clearTimeout(item.timerId);
+            item.timerId = null;
+            item.remainingMs = Math.max(0, item.remainingMs - (pausedAtMs - item.startedAtMs));
+          }
+        }
+        setCursor((prev) => (prev ? { ...prev, paused: true, clicking: false } : null));
+      } else {
+        const delta = Math.max(0, performance.now() - pausedAtMs);
+        pausedAtMs = 0;
+        for (const shift of activeMoveShifts) shift(delta);
+        const now = performance.now();
+        for (const item of pendingTasks) {
+          if (item.timerId === null) {
+            item.startedAtMs = now;
+            item.timerId = window.setTimeout(() => {
+              const idx = pendingTasks.indexOf(item);
+              if (idx >= 0) pendingTasks.splice(idx, 1);
+              if (!cancelled && !isPaused) item.fn();
+            }, Math.max(0, item.remainingMs));
+          }
+        }
+        setCursor((prev) => (prev ? { ...prev, paused: false } : null));
+      }
+    };
+
+    const handleGlobalPressStart = (e: PointerEvent) => {
+      activePointerIds.add(e.pointerId);
+      if (resumeTimerId !== null) {
+        window.clearTimeout(resumeTimerId);
+        resumeTimerId = null;
+      }
+      setPausedState(true);
+    };
+
+    const handleGlobalPressEnd = (e: PointerEvent) => {
+      activePointerIds.delete(e.pointerId);
+      if (activePointerIds.size > 0 || activeTouches > 0) return;
+      if (resumeTimerId !== null) window.clearTimeout(resumeTimerId);
+      resumeTimerId = window.setTimeout(() => {
+        resumeTimerId = null;
+        if (!cancelled && activePointerIds.size === 0 && activeTouches === 0) {
+          setPausedState(false);
+        }
+      }, 300);
+    };
+
+    const handleGlobalTouchStart = (e: TouchEvent) => {
+      activeTouches = e.touches.length;
+      if (resumeTimerId !== null) {
+        window.clearTimeout(resumeTimerId);
+        resumeTimerId = null;
+      }
+      setPausedState(true);
+    };
+
+    const handleGlobalTouchEnd = (e: TouchEvent) => {
+      activeTouches = e.touches.length;
+      if (activeTouches > 0 || activePointerIds.size > 0) return;
+      if (resumeTimerId !== null) window.clearTimeout(resumeTimerId);
+      resumeTimerId = window.setTimeout(() => {
+        resumeTimerId = null;
+        if (!cancelled && activePointerIds.size === 0 && activeTouches === 0) {
+          setPausedState(false);
+        }
+      }, 300);
+    };
+
+    window.addEventListener('pointerdown', handleGlobalPressStart, { capture: true, passive: true });
+    window.addEventListener('pointerup', handleGlobalPressEnd, { capture: true, passive: true });
+    window.addEventListener('pointercancel', handleGlobalPressEnd, { capture: true, passive: true });
+    window.addEventListener('touchstart', handleGlobalTouchStart, { capture: true, passive: true });
+    window.addEventListener('touchend', handleGlobalTouchEnd, { capture: true, passive: true });
+    window.addEventListener('touchcancel', handleGlobalTouchEnd, { capture: true, passive: true });
 
     const schedule = (fn: () => void, delayMs: number) => {
-      const id = window.setTimeout(() => {
-        if (!cancelled) fn();
-      }, delayMs);
-      timersRef.current.push(id);
+      const entry: {
+        fn: () => void;
+        remainingMs: number;
+        startedAtMs: number;
+        timerId: number | null;
+      } = {
+        fn,
+        remainingMs: Math.max(0, delayMs),
+        startedAtMs: performance.now(),
+        timerId: null,
+      };
+      pendingTasks.push(entry);
+      if (!isPaused) {
+        entry.timerId = window.setTimeout(() => {
+          const idx = pendingTasks.indexOf(entry);
+          if (idx >= 0) pendingTasks.splice(idx, 1);
+          if (!cancelled) entry.fn();
+        }, entry.remainingMs);
+        timersRef.current.push(entry.timerId);
+      }
     };
 
     const animateMove = (
@@ -96,12 +208,21 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
       onComplete: () => void,
       fadeIn = false
     ) => {
-      const start = performance.now();
+      let start = performance.now();
       const angleDeg =
-        (Math.atan2(toY - fromY, toX - fromX) * 180) / Math.PI * 0.08 - 10;
+        ((Math.atan2(toY - fromY, toX - fromX) * 180) / Math.PI) * 0.08 - 10;
+
+      const shiftStart = (delta: number) => {
+        start += delta;
+      };
+      activeMoveShifts.push(shiftStart);
 
       const step = (now: number) => {
         if (cancelled) return;
+        if (isPaused) {
+          rafRef.current = requestAnimationFrame(step);
+          return;
+        }
         const t = Math.min(1, (now - start) / Math.max(1, durationMs));
         const e = easeInOutCubic(t);
         setCursor({
@@ -112,11 +233,14 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
           clicking: false,
           rippleKey: rippleCounter,
           angleDeg,
+          paused: false,
         });
         if (t < 1) {
           rafRef.current = requestAnimationFrame(step);
         } else {
           rafRef.current = null;
+          const idx = activeMoveShifts.indexOf(shiftStart);
+          if (idx >= 0) activeMoveShifts.splice(idx, 1);
           onComplete();
         }
       };
@@ -164,6 +288,7 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
           clicking: true,
           rippleKey: rippleCounter,
           angleDeg: -10,
+          paused: false,
         });
         pulseElement(triggerHit?.el || null);
 
@@ -213,6 +338,7 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
                   clicking: true,
                   rippleKey: rippleCounter,
                   angleDeg: -10,
+                  paused: false,
                 });
                 pulseElement(targetEl);
 
@@ -235,14 +361,29 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
       true
     );
 
-    return cleanup;
+    return () => {
+      cancelled = true;
+      if (resumeTimerId !== null) window.clearTimeout(resumeTimerId);
+      for (const item of pendingTasks) {
+        if (item.timerId !== null) window.clearTimeout(item.timerId);
+      }
+      pendingTasks.length = 0;
+      activeMoveShifts.length = 0;
+      window.removeEventListener('pointerdown', handleGlobalPressStart, { capture: true });
+      window.removeEventListener('pointerup', handleGlobalPressEnd, { capture: true });
+      window.removeEventListener('pointercancel', handleGlobalPressEnd, { capture: true });
+      window.removeEventListener('touchstart', handleGlobalTouchStart, { capture: true });
+      window.removeEventListener('touchend', handleGlobalTouchEnd, { capture: true });
+      window.removeEventListener('touchcancel', handleGlobalTouchEnd, { capture: true });
+      cleanup();
+    };
   }, [task]);
 
   if (!task || !cursor) return null;
 
   const isDark = task.isDark;
-  const accent = '#ea580c';
-  const pillText = cursor.label ? `AI · ${cursor.label}` : 'AI';
+  const accent = cursor.paused ? '#f59e0b' : '#ea580c';
+  const pillText = cursor.paused ? 'AI · Dijeda' : cursor.label ? `AI · ${cursor.label}` : 'AI';
   const flipLeft = cursor.x + 150 > (typeof window !== 'undefined' ? window.innerWidth : 400);
 
   return (
@@ -253,7 +394,7 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
       <div
         style={{
           transform: `translate3d(${cursor.x}px, ${cursor.y}px, 0)`,
-          opacity: cursor.alpha,
+          opacity: cursor.paused ? Math.max(0.55, cursor.alpha * 0.85) : cursor.alpha,
           transition: 'opacity 180ms ease-out',
         }}
         className="absolute top-0 left-0 will-change-transform"

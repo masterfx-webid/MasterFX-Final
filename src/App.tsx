@@ -608,7 +608,7 @@ export default function App() {
     selectById?: (id: string | null) => void;
     duplicateById?: (id: string) => void;
     replaceAiPlanStrokes?: (targetSymbolId: string, aiStrokes: PenStroke[], options?: { animate?: boolean; onAnimationComplete?: () => void }) => void;
-    applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string }) => void;
+    applyAllPenStrokes?: (targetSymbolId: string, nextStrokes: PenStroke[], options?: { animateIds?: string[]; label?: string; onAnimationComplete?: () => void }) => void;
     clearAiPlanStrokes?: (targetSymbolId: string) => void;
     replayAiDrawAnimation?: (targetSymbolId?: string) => void;
     recordSmcHistory?: (
@@ -772,7 +772,7 @@ export default function App() {
     (
       symbolId: string,
       nextStrokes: PenStroke[],
-      options?: { animateIds?: string[]; label?: string }
+      options?: { animateIds?: string[]; label?: string; onAnimationComplete?: () => void }
     ) => {
       setIsAiAnalysisOpen(false);
       setActiveTab('chart');
@@ -788,6 +788,7 @@ export default function App() {
           localStorage.setItem(key, JSON.stringify(nextStrokes));
         }
       } catch {}
+      options?.onAnimationComplete?.();
     },
     []
   );
@@ -7839,7 +7840,7 @@ export default function App() {
           resolve();
         };
 
-        const safetyTimer = window.setTimeout(finish, 3800);
+        const safetyTimer = window.setTimeout(finish, 45000);
 
         setAiTimeframeSwitchTask({
           id: seqId,
@@ -7956,12 +7957,20 @@ export default function App() {
             if (mutResult.changed) {
               accumulatedStrokes = mutResult.nextStrokes;
               const animIds = [...mutResult.modifiedIds, ...mutResult.addedIds];
-              handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
-                animateIds: animIds,
-                label: `AI MTF ${tfShort}`,
-              });
               if (stepIdx < steps.length - 1 && animIds.length > 0) {
-                await sleep(Math.min(4800, Math.max(1200, 900 + animIds.length * 600)));
+                await new Promise<void>((resolve) => {
+                  handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
+                    animateIds: animIds,
+                    label: `AI MTF ${tfShort}`,
+                    onAnimationComplete: resolve,
+                  });
+                });
+                await sleep(220);
+              } else {
+                handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
+                  animateIds: animIds,
+                  label: `AI MTF ${tfShort}`,
+                });
               }
             }
             continue;
@@ -7986,14 +7995,22 @@ export default function App() {
             }));
             const newIds = prefixedStrokes.map((s) => s.id);
             accumulatedStrokes = [...accumulatedStrokes, ...prefixedStrokes];
-            handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
-              animateIds: newIds,
-              label: `AI MTF ${tfShort}`,
-            });
 
             if (stepIdx < steps.length - 1) {
-              // Let the user watch AI finish drawing on this timeframe before switching to the next
-              await sleep(Math.min(5400, Math.max(1400, 1000 + prefixedStrokes.length * 650)));
+              // Wait until this step's drawing animation genuinely finishes (respecting user press-to-pause)
+              await new Promise<void>((resolve) => {
+                handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
+                  animateIds: newIds,
+                  label: `AI MTF ${tfShort}`,
+                  onAnimationComplete: resolve,
+                });
+              });
+              await sleep(240);
+            } else {
+              handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
+                animateIds: newIds,
+                label: `AI MTF ${tfShort}`,
+              });
             }
           }
         }

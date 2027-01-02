@@ -797,6 +797,7 @@ export interface RenderAiAnimationFrameParams {
   isDark: boolean;
   particles: AiSparkParticle[];
   cameraActionLabel?: AiCameraActionLabel | null;
+  paused?: boolean;
   resolvePointScreen: (stroke: PenStroke, ptIndex: number) => { x: number; y: number } | null;
   resolvePriceY: (price: number) => number | null;
   resolveSandboxShapeAnchor?: (
@@ -819,33 +820,36 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     isDark,
     particles,
     cameraActionLabel,
+    paused = false,
     resolvePointScreen,
     resolvePriceY,
     resolveSandboxShapeAnchor,
   } = params;
 
   const elapsedTotal = nowMs - anim.startedAtMs;
-  const isFadingOut = elapsedTotal > anim.totalDurationMs;
+  const isFadingOut = !paused && elapsedTotal > anim.totalDurationMs;
   const fadeAlpha = isFadingOut
     ? Math.max(0, 1 - (elapsedTotal - anim.totalDurationMs) / anim.fadeOutMs)
     : 1;
 
-  if (fadeAlpha <= 0 && particles.length === 0) {
+  if (!paused && fadeAlpha <= 0 && particles.length === 0) {
     return false;
   }
 
-  // Update & render subtle spark particles
+  // Update & render subtle spark particles (frozen while user holds the chart)
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
-    p.life += 16;
-    if (p.life >= p.maxLife) {
-      particles.splice(i, 1);
-      continue;
+    if (!paused) {
+      p.life += 16;
+      if (p.life >= p.maxLife) {
+        particles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.025;
     }
-    p.x += p.vx;
-    p.y += p.vy;
-    p.vy += 0.025;
-    const pAlpha = Math.max(0, 1 - p.life / p.maxLife) * 0.8;
+    const pAlpha = Math.max(0, 1 - p.life / p.maxLife) * (paused ? 0.45 : 0.8);
     ctx.save();
     ctx.globalAlpha = pAlpha;
     ctx.fillStyle = p.color;
@@ -988,8 +992,8 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
         ctx.restore();
       }
 
-      // Emit tasteful gentle spark particles along the pen tip
-      if (particles.length < 22 && Math.random() < 0.45) {
+      // Emit tasteful gentle spark particles along the pen tip (only while actively running)
+      if (!paused && particles.length < 22 && Math.random() < 0.45) {
         particles.push({
           x: cursorX,
           y: cursorY,
@@ -1043,8 +1047,9 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
   }
 
   if (cursorX !== null && cursorY !== null) {
-    const displayLabel =
-      cameraActionLabel && cameraActionLabel !== 'Overview'
+    const displayLabel = paused
+      ? 'Dijeda'
+      : cameraActionLabel && cameraActionLabel !== 'Overview'
         ? cameraActionLabel === 'Geser Kiri' ||
           cameraActionLabel === 'Geser Kanan' ||
           cameraActionLabel === 'Zoom In' ||
@@ -1059,14 +1064,14 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
       cursorX,
       cursorY,
       cursorAngle,
-      cursorColor,
+      paused ? '#f59e0b' : cursorColor,
       displayLabel,
-      fadeAlpha,
+      paused ? Math.max(0.55, fadeAlpha * 0.85) : fadeAlpha,
       isDark,
       chartDrawWidth,
       chartDrawHeight
     );
   }
 
-  return elapsedTotal < anim.totalDurationMs + anim.fadeOutMs || particles.length > 0;
+  return paused || elapsedTotal < anim.totalDurationMs + anim.fadeOutMs || particles.length > 0;
 }
