@@ -54,13 +54,21 @@ const REQUEST_HEADERS: Record<string, string> = {
   'Accept-Language': 'en-US,en;q=0.9,id;q=0.7',
 };
 
-const MAX_RESPONSE_BYTES = 420_000;
+const WIKI_API_HEADERS: Record<string, string> = {
+  'User-Agent': 'MasterFX-WebSearch/1.0 (https://masterfx.web.id)',
+  Accept: 'application/json',
+};
+
+const MAX_RESPONSE_BYTES = 480_000;
 const MAX_REDIRECTS = 3;
 
 const NON_ARTICLE_HOSTS = new Set([
   'bing.com',
   'google.com',
   'news.google.com',
+  'duckduckgo.com',
+  'lite.duckduckgo.com',
+  'html.duckduckgo.com',
   'youtube.com',
   'youtu.be',
   'm.youtube.com',
@@ -304,7 +312,10 @@ function isBotOrChallengePage(html: string): boolean {
   );
 }
 
-function extractReadableTextFromHtml(html: string): { title: string; excerpt: string } {
+function extractReadableTextFromHtml(
+  html: string,
+  keywords: string[] = []
+): { title: string; excerpt: string } {
   if (!html || isBotOrChallengePage(html)) return { title: '', excerpt: '' };
 
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -325,14 +336,16 @@ function extractReadableTextFromHtml(html: string): { title: string; excerpt: st
     .replace(/<(script|style|noscript|svg|iframe|form|nav|header|footer|aside)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ');
 
-  const blocks: string[] = [];
+  const allBlocks: Array<{ text: string; score: number; order: number; isHeading: boolean }> = [];
   const blockRegex = /<(h[1-4]|p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
   let match: RegExpExecArray | null;
-  let totalChars = 0;
+  let order = 0;
 
-  while ((match = blockRegex.exec(stripped)) !== null && totalChars < 2400) {
+  const kwClean = keywords.map((k) => k.toLowerCase().trim()).filter((k) => k.length >= 2);
+
+  while ((match = blockRegex.exec(stripped)) !== null && allBlocks.length < 80) {
     const tag = match[1].toLowerCase();
-    const cleaned = sanitizeUntrustedText(match[2], 600);
+    const cleaned = sanitizeUntrustedText(match[2], 650);
     if (!cleaned || cleaned.length < 22) continue;
     if (
       /\b(cookie|privacy policy|risk warning|disclaimer|newsletter|subscribe|written by|reviewed by|read more|table of contents|mins read|share this|trustpilot|open account|log in|sign up|create an account|all rights reserved|terms of service|enable javascript)\b/i.test(
@@ -341,19 +354,62 @@ function extractReadableTextFromHtml(html: string): { title: string; excerpt: st
     ) {
       continue;
     }
-    const line = tag.startsWith('h') ? `[${cleaned}]` : cleaned;
-    blocks.push(line);
-    totalChars += line.length + 1;
+    const isHeading = tag.startsWith('h');
+    const line = isHeading ? `[${cleaned}]` : cleaned;
+    let kwScore = 0;
+    if (kwClean.length > 0) {
+      const lower = cleaned.toLowerCase();
+      for (const kw of kwClean) {
+        if (lower.includes(kw)) kwScore += 2;
+      }
+    }
+    allBlocks.push({ text: line, score: kwScore, order: order++, isHeading });
   }
 
-  let excerpt = blocks.join(' ');
+  let selected: Array<{ text: string; score: number; order: number; isHeading: boolean }> = [];
+  if (kwClean.length > 0 && allBlocks.some((b) => b.score > 0)) {
+    // Always keep the first 2 intro paragraphs for context, then top keyword-matched blocks in reading order
+    const intro = allBlocks.slice(0, 2);
+    const introOrders = new Set(intro.map((b) => b.order));
+    const bestMatches = allBlocks
+      .slice(2)
+      .filter((b) => b.score > 0)
+      .sort((a, b) => b.score - a.score || a.order - b.order)
+      .slice(0, 10);
+    const merged = [...intro, ...bestMatches];
+    let totalChars = 0;
+    for (const blk of merged) {
+      if (totalChars >= 2200) break;
+      selected.push(blk);
+      totalChars += blk.text.length + 1;
+    }
+    // Backfill sequential body blocks if still short
+    if (totalChars < 1200) {
+      for (const blk of allBlocks) {
+        if (totalChars >= 2000) break;
+        if (introOrders.has(blk.order) || selected.some((s) => s.order === blk.order)) continue;
+        selected.push(blk);
+        totalChars += blk.text.length + 1;
+      }
+    }
+    selected.sort((a, b) => a.order - b.order);
+  } else {
+    let totalChars = 0;
+    for (const blk of allBlocks) {
+      if (totalChars >= 2200) break;
+      selected.push(blk);
+      totalChars += blk.text.length + 1;
+    }
+  }
+
+  let excerpt = selected.map((b) => b.text).join(' ');
   if (metaDesc.length > excerpt.length || excerpt.length < 140) {
     excerpt = metaDesc.length >= 80 ? metaDesc : excerpt || metaDesc;
   }
 
   return {
     title,
-    excerpt: excerpt.replace(/[<>`]/g, '').slice(0, 1500).trim(),
+    excerpt: excerpt.replace(/[<>`]/g, '').slice(0, 2000).trim(),
   };
 }
 
@@ -406,11 +462,14 @@ const TRADING_CONTEXT_RE =
 interface DynamicQueryPlan {
   rawUserQuery: string;
   primaryQuery: string;
+  naturalQuery: string;
   enSearchQueries: string[];
   idSearchQueries: string[];
   keywords: string[];
   symbolTerm: string;
   isTradingQuery: boolean;
+  isCurrentEventQuery: boolean;
+  isDefinitionQuery: boolean;
 }
 
 const KNOWN_BASE_SYMBOLS = new Set([
@@ -451,12 +510,27 @@ export function normalizeSymbolTerm(symbol?: string): string {
   return base.length <= 12 ? base : base.slice(0, 12);
 }
 
+function buildNaturalSearchQuery(rawUserQuery: string): string {
+  return String(rawUserQuery || '')
+    .replace(/https?:\/\/[^\s]+/gi, ' ')
+    .replace(/^(?:tolong\s+|coba\s+|bantu\s+|mohon\s+)?(?:cari(?:kan)?\s+(?:di\s+)?(?:google|duckduckgo|bing|web|internet)?|search\s+(?:on\s+)?(?:google|duckduckgo|bing|web)?|cek\s+(?:di\s+)?(?:google|web|internet)|buka\s+(?:pencarian|google|web)|googling)\s*[:,-]?\s*/i, '')
+    .replace(/["'<>`]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
 function buildDynamicQueryPlan(userMessage: string, symbol?: string): DynamicQueryPlan {
   const rawUserQuery = String(userMessage || '').trim();
-  const symTerm = normalizeSymbolTerm(symbol);
+  const naturalQuery = buildNaturalSearchQuery(rawUserQuery) || rawUserQuery.slice(0, 120);
+  const isExplicitlyGeneralQuestion =
+    /\b(siapa|presiden|menteri|gubernur|film|cuaca|resep|wisata|olahraga|sepak\s*bola|liga|artis|penyanyi|sejarah|negara|kota|universitas|jadwal\s+bola|who\s+is|weather|recipe|movie|football|soccer)\b/i.test(
+      naturalQuery
+    ) && !TRADING_CONTEXT_RE.test(naturalQuery);
+  const symTerm = isExplicitlyGeneralQuestion ? '' : normalizeSymbolTerm(symbol);
   const symNorm = symTerm.toLowerCase();
 
-  const cleaned = rawUserQuery
+  const cleaned = naturalQuery
     .toLowerCase()
     .replace(/[^a-z0-9\s/&+-]+/gi, ' ')
     .replace(/\s+/g, ' ')
@@ -479,56 +553,71 @@ function buildDynamicQueryPlan(userMessage: string, symbol?: string): DynamicQue
   const uniqueEn = Array.from(new Set(translatedTokens)).slice(0, 7);
   const uniqueRaw = Array.from(new Set(topicTokens)).slice(0, 7);
 
-  const isTradingQuery = Boolean(symTerm) || TRADING_CONTEXT_RE.test(`${rawUserQuery} ${uniqueEn.join(' ')}`);
+  const isTradingQuery =
+    !isExplicitlyGeneralQuestion &&
+    (Boolean(symTerm) || TRADING_CONTEXT_RE.test(`${naturalQuery} ${uniqueEn.join(' ')}`));
+  const isCurrentEventQuery = /\b(sekarang|terbaru|hari\s+ini|minggu\s+ini|bulan\s+ini|tahun\s+ini|2025|2026|2027|berita|news|update|live|current|latest|today|now|harga|price|kurs|rate)\b/i.test(
+    naturalQuery
+  );
+  const isDefinitionQuery = /\b(apa\s+itu|what\s+is|siapa|who\s+is|pengertian|definisi|sejarah|cara\s+kerja|how\s+does|arti\s+dari|penjelasan)\b/i.test(
+    naturalQuery
+  );
 
   const enSet = new Set<string>();
   const idSet = new Set<string>();
 
+  // Always preserve the clean natural query first for real organic web search engines (DuckDuckGo/Bing/Google)
+  if (naturalQuery.length >= 3) {
+    idSet.add(naturalQuery);
+    if (!isExplicitlyGeneralQuestion && symTerm && !naturalQuery.toUpperCase().includes(symTerm) && isTradingQuery) {
+      enSet.add(`${naturalQuery} ${symTerm}`.trim().slice(0, 110));
+    } else if (/^[a-z0-9\s.,?!:/&+-]+$/i.test(naturalQuery)) {
+      enSet.add(naturalQuery);
+    }
+  }
+
   if (uniqueEn.length > 0) {
-    const coreEn = uniqueEn.slice(0, 4).join(' ');
-    const shortEn = uniqueEn.slice(0, 2).join(' ');
-    if (symTerm) {
+    const coreEn = uniqueEn.slice(0, 5).join(' ');
+    const shortEn = uniqueEn.slice(0, 3).join(' ');
+    if (symTerm && isTradingQuery) {
       enSet.add(`${shortEn} ${symTerm}`.trim());
     }
-    enSet.add(isTradingQuery ? `${coreEn} trading`.trim() : coreEn);
-    if (uniqueEn.length >= 2) {
-      enSet.add(shortEn);
-    }
-  } else if (symTerm) {
-    enSet.add(`${symTerm} price analysis`);
+    enSet.add(isTradingQuery && !/\b(trading|price|analysis|chart|strategy)\b/i.test(coreEn) ? `${coreEn} trading`.trim() : coreEn);
+  } else if (symTerm && isTradingQuery) {
+    enSet.add(`${symTerm} price analysis news`);
     enSet.add(symTerm);
-  } else if (rawUserQuery.length >= 3) {
-    enSet.add(rawUserQuery.slice(0, 80));
   }
 
   if (uniqueRaw.length > 0) {
-    const coreId = uniqueRaw.slice(0, 4).join(' ');
-    idSet.add(symTerm ? `${coreId} ${symTerm}`.trim() : coreId);
-    if (symTerm && uniqueRaw.length > 2) {
-      idSet.add(`${uniqueRaw.slice(0, 2).join(' ')} ${symTerm}`.trim());
-    }
-  } else if (symTerm) {
-    idSet.add(symTerm === 'XAUUSD' ? `emas ${symTerm}` : `${symTerm} harga`);
+    const coreId = uniqueRaw.slice(0, 5).join(' ');
+    idSet.add(symTerm && isTradingQuery ? `${coreId} ${symTerm}`.trim() : coreId);
+  } else if (symTerm && isTradingQuery) {
+    idSet.add(symTerm === 'XAUUSD' ? `harga emas ${symTerm}` : `${symTerm} berita harga`);
   }
 
   const enSearchQueries = Array.from(enSet).filter((q) => q.length >= 2).slice(0, 3);
   const idSearchQueries = Array.from(idSet).filter((q) => q.length >= 2).slice(0, 2);
   const keywords = Array.from(new Set([
-    ...uniqueEn,
     ...uniqueRaw,
-    ...(symTerm ? [symNorm] : []),
-  ])).slice(0, 10);
+    ...uniqueEn,
+    ...(symTerm && isTradingQuery ? [symNorm] : []),
+  ])).slice(0, 12);
 
-  const primaryQuery = enSearchQueries[0] || idSearchQueries[0] || rawUserQuery.slice(0, 80);
+  const primaryQuery =
+    (isExplicitlyGeneralQuestion ? naturalQuery : enSearchQueries[0] || idSearchQueries[0]) ||
+    naturalQuery.slice(0, 90);
 
   return {
     rawUserQuery,
     primaryQuery,
+    naturalQuery,
     enSearchQueries,
     idSearchQueries,
     keywords,
     symbolTerm: symTerm,
     isTradingQuery,
+    isCurrentEventQuery,
+    isDefinitionQuery,
   };
 }
 
@@ -560,25 +649,36 @@ async function expandQueryViaSuggest(query: string, timeoutMs: number): Promise<
   }
 }
 
+const HIGH_AUTHORITY_HOST_RE =
+  /(?:^|\.)(?:wikipedia\.org|wikidata\.org|investopedia\.com|tradingview\.com|babypips\.com|reuters\.com|bloomberg\.com|cnbc\.com|investing\.com|forexlive\.com|marketwatch\.com|ft\.com|wsj\.com|finance\.yahoo\.com|antaranews\.com|kompas\.com|detik\.com|kontan\.co\.id|cnbcindonesia\.com|tempo\.co|bisnis\.com|bi\.go\.id|bps\.go\.id|ojk\.go\.id|presidenri\.go\.id|kemlu\.go\.id|gov|go\.id|edu|ac\.id|mdn|mozilla\.org|python\.org|nodejs\.org|github\.com)$/i;
+
 function scoreTextRelevance(
   title: string,
   body: string,
   keywords: string[],
-  isTradingQuery: boolean
+  isTradingQuery: boolean,
+  opts?: {
+    domain?: string;
+    publishedAt?: string;
+    rawQuery?: string;
+    isCurrentEventQuery?: boolean;
+    minMatchedKeywords?: number;
+  }
 ): number {
   const combined = `${title} ${body}`;
   const titleL = title.toLowerCase();
   const bodyL = body.toLowerCase();
+  const combinedL = combined.toLowerCase();
   let score = 0;
   let matchedKw = 0;
+  const activeKeywords = keywords.map((k) => k.toLowerCase().trim()).filter((k) => k.length >= 2);
 
-  for (let i = 0; i < keywords.length; i++) {
-    const kw = keywords[i].toLowerCase();
-    if (kw.length < 2) continue;
+  for (let i = 0; i < activeKeywords.length; i++) {
+    const kw = activeKeywords[i];
     const weight = Math.max(2, 6 - Math.min(i, 4));
     const re = new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i');
     if (re.test(titleL)) {
-      score += weight * 2.2;
+      score += weight * 2.4;
       matchedKw++;
     } else if (re.test(bodyL)) {
       score += weight;
@@ -586,8 +686,33 @@ function scoreTextRelevance(
     }
   }
 
-  if (keywords.length > 0 && matchedKw === 0) {
+  if (activeKeywords.length > 0 && matchedKw === 0) {
     return 0;
+  }
+  if (opts?.minMatchedKeywords && matchedKw < Math.min(opts.minMatchedKeywords, activeKeywords.length)) {
+    return 0;
+  }
+
+  // Reward high keyword coverage ratio (avoids picking single-word coincidences)
+  if (activeKeywords.length > 1) {
+    const coverage = matchedKw / Math.min(activeKeywords.length, 6);
+    score += Math.min(1, coverage) * 8;
+  }
+
+  // Exact bigram/trigram phrase bonus from user query
+  if (opts?.rawQuery) {
+    const qWords = opts.rawQuery
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]+/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+    if (qWords.length >= 2) {
+      for (let i = 0; i < Math.min(qWords.length - 1, 3); i++) {
+        const bigram = `${qWords[i]} ${qWords[i + 1]}`;
+        if (titleL.includes(bigram)) score += 7;
+        else if (combinedL.includes(bigram)) score += 3.5;
+      }
+    }
   }
 
   if (isTradingQuery && TRADING_CONTEXT_RE.test(combined)) {
@@ -600,6 +725,22 @@ function scoreTextRelevance(
     )
   ) {
     score += 3;
+  }
+
+  // Freshness boost for current-event/price/news queries
+  if (opts?.publishedAt) {
+    const dt = new Date(opts.publishedAt).getTime();
+    if (Number.isFinite(dt)) {
+      const ageDays = Math.max(0, (Date.now() - dt) / 86_400_000);
+      if (ageDays <= 2) score += opts.isCurrentEventQuery ? 8 : 3;
+      else if (ageDays <= 7) score += opts.isCurrentEventQuery ? 5 : 2;
+      else if (ageDays <= 30) score += opts.isCurrentEventQuery ? 2.5 : 1;
+    }
+  }
+
+  // Light tie-breaker boost for high-authority domains (still open-web discovery)
+  if (opts?.domain && HIGH_AUTHORITY_HOST_RE.test(opts.domain)) {
+    score += 2.5;
   }
 
   return Math.max(0, score);
@@ -667,13 +808,52 @@ interface DiscoveredCandidate {
   publishedAt?: string;
   score: number;
   scrapable: boolean;
+  engine?: string;
+}
+
+function decodeBase64UrlSafe(input: string): string {
+  try {
+    const b64 = input.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    if (typeof atob === 'function') {
+      const bin = atob(padded);
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    }
+    const gBuf = (globalThis as any).Buffer;
+    if (gBuf && typeof gBuf.from === 'function') {
+      return gBuf.from(padded, 'base64').toString('utf8');
+    }
+  } catch {
+    // ignore invalid base64
+  }
+  return '';
 }
 
 function unwrapSearchResultUrl(rawLink: string): string {
-  const cleaned = decodeHtmlEntities(rawLink).trim();
+  let cleaned = decodeHtmlEntities(rawLink).trim();
   if (!cleaned) return '';
+  if (cleaned.startsWith('//')) cleaned = `https:${cleaned}`;
   try {
     const parsed = new URL(cleaned);
+    // Unwrap DuckDuckGo redirector (//duckduckgo.com/l/?uddg=https://...)
+    if (parsed.hostname.endsWith('duckduckgo.com') && parsed.searchParams.has('uddg')) {
+      const target = parsed.searchParams.get('uddg') || '';
+      if (target.startsWith('https://')) return target;
+      return '';
+    }
+    // Unwrap Bing Web ck/a base64url redirector (?u=a1<base64url>)
+    if (
+      (parsed.hostname === 'www.bing.com' || parsed.hostname === 'bing.com') &&
+      parsed.pathname.startsWith('/ck/')
+    ) {
+      const uParam = parsed.searchParams.get('u') || '';
+      if (uParam.startsWith('a1')) {
+        const decoded = decodeBase64UrlSafe(uParam.slice(2));
+        if (decoded.startsWith('https://')) return decoded;
+      }
+      return '';
+    }
     // Unwrap Bing search/news redirector to get the real discovered publisher URL
     if (
       (parsed.hostname === 'www.bing.com' || parsed.hostname === 'bing.com') &&
@@ -798,16 +978,168 @@ async function searchGoogleNewsRss(
   return { headlines, publishers, searchUrl };
 }
 
+async function searchDuckDuckGoLite(
+  query: string,
+  timeoutMs: number
+): Promise<DiscoveredCandidate[]> {
+  if (!query) return [];
+  const url = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query.slice(0, 120))}`;
+  const res = await safeFetchExternalText(url, timeoutMs);
+  if (!res || !res.text) return [];
+  if (isBotOrChallengePage(res.text)) return [];
+
+  const out: DiscoveredCandidate[] = [];
+  const linkRe =
+    /<a\b[^>]*href=["']([^"']+)["'][^>]*class=["'][^"']*result-link[^"']*["'][^>]*>([\s\S]*?)<\/a>|<a\b[^>]*class=["'][^"']*result-link[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const snippetRe = /<td\b[^>]*class=["'][^"']*result-snippet[^"']*["'][^>]*>([\s\S]*?)<\/td>/gi;
+
+  const links = Array.from(res.text.matchAll(linkRe));
+  const snippets = Array.from(res.text.matchAll(snippetRe)).map((m) =>
+    sanitizeUntrustedText(m[1] || '', 650)
+  );
+
+  for (let i = 0; i < links.length && out.length < 8; i++) {
+    const rawHref = links[i][1] || links[i][3] || '';
+    const rawTitle = links[i][2] || links[i][4] || '';
+    const targetUrl = unwrapSearchResultUrl(rawHref);
+    const title = sanitizeUntrustedText(rawTitle, 180);
+    if (!title || !targetUrl || !isScrapableArticleUrl(targetUrl)) continue;
+    const domain = extractDomain(targetUrl);
+    out.push({
+      title,
+      url: targetUrl,
+      domain,
+      sourceName: domain,
+      snippet: snippets[i] || title,
+      score: 0,
+      scrapable: true,
+      engine: 'DuckDuckGo',
+    });
+  }
+  return out;
+}
+
+async function searchDuckDuckGoHtml(
+  query: string,
+  locale: 'en' | 'id',
+  timeoutMs: number
+): Promise<DiscoveredCandidate[]> {
+  if (!query) return [];
+  const kl = locale === 'id' ? '&kl=id-id' : '&kl=us-en';
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query.slice(0, 120))}${kl}`;
+  const res = await safeFetchExternalText(url, timeoutMs, {
+    'Accept-Language': locale === 'id' ? 'id-ID,id;q=0.9,en;q=0.7' : 'en-US,en;q=0.9,id;q=0.7',
+  });
+  if (!res || !res.text || !res.text.includes('result__a')) return [];
+  if (isBotOrChallengePage(res.text)) return [];
+
+  const out: DiscoveredCandidate[] = [];
+  const blockRe = /<div\b[^>]*class=["'][^"']*results_links[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*<\/div>/gi;
+  const blocks = Array.from(res.text.matchAll(blockRe)).slice(0, 10);
+
+  if (blocks.length > 0) {
+    for (const b of blocks) {
+      const html = b[1];
+      const anchor =
+        html.match(/<a\b[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i) ||
+        html.match(/<a\b[^>]*href=["']([^"']+)["'][^>]*class=["'][^"']*result__a[^"']*["'][^>]*>([\s\S]*?)<\/a>/i);
+      if (!anchor) continue;
+      const targetUrl = unwrapSearchResultUrl(anchor[1]);
+      const title = sanitizeUntrustedText(anchor[2], 180);
+      if (!title || !targetUrl || !isScrapableArticleUrl(targetUrl)) continue;
+      const snipMatch = html.match(/class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/i);
+      const snippet = sanitizeUntrustedText(snipMatch ? snipMatch[1] : '', 650);
+      const domain = extractDomain(targetUrl);
+      out.push({
+        title,
+        url: targetUrl,
+        domain,
+        sourceName: domain,
+        snippet: snippet || title,
+        score: 0,
+        scrapable: true,
+        engine: 'DuckDuckGo',
+      });
+    }
+  } else {
+    const aRe = /class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    const sRe = /class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/gi;
+    const anchors = Array.from(res.text.matchAll(aRe));
+    const snippets = Array.from(res.text.matchAll(sRe)).map((m) => sanitizeUntrustedText(m[1] || '', 650));
+    for (let i = 0; i < anchors.length && out.length < 8; i++) {
+      const targetUrl = unwrapSearchResultUrl(anchors[i][1]);
+      const title = sanitizeUntrustedText(anchors[i][2], 180);
+      if (!title || !targetUrl || !isScrapableArticleUrl(targetUrl)) continue;
+      const domain = extractDomain(targetUrl);
+      out.push({
+        title,
+        url: targetUrl,
+        domain,
+        sourceName: domain,
+        snippet: snippets[i] || title,
+        score: 0,
+        scrapable: true,
+        engine: 'DuckDuckGo',
+      });
+    }
+  }
+  return out;
+}
+
+async function searchYahooFinance(
+  query: string,
+  timeoutMs: number
+): Promise<DiscoveredCandidate[]> {
+  if (!query) return [];
+  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query.slice(0, 80))}&newsCount=6&quotesCount=3`;
+  const res = await safeFetchExternalText(url, timeoutMs);
+  if (!res || !res.text) return [];
+  try {
+    const parsed = JSON.parse(res.text);
+    const news: any[] = Array.isArray(parsed?.news) ? parsed.news : [];
+    const out: DiscoveredCandidate[] = [];
+    for (const item of news) {
+      const title = sanitizeUntrustedText(String(item?.title || ''), 180);
+      const link = String(item?.link || '').trim();
+      if (!title || !link || !link.startsWith('https://') || !isScrapableArticleUrl(link)) continue;
+      const pub = sanitizeUntrustedText(String(item?.publisher || extractDomain(link)), 60);
+      const pubAt =
+        typeof item?.providerPublishTime === 'number'
+          ? new Date(item.providerPublishTime * 1000).toISOString().slice(0, 10)
+          : undefined;
+      out.push({
+        title,
+        url: link,
+        domain: extractDomain(link),
+        sourceName: pub || 'Yahoo Finance',
+        snippet: title,
+        publishedAt: pubAt,
+        score: 0,
+        scrapable: true,
+        engine: 'Yahoo Finance',
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function scrapeDiscoveredPage(
   candidate: DiscoveredCandidate,
-  timeoutMs: number
+  timeoutMs: number,
+  keywords: string[] = []
 ): Promise<LiveStrategySource> {
+  const label =
+    candidate.engine && !candidate.sourceName.toLowerCase().includes(candidate.engine.toLowerCase().split(' ')[0])
+      ? `${candidate.sourceName} (${candidate.engine})`
+      : candidate.sourceName;
   const res = await safeFetchExternalText(candidate.url, timeoutMs);
   if (res && res.text.length >= 250) {
-    const extracted = extractReadableTextFromHtml(res.text);
+    const extracted = extractReadableTextFromHtml(res.text, keywords);
     if (extracted.excerpt && extracted.excerpt.length >= 90) {
       return {
-        source: candidate.sourceName,
+        source: label,
         domain: extractDomain(res.finalUrl),
         title: extracted.title || candidate.title,
         url: res.finalUrl,
@@ -820,7 +1152,7 @@ async function scrapeDiscoveredPage(
 
   // Fallback to live search snippet if the discovered page blocked automated reading
   return {
-    source: candidate.sourceName,
+    source: label,
     domain: candidate.domain,
     title: candidate.title,
     url: candidate.url,
@@ -856,7 +1188,9 @@ function buildPromptBlock(
 }
 
 /**
- * Runs a fresh, uncached open-web search & live webpage reading sweep for any prompt.
+ * Runs a fresh, uncached multi-engine open-web search & live webpage reading sweep for any prompt.
+ * Combines DuckDuckGo Lite, DuckDuckGo HTML, Google News RSS, Bing News RSS, Bing Web (anti-poison gated),
+ * Wikipedia API (EN/ID), DuckDuckGo Instant Answer, and Yahoo Finance (for market queries).
  */
 export async function fetchLiveStrategyReferences(
   userMessage: string,
@@ -868,35 +1202,88 @@ export async function fetchLiveStrategyReferences(
 
   onProgress?.({
     phase: 'discovering',
-    message: `Menelusuri web untuk "${plan.primaryQuery}"...`,
-    detail: 'Mencari berbagai situs terbaru lintas sumber secara live',
+    message: `Membuka pencarian web untuk "${plan.naturalQuery.slice(0, 60)}"...`,
+    detail: 'DuckDuckGo, Google News, Bing & Wikipedia secara paralel',
   });
 
-  // Phase 1: Parallel open-web discovery via live search feeds (no hardcoded content sites)
-  const [suggestedTerms, bingEnResults, bingIdResults, gnewsEnResults, gnewsIdResults] = await Promise.all([
+  const ddgQueryEn = plan.enSearchQueries[0] || plan.primaryQuery;
+  const ddgQueryId = plan.idSearchQueries[0] || plan.naturalQuery;
+  const yahooQuery = plan.symbolTerm || (plan.isTradingQuery ? plan.primaryQuery : '');
+  const wikiQuery = plan.naturalQuery
+    .replace(/\b(sekarang|terbaru|hari\s+ini|latest|today|now|2025|2026|2027|trading)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || plan.primaryQuery;
+
+  // Query DuckDuckGo Lite first, falling back to DuckDuckGo HTML only if Lite yields < 3 results
+  // (avoids hitting DuckDuckGo burst rate limits when running many parallel searches).
+  const fetchDdgAdaptive = async (): Promise<DiscoveredCandidate[]> => {
+    const lite = await searchDuckDuckGoLite(ddgQueryEn, 3800);
+    if (lite.length >= 3) return lite;
+    const htmlLocale: 'en' | 'id' = plan.isTradingQuery ? 'en' : 'id';
+    const html = await searchDuckDuckGoHtml(htmlLocale === 'id' ? ddgQueryId : ddgQueryEn, htmlLocale, 3800);
+    return [...lite, ...html];
+  };
+
+  // Phase 1: Multi-engine live open-web discovery
+  const [
+    suggestedTerms,
+    ddgRes,
+    bingEnResults,
+    bingIdResults,
+    gnewsEnResults,
+    gnewsIdResults,
+    wikiEnRes,
+    wikiIdRes,
+    ddgInstantRes,
+    yahooRes,
+  ] = await Promise.all([
     expandQueryViaSuggest(plan.primaryQuery, 1800),
-    Promise.all(plan.enSearchQueries.map((q) => searchBingNewsRss(q, 'en', 2800))),
-    Promise.all(plan.idSearchQueries.map((q) => searchBingNewsRss(q, 'id', 2800))),
-    searchGoogleNewsRss(plan.enSearchQueries[0] || plan.primaryQuery, 'en', 2800),
-    searchGoogleNewsRss(plan.idSearchQueries[0] || plan.primaryQuery, 'id', 2800),
+    fetchDdgAdaptive(),
+    Promise.all(plan.enSearchQueries.slice(0, 2).map((q) => searchBingNewsRss(q, 'en', 3000))),
+    Promise.all(plan.idSearchQueries.slice(0, 2).map((q) => searchBingNewsRss(q, 'id', 3000))),
+    searchGoogleNewsRss(ddgQueryEn, 'en', 3200),
+    searchGoogleNewsRss(ddgQueryId, 'id', 3200),
+    searchWikipediaApi(wikiQuery, 'en', 2800),
+    searchWikipediaApi(wikiQuery, 'id', 2800),
+    searchDuckDuckGoInstant(wikiQuery, 2500),
+    yahooQuery ? searchYahooFinance(yahooQuery, 2800) : Promise.resolve([] as DiscoveredCandidate[]),
   ]);
 
-  const mergedKeywords = Array.from(new Set([...plan.keywords, ...suggestedTerms])).slice(0, 12);
+  const mergedKeywords = Array.from(new Set([...plan.keywords, ...suggestedTerms])).slice(0, 14);
+  const coreKwCount = plan.keywords.length;
+  const minMatchGeneral = coreKwCount >= 3 ? 2 : 1;
 
-  // Deduplicate & score all direct scrapable web URLs discovered from search results
+  // Deduplicate & score all direct scrapable web URLs discovered from search engines
   const seenUrls = new Set<string>();
   const scrapableCandidates: DiscoveredCandidate[] = [];
+  const enginesHit = new Set<string>();
 
-  for (const list of [...bingEnResults, ...bingIdResults]) {
+  const registerCandidates = (list: DiscoveredCandidate[], minMatchOverride?: number, defaultEngine?: string) => {
     for (const cand of list) {
       const normUrl = cand.url.split('#')[0];
       if (seenUrls.has(normUrl)) continue;
       seenUrls.add(normUrl);
-      const score = scoreTextRelevance(cand.title, cand.snippet, mergedKeywords, plan.isTradingQuery);
+      const score = scoreTextRelevance(cand.title, cand.snippet, mergedKeywords, plan.isTradingQuery, {
+        domain: cand.domain,
+        publishedAt: cand.publishedAt,
+        rawQuery: plan.naturalQuery,
+        isCurrentEventQuery: plan.isCurrentEventQuery,
+        minMatchedKeywords: minMatchOverride,
+      });
       if (score <= 0) continue;
-      scrapableCandidates.push({ ...cand, score });
+      const engine = cand.engine || defaultEngine;
+      if (engine) enginesHit.add(engine);
+      scrapableCandidates.push({ ...cand, engine, score });
     }
-  }
+  };
+
+  registerCandidates(ddgRes, minMatchGeneral, 'DuckDuckGo');
+  registerCandidates(yahooRes, 1, 'Yahoo Finance');
+  registerCandidates(wikiIdRes, minMatchGeneral, 'Wikipedia');
+  registerCandidates(wikiEnRes, minMatchGeneral, 'Wikipedia');
+  registerCandidates(ddgInstantRes, minMatchGeneral, 'DuckDuckGo');
+  for (const list of bingEnResults) registerCandidates(list, minMatchGeneral, 'Bing News');
+  for (const list of bingIdResults) registerCandidates(list, minMatchGeneral, 'Bing News');
 
   scrapableCandidates.sort((a, b) => b.score - a.score);
 
@@ -923,7 +1310,7 @@ export async function fetchLiveStrategyReferences(
     const previewDomains = Array.from(new Set(toScrape.map((c) => c.domain)));
     onProgress?.({
       phase: 'scraping',
-      message: `Menemukan ${scrapableCandidates.length} halaman web, membaca ${toScrape.length} situs secara langsung`,
+      message: `Menemukan ${scrapableCandidates.length} hasil (${Array.from(enginesHit).slice(0, 4).join(', ')}), membaca ${toScrape.length} situs`,
       detail: previewDomains.slice(0, 5).join(', '),
     });
   }
@@ -931,13 +1318,13 @@ export async function fetchLiveStrategyReferences(
   // Phase 2: Concurrently read full HTML content from the newly discovered websites
   const scrapedResults =
     toScrape.length > 0
-      ? await Promise.all(toScrape.map((cand) => scrapeDiscoveredPage(cand, 2800)))
+      ? await Promise.all(toScrape.map((cand) => scrapeDiscoveredPage(cand, 3200, mergedKeywords)))
       : [];
 
   // Prioritize full scraped pages first, then rich search snippets
   scrapedResults.sort((a, b) => Number(b.scrapedFullPage) - Number(a.scrapedFullPage));
 
-  // Add a compact multi-publisher search digest from Google News RSS as supplementary coverage
+  // Supplementary coverage from Google News RSS (always real-time & fresh)
   const gnewsHeadlines = [...gnewsEnResults.headlines, ...gnewsIdResults.headlines];
   const seenTitles = new Set<string>();
   const filteredHeadlines: DiscoveredCandidate[] = [];
@@ -945,11 +1332,17 @@ export async function fetchLiveStrategyReferences(
     const key = h.title.toLowerCase();
     if (seenTitles.has(key)) continue;
     seenTitles.add(key);
-    const sc = scoreTextRelevance(h.title, h.snippet, mergedKeywords, plan.isTradingQuery);
+    const sc = scoreTextRelevance(h.title, h.snippet, mergedKeywords, plan.isTradingQuery, {
+      domain: h.domain,
+      publishedAt: h.publishedAt,
+      rawQuery: plan.naturalQuery,
+      isCurrentEventQuery: plan.isCurrentEventQuery,
+    });
     if (sc <= 0 && scrapedResults.length >= 3) continue;
-    filteredHeadlines.push({ ...h, score: sc });
+    filteredHeadlines.push({ ...h, engine: 'Google News', score: sc });
   }
   filteredHeadlines.sort((a, b) => b.score - a.score);
+  if (filteredHeadlines.length > 0) enginesHit.add('Google News');
 
   const sources: LiveStrategySource[] = [];
   const finalSeenUrls = new Set<string>();
@@ -966,15 +1359,15 @@ export async function fetchLiveStrategyReferences(
     if (sources.length >= 6) break;
   }
 
-  // If fewer direct pages scraped, include individual top discovered headlines; otherwise add 1 concise digest
-  if (sources.length < 3 && filteredHeadlines.length > 0) {
+  // Include Google News headlines directly when we have room or current-event query needs fresh context
+  if ((sources.length < 4 || plan.isCurrentEventQuery) && filteredHeadlines.length > 0) {
     for (const h of filteredHeadlines) {
-      if (sources.length >= 6) break;
+      if (sources.length >= 7) break;
       const dCount = domainCounts.get(h.domain) || 0;
       if (dCount >= 1) continue;
       domainCounts.set(h.domain, dCount + 1);
       sources.push({
-        source: h.sourceName,
+        source: `${h.sourceName} (Google News)`,
         domain: h.domain,
         title: h.title,
         url: h.url,
@@ -993,11 +1386,11 @@ export async function fetchLiveStrategyReferences(
       .join(' • ');
     if (digestLines) {
       sources.push({
-        source: pubNames.length > 0 ? `Lintas Sumber (${pubNames.join(', ')})` : 'Hasil Pencarian Web',
+        source: pubNames.length > 0 ? `Google News (${pubNames.join(', ')})` : 'Google News',
         domain: 'news.google.com',
-        title: `Indeks Pencarian Web Terbaru: ${plan.primaryQuery}`,
-        url: gnewsEnResults.searchUrl || gnewsIdResults.searchUrl,
-        excerpt: digestLines.slice(0, 1200),
+        title: `Indeks Berita Terbaru: ${plan.naturalQuery.slice(0, 80)}`,
+        url: gnewsIdResults.searchUrl || gnewsEnResults.searchUrl,
+        excerpt: digestLines.slice(0, 1400),
         scrapedFullPage: false,
       });
     }
@@ -1010,22 +1403,22 @@ export async function fetchLiveStrategyReferences(
     phase: 'done',
     message:
       sources.length > 0
-        ? `Riset web selesai: ${sources.length} sumber dari ${uniqueDomains.length} domain`
+        ? `Riset web selesai: ${sources.length} sumber dari ${uniqueDomains.length} domain (${Array.from(enginesHit).slice(0, 4).join(', ')})`
         : 'Tidak ditemukan referensi web baru yang cocok',
     detail:
       sources.length > 0
-        ? `${uniqueDomains.join(', ')} • ${elapsedMs} ms`
+        ? `${uniqueDomains.slice(0, 5).join(', ')} • ${elapsedMs} ms`
         : `Lanjut dengan data live (${elapsedMs} ms)`,
   });
 
   return {
-    query: plan.primaryQuery,
+    query: plan.naturalQuery,
     keywords: mergedKeywords,
     sources,
     domains: uniqueDomains,
     elapsedMs,
     fromCache: false,
-    promptBlock: buildPromptBlock(plan.primaryQuery, sources, uniqueDomains, elapsedMs),
+    promptBlock: buildPromptBlock(plan.naturalQuery, sources, uniqueDomains, elapsedMs),
   };
 }
 
@@ -1039,7 +1432,7 @@ async function searchWikipediaApi(
   if (!query) return [];
   const host = locale === 'id' ? 'id.wikipedia.org' : 'en.wikipedia.org';
   const apiUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query.slice(0, 100))}&format=json&srlimit=3&utf8=1`;
-  const res = await safeFetchExternalText(apiUrl, timeoutMs);
+  const res = await safeFetchExternalText(apiUrl, timeoutMs, WIKI_API_HEADERS);
   if (!res) return [];
   try {
     const parsed = JSON.parse(res.text);
@@ -1209,84 +1602,147 @@ export interface OpenWebSearchResult {
 }
 
 /**
- * Multi-engine open-web search combining Bing News RSS, Google News RSS,
- * Wikipedia Search API, and DuckDuckGo Instant Answer API.
+ * Multi-engine open-web search combining DuckDuckGo Lite, DuckDuckGo HTML,
+ * Bing Web (anti-poison gated), Bing News RSS, Google News RSS,
+ * Wikipedia Search API, DuckDuckGo Instant Answer API, and Yahoo Finance (market queries).
+ * Also opens and reads top scrapable result pages for accurate, grounded context.
  */
 export async function searchOpenWeb(
   query: string,
-  opts: { locale?: 'en' | 'id' | 'both'; maxResults?: number; timeoutMs?: number } = {}
+  opts: { locale?: 'en' | 'id' | 'both'; maxResults?: number; timeoutMs?: number; scrapeTop?: boolean } = {}
 ): Promise<OpenWebSearchResult> {
   const startedAt = Date.now();
-  const cleanQuery = String(query || '').trim().slice(0, 140);
+  const cleanQuery = buildNaturalSearchQuery(query) || String(query || '').trim().slice(0, 140);
   if (!cleanQuery) {
     return { query: '', results: [], domains: [], elapsedMs: 0 };
   }
   const locale = opts.locale || 'both';
   const maxResults = Math.max(1, Math.min(opts.maxResults || 6, 10));
-  const perSourceMs = Math.min(Math.max(opts.timeoutMs || 3200, 1500), 6000);
+  const perSourceMs = Math.min(Math.max(opts.timeoutMs || 3600, 1500), 6500);
+  const isTrading = TRADING_CONTEXT_RE.test(cleanQuery);
+  const isCurrentEvent = /\b(sekarang|terbaru|hari\s+ini|2025|2026|2027|berita|news|update|live|current|latest|today|now|harga|price|kurs)\b/i.test(
+    cleanQuery
+  );
 
-  const tasks: Array<Promise<DiscoveredCandidate[]>> = [
-    searchDuckDuckGoInstant(cleanQuery, perSourceMs),
-  ];
-  if (locale === 'en' || locale === 'both') {
-    tasks.push(
-      searchBingNewsRss(cleanQuery, 'en', perSourceMs),
-      searchGoogleNewsRss(cleanQuery, 'en', perSourceMs).then((r) => r.headlines),
-      searchWikipediaApi(cleanQuery, 'en', perSourceMs)
-    );
-  }
-  if (locale === 'id' || locale === 'both') {
-    tasks.push(
-      searchBingNewsRss(cleanQuery, 'id', perSourceMs),
-      searchGoogleNewsRss(cleanQuery, 'id', perSourceMs).then((r) => r.headlines),
-      searchWikipediaApi(cleanQuery, 'id', perSourceMs)
-    );
-  }
-
-  const batches = await Promise.all(tasks);
   const rawKeywords = cleanQuery
     .toLowerCase()
     .replace(/[^a-z0-9\s]+/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 2 && !STOP_WORDS.has(w))
-    .slice(0, 10);
-  const isTrading = TRADING_CONTEXT_RE.test(cleanQuery);
+    .slice(0, 12);
+  const minKwOpen = rawKeywords.length >= 3 ? 2 : 1;
+
+  const fetchDdgOpenAdaptive = async (): Promise<DiscoveredCandidate[]> => {
+    const lite = await searchDuckDuckGoLite(cleanQuery, perSourceMs);
+    if (lite.length >= 3) return lite;
+    const htmlLoc: 'en' | 'id' = locale === 'id' ? 'id' : 'en';
+    const html = await searchDuckDuckGoHtml(cleanQuery, htmlLoc, perSourceMs);
+    return [...lite, ...html];
+  };
+
+  const tasks: Array<{ engine: string; minMatch?: number; promise: Promise<DiscoveredCandidate[]> }> = [
+    { engine: 'DuckDuckGo', minMatch: minKwOpen, promise: fetchDdgOpenAdaptive() },
+    { engine: 'DuckDuckGo', minMatch: minKwOpen, promise: searchDuckDuckGoInstant(cleanQuery, perSourceMs) },
+  ];
+  if (isTrading) {
+    tasks.push({ engine: 'Yahoo Finance', minMatch: 1, promise: searchYahooFinance(cleanQuery, perSourceMs) });
+  }
+  if (locale === 'en' || locale === 'both') {
+    tasks.push(
+      { engine: 'Bing News', minMatch: minKwOpen, promise: searchBingNewsRss(cleanQuery, 'en', perSourceMs) },
+      { engine: 'Google News', minMatch: minKwOpen, promise: searchGoogleNewsRss(cleanQuery, 'en', perSourceMs).then((r) => r.headlines) },
+      { engine: 'Wikipedia', minMatch: minKwOpen, promise: searchWikipediaApi(cleanQuery, 'en', perSourceMs) }
+    );
+  }
+  if (locale === 'id' || locale === 'both') {
+    tasks.push(
+      { engine: 'Bing News', minMatch: minKwOpen, promise: searchBingNewsRss(cleanQuery, 'id', perSourceMs) },
+      { engine: 'Google News', minMatch: minKwOpen, promise: searchGoogleNewsRss(cleanQuery, 'id', perSourceMs).then((r) => r.headlines) },
+      { engine: 'Wikipedia', minMatch: minKwOpen, promise: searchWikipediaApi(cleanQuery, 'id', perSourceMs) }
+    );
+  }
+
+  const settled = await Promise.all(
+    tasks.map(async (t) => ({
+      engine: t.engine,
+      minMatch: t.minMatch,
+      list: await t.promise.catch(() => [] as DiscoveredCandidate[]),
+    }))
+  );
 
   const seenUrls = new Set<string>();
   const seenTitles = new Set<string>();
   const candidates: DiscoveredCandidate[] = [];
 
-  for (const list of batches) {
-    for (const c of list) {
+  for (const batch of settled) {
+    for (const c of batch.list) {
       if (!c.url || !c.url.startsWith('https://')) continue;
       const normUrl = c.url.split('#')[0];
       const normTitle = c.title.toLowerCase().trim();
       if (seenUrls.has(normUrl) || (normTitle && seenTitles.has(normTitle))) continue;
       seenUrls.add(normUrl);
       if (normTitle) seenTitles.add(normTitle);
-      const score = scoreTextRelevance(c.title, c.snippet, rawKeywords, isTrading) + (c.scrapable ? 2 : 0);
-      candidates.push({ ...c, score });
+      const score =
+        scoreTextRelevance(c.title, c.snippet, rawKeywords, isTrading, {
+          domain: c.domain,
+          publishedAt: c.publishedAt,
+          rawQuery: cleanQuery,
+          isCurrentEventQuery: isCurrentEvent,
+          minMatchedKeywords: batch.minMatch,
+        }) + (c.scrapable ? 2.5 : 0);
+      if (score <= 0) continue;
+      candidates.push({ ...c, engine: c.engine || batch.engine, score });
     }
   }
 
   candidates.sort((a, b) => b.score - a.score);
 
-  const results: LiveStrategySource[] = [];
+  const picked: DiscoveredCandidate[] = [];
   const domainCounts = new Map<string, number>();
   for (const c of candidates) {
-    if (results.length >= maxResults) break;
+    if (picked.length >= maxResults) break;
     const dCount = domainCounts.get(c.domain) || 0;
     if (dCount >= 2) continue;
     domainCounts.set(c.domain, dCount + 1);
-    results.push({
-      source: c.sourceName,
-      domain: c.domain,
-      title: c.title,
-      url: c.url,
-      excerpt: c.snippet || c.title,
-      publishedAt: c.publishedAt,
-      scrapedFullPage: false,
-    });
+    picked.push(c);
+  }
+
+  const shouldScrapeTop = opts.scrapeTop !== false;
+  const results: LiveStrategySource[] = [];
+  if (shouldScrapeTop && picked.length > 0) {
+    const scrapeCount = Math.min(3, picked.filter((p) => p.scrapable && isScrapableArticleUrl(p.url)).length);
+    let scrapedUsed = 0;
+    const resolved = await Promise.all(
+      picked.map(async (c) => {
+        if (scrapedUsed < scrapeCount && c.scrapable && isScrapableArticleUrl(c.url)) {
+          scrapedUsed++;
+          return scrapeDiscoveredPage(c, 2800, rawKeywords);
+        }
+        return {
+          source: c.engine ? `${c.sourceName} (${c.engine})` : c.sourceName,
+          domain: c.domain,
+          title: c.title,
+          url: c.url,
+          excerpt: c.snippet || c.title,
+          publishedAt: c.publishedAt,
+          scrapedFullPage: false,
+        };
+      })
+    );
+    resolved.sort((a, b) => Number(b.scrapedFullPage) - Number(a.scrapedFullPage));
+    results.push(...resolved);
+  } else {
+    for (const c of picked) {
+      results.push({
+        source: c.engine ? `${c.sourceName} (${c.engine})` : c.sourceName,
+        domain: c.domain,
+        title: c.title,
+        url: c.url,
+        excerpt: c.snippet || c.title,
+        publishedAt: c.publishedAt,
+        scrapedFullPage: false,
+      });
+    }
   }
 
   return {
@@ -1340,7 +1796,7 @@ export async function runDeepResearch(
   });
 
   const searchBatches = await Promise.all(
-    activeAngles.map((q) => searchOpenWeb(q, { locale: 'both', maxResults: 6, timeoutMs: 3200 }))
+    activeAngles.map((q) => searchOpenWeb(q, { locale: 'both', maxResults: 6, timeoutMs: 3600, scrapeTop: false }))
   );
 
   const seenUrls = new Set<string>();
