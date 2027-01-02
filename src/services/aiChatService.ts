@@ -59,7 +59,6 @@ import {
   stripAiChartDrawBlocks,
   type RawAiChartDrawingCommand,
 } from '../utils/aiChartDrawingEngine';
-import { buildStrategyVisualReference } from '../utils/aiStrategyVisualSpecs';
 import type { PenStroke } from '../components/MasterFxChart';
 import type { AiTraceCallback } from '../types/aiTrace';
 
@@ -2908,16 +2907,11 @@ ${statsStr}`;
       ? `\n• Diagnosa Kekurangan Gambar Saat Ini: ${drawingQualityDiag}`
       : '';
 
-    const strategyVisualBundle = buildStrategyVisualReference(userMessage, hasExistingDrawings);
-    const strategyVisualSection = strategyVisualBundle.promptSection
-      ? `\n\n${strategyVisualBundle.promptSection}`
-      : '';
-
     const closingReminder = isAppHelpRequest
       ? `INGAT: Jawab panduan "${userMessage}" secara runtut, praktis, dan 100% sesuai nama menu asli MasterFX di bagian Panduan Aplikasi (misal tab Robot, BBMA Oma Ally, Lot, Break Even, Filter News/HMR/Spread, VPS, dll.).`
       : isSignalRequest
-        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}${strategyVisualSection}`
-        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}${strategyVisualSection}`;
+        ? `INGAT: Jawab "${userMessage}" dengan sudut pandang segar untuk ${traderCallName} memakai harga live ${effectiveLivePrice.toFixed(dec)} (${symCode} ${tfLabel}). Tentukan 1 pilihan [${decisiveLean}] atau arah terkuat + Entry, SL, TP.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}`
+        : `INGAT: Jawab langsung pertanyaan "${userMessage}" secara spesifik dan segar (${symCode} ${tfLabel}, harga live ${effectiveLivePrice.toFixed(dec)}). Hindari pembukaan & susunan kalimat yang sama seperti balasan sebelumnya.\n${buildAiChartDrawPromptInstruction(hasExistingDrawings)}`;
 
     const pipInfo = getSymbolPipInfo(dec, currentSymbol.id || currentSymbol.code, currentSymbol.category, effectiveLivePrice);
     const pipUnit = pipInfo.pipLabel === 'pts' ? 'Pt' : 'Pip';
@@ -2932,7 +2926,7 @@ ${statsStr}`;
 
 IDENTITAS & ATURAN WAJIB:
 Anda adalah MENTOR TRADING MASTERFX senior Indonesia yang serba bisa & kreatif (BUKAN bot kaku). Gunakan panggilan "${traderCallName}" secara natural (tidak harus selalu di kata pertama setiap jawaban). Jawab dalam BAHASA INDONESIA mengalir & nyaman dibaca maupun untuk suara TTS.
-- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/sketsa/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram), LANGSUNG gambar di kanvas chart menggunakan alat resmi ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve") dan/atau "ai_sandbox". Jika pengguna meminta membuat kode (HTML, SVG, CSS, JS, TS, Python, Pine Script, MQL4/MQL5, dll.), LANGSUNG tulis kodenya secara lengkap & rapi. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"!
+- KEPATUHAN PERINTAH WAJIB (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/sketsa/pemandangan di chart (mis. rumah joglo, gunung, pemandangan, hewan, logo, diagram), LANGSUNG gambar di kanvas chart menggunakan alat resmi dari menu Alat Gambar ("brush", "path", "polyline", "rectangle", "triangle", "circle", "ellipse", "arc", "curve", "double_curve", "trendline", "arrow", "text") agar setiap objek bisa dipilih, digeser, dan diedit ulang! Jika pengguna meminta membuat kode (HTML, SVG, CSS, JS, TS, Python, Pine Script, MQL4/MQL5, dll.), LANGSUNG tulis kodenya secara lengkap & rapi. DILARANG menolak dengan alasan "saya khusus mentor trading" atau "tidak bisa menggambar visual"!
 - Gunakan DATA REAL-TIME TERMINAL di bawah ini sebagai fakta akurat, pilih hanya data yang relevan dengan pertanyaan (jangan membeberkan semua angka bila tidak ditanyakan).
 ${intentRule}
 ${antiRepetitionRule}
@@ -3036,34 +3030,25 @@ KOORDINAT KANVAS CHART YANG TERLIHAT SAAT INI (WAJIB pakai angka di dalam rentan
 - Rentang sumbu Y ("price"): bawah = ${pBottom}, tengah = ${pMid}, atas = ${pTop} (1 langkah proporsi ≈ ${pStep}).
 - Urutkan elemen "shapes" dari LAPISAN BELAKANG ke DEPAN (langit/gunung/awan/matahari → tanah/rumput → bangunan/dinding/tiang → atap/detail/pintu/jendela → pohon/semak/jalan/bunga → teks judul opsional).
 
-ALAT GAMBAR BEBAS & KREATIF YANG TERSEDIA:
-1. "tool": "ai_sandbox" (DIREKOMENDASIKAN untuk ilustrasi kaya warna & berlapis — boleh 1 objek berisi hingga 80 shapes!):
-   Jenis shape:
-   - "polygon": {"kind":"polygon","fillColor":"#64748b","fillOpacity":0.8,"color":"#334155","showBorder":true,"width":1.2,"smooth":false,"pts":[{"bar":...,"price":...},...]} (tutup otomatis; pakai "smooth":true untuk bukit/awan/daun!)
-   - "polyline": {"kind":"polyline","color":"#5c3a21","width":2,"smooth":true,"pts":[{"bar":...,"price":...},...]} (garis kontur/atap melengkung/jalan/sungai)
-   - "rect": {"kind":"rect","extendRight":false,"fillColor":"#d6c29f","fillOpacity":0.92,"color":"#6b4423","showBorder":true,"width":1.4,"bar1":...,"price1":...,"bar2":...,"price2":...} (WAJIB "extendRight":false agar tidak memanjang ke kanan!)
-   - "circle": {"kind":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 = titik pusat, jarak ke bar2/price2 = jari-jari)
-   - "ellipse": {"kind":"ellipse","fillColor":"#16a34a","fillOpacity":0.88,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 s.d. bar2/price2 = kotak pembatas)
-   - "line": {"kind":"line","color":"#5c3a21","width":2,"bar1":...,"price1":...,"bar2":...,"price2":...}
-   - "text": {"kind":"text","label":"...","textColor":"#78350f","fontSize":11,"bar":...,"price":...} (teks polos tanpa bingkai belakang)
-2. Alat kuas & geometri resmi aplikasi (juga boleh dipakai berdampingan atau berdiri sendiri):
-   - "brush" (goresan kuas bebas halus dengan "pts":[...], "color":"#...", "width":2.5), "path", "polyline", "rectangle" (dengan "extendRight":false), "triangle" (3 pts), "circle", "ellipse", "arc" (3 pts), "curve", "double_curve".
+ALAT GAMBAR RESMI DARI MENU ALAT GAMBAR (WAJIB pakai alat resmi agar setiap objek bisa dipilih, digeser, dan diedit ulang oleh pengguna!):
+- "rectangle": {"tool":"rectangle","extendRight":false,"fillColor":"#bae6fd","fillOpacity":0.35,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...}
+- "triangle": {"tool":"triangle","fillColor":"#7c2d12","fillOpacity":0.9,"color":"#451a03","showBorder":true,"width":1.4,"pts":[{"bar":...,"price":...},{"bar":...,"price":...},{"bar":...,"price":...}]}
+- "circle": {"tool":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...} (bar1/price1 = pusat, bar2/price2 = tepi/radius)
+- "ellipse": {"tool":"ellipse","fillColor":"#16a34a","fillOpacity":0.88,"showBorder":false,"bar1":...,"price1":...,"bar2":...,"price2":...}
+- "polyline" / "path": {"tool":"polyline","color":"#5c3a21","width":2,"pts":[{"bar":...,"price":...},...]} (garis kontur/atap/jalan/sungai)
+- "brush": {"tool":"brush","color":"#15803d","width":2.5,"pts":[{"bar":...,"price":...},...]}
+- "trendline": {"tool":"trendline","color":"#5c3a21","width":2,"extendLeft":false,"extendRight":false,"bar1":...,"price1":...,"bar2":...,"price2":...}
+- "arc" / "curve" / "double_curve": {"tool":"curve","color":"#5c3a21","width":2,"pts":[{"bar":...,"price":...},...]}
+- "text": {"tool":"text","label":"...","textColor":"#78350f","fontSize":10,"bar1":...,"price1":...}
 
 CONTOH STRUKTUR JSON RINGKAS:
 \`\`\`chart-draw
 [
-  {
-    "tool": "ai_sandbox",
-    "label": "Ilustrasi Joglo",
-    "extendRight": false,
-    "shapes": [
-      {"kind":"rect","extendRight":false,"fillColor":"#bae6fd","fillOpacity":0.35,"showBorder":false,"bar1":${bLeft},"price1":${pMid},"bar2":${bRight},"price2":${pTop}},
-      {"kind":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":${Math.round(bLeft + (bRight - bLeft) * 0.2)},"price1":${Number((pBottom + (pTop - pBottom) * 0.82).toFixed(dec))},"bar2":${Math.round(bLeft + (bRight - bLeft) * 0.25)},"price2":${Number((pBottom + (pTop - pBottom) * 0.86).toFixed(dec))}}
-    ]
-  }
+  {"tool":"rectangle","extendRight":false,"fillColor":"#bae6fd","fillOpacity":0.35,"showBorder":false,"bar1":${bLeft},"price1":${pMid},"bar2":${bRight},"price2":${pTop}},
+  {"tool":"circle","fillColor":"#f59e0b","fillOpacity":0.95,"showBorder":false,"bar1":${Math.round(bLeft + (bRight - bLeft) * 0.2)},"price1":${Number((pBottom + (pTop - pBottom) * 0.82).toFixed(dec))},"bar2":${Math.round(bLeft + (bRight - bLeft) * 0.25)},"price2":${Number((pBottom + (pTop - pBottom) * 0.86).toFixed(dec))}}
 ]
 \`\`\`
-Buat komposisi selengkap, seindah, dan semirip mungkin dengan "${userMessage}" memakai banyak shapes warna alami yang harmonis!`;
+Urutkan dari lapisan belakang ke depan (langit/gunung/matahari → tanah → bangunan → atap → detail → pohon → judul opsional). Buat komposisi selengkap dan seindah mungkin memakai alat resmi di atas!`;
     }
 
     // Fast-path 2: General / trading code generation without refusal or bloated market context
@@ -3104,9 +3089,7 @@ ${buildAiChartDrawPromptInstruction(true)}`;
     // and Alat Gambar rules are NEVER truncated out regardless of prompt size.
     const isProviderRich = true;
     const maxTotalChars = isChartDrawOrEdit
-      ? strategyVisualSection
-        ? 23500
-        : 20500
+      ? 22000
       : isProviderRich ? 16500 : 12200;
     const reservedHistory =
       historySection.length > 2800 ? `\n...${historySection.slice(-2795)}` : historySection;

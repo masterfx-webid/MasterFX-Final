@@ -177,6 +177,9 @@ export interface RawAiChartDrawingCommand {
   /** Optional explicit unix timestamps in seconds */
   time1?: number;
   time2?: number;
+  /** Optional relative shift when modifying existing drawings (e.g. +5 bars right, -10 price down) */
+  shiftBars?: number;
+  shiftPrice?: number;
   /** Optional declarative table metadata when tool === 'table' */
   rows?: number;
   cols?: number;
@@ -293,7 +296,7 @@ export function getDrawingToolMeta(
 }
 
 const STRUCTURE_LEVEL_LABEL_REGEX =
-  /\b(bos|choch|mss|hh|hl|lh|ll|eqh|eql|bsl|ssl|liq|liquidity|sweep|high|low|pwh|pwl|pdh|pdl|pmh|pml|ifvg|fvg|ob|order\s*block|supply|demand|ote|active\s*range|range|m1|m3|m5|m15|m30|h1|h4|d1|w1)\b/i;
+  /\b(bos|ibos|choch|ichoch|mss|imss|hh|hl|lh|ll|eqh|eql|bsl|ssl|liq|liquidity|sweep|inducement|reclaim|breaker|mitigation|neckline|swing|break|projection|proyeksi|potensi|high|low|pwh|pwl|pdh|pdl|pmh|pml|idh|idl|ifvg|fvg|ob|order\s*block|supply|demand|ote|active\s*range|range|m1|m3|m5|m15|m30|h1|h4|d1|w1)\b/i;
 
 function buildFullOfficialToolsCatalogText(): string {
   const catOrder = DRAWING_CATEGORIES.filter((c) => c.id !== 'favorites');
@@ -446,43 +449,41 @@ function sanitizeAiTableData(
 }
 
 /**
- * Concise, intent-first prompt instruction empowering the AI to choose ANY tool from
- * the app's drawing menu or build custom declarative diagrams inside `ai_sandbox`.
- * Zero built-in/preset setups exist in the app — only what the AI emits is drawn.
+ * Concise, intent-first prompt instruction empowering the AI to choose ONLY real editable
+ * tools from the app's Alat Gambar menu. Zero built-in/preset setups exist in the app.
  */
 export function buildAiChartDrawPromptInstruction(hasExistingDrawings: boolean = false): string {
   const editHint = hasExistingDrawings
     ? [
-        `- EDIT & RAPIKAN GAMBAR YANG ADA: Lihat daftar "Gambar Aktif di Chart" dan "Diagnosa Kekurangan Gambar Saat Ini". Pertahankan gambar lama yang sudah valid; jika trader meminta mengedit, memperbaiki kekurangan, merapikan, menghapus, mengecilkan/menyembunyikan label, atau mengubah box RR/tabel/fib/zona, WAJIB pakai "action":"modify" atau "action":"delete" dengan "target":"<id|label|position|table|fib_retracement|rectangle|horizontal|selected|last|all>".`,
+        `- EDIT & RAPIKAN GAMBAR YANG ADA: Lihat daftar "Gambar Aktif di Chart" dan "Diagnosa Kekurangan Gambar Saat Ini". Pertahankan gambar lama yang sudah valid; jika trader meminta mengedit, menggeser, mengubah warna/ukuran/gaya, memperbaiki kekurangan, merapikan, menghapus, atau menyembunyikan label, WAJIB pakai "action":"modify" atau "action":"delete" dengan "target":"<id|label|trendline|rectangle|fib_retracement|position|table|arrow|text|polyline|selected|last|all|all_trendline|all_rectangle>".`,
+        `  * Properti edit: "color", "fillColor", "fillOpacity", "showBorder", "style" ("solid"|"dashed"|"dotted"), "width", "extendLeft", "extendRight", "hidden", "locked", "label", "showLabel", "fontSize", "hAlign", "vAlign", "fibReverse", "shiftBars" (geser kiri/kanan), "shiftPrice" (geser atas/bawah), "price1"/"price2"/"bar1"/"bar2", "newTool" (ubah jenis alat).`,
         `  Contoh edit box RR agar hanya tampil box tanpa label: {"action":"modify","target":"position","showLabel":false,"posAlwaysShowStats":false}`,
-        `  Contoh kecilkan label box RR & tampilkan rasio saja: {"action":"modify","target":"position","posAlwaysShowStats":true,"posCompactStats":true,"posFontSize":8,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true}`,
         `  Contoh geser tabel ke ruang kosong: {"action":"modify","target":"table","position":"top-left","fontSize":8.5}`,
         `- KONTINUITAS GAMBAR: JANGAN menghapus atau menggambar ulang seluruh chart jika trader hanya minta koreksi kecil/tambahan. Gunakan "action":"modify" untuk memperbaiki objek yang kurang rapi, dan hanya gunakan "delete"/"clear_all" jika memang diminta trader.`,
       ].join('\n')
     : '';
   return [
-    `ALAT GAMBAR CHART (STANDAR VISUAL INSTITUSIONAL — 100% akurat sesuai strategi yang diperintahkan, BUKAN preset bawaan aplikasi!):`,
+    `ALAT GAMBAR CHART (100% ALAT RESMI MENU ALAT GAMBAR — BUKAN preset bawaan aplikasi & BUKAN ai_sandbox!):`,
     `- Pahami maksud trader & tata letak chart terlebih dahulu. JANGAN menggambar jika trader hanya menyapa, tanya menu/setting, berita, atau tidak butuh visual di chart.`,
     `- Jika trader meminta mapping/gambar/tandai/setup/pola/analisis chart (mis. "market structure", "BOS/CHoCH", "ICT/SMC", "IFVG", "OB", "FVG", "liquidity", "supply & demand", "wyckoff", "elliott wave", "harmonic", "fibo/OTE", "trendline", "channel", "setup buy/sell", dll.), keluarkan TEPAT 1 blok JSON di akhir jawaban: \`\`\`chart-draw [...]\`\`\`.`,
-    `- AKSES PENUH SEMUA ${DRAWING_TOOLS_LIST.length} ALAT GAMBAR RESMI (pilih alat PALING TEPAT sesuai strategi — aplikasi akan membuka menu Alat Gambar & memilih alat tersebut!):\n${buildFullOfficialToolsCatalogText()}`,
-    `- PEMILIHAN ALAT PRESISI SESUAI STRATEGI (WAJIB — DILARANG asal pakai horizontal full-layar!):`,
-    `  * GARIS DARI UJUNG SWING SAMPAI CANDLE BREAK (BOS/CHoCH/MSS/BSL/SSL/Sweep/High/Low historis): WAJIB pakai \`"trendline"\` (atau \`"info_line"\` jika perlu info jarak pips/bar, atau \`ai_sandbox\` \`"level"\` 2-titik dengan \`"bar1"\` = candle ujung swing asal, \`"bar2"\` = candle break, \`"extendLeft":false\`, \`"extendRight":false\`). JANGAN memakai \`horizontal\` full-layar untuk break struktur atau swing High/Low!`,
-    `  * \`horizontal\` HANYA untuk level makro global absolut (mis. angka psikologis bulat atau ATH/ATL). Untuk level yang mulai dari candle tertentu ke kanan, pakai \`horizontal_ray\` (\`"extendLeft":false\`, \`"bar1"\` = candle asal).`,
+    `- AKSES PENUH SEMUA ${DRAWING_TOOLS_LIST.length} ALAT GAMBAR RESMI (pilih alat PALING TEPAT dari menu Alat Gambar — setiap objek akan dipilih lewat menu & bisa digeser/diedit langsung oleh trader!):\n${buildFullOfficialToolsCatalogText()}`,
+    `- PEMILIHAN ALAT PRESISI SESUAI STRATEGI (WAJIB — DILARANG pakai horizontal tak terbatas untuk struktur!):`,
+    `  * MARKET STRUCTURE (BOS/CHoCH/MSS/iBOS/iCHoCH/BSL/SSL/Sweep/EQH/EQL/Swing High-Low/Neckline/Proyeksi Potensi Struktur): WAJIB pakai \`"trendline"\` (atau \`"info_line"\` untuk info jarak pips/bar, atau \`"polyline"\`/\`"path"\` untuk alur swing zig-zag HH→HL→LH→LL & proyeksi struktur) dengan \`"bar1"\`/\`"time1"\` = candle swing asal, \`"bar2"\`/\`"time2"\` = candle break atau titik proyeksi, \`"extendLeft":false\`, \`"extendRight":false\`. DILARANG memakai \`horizontal\` atau \`horizontal_ray\` memanjang tak terbatas untuk Market Structure!`,
+    `  * \`horizontal\` HANYA jika trader secara eksplisit meminta level psikologis/ATH/ATL global penuh layar.`,
     `  * Trend/Saluran/Garpu: gunakan \`trendline\`, \`ray\`, \`extended_line\`, \`trend_angle\`, \`parallel_channel\`, \`regression_trend\`, \`flat_top_bottom\`, \`disjoint_channel\`, \`pitchfork\`, \`schiff_pitchfork\`, \`modified_schiff_pitchfork\`, \`inside_pitchfork\`.`,
     `  * Fib & Gann: gunakan \`fib_retracement\`, \`fib_extension\`, \`fib_channel\`, \`fib_timezone\`, \`fib_speed_fan\`, \`fib_trend_time\`, \`fib_circles\`, \`fib_spiral\`, \`fib_arcs\`, \`fib_wedge\`, \`pitchfan\`, \`gann_box\`, \`gann_square_fixed\`, \`gann_square\`, \`gann_fan\`.`,
     `  * Harmonic/Pola/Elliott/Siklus: gunakan \`xabcd\`, \`cypher\`, \`head_shoulders\`, \`abcd\`, \`triangle_pattern\`, \`three_drives\`, \`elliott_impulse\`, \`elliott_correction\`, \`elliott_triangle\`, \`elliott_double_combo\`, \`elliott_triple_combo\`, \`cyclic_lines\`, \`time_cycles\`, \`sine_line\`.`,
     `  * Proyeksi/Volume/Pengukuran: gunakan \`long_position\`, \`short_position\`, \`forecast\`, \`bars_pattern\`, \`ghost_feed\`, \`projection\`, \`anchored_vwap\`, \`fixed_range_vp\`, \`anchored_vp\`, \`price_range\`, \`date_range\`, \`date_price_range\`.`,
     `  * Geometris/Anotasi: gunakan \`rectangle\`, \`rotated_rectangle\`, \`circle\`, \`ellipse\`, \`triangle\`, \`arc\`, \`curve\`, \`double_curve\`, \`arrow\`, \`arrow_marker\`, \`arrow_up\`, \`arrow_down\`, \`polyline\`, \`path\`, \`brush\`, \`highlighter\`, \`text\`, \`anchored_text\`, \`note\`, \`price_note\`, \`pin\`, \`table\`, \`callout\`, \`comment\`, \`price_label\`, \`signpost\`, \`flag\`.`,
-    `  * \`ai_sandbox\` hanya pelengkap untuk skematik gabungan/ilustrasi bebas yang tidak terwakili 1 alat resmi.`,
-    `- AKSES EDIT ALAT GAMBAR: Anda dapat membuka panel Edit Alat Gambar dan menyetel properti (\`"action":"modify"\` dengan \`"color"\`, \`"fillColor"\`, \`"fillOpacity"\`, \`"style"\`, \`"width"\`, \`"extendLeft"\`, \`"extendRight"\`, \`"showBorder"\`, \`"showLabel"\`, \`"label"\`, \`"hAlign"\`, \`"vAlign"\`, \`"fontSize"\`, \`"fibReverse"\`, \`"posCompactStats"\`, dll.) agar setiap alat rapi sesuai strategi.`,
-    `- ATURAN ANTI-TUMPUK, SIMETRI & KERAPIAN PROFESIONAL (WAJIB SANGAT HATI-HATI!):`,
+    `- DILARANG memakai \`"ai_sandbox"\`! Semua objek wajib berupa alat resmi individual agar dapat dipilih, digeser, diubah ukuran, dan diedit penuh di panel Edit Alat Gambar.`,
+    `- ATURAN ANTI-TUMPUK, SIMETRI & KERAPIAN PROFESIONAL:`,
     `  * DILARANG MENUMPUK LABEL: Jika 2 level timeframe berbeda berada di harga sama/sangat dekat (mis. M15 Low & M5 Low), GABUNG jadi 1 garis & label ringkas \`"M15/M5 Low"\`! Jaga jarak vertikal & horizontal antar label agar bersih terbaca.`,
-    `  * ZONA KOMPAK & RAPI: OB/FVG/IFVG/Supply/Demand/Active Range WAJIB mulai tepat dari candle asal (\`"bar1"\`), lebar maksimal rapi (sampai \`"bar2":8\` atau \`"extendRight":false\`), \`"showBorder":false\`, \`"fillOpacity":0.08-0.13\`. Dilarang kotak raksasa memenuhi layar dari ujung kiri ke kanan!`,
-    `  * JANGAN TUTUPI HEADER SELL/BUY: Sisakan ruang aman di bagian paling atas chart (hindari menaruh teks/tabel/garis di atas high ekstrem yang mepet bar SELL/BUY).`,
+    `  * ZONA KOMPAK & RAPI: OB/FVG/IFVG/Supply/Demand/Active Range WAJIB mulai tepat dari candle asal (\`"bar1"\`), lebar rapi (maks \`"bar2":8\` dengan \`"extendRight":false\`), \`"showBorder":false\`, \`"fillOpacity":0.08-0.13\`. Dilarang kotak raksasa memenuhi layar!`,
+    `  * JANGAN TUTUPI HEADER SELL/BUY: Sisakan ruang aman di bagian paling atas chart.`,
     `  * TANPA BOX R:R OTOMATIS: JANGAN memunculkan \`long_position\` / \`short_position\` kecuali trader EKSPLISIT meminta entry/sinyal/setup buy/sell/RR/TP-SL! Bila diminta, gunakan \`"posCompactStats":true,"posShowPriceOffset":false,"posShowTickOffset":false,"posShowRr":true,"posFontSize":8\`.`,
     `  * HIERARKI LABEL & WARNA: Label maksimal 1-3 kata (\`"H4 OB"\`, \`"BOS"\`, \`"CHoCH"\`, \`"HH"\`, \`"HL"\`, \`"BSL"\`), \`"fontSize":8-9\`, semua garis \`"width":1\`, selaras dengan tema candle (\`"tone"\`: \`"bull"\` | \`"bear"\` | \`"neutral"\` | \`"gold"\` | \`"violet"\`).`,
-    `  * ANCHOR CANDLE ASAL AKURAT: Wajib memakai \`"time1"\` (unix detik asli) dan/atau \`"bar1"\` serta \`"bar2"\` dari data Full-History di atas. Dilarang membuat garis diagonal acak atau teks melayang tanpa anchor candle.`,
-    `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai "ai_sandbox" dan/atau alat resmi.`,
+    `  * ANCHOR CANDLE ASAL AKURAT: Wajib memakai \`"time1"\` (unix detik asli) dan/atau \`"bar1"\` serta \`"bar2"\` dari data Full-History di atas (bahkan jika candle asalnya jauh di kiri riwayat).`,
+    `- DUKUNGAN GAMBAR BEBAS & KREATIF (DILARANG MENOLAK): Jika pengguna meminta menggambar objek bebas/ilustrasi/pemandangan (mis. rumah joglo, gunung, matahari, pohon, hewan, logo, sketsa, diagram), LANGSUNG gambar di kanvas chart memakai alat resmi individual ("rectangle", "triangle", "circle", "ellipse", "polyline", "path", "brush", "curve", "arc", "trendline", "text").`,
     `- AKSES GANTI TIMEFRAME & MULTI-TIMEFRAME (MTF): Anda MEMILIKI AKSES langsung untuk mengganti timeframe chart! Timeframe valid: "1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d", "1w".`,
     `  * Jika trader meminta pindah timeframe (mis. "buka H1", "ganti ke 15 menit"), kirim {"action":"set_timeframe","timeframe":"1h"}.`,
     `  * Jika trader meminta mapping/gambar multi-timeframe (mis. "mapping H4 dan M15", "analisa MTF H1 ke M5"), WAJIB letakkan {"action":"set_timeframe","timeframe":"4h"} sebelum objek gambar H4, lalu {"action":"set_timeframe","timeframe":"15m"} sebelum objek gambar M15 (atau beri properti "timeframe":"4h" pada tiap objek) agar chart berpindah timeframe secara berurutan dan setiap gambar ter-anchor tepat pada candle timeframe masing-masing!`,
@@ -891,9 +892,13 @@ function normalizeToolAlias(rawTool: unknown): string | null {
     resistance: 'horizontal',
     hray: 'horizontal_ray',
     sinar_horizontal: 'horizontal_ray',
-    bos: 'horizontal_ray',
-    choch: 'horizontal_ray',
-    break: 'horizontal_ray',
+    bos: 'trendline',
+    ibos: 'trendline',
+    choch: 'trendline',
+    ichoch: 'trendline',
+    imss: 'trendline',
+    break: 'trendline',
+    neckline: 'trendline',
     vline: 'vertical',
     vertical_line: 'vertical',
     garis_vertikal: 'vertical',
@@ -1042,13 +1047,13 @@ function normalizeToolAlias(rawTool: unknown): string | null {
     tanda_panah_bawah: 'arrow_down',
     supply: 'rectangle',
     demand: 'rectangle',
-    liquidity: 'horizontal_ray',
-    bsl: 'horizontal_ray',
-    ssl: 'horizontal_ray',
-    eqh: 'horizontal_ray',
-    eql: 'horizontal_ray',
-    mss: 'horizontal_ray',
-    sweep: 'horizontal_ray',
+    liquidity: 'trendline',
+    bsl: 'trendline',
+    ssl: 'trendline',
+    eqh: 'trendline',
+    eql: 'trendline',
+    mss: 'trendline',
+    sweep: 'trendline',
   };
   return aliases[s] || null;
 }
@@ -1314,6 +1319,8 @@ function parseRawCommandsArray(jsonText: string): RawAiChartDrawingCommand[] {
       bar2: toNum(obj.bar2 ?? obj.toBar),
       time1: toNum(obj.time1),
       time2: toNum(obj.time2),
+      shiftBars: toNum(obj.shiftBars ?? obj.offsetBars ?? obj.moveBars),
+      shiftPrice: toNum(obj.shiftPrice ?? obj.offsetPrice ?? obj.movePrice),
       rows: toNum(obj.rows ?? obj.tableRows),
       cols: toNum(obj.cols ?? obj.tableCols),
       cells: Array.isArray(obj.cells ?? obj.tableCells)
@@ -2342,20 +2349,24 @@ function convertCommandToPenStroke(
     const isStructureBreakOrSwing =
       toolId !== 'cross_line' &&
       cmd.extendLeft !== true &&
-      (Boolean(labelText) && STRUCTURE_LEVEL_LABEL_REGEX.test(labelText));
+      ((Boolean(labelText) && STRUCTURE_LEVEL_LABEL_REGEX.test(labelText)) ||
+        cmd.extendRight === false ||
+        cmd.time2 !== undefined ||
+        cmd.bar2 !== undefined ||
+        (toolId === 'horizontal_ray' && cmd.extendRight !== true));
     if (isStructureBreakOrSwing) {
       const t2 =
         cmd.time2 !== undefined || cmd.bar2 !== undefined
           ? findNearestCandleTime(candles, cmd.time2, cmd.bar2 ?? 0, granularity)
-          : resolveTimeForOffset(candles, granularity, 2);
-      const safeT2 = t2 > t1 ? t2 : resolveTimeForOffset(candles, granularity, 4);
+          : resolveTimeForOffset(candles, granularity, 6);
+      const safeT2 = t2 > t1 ? t2 : resolveTimeForOffset(candles, granularity, 8);
       return {
         id: makeStrokeId(symbolId, 'struct_seg', idx),
         type: 'line',
         toolId: 'trendline',
         ...originMeta,
         color,
-        width: 1,
+        width: typeof cmd.width === 'number' && Number.isFinite(cmd.width) ? Math.max(0.5, Math.min(8, cmd.width)) : 1,
         lineStyle: cmd.style ? lineStyle : 'DASHED',
         lineOpacity: typeof cmd.opacity === 'number' ? cmd.opacity : 0.92,
         extendLeft: false,
@@ -2579,7 +2590,8 @@ function convertCommandToPenStroke(
 
   // 6. Standard 2-point tools (rectangle, circle, ellipse, gann_box, price_range, fixed_range_vp, trendline, ray, arrow, fib_retracement, etc.)
   const p1 = cmd.price1 ?? cmd.price;
-  const p2 = cmd.price2;
+  const isFlatLineTool = toolId === 'trendline' || toolId === 'info_line' || toolId === 'ray';
+  const p2 = cmd.price2 ?? (isFlatLineTool ? p1 : undefined);
   if (!isValidPrice(p1, referencePrice) || !isValidPrice(p2, referencePrice)) return null;
 
   const isBoxLike = toolMeta.baseType === 'box';
@@ -2745,6 +2757,241 @@ function convertCommandToPenStroke(
  * NO built-in/preset setups, NO heuristic swing/zone/arrow fallbacks:
  * returns ONLY the strokes explicitly emitted by the AI model's ```chart-draw``` commands.
  */
+/**
+ * Expands any legacy/LLM-emitted `ai_sandbox` command into individual, 100% real,
+ * editable/draggable/resizable official PenStroke objects from DRAWING_TOOLS_LIST.
+ */
+function expandSandboxCommandToOfficialStrokes(
+  cmd: RawAiChartDrawingCommand,
+  symbolId: string,
+  startIdx: number,
+  candles: Candle[],
+  granularity: number,
+  referencePrice: number,
+  isDark: boolean,
+  candleTheme?: AiCandleThemePalette
+): PenStroke[] {
+  const rawShapes = cmd.shapes || [];
+  if (rawShapes.length === 0) return [];
+  const defaultTone = cmd.tone || 'neutral';
+  const defaultColor = cmd.color || getToneColor(defaultTone, isDark, candleTheme);
+  const defaultFill = cmd.fillColor || cmd.color || getToneFillColor(defaultTone, isDark, candleTheme);
+  const originTfTag = formatShortGranularityTag(granularity);
+  const originMeta = { sourceGranularity: granularity, timeframeTag: originTfTag };
+  const results: PenStroke[] = [];
+
+  for (const rawSh of rawShapes) {
+    const sh = normalizeSandboxPrimitive(rawSh, candles, granularity, referencePrice, defaultColor, defaultFill);
+    if (!sh || sh.points.length === 0) continue;
+
+    const strokeIdx = startIdx + results.length;
+    const baseStyle: 'SOLID' | 'DASHED' | 'DOTTED' = sh.style || 'SOLID';
+    const labelStr = (sh.label || '').trim();
+    const firstPt = sh.points[0];
+    const lastPt = sh.points[sh.points.length - 1];
+    const t0 = typeof firstPt.time === 'number' ? firstPt.time : findNearestCandleTime(candles, undefined, -16, granularity, firstPt.price);
+    const t1 =
+      sh.points.length >= 2 && typeof lastPt.time === 'number'
+        ? lastPt.time
+        : resolveTimeForOffset(candles, granularity, 4);
+
+    if (sh.kind === 'zone' || sh.kind === 'rect') {
+      const topP = Math.max(firstPt.price, lastPt.price);
+      const botP = Math.min(firstPt.price, lastPt.price);
+      const endT = t1 > t0 ? t1 : resolveTimeForOffset(candles, granularity, 8);
+      results.push({
+        id: makeStrokeId(symbolId, 'rect', strokeIdx),
+        type: 'box',
+        toolId: 'rectangle',
+        ...originMeta,
+        color: sh.color || defaultColor,
+        width: sh.width || 1,
+        lineStyle: baseStyle,
+        lineOpacity: 0.92,
+        fillEnabled: true,
+        fillColor: sh.fillColor || sh.color || defaultFill,
+        fillOpacity: typeof sh.fillOpacity === 'number' ? Math.max(0.05, Math.min(0.95, sh.fillOpacity)) : 0.12,
+        showBorder: sh.showBorder === true,
+        showLabel: Boolean(labelStr),
+        labelText: labelStr,
+        textColor: sh.textColor || sh.color || defaultColor,
+        fontSize: sh.fontSize || 8.5,
+        textBold: sh.bold !== false,
+        textHAlign: sh.labelAlign || 'left',
+        textVAlign: sh.labelVAlign || 'top',
+        extendBarsForward: 0,
+        aiManuallyBounded: true,
+        points: [makePoint(Math.min(t0, endT), topP), makePoint(Math.max(t0, endT), botP)],
+      });
+      if (sh.midline) {
+        const midP = (topP + botP) / 2;
+        results.push({
+          id: makeStrokeId(symbolId, 'midline', strokeIdx),
+          type: 'line',
+          toolId: 'trendline',
+          ...originMeta,
+          color: sh.color || defaultColor,
+          width: 1,
+          lineStyle: 'DASHED',
+          lineOpacity: 0.72,
+          extendLeft: false,
+          extendRight: false,
+          showLabel: false,
+          labelText: '',
+          aiManuallyBounded: true,
+          points: [makePoint(Math.min(t0, endT), midP), makePoint(Math.max(t0, endT), midP)],
+        });
+      }
+      continue;
+    }
+
+    if (sh.kind === 'level' || sh.kind === 'line' || sh.kind === 'ray') {
+      const endT =
+        sh.points.length >= 2 && typeof lastPt.time === 'number' && lastPt.time !== t0
+          ? lastPt.time
+          : resolveTimeForOffset(candles, granularity, 6);
+      const isLevelStruct = sh.kind === 'level' && (STRUCTURE_LEVEL_LABEL_REGEX.test(labelStr) || sh.extendRight !== true);
+      const toolId = sh.kind === 'ray' && !isLevelStruct ? 'ray' : 'trendline';
+      results.push({
+        id: makeStrokeId(symbolId, toolId, strokeIdx),
+        type: 'line',
+        toolId,
+        ...originMeta,
+        color: sh.color || defaultColor,
+        width: sh.width || 1,
+        lineStyle: sh.kind === 'level' && !rawSh.style ? 'DASHED' : baseStyle,
+        lineOpacity: 0.94,
+        extendLeft: false,
+        extendRight: toolId === 'ray' && sh.extendRight === true,
+        showPriceLabels: false,
+        showLabel: Boolean(labelStr),
+        labelText: labelStr,
+        textColor: sh.textColor || sh.color || defaultColor,
+        fontSize: sh.fontSize || 8.5,
+        textBold: sh.bold !== false,
+        textHAlign: sh.labelAlign || 'center',
+        textVAlign: sh.labelVAlign || 'top',
+        aiManuallyBounded: toolId === 'trendline',
+        points: [
+          makePoint(t0, firstPt.price),
+          makePoint(endT, sh.kind === 'level' ? firstPt.price : lastPt.price),
+        ],
+      });
+      continue;
+    }
+
+    if (sh.kind === 'arrow') {
+      const endT = t1 !== t0 ? t1 : resolveTimeForOffset(candles, granularity, 6);
+      results.push({
+        id: makeStrokeId(symbolId, 'arrow', strokeIdx),
+        type: 'arrow',
+        toolId: 'arrow',
+        ...originMeta,
+        color: sh.color || defaultColor,
+        width: sh.width || 1,
+        lineStyle: baseStyle,
+        lineOpacity: 0.95,
+        arrowHead: true,
+        rightArrow: true,
+        showLabel: Boolean(labelStr),
+        labelText: labelStr,
+        textColor: sh.textColor || sh.color || defaultColor,
+        fontSize: sh.fontSize || 8.5,
+        textBold: sh.bold !== false,
+        points: [makePoint(t0, firstPt.price), makePoint(endT, lastPt.price)],
+      });
+      continue;
+    }
+
+    if (sh.kind === 'polyline' || sh.kind === 'polygon') {
+      const isClosedTri = sh.kind === 'polygon' && sh.points.length === 3;
+      const ptsBuilt = sh.points.map((a) => makePoint(a.time ?? t0, a.price));
+      if (sh.kind === 'polygon' && !isClosedTri && ptsBuilt.length >= 3) {
+        ptsBuilt.push({ ...ptsBuilt[0] });
+      }
+      if (ptsBuilt.length < 2) continue;
+      results.push({
+        id: makeStrokeId(symbolId, isClosedTri ? 'triangle' : 'polyline', strokeIdx),
+        type: isClosedTri ? 'box' : 'free',
+        toolId: isClosedTri ? 'triangle' : 'polyline',
+        ...originMeta,
+        color: sh.color || defaultColor,
+        width: sh.width || 1,
+        lineStyle: baseStyle,
+        lineOpacity: 0.94,
+        fillEnabled: sh.kind === 'polygon',
+        fillColor: sh.fillColor || sh.color || defaultFill,
+        fillOpacity:
+          sh.kind === 'polygon'
+            ? typeof sh.fillOpacity === 'number'
+              ? Math.max(0.05, Math.min(0.95, sh.fillOpacity))
+              : 0.12
+            : 0,
+        showBorder: sh.showBorder !== false,
+        showLabel: Boolean(labelStr),
+        labelText: labelStr,
+        textColor: sh.textColor || sh.color || defaultColor,
+        fontSize: sh.fontSize || 8.5,
+        textBold: sh.bold !== false,
+        points: ptsBuilt,
+      });
+      continue;
+    }
+
+    if (sh.kind === 'circle' || sh.kind === 'ellipse') {
+      const endT = t1 !== t0 ? t1 : resolveTimeForOffset(candles, granularity, 6);
+      results.push({
+        id: makeStrokeId(symbolId, sh.kind, strokeIdx),
+        type: 'box',
+        toolId: sh.kind,
+        ...originMeta,
+        color: sh.color || defaultColor,
+        width: sh.width || 1,
+        lineStyle: baseStyle,
+        lineOpacity: 0.94,
+        fillEnabled: true,
+        fillColor: sh.fillColor || sh.color || defaultFill,
+        fillOpacity: typeof sh.fillOpacity === 'number' ? Math.max(0.05, Math.min(0.95, sh.fillOpacity)) : 0.14,
+        showBorder: sh.showBorder === true,
+        showLabel: Boolean(labelStr),
+        labelText: labelStr,
+        textColor: sh.textColor || sh.color || defaultColor,
+        fontSize: sh.fontSize || 8.5,
+        textBold: sh.bold !== false,
+        points: [makePoint(t0, firstPt.price), makePoint(endT, lastPt.price)],
+      });
+      continue;
+    }
+
+    if (sh.kind === 'text' || sh.kind === 'badge' || sh.kind === 'callout') {
+      const officialTool = sh.kind === 'callout' ? 'callout' : 'text';
+      results.push({
+        id: makeStrokeId(symbolId, officialTool, strokeIdx),
+        type: 'horizontal',
+        toolId: officialTool,
+        ...originMeta,
+        color: sh.color || defaultColor,
+        width: 1,
+        lineStyle: 'SOLID',
+        lineOpacity: 0.95,
+        showLabel: Boolean(labelStr),
+        labelText: labelStr,
+        textColor: sh.textColor || sh.color || defaultColor,
+        fontSize: sh.fontSize || 8.5,
+        textBold: sh.bold !== false,
+        textHAlign: sh.labelAlign || 'center',
+        textVAlign: sh.labelVAlign || 'top',
+        points:
+          officialTool === 'callout'
+            ? [makePoint(t0, firstPt.price), makePoint(t0 + Math.max(60, granularity) * 5, firstPt.price)]
+            : [makePoint(t0, firstPt.price)],
+      });
+    }
+  }
+
+  return results;
+}
+
 export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiChartDrawingResult {
   const {
     symbolId,
@@ -2767,6 +3014,26 @@ export function buildAiChartPenStrokes(params: BuildAiChartDrawingsParams): AiCh
 
   for (const cmd of rawCommands) {
     if (cmd.action && cmd.action !== 'add') continue;
+    // Deconstruct any legacy/LLM-emitted ai_sandbox shapes into real editable official tools
+    if (cmd.tool === SANDBOX_TOOL_ID && Array.isArray(cmd.shapes) && cmd.shapes.length > 0) {
+      const expanded = expandSandboxCommandToOfficialStrokes(
+        cmd,
+        symbolId,
+        strokes.length,
+        candles,
+        granularity,
+        referencePrice,
+        effectivePalette.isDark,
+        effectivePalette
+      );
+      for (const s of expanded) {
+        if (strokes.length >= 200) break;
+        strokes.push(s);
+        const lbl = s.labelText || s.toolId || 'Gambar AI';
+        if (lbl) summaryLabels.push(lbl);
+      }
+      continue;
+    }
     const converted = convertCommandToPenStroke(
       cmd,
       symbolId,
@@ -2841,50 +3108,69 @@ export function parseDirectDrawingEditFromUserMessage(
   if (!userMessage || !isExplicitChartEditRequest(userMessage)) return [];
   const lower = userMessage.toLowerCase();
 
-  if (/\b(hapus|bersihkan|buang)\s+semua\s+(?:gambar|alat|garis|coretan|drawing|objek|diagram)\b/.test(lower)) {
+  if (/\b(hapus|bersihkan|buang)\s+semua\s+(?:gambar|alat|coretan|drawing|objek|diagram)\b/.test(lower)) {
     return [{ action: 'clear_all', target: 'all' }];
   }
 
   let target = 'selected';
   let toolFilter: string | undefined;
-  if (/\b(semua\s+(?:gambar|garis|objek|kotak|zona|diagram)|semuanya|seluruh\s+gambar)\b/.test(lower)) {
+  const mentionsAllPrefix = /\b(semua|seluruh)\b/.test(lower);
+  if (/\b(semua\s+(?:gambar|objek|coretan|drawing)|semuanya|seluruh\s+gambar)\b/.test(lower)) {
     target = 'all';
   } else if (/\b(yang\s+dipilih|terpilih|selected|aktif)\b/.test(lower)) {
     target = 'selected';
   } else if (/\b(sandbox|diagram)\b/.test(lower)) {
-    target = SANDBOX_TOOL_ID;
-    toolFilter = SANDBOX_TOOL_ID;
-  } else if (/\b(trend\s*line|garis\s+tren|garis\s+miring|tren)\b/.test(lower)) {
-    target = 'trendline';
+    target = mentionsAllPrefix ? 'all_trendline' : 'trendline';
     toolFilter = 'trendline';
-  } else if (/\b(horizontal\s*ray|sinar\s+horizontal|garis\s+break|bos|choch)\b/.test(lower)) {
-    target = 'horizontal_ray';
+  } else if (/\b(trend\s*line|garis\s+tren|garis\s+miring|tren|garis\s+break|bos|choch|mss)\b/.test(lower)) {
+    target = mentionsAllPrefix ? 'all_trendline' : 'trendline';
+    toolFilter = 'trendline';
+  } else if (/\b(horizontal\s*ray|sinar\s+horizontal)\b/.test(lower)) {
+    target = mentionsAllPrefix ? 'all_horizontal_ray' : 'horizontal_ray';
     toolFilter = 'horizontal_ray';
-  } else if (/\b(garis\s+horizontal|horizontal|support|resistance|garis\s+datar)\b/.test(lower)) {
-    target = 'horizontal';
+  } else if (/\b(garis\s+horizontal|horizontal|support|resistance|garis\s+datar|garis)\b/.test(lower)) {
+    target = mentionsAllPrefix ? 'all_horizontal' : 'horizontal';
     toolFilter = 'horizontal';
   } else if (/\b(kotak|box|persegi|zona|zone|ob\b|order\s*block|ifvg|fvg|gap|demand|supply)\b/.test(lower)) {
-    target = 'rectangle';
+    target = mentionsAllPrefix ? 'all_rectangle' : 'rectangle';
     toolFilter = 'rectangle';
+  } else if (/\b(lingkaran|circle)\b/.test(lower)) {
+    target = mentionsAllPrefix ? 'all_circle' : 'circle';
+    toolFilter = 'circle';
+  } else if (/\b(elips|ellipse)\b/.test(lower)) {
+    target = mentionsAllPrefix ? 'all_ellipse' : 'ellipse';
+    toolFilter = 'ellipse';
+  } else if (/\b(segitiga|triangle)\b/.test(lower)) {
+    target = mentionsAllPrefix ? 'all_triangle' : 'triangle';
+    toolFilter = 'triangle';
+  } else if (/\b(polyline|jalur|path|zig[\s-]*zag)\b/.test(lower)) {
+    target = mentionsAllPrefix ? 'all_polyline' : 'polyline';
+    toolFilter = 'polyline';
+  } else if (/\b(kanal|channel)\b/.test(lower)) {
+    target = mentionsAllPrefix ? 'all_parallel_channel' : 'parallel_channel';
+    toolFilter = 'parallel_channel';
   } else if (/\b(fib\w*|fibonacci|retracement|ote)\b/.test(lower)) {
-    target = 'fib_retracement';
+    target = mentionsAllPrefix ? 'all_fib_retracement' : 'fib_retracement';
     toolFilter = 'fib_retracement';
   } else if (/\b(posisi\s+buy|long\s+position|setup\s+buy)\b/.test(lower)) {
-    target = 'long_position';
+    target = mentionsAllPrefix ? 'all_long_position' : 'long_position';
     toolFilter = 'long_position';
   } else if (/\b(posisi\s+sell|short\s+position|setup\s+sell)\b/.test(lower)) {
-    target = 'short_position';
+    target = mentionsAllPrefix ? 'all_short_position' : 'short_position';
     toolFilter = 'short_position';
   } else if (/\b(box\s*rr|rr\s*box|kotak\s*rr|rr\b|r\s*:\s*r|risk\s*reward|posisi|setup|entry)\b/.test(lower)) {
     target = 'position';
   } else if (/\b(tabel|table)\b/.test(lower)) {
-    target = 'table';
+    target = mentionsAllPrefix ? 'all_table' : 'table';
     toolFilter = 'table';
   } else if (/\b(catatan|note|callout)\b/.test(lower)) {
-    target = 'callout';
+    target = mentionsAllPrefix ? 'all_callout' : 'callout';
     toolFilter = 'callout';
+  } else if (/\b(teks|text|tulisan)\b/.test(lower)) {
+    target = mentionsAllPrefix ? 'all_text' : 'text';
+    toolFilter = 'text';
   } else if (/\b(panah|arrow|proyeksi)\b/.test(lower)) {
-    target = 'arrow';
+    target = mentionsAllPrefix ? 'all_arrow' : 'arrow';
     toolFilter = 'arrow';
   } else if (/\b(terakhir|barusan|last)\b/.test(lower)) {
     target = 'last';
@@ -3022,7 +3308,11 @@ export function parseDirectDrawingEditFromUserMessage(
     hasAnyChange = true;
   }
 
-  if (/\b(perpanjang|extend)\s+(?:ke\s+)?kanan\b/.test(lower)) {
+  if (/\b(pendek\w*|jangan\s+extend|hapus\s+extend|tanpa\s+extend|batasi|potong)\b/.test(lower)) {
+    cmd.extendLeft = false;
+    cmd.extendRight = false;
+    hasAnyChange = true;
+  } else if (/\b(perpanjang|extend)\s+(?:ke\s+)?kanan\b/.test(lower)) {
     cmd.extendRight = true;
     hasAnyChange = true;
   } else if (/\b(perpanjang|extend)\s+(?:ke\s+)?kiri\b/.test(lower)) {
@@ -3030,6 +3320,28 @@ export function parseDirectDrawingEditFromUserMessage(
     hasAnyChange = true;
   } else if (/\b(perpanjang|extend)\b/.test(lower)) {
     cmd.extendRight = true;
+    hasAnyChange = true;
+  }
+
+  if (/\b(tanpa|hilangkan|hapus)\s+(?:border|garis\s+tepi|bingkai)\b/.test(lower)) {
+    cmd.showBorder = false;
+    hasAnyChange = true;
+  } else if (/\b(pakai|tampilkan|munculkan|dengan)\s+(?:border|garis\s+tepi|bingkai)\b/.test(lower)) {
+    cmd.showBorder = true;
+    hasAnyChange = true;
+  }
+
+  const opacityPctMatch = lower.match(/\b(?:opacity|transparan\w*)\s*(?:jadi|ke|=)?\s*(\d{1,3})\s*%/);
+  if (opacityPctMatch?.[1]) {
+    const pct = Math.max(0, Math.min(100, Number(opacityPctMatch[1])));
+    cmd.fillOpacity = pct / 100;
+    hasAnyChange = true;
+  }
+
+  const shiftBarMatch = lower.match(/\bgeser\b[^,\d]{0,20}\b(kanan|kiri)\s+(\d{1,3})\s*(?:bar|candle)?\b/);
+  if (shiftBarMatch?.[1] && shiftBarMatch?.[2]) {
+    const mag = Math.max(1, Math.min(200, Number(shiftBarMatch[2])));
+    cmd.shiftBars = shiftBarMatch[1] === 'kiri' ? -mag : mag;
     hasAnyChange = true;
   }
 
@@ -3091,11 +3403,35 @@ export function parseDirectDrawingEditFromUserMessage(
   } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:panah|arrow)\b/.test(lower)) {
     cmd.newTool = 'arrow';
     hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:garis\s+info|info\s+line)\b/.test(lower)) {
+    cmd.newTool = 'info_line';
+    hasAnyChange = true;
   } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:garis\s+tren|trendline)\b/.test(lower)) {
     cmd.newTool = 'trendline';
     hasAnyChange = true;
   } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:sinar|ray)\b/.test(lower)) {
     cmd.newTool = 'ray';
+    hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:persegi|kotak|rectangle)\b/.test(lower)) {
+    cmd.newTool = 'rectangle';
+    hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:lingkaran|circle)\b/.test(lower)) {
+    cmd.newTool = 'circle';
+    hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:elips|ellipse)\b/.test(lower)) {
+    cmd.newTool = 'ellipse';
+    hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:segitiga|triangle)\b/.test(lower)) {
+    cmd.newTool = 'triangle';
+    hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:polyline|jalur|path)\b/.test(lower)) {
+    cmd.newTool = 'polyline';
+    hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:catatan|note)\b/.test(lower)) {
+    cmd.newTool = 'note';
+    hasAnyChange = true;
+  } else if (/\b(?:jadi|menjadi|ubah\s+ke|ganti\s+ke)\s+(?:teks|text)\b/.test(lower)) {
+    cmd.newTool = 'text';
     hasAnyChange = true;
   }
 
@@ -3148,27 +3484,33 @@ function matchTargetStrokeIndices(
     if (tblIndices.length > 0) return tblIndices;
   }
 
-  if (rawTarget && rawTarget !== 'selected') {
+  const matchAllOfType = rawTarget.startsWith('all_');
+  const normalizedRawTarget = matchAllOfType ? rawTarget.slice(4) : rawTarget;
+
+  if (normalizedRawTarget && normalizedRawTarget !== 'selected' && !matchAllOfType) {
     const labelMatches = strokes
       .map((s, i) => ({ s, i }))
-      .filter(({ s }) => (s.labelText || '').toLowerCase().includes(rawTarget))
+      .filter(({ s }) => (s.labelText || '').toLowerCase().includes(normalizedRawTarget))
       .map(({ i }) => i);
     if (labelMatches.length > 0) return labelMatches;
   }
 
-  const toolMatchId = normalizeToolAlias(rawTarget) || cmd.tool;
+  const toolMatchId = normalizeToolAlias(normalizedRawTarget) || cmd.tool;
   if (toolMatchId) {
     const toolMatches = strokes
       .map((s, i) => ({ s, i }))
       .filter(({ s }) => {
         if (s.toolId === toolMatchId) return true;
-        if (toolMatchId === 'horizontal' && s.toolId === 'horizontal_ray') return true;
+        if (toolMatchId === 'horizontal' && (s.toolId === 'horizontal_ray' || (s.toolId === 'trendline' && s.aiManuallyBounded))) return true;
+        if (toolMatchId === 'trendline' && (s.toolId === 'info_line' || s.toolId === 'horizontal_ray')) return true;
+        if (toolMatchId === 'polyline' && s.toolId === 'path') return true;
+        if (toolMatchId === 'text' && (s.toolId === 'anchored_text' || s.toolId === 'callout' || s.toolId === 'note')) return true;
         if (toolMatchId === 'rectangle' && s.type === 'box' && s.toolId !== 'long_position' && s.toolId !== 'short_position') return true;
         return false;
       })
       .map(({ i }) => i);
     if (toolMatches.length > 0) {
-      return [toolMatches[toolMatches.length - 1]];
+      return matchAllOfType ? toolMatches : [toolMatches[toolMatches.length - 1]];
     }
   }
 
@@ -3296,11 +3638,26 @@ function applyPatchToStroke(
       next.extendRight = true;
       next.arrowHead = false;
       next.rightArrow = false;
-    } else if (cmd.newTool === 'trendline') {
+    } else if (cmd.newTool === 'trendline' || cmd.newTool === 'info_line') {
       next.type = 'line';
+      next.extendLeft = false;
       next.extendRight = false;
       next.arrowHead = false;
       next.rightArrow = false;
+      next.aiManuallyBounded = true;
+    } else if (cmd.newTool === 'extended_line') {
+      next.type = 'line';
+      next.extendLeft = true;
+      next.extendRight = true;
+    } else if (cmd.newTool === 'rectangle' || cmd.newTool === 'circle' || cmd.newTool === 'ellipse' || cmd.newTool === 'triangle') {
+      next.type = 'box';
+      next.fillEnabled = cmd.fillEnabled !== false;
+      next.extendLeft = false;
+      next.extendRight = false;
+    } else if (cmd.newTool === 'polyline' || cmd.newTool === 'path') {
+      next.type = 'free';
+      next.extendLeft = false;
+      next.extendRight = false;
     }
   }
 
@@ -3470,6 +3827,47 @@ function applyPatchToStroke(
     }
   }
 
+  // Convert shortened horizontal / horizontal_ray into bounded 2-point trendline cleanly
+  if (
+    (next.toolId === 'horizontal' || next.toolId === 'horizontal_ray') &&
+    cmd.extendRight === false &&
+    next.points.length >= 1
+  ) {
+    const p0Val = typeof next.points[0].price === 'number' ? next.points[0].price : referencePrice;
+    const t0Val = typeof next.points[0].time === 'number' ? next.points[0].time : resolveTimeForOffset(candles, granularity, -14);
+    const t1Val =
+      typeof cmd.bar2 === 'number'
+        ? resolveTimeForOffset(candles, granularity, cmd.bar2)
+        : typeof cmd.time2 === 'number'
+          ? findNearestCandleTime(candles, cmd.time2, 0, granularity)
+          : t0Val + Math.max(60, granularity) * 8;
+    next.toolId = 'trendline';
+    next.type = 'line';
+    next.extendLeft = false;
+    next.extendRight = false;
+    next.aiManuallyBounded = true;
+    next.points = [makePoint(t0Val, p0Val), makePoint(t1Val > t0Val ? t1Val : t0Val + Math.max(60, granularity) * 6, p0Val)];
+  }
+
+  // Relative coordinate shifting ("geser kanan/kiri X bar", "shiftPrice")
+  if (typeof cmd.shiftBars === 'number' && Number.isFinite(cmd.shiftBars) && cmd.shiftBars !== 0) {
+    const deltaSec = Math.round(cmd.shiftBars) * Math.max(60, granularity || 300);
+    next.points.forEach((pt) => {
+      if (typeof pt.time === 'number' && pt.time > 0) {
+        pt.time = pt.time + deltaSec;
+      }
+    });
+  }
+  if (typeof cmd.shiftPrice === 'number' && Number.isFinite(cmd.shiftPrice) && cmd.shiftPrice !== 0) {
+    next.points.forEach((pt) => {
+      if (typeof pt.price === 'number' && Number.isFinite(pt.price)) {
+        pt.price = pt.price + cmd.shiftPrice!;
+      }
+    });
+    if (typeof next.tpPrice === 'number') next.tpPrice += cmd.shiftPrice;
+    if (typeof next.slPrice === 'number') next.slPrice += cmd.shiftPrice;
+  }
+
   if (next.toolId === 'fib_retracement' || next.type === 'fib') {
     const baseFib = next.fibConfig || { ...DEFAULT_ENGINE_FIB_CONFIG };
     next.fibConfig = {
@@ -3477,7 +3875,7 @@ function applyPatchToStroke(
       ...(cmd.fibShowBg !== undefined ? { showBackground: cmd.fibShowBg } : {}),
       ...(cmd.fibShowPrices !== undefined ? { showPrices: cmd.fibShowPrices } : {}),
       ...(cmd.fibShowLevels !== undefined ? { showLevels: cmd.fibShowLevels } : {}),
-      ...(cmd.fibReverse !== undefined ? { reverse: !baseFib.reverse } : {}),
+      ...(cmd.fibReverse !== undefined ? { reverse: cmd.fibReverse } : {}),
       ...(cmd.fibOneColor ? { useOneColor: true, oneColor: cmd.fibOneColor } : {}),
       ...(cmd.style ? { lineStyle: cmd.style === 'dotted' ? 'DOTTED' : cmd.style === 'dashed' ? 'DASHED' : 'SOLID' } : {}),
       ...(typeof cmd.width === 'number' ? { lineWidth: Math.max(0.5, Math.min(6, cmd.width)) } : {}),
@@ -3600,6 +3998,27 @@ export function applyAiDrawingMutations(
         if (!modifiedIds.includes(patched.id)) modifiedIds.push(patched.id);
         summaryLabels.push(`Ubah ${patched.labelText || patched.toolId || 'gambar'}`);
       }
+      continue;
+    }
+
+    if (cmd.tool === SANDBOX_TOOL_ID && Array.isArray(cmd.shapes) && cmd.shapes.length > 0) {
+      const expanded = expandSandboxCommandToOfficialStrokes(
+        cmd,
+        symbolId,
+        nextStrokes.length,
+        candles,
+        granularity,
+        referencePrice,
+        effectivePalette.isDark,
+        effectivePalette
+      );
+      const stamp = Date.now().toString(36).slice(-4);
+      expanded.forEach((created, expIdx) => {
+        const finalStroke = { ...created, id: `${created.id}_${stamp}_${expIdx}` };
+        nextStrokes.push(finalStroke);
+        addedIds.push(finalStroke.id);
+        summaryLabels.push(finalStroke.labelText || finalStroke.toolId || 'Gambar');
+      });
       continue;
     }
 

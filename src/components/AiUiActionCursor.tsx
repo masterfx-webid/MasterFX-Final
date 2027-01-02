@@ -340,33 +340,37 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
               task.openDrawingToolsModal();
 
               // 2. Locate category tab button & click it so the exact tool appears
+              let scrolledCat = false;
               const attemptCategory = (triesLeft: number) => {
                 if (cancelled) return;
                 const catSel = `#btn_draw_cat_${task.categoryId}`;
                 const catEl = document.querySelector(catSel) as HTMLElement | null;
-                if (catEl) {
+                if (catEl && !scrolledCat) {
+                  scrolledCat = true;
                   try {
                     catEl.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'instant' as ScrollBehavior });
                   } catch {}
                 }
                 const catRect = getVisibleRect(catSel);
                 if (!catRect && triesLeft > 0) {
-                  schedule(() => attemptCategory(triesLeft - 1), 80);
+                  schedule(() => attemptCategory(triesLeft - 1), 85);
                   return;
                 }
 
+                let scrolledTool = false;
                 const locateAndClickTool = (fromX: number, fromY: number, toolTriesLeft: number) => {
                   if (cancelled) return;
                   const toolSel = `#btn_draw_tool_${task.toolId}`;
                   const toolEl = document.querySelector(toolSel) as HTMLElement | null;
-                  if (toolEl && toolTriesLeft === 7) {
+                  if (toolEl && !scrolledTool) {
+                    scrolledTool = true;
                     try {
                       toolEl.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' as ScrollBehavior });
                     } catch {}
                   }
                   const toolRect = getVisibleRect(toolSel);
                   if (!toolRect && toolTriesLeft > 0) {
-                    schedule(() => locateAndClickTool(fromX, fromY, toolTriesLeft - 1), 80);
+                    schedule(() => locateAndClickTool(fromX, fromY, toolTriesLeft - 1), 85);
                     return;
                   }
                   if (!toolRect) {
@@ -381,8 +385,8 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
                     fromY,
                     toX,
                     toY,
-                    440,
-                    shortToolName,
+                    500,
+                    `Pilih ${shortToolName}`,
                     () => {
                       if (cancelled) return;
                       clickAt(
@@ -394,7 +398,7 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
                           task.closeDrawingToolsModal();
                           finishWithFade(task.onDone);
                         },
-                        250
+                        300
                       );
                     }
                   );
@@ -408,7 +412,7 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
                     triggerY,
                     cx,
                     cy,
-                    360,
+                    400,
                     'Kategori Alat',
                     () => {
                       if (cancelled) return;
@@ -419,18 +423,18 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
                         catEl,
                         () => {
                           catEl.click();
-                          schedule(() => locateAndClickTool(cx, cy, 7), 180);
+                          schedule(() => locateAndClickTool(cx, cy, 10), 220);
                         },
-                        160
+                        200
                       );
                     }
                   );
                 } else {
-                  locateAndClickTool(triggerX, triggerY, 7);
+                  locateAndClickTool(triggerX, triggerY, 10);
                 }
               };
 
-              schedule(() => attemptCategory(7), 320);
+              schedule(() => attemptCategory(10), 340);
             },
             180
           );
@@ -527,20 +531,20 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
       const triggerX = triggerHit ? triggerHit.rect.left + triggerHit.rect.width / 2 : window.innerWidth * 0.2;
       const triggerY = triggerHit ? triggerHit.rect.top + triggerHit.rect.height / 2 : window.innerHeight - 96;
 
-      // 1. Glide out of chart to the timeframe button
+      // 1. Glide smoothly out of chart to the timeframe button
       animateMove(
         startX,
         startY,
         triggerX,
         triggerY,
-        540,
-        'Buka Timeframe',
+        580,
+        'Menu Timeframe',
         () => {
           if (cancelled) return;
           clickAt(
             triggerX,
             triggerY,
-            'Buka Timeframe',
+            'Menu Timeframe',
             triggerHit?.el || null,
             () => {
               task.openTimeframeModal();
@@ -571,28 +575,28 @@ export const AiUiActionCursor: React.FC<AiUiActionCursorProps> = ({ task }) => {
                   triggerY,
                   toX,
                   toY,
-                  520,
-                  `Pilih ${task.targetLabel.toUpperCase()}`,
+                  580,
+                  `Analisa ${task.targetLabel.toUpperCase()}`,
                   () => {
                     if (cancelled) return;
                     clickAt(
                       toX,
                       toY,
-                      `Pilih ${task.targetLabel.toUpperCase()}`,
+                      `TF ${task.targetLabel.toUpperCase()}`,
                       targetEl,
                       () => {
                         task.selectGranularityAndClose(task.targetGranularity);
                         finishWithFade(task.onDone);
                       },
-                      280
+                      340
                     );
                   }
                 );
               };
 
-              schedule(() => attemptLocateTarget(8), 380);
+              schedule(() => attemptLocateTarget(10), 420);
             },
-            200
+            240
           );
         },
         true

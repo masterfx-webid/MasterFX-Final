@@ -7981,7 +7981,7 @@ export default function App() {
           : [];
         const symbolCode = currentSymbolRef.current?.code || currentSymbol.code;
         const pickedToolIds = new Set<string>();
-        const MAX_TOOL_PICKS_PER_SEQUENCE = Math.max(4, Math.min(8, steps.length + 1));
+        const MAX_TOOL_PICKS_PER_SEQUENCE = Math.max(6, Math.min(10, steps.length * 3));
 
         for (let stepIdx = 0; stepIdx < steps.length; stepIdx++) {
           const step = steps[stepIdx];
@@ -7995,8 +7995,8 @@ export default function App() {
           if (shouldAnimateSwitch) {
             await runAiTimeframeSwitchAnimation(step.granularity);
             currentTf = step.granularity;
-            // Let the chart settle on the newly selected timeframe before drawing
-            await sleep(280);
+            // Let the chart settle cleanly on the newly selected timeframe before drawing
+            await sleep(380);
           }
 
           if (step.commands.length === 0) continue;
@@ -8109,7 +8109,7 @@ export default function App() {
           });
 
           if (drawResult.strokes.length > 0) {
-            // Visibly open Drawing Tools menu to pick primary native official tool(s) used in this step
+            // Visibly open Drawing Tools menu to pick each unique official tool used in this step
             const nativeToolsInStep = Array.from(
               new Set(
                 drawResult.strokes
@@ -8117,13 +8117,15 @@ export default function App() {
                   .filter((id): id is string => typeof id === 'string' && Boolean(getDrawingToolMeta(id)))
               )
             );
+            let pickedThisStep = 0;
             for (const tid of nativeToolsInStep) {
               if (pickedToolIds.size >= MAX_TOOL_PICKS_PER_SEQUENCE) break;
+              if (pickedThisStep >= 5) break;
               if (pickedToolIds.has(tid) && !params.forceReplay) continue;
               pickedToolIds.add(tid);
+              pickedThisStep += 1;
               await runAiToolPickAnimation(tid);
-              await sleep(150);
-              break; // pick one representative native tool per step to keep animations snappy
+              await sleep(180);
             }
 
             const stamp = Date.now().toString(36).slice(-4);
@@ -8143,7 +8145,7 @@ export default function App() {
                   onAnimationComplete: resolve,
                 });
               });
-              await sleep(240);
+              await sleep(320);
             } else {
               handleApplyAllChartDrawings(params.symbolId, accumulatedStrokes, {
                 animateIds: newIds,

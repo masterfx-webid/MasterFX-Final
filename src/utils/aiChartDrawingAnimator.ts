@@ -242,17 +242,21 @@ export function buildAiCameraPlan(params: {
     const isTightFocusCandidate =
       i > 0 && itemSpan < currentSpan * 0.28 && (item.stroke.toolId !== 'ai_sandbox' || itemSpan >= 3);
 
-    // Wide multi-bar stroke: track smoothly from left origin -> right completion like a manual hand
-    if (itemSpan > Math.max(24, minBars * 0.85) && item.durationMs >= 500) {
+    // Moderate or wide multi-bar stroke (or distant left origin): pan to origin candle FIRST,
+    // then glide smoothly forward to the break/projection point like a human trader drawing.
+    const needsOriginToForwardTrack =
+      (itemSpan > Math.max(14, minBars * 0.48) && item.durationMs >= 480) ||
+      (b.fromLogical < prevFrom && itemSpan >= 5);
+    if (needsOriginToForwardTrack) {
       const originWin = clampLogicalWindow(
-        b.fromLogical - Math.max(6, minBars * 0.28),
-        b.fromLogical + Math.max(minBars * 1.15, 28)
+        b.fromLogical - Math.max(6, minBars * 0.25),
+        b.fromLogical + Math.max(minBars * 1.1, 26)
       );
       const originPrices = mergeWithCandles(originWin.from, originWin.to, b.minPrice, b.maxPrice);
-      const startMove = Math.max(0, item.startDelayMs - 220);
-      const midMs = item.startDelayMs + Math.round(item.durationMs * 0.34);
+      const startMove = Math.max(0, item.startDelayMs - 280);
+      const midMs = item.startDelayMs + Math.round(item.durationMs * 0.36);
 
-      if (midMs > startMove + 120) {
+      if (midMs > startMove + 140) {
         keyframes.push({
           startMs: startMove,
           endMs: midMs,
@@ -274,7 +278,7 @@ export function buildAiCameraPlan(params: {
       );
       const endPrices = mergeWithCandles(endWin.from, endWin.to, b.minPrice, b.maxPrice);
       const panEnd = item.startDelayMs + item.durationMs;
-      if (panEnd > midMs + 140) {
+      if (panEnd > midMs + 160) {
         keyframes.push({
           startMs: midMs,
           endMs: panEnd,
@@ -332,7 +336,7 @@ export function buildAiCameraPlan(params: {
     keyframes.length > 0 ? keyframes[keyframes.length - 1].endMs + 40 : anim.totalDurationMs,
     anim.totalDurationMs + 40
   );
-  const overviewDuration = 760;
+  const overviewDuration = 950;
   keyframes.push({
     startMs: overviewStart,
     endMs: overviewStart + overviewDuration,
@@ -432,26 +436,26 @@ function deriveShortToolLabel(stroke: PenStroke): string {
   if (raw) return trimLabel(raw, 'AI');
   switch (stroke.toolId) {
     case 'trendline':
-      return 'Trend';
+      return 'Garis Tren';
     case 'ray':
-      return 'Ray';
+      return 'Sinar';
     case 'info_line':
-      return 'Info';
+      return 'Garis Info';
     case 'extended_line':
-      return 'Ext Line';
+      return 'Perpanjangan';
     case 'trend_angle':
-      return 'Angle';
+      return 'Sudut Tren';
     case 'horizontal_ray':
-      return 'Break';
+      return 'Sinar Horiz.';
     case 'horizontal':
-      return 'Level';
+      return 'Horizontal';
     case 'vertical':
-      return 'Waktu';
+      return 'Vertikal';
     case 'parallel_channel':
     case 'disjoint_channel':
     case 'flat_top_bottom':
     case 'regression_trend':
-      return 'Channel';
+      return 'Kanal';
     case 'pitchfork':
     case 'schiff_pitchfork':
     case 'modified_schiff_pitchfork':
@@ -459,9 +463,19 @@ function deriveShortToolLabel(stroke: PenStroke): string {
       return 'Pitchfork';
     case 'rectangle':
     case 'rotated_rectangle':
-      return 'Zone';
+      return 'Persegi';
+    case 'circle':
+      return 'Lingkaran';
+    case 'ellipse':
+      return 'Elips';
+    case 'polyline':
+      return 'Polyline';
+    case 'path':
+      return 'Jalur';
+    case 'brush':
+      return 'Kuas';
     case 'fib_retracement':
-      return 'Fib';
+      return 'Fib Retrace';
     case 'fib_extension':
       return 'Fib Ext';
     case 'fib_channel':
@@ -576,7 +590,7 @@ export function createAiDrawingAnimationState(
   const items: AiDrawingAnimationItem[] = [];
   let cursorMs = 120; // brief breath before the pen touches the chart
 
-  const globalScale = strokes.length > 6 ? Math.max(0.24, Math.min(0.85, 6 / strokes.length)) : 1.0;
+  const globalScale = strokes.length > 7 ? Math.max(0.55, Math.min(1.0, 7 / strokes.length)) : 1.0;
 
   for (const stroke of strokes) {
     if (
@@ -597,14 +611,14 @@ export function createAiDrawingAnimationState(
           kind === 'polygon' ||
           kind === 'circle' ||
           kind === 'ellipse'
-            ? 1080
+            ? 1240
             : kind === 'text' || kind === 'badge' || kind === 'callout'
-              ? 620
+              ? 680
               : kind === 'polyline'
-                ? 1150
-                : 920;
-        const durationMs = Math.max(180, Math.round(baseDur * scaleFactor));
-        const pauseAfterMs = Math.max(60, Math.round((kind === 'text' || kind === 'badge' ? 240 : 340) * scaleFactor));
+                ? 1480
+                : 1180;
+        const durationMs = Math.max(260, Math.round(baseDur * scaleFactor));
+        const pauseAfterMs = Math.max(90, Math.round((kind === 'text' || kind === 'badge' ? 280 : 380) * scaleFactor));
 
         items.push({
           stroke,
@@ -619,15 +633,45 @@ export function createAiDrawingAnimationState(
       continue;
     }
 
+    const isSinglePoint =
+      stroke.toolId === 'text' ||
+      stroke.toolId === 'anchored_text' ||
+      stroke.toolId === 'note' ||
+      stroke.toolId === 'price_label' ||
+      stroke.toolId === 'pin' ||
+      stroke.toolId === 'flag' ||
+      stroke.toolId === 'signpost' ||
+      stroke.toolId === 'table' ||
+      stroke.toolId === 'comment' ||
+      stroke.toolId === 'arrow_up' ||
+      stroke.toolId === 'arrow_down';
+    const isMultiLeg =
+      stroke.toolId === 'polyline' ||
+      stroke.toolId === 'path' ||
+      stroke.toolId === 'elliott_impulse' ||
+      stroke.toolId === 'elliott_correction' ||
+      stroke.toolId === 'elliott_triangle' ||
+      stroke.toolId === 'xabcd' ||
+      stroke.toolId === 'cypher' ||
+      stroke.toolId === 'head_shoulders' ||
+      stroke.toolId === 'abcd' ||
+      stroke.toolId === 'three_drives' ||
+      (stroke.points && stroke.points.length >= 3);
     const isComplex =
+      isMultiLeg ||
       stroke.toolId === 'long_position' ||
       stroke.toolId === 'short_position' ||
       stroke.toolId === 'fib_retracement' ||
+      stroke.toolId === 'fib_extension' ||
       stroke.toolId === 'rectangle' ||
       stroke.toolId === 'parallel_channel' ||
-      (stroke.points && stroke.points.length >= 3);
-    const durationMs = Math.max(220, Math.round((isComplex ? 1320 : 1020) * globalScale));
-    const pauseAfterMs = Math.max(70, Math.round(420 * globalScale));
+      stroke.toolId === 'circle' ||
+      stroke.toolId === 'ellipse' ||
+      stroke.toolId === 'triangle';
+    const baseMs = isSinglePoint ? 720 : isMultiLeg ? 1850 : isComplex ? 1560 : 1380;
+    const basePauseMs = isSinglePoint ? 300 : 480;
+    const durationMs = Math.max(320, Math.round(baseMs * globalScale));
+    const pauseAfterMs = Math.max(120, Math.round(basePauseMs * globalScale));
 
     items.push({
       stroke,
@@ -959,11 +1003,49 @@ export function renderAiDrawingAnimationOverlay(params: RenderAiAnimationFramePa
     cursorLabel = item.shortLabel;
 
     if (anchor) {
-      const tipX = anchor.x0 + (anchor.x1 - anchor.x0) * t;
-      const tipY = anchor.y0 + (anchor.y1 - anchor.y0) * t;
+      let tipX = anchor.x0 + (anchor.x1 - anchor.x0) * t;
+      let tipY = anchor.y0 + (anchor.y1 - anchor.y0) * t;
+      let segAngle = Math.atan2(anchor.y1 - anchor.y0, anchor.x1 - anchor.x0);
+
+      // Trace multi-point tools (polyline, path, Elliott, Harmonic, H&S) leg-by-leg along exact vertices
+      const sPts = item.stroke.points || [];
+      if (!anchor.isBox && !anchor.isPoint && item.sandboxShapeIndex === undefined && sPts.length >= 3) {
+        const screenPts: Array<{ x: number; y: number }> = [];
+        for (let pi = 0; pi < sPts.length; pi++) {
+          const sp = resolvePointScreen(item.stroke, pi);
+          if (sp && Number.isFinite(sp.x) && Number.isFinite(sp.y)) {
+            screenPts.push({ x: clampX(sp.x), y: clampY(sp.y) });
+          }
+        }
+        if (screenPts.length >= 3) {
+          let totalLen = 0;
+          const segLens: number[] = [];
+          for (let pi = 1; pi < screenPts.length; pi++) {
+            const dx = screenPts[pi].x - screenPts[pi - 1].x;
+            const dy = screenPts[pi].y - screenPts[pi - 1].y;
+            const len = Math.max(1, Math.hypot(dx, dy));
+            segLens.push(len);
+            totalLen += len;
+          }
+          let targetDist = totalLen * t;
+          for (let pi = 0; pi < segLens.length; pi++) {
+            if (targetDist <= segLens[pi] || pi === segLens.length - 1) {
+              const frac = Math.max(0, Math.min(1, targetDist / segLens[pi]));
+              const a = screenPts[pi];
+              const b = screenPts[pi + 1];
+              tipX = a.x + (b.x - a.x) * frac;
+              tipY = a.y + (b.y - a.y) * frac;
+              segAngle = Math.atan2(b.y - a.y, b.x - a.x);
+              break;
+            }
+            targetDist -= segLens[pi];
+          }
+        }
+      }
+
       cursorX = tipX;
       cursorY = anchor.isBox ? (anchor.y0 + anchor.y1) / 2 : tipY;
-      cursorAngle = Math.atan2(anchor.y1 - anchor.y0, anchor.x1 - anchor.x0);
+      cursorAngle = segAngle;
 
       if (!anchor.isPoint) {
         ctx.save();
