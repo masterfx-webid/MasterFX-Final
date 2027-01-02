@@ -3,10 +3,13 @@ import { motion } from 'motion/react';
 import {
   ArrowDownRight,
   ArrowUpRight,
+  Check,
   ChevronLeft,
+  Copy,
   History,
   LineChart,
   Minus,
+  Palette,
   Plus,
   RefreshCw,
   GitCompare,
@@ -21,6 +24,7 @@ import {
   fetchLiveCorrelations,
   formatFullDateTimeWib,
   formatShortTfCode,
+  resolveFeedItemMode,
   resolveFeedSymbolInfo,
 } from '../services/feedMappingService';
 import { FeedMappingLiveChart } from './FeedMappingLiveChart';
@@ -51,11 +55,27 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
   onRefreshItem,
   onAddToChart,
 }) => {
+  const mode = resolveFeedItemMode(item);
+  const isMapping = mode === 'mapping';
+  const isDrawing = mode === 'drawing';
+  const isGeneral = mode === 'general';
+
   const [activeTab, setActiveTab] = useState<DetailTab>('analysis');
   const [livePrice, setLivePrice] = useState<number>(item.latestPrice);
   const [correlations, setCorrelations] = useState<CorrelatedAssetLiveQuote[]>([]);
   const [corrLoading, setCorrLoading] = useState<boolean>(false);
   const [corrUpdatedAt, setCorrUpdatedAt] = useState<number | null>(null);
+  const [copied, setCopied] = useState<boolean>(false);
+
+  const handleCopyResponse = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(item.fullAnalysis);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  }, [item.fullAnalysis]);
 
   const loadCorrelations = useCallback(async () => {
     setCorrLoading(true);
@@ -73,7 +93,7 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
   }, [item.latestPrice]);
 
   useEffect(() => {
-    if (activeTab !== 'correlation') return;
+    if (!isMapping || activeTab !== 'correlation') return;
     void loadCorrelations();
     const timer = window.setInterval(() => {
       if (!document.hidden) {
@@ -81,7 +101,7 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
       }
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [activeTab, loadCorrelations]);
+  }, [activeTab, isMapping, loadCorrelations]);
 
   const priceDeltaPct =
     item.entryPriceRef > 0 ? ((livePrice - item.entryPriceRef) / item.entryPriceRef) * 100 : 0;
@@ -94,11 +114,21 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
         : { label: 'Netral', color: 'text-[#737373] dark:text-[#9ca3af]', Icon: Minus };
   const BiasIcon = biasMeta.Icon;
 
-  const tabs: Array<{ id: DetailTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'analysis', label: 'Analisa', icon: FileText },
-    { id: 'correlation', label: 'Korelasi', icon: GitCompare },
-    { id: 'history', label: `Riwayat (${item.revisions.length})`, icon: History },
-  ];
+  const tabs: Array<{ id: DetailTab; label: string; icon: React.ComponentType<{ className?: string }> }> = isMapping
+    ? [
+        { id: 'analysis', label: 'Analisa', icon: FileText },
+        { id: 'correlation', label: 'Korelasi', icon: GitCompare },
+        { id: 'history', label: `Riwayat (${item.revisions.length})`, icon: History },
+      ]
+    : isDrawing
+      ? [
+          { id: 'analysis', label: 'Detail', icon: Palette },
+          { id: 'history', label: `Riwayat (${item.revisions.length})`, icon: History },
+        ]
+      : [
+          { id: 'analysis', label: 'Respon', icon: FileText },
+          { id: 'history', label: `Riwayat (${item.revisions.length})`, icon: History },
+        ];
 
   const analysisParagraphs = item.fullAnalysis
     .split(/\n{1,2}/)
@@ -129,10 +159,14 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
             </button>
             <div className="whitespace-nowrap">
               <span className="text-[9px] font-mono-num font-bold tracking-wider text-[#ea580c] dark:text-[#fb923c] uppercase block leading-none mb-0.5">
-                {formatShortTfCode(item.granularity)} · {item.sessionLabel.replace(/^Sesi\s+/i, '')}
+                {isMapping
+                  ? `${formatShortTfCode(item.granularity)} · ${item.sessionLabel.replace(/^Sesi\s+/i, '')}`
+                  : isDrawing
+                    ? `ILUSTRASI · ${formatShortTfCode(item.granularity)}`
+                    : 'RESPON AI'}
               </span>
               <h1 className="text-[13px] sm:text-sm font-black tracking-tight uppercase leading-tight">
-                {item.symbolCode}
+                {isGeneral ? item.modelName : item.symbolCode}
               </h1>
             </div>
           </div>
@@ -144,20 +178,32 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
               disabled={isRefreshing}
               onClick={() => onRefreshItem(item)}
               className="relative h-[50px] w-[50px] rounded-full fintech-capsule hover:border-[#ea580c]/50 flex items-center justify-center text-[#131722] dark:text-[#e5e5e5] cursor-pointer active:scale-95 transition-all disabled:opacity-60"
-              title="Perbarui Analisa Live"
-              aria-label="Perbarui Analisa Live"
+              title="Perbarui"
+              aria-label="Perbarui"
             >
               <RefreshCw className={`w-4 h-4 text-[#ea580c] dark:text-[#fb923c] ${isRefreshing ? 'animate-spin' : ''}`} />
             </button>
-            <button
-              type="button"
-              id="btn_feed_detail_add_chart"
-              onClick={() => onAddToChart(item)}
-              className="relative h-[50px] px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] border border-[#ea580c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
-            >
-              <LineChart className="w-4 h-4 shrink-0" />
-              <span>Add Chart</span>
-            </button>
+            {isGeneral ? (
+              <button
+                type="button"
+                id="btn_feed_detail_copy"
+                onClick={() => void handleCopyResponse()}
+                className="relative h-[50px] px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] border border-[#ea580c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
+              >
+                {copied ? <Check className="w-4 h-4 shrink-0" /> : <Copy className="w-4 h-4 shrink-0" />}
+                <span>{copied ? 'Tersalin' : 'Salin'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                id="btn_feed_detail_add_chart"
+                onClick={() => onAddToChart(item)}
+                className="relative h-[50px] px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] border border-[#ea580c] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
+              >
+                <LineChart className="w-4 h-4 shrink-0" />
+                <span>{isMapping ? 'Add Chart' : 'Pasang'}</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -178,75 +224,158 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
                     {item.modelName}
                   </div>
                   <div className="text-[11px] font-medium text-[#737373] dark:text-[#8a8a8a] leading-snug mt-0.5">
-                    Analisa Mapping AI · {item.symbolName || item.symbolCode}
+                    {isMapping
+                      ? `Analisa Mapping AI · ${item.symbolName || item.symbolCode}`
+                      : isDrawing
+                        ? `Ilustrasi Kanvas AI · ${item.symbolCode}`
+                        : `Respon AI · ${formatFullDateTimeWib(item.updatedAt)}`}
                   </div>
                 </div>
               </div>
-              <div className="text-right shrink-0">
-                <div className="text-base sm:text-lg font-black font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5] leading-tight">
-                  {formatPrice(livePrice, item.decimals)}
+              {isMapping ? (
+                <div className="text-right shrink-0">
+                  <div className="text-base sm:text-lg font-black font-mono-num tabular-nums text-[#131722] dark:text-[#e5e5e5] leading-tight">
+                    {formatPrice(livePrice, item.decimals)}
+                  </div>
+                  <div className={`text-[11px] font-mono-num font-bold inline-flex items-center gap-0.5 mt-0.5 ${biasMeta.color}`}>
+                    <BiasIcon className="w-3.5 h-3.5" />
+                    <span>{biasMeta.label} ({priceDeltaPct >= 0 ? '+' : ''}{priceDeltaPct.toFixed(2)}%)</span>
+                  </div>
                 </div>
-                <div className={`text-[11px] font-mono-num font-bold inline-flex items-center gap-0.5 mt-0.5 ${biasMeta.color}`}>
-                  <BiasIcon className="w-3.5 h-3.5" />
-                  <span>{biasMeta.label} ({priceDeltaPct >= 0 ? '+' : ''}{priceDeltaPct.toFixed(2)}%)</span>
-                </div>
-              </div>
+              ) : isDrawing ? (
+                <span className="px-2.5 py-1 rounded-md border text-[11px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap bg-[#fff7ed] dark:bg-[#ea580c]/15 border-[#fed7aa] dark:border-[#ea580c]/30 text-[#ea580c] dark:text-[#fb923c]">
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>Ilustrasi</span>
+                </span>
+              ) : (
+                <span className="px-2.5 py-1 rounded-md border text-[11px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap bg-[#f5f5f5] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#363c4e] text-[#525252] dark:text-[#d1d5db]">
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Respon AI</span>
+                </span>
+              )}
             </div>
 
-            {/* Complete Symmetric Metadata Grid (Timeframe, Sesi, Waktu WIB, Revisi) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] overflow-hidden">
-              <div className="px-3 py-2 border-b border-r sm:border-b-0 border-[#e5e5e5] dark:border-[#2a2e39]">
-                <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                  Timeframe
-                </span>
-                <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                  {formatShortTfCode(item.granularity)} · {item.timeframeLabel}
-                </span>
+            {/* Complete Symmetric Metadata Grid */}
+            {isMapping ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] overflow-hidden">
+                <div className="px-3 py-2 border-b border-r sm:border-b-0 border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Timeframe
+                  </span>
+                  <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    {formatShortTfCode(item.granularity)} · {item.timeframeLabel}
+                  </span>
+                </div>
+                <div className="px-3 py-2 border-b sm:border-b-0 sm:border-r border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Sesi Pasar
+                  </span>
+                  <span className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    {item.sessionLabel}
+                  </span>
+                </div>
+                <div className="px-3 py-2 border-r border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Waktu Analisa
+                  </span>
+                  <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    {formatFullDateTimeWib(item.updatedAt)}
+                  </span>
+                </div>
+                <div className="px-3 py-2">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Pembaruan
+                  </span>
+                  <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    {item.updateCount || 1}x Revisi
+                  </span>
+                </div>
               </div>
-              <div className="px-3 py-2 border-b sm:border-b-0 sm:border-r border-[#e5e5e5] dark:border-[#2a2e39]">
-                <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                  Sesi Pasar
-                </span>
-                <span className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                  {item.sessionLabel}
-                </span>
+            ) : isDrawing ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] overflow-hidden">
+                <div className="px-3 py-2 border-b border-r sm:border-b-0 border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Jenis
+                  </span>
+                  <span className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    Ilustrasi Kanvas
+                  </span>
+                </div>
+                <div className="px-3 py-2 border-b sm:border-b-0 sm:border-r border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Kanvas
+                  </span>
+                  <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    {item.symbolCode} {formatShortTfCode(item.granularity)}
+                  </span>
+                </div>
+                <div className="px-3 py-2 border-r border-[#e5e5e5] dark:border-[#2a2e39]">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Waktu
+                  </span>
+                  <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    {formatFullDateTimeWib(item.updatedAt)}
+                  </span>
+                </div>
+                <div className="px-3 py-2">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Pembaruan
+                  </span>
+                  <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    {item.updateCount || 1}x
+                  </span>
+                </div>
               </div>
-              <div className="px-3 py-2 border-r border-[#e5e5e5] dark:border-[#2a2e39]">
-                <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                  Waktu Analisa
-                </span>
-                <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                  {formatFullDateTimeWib(item.updatedAt)}
-                </span>
+            ) : (
+              <div className="grid grid-cols-3 divide-x divide-[#e5e5e5] dark:divide-[#2a2e39] rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] overflow-hidden">
+                <div className="px-3 py-2">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Jenis
+                  </span>
+                  <span className="block text-xs font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    Respon AI
+                  </span>
+                </div>
+                <div className="px-3 py-2">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Waktu
+                  </span>
+                  <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    {formatFullDateTimeWib(item.updatedAt)}
+                  </span>
+                </div>
+                <div className="px-3 py-2">
+                  <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                    Pembaruan
+                  </span>
+                  <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                    {item.updateCount || 1}x
+                  </span>
+                </div>
               </div>
-              <div className="px-3 py-2">
-                <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                  Pembaruan
-                </span>
-                <span className="block text-xs font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                  {item.updateCount || 1}x Revisi
-                </span>
-              </div>
-            </div>
+            )}
 
             <h2 className="text-base sm:text-lg font-extrabold leading-snug text-[#131722] dark:text-[#e5e5e5]">
               {item.title}
             </h2>
 
-            {/* Isolated Interactive Bounded Live Chart */}
-            <FeedMappingLiveChart
-              symbolCode={item.symbolCode}
-              decimals={item.decimals}
-              granularity={item.granularity}
-              bias={item.bias}
-              rawCommands={item.rawCommands}
-              setup={item.setup}
-              keyLevels={item.keyLevels}
-              height={280}
-              interactive={true}
-              isDarkTheme={isDarkTheme}
-              onLivePriceUpdate={setLivePrice}
-            />
+            {/* Isolated Interactive Bounded Live Chart (hidden for general text responses) */}
+            {!isGeneral && (
+              <FeedMappingLiveChart
+                symbolCode={item.symbolCode}
+                decimals={item.decimals}
+                granularity={item.granularity}
+                bias={item.bias}
+                showBiasBadge={isMapping}
+                rawCommands={item.rawCommands}
+                setup={isMapping ? item.setup : null}
+                keyLevels={isMapping ? item.keyLevels : []}
+                height={280}
+                interactive={true}
+                isDarkTheme={isDarkTheme}
+                onLivePriceUpdate={isMapping ? setLivePrice : undefined}
+              />
+            )}
 
             {/* Segmented Underline Tabs */}
             <div
@@ -280,10 +409,21 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
               })}
             </div>
 
-            {/* Tab 1: Analisa Lengkap */}
+            {/* Tab 1: Analisa / Detail / Respon */}
             {activeTab === 'analysis' && (
               <div className="space-y-4 pt-1">
-                {item.setup && (
+                {!isMapping && item.promptUsed && (
+                  <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] px-3.5 py-2.5 space-y-1">
+                    <span className="block text-[9.5px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                      Perintah
+                    </span>
+                    <p className="text-xs font-semibold text-[#131722] dark:text-[#e5e5e5] leading-relaxed">
+                      {item.promptUsed}
+                    </p>
+                  </div>
+                )}
+
+                {isMapping && item.setup && (
                   <div className="rounded-2xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2.5">
                       <div className="min-w-0">
@@ -379,8 +519,8 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
                   </div>
                 )}
 
-                {/* Key Price Levels */}
-                {item.keyLevels.length > 0 && (
+                {/* Key Price Levels (mapping mode only) */}
+                {isMapping && item.keyLevels.length > 0 && (
                   <div className="space-y-1.5">
                     <h3 className="text-xs font-extrabold text-[#131722] dark:text-[#e5e5e5]">
                       Level Kunci Area Mapping
@@ -415,12 +555,12 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
                   </div>
                 )}
 
-                {/* Full AI Analysis Text */}
+                {/* Full AI Response / Analysis Text */}
                 <div className="space-y-2">
                   <h3 className="text-xs font-extrabold text-[#131722] dark:text-[#e5e5e5]">
-                    Penjelasan Analisa
+                    {isMapping ? 'Penjelasan Analisa' : isDrawing ? 'Deskripsi AI' : 'Respon AI'}
                   </h3>
-                  <div className="space-y-2 text-[13px] leading-relaxed text-[#374151] dark:text-[#d1d5db]">
+                  <div className="space-y-2 text-[13px] leading-relaxed text-[#374151] dark:text-[#d1d5db] whitespace-pre-line">
                     {analysisParagraphs.map((p, idx) => (
                       <p key={idx}>{p}</p>
                     ))}
@@ -429,8 +569,8 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
               </div>
             )}
 
-            {/* Tab 2: Korelasi Pasar */}
-            {activeTab === 'correlation' && (
+            {/* Tab 2: Korelasi Pasar (mapping mode only) */}
+            {isMapping && activeTab === 'correlation' && (
               <div className="space-y-3 pt-1">
                 <div className="flex items-center justify-between gap-2">
                   <div>
@@ -512,7 +652,7 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
               <div className="space-y-3 pt-1">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-extrabold text-[#131722] dark:text-[#e5e5e5]">
-                    Log Pembaruan Data Mapping
+                    {isMapping ? 'Log Pembaruan Data Mapping' : 'Riwayat Pembaruan'}
                   </h3>
                   <button
                     type="button"
@@ -529,7 +669,9 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
                   {item.revisions.map((rev) => {
                     const triggerLabel =
                       rev.trigger === 'initial'
-                        ? 'Mapping Awal'
+                        ? isMapping
+                          ? 'Mapping Awal'
+                          : 'Hasil Awal'
                         : rev.trigger === 'scheduled'
                           ? 'Auto Jadwal'
                           : 'Pembaruan Manual';
@@ -540,16 +682,18 @@ export const FeedMappingDetailPage: React.FC<FeedMappingDetailPageProps> = ({
                             <Clock className="w-3 h-3 text-[#ea580c]" />
                             <span>{triggerLabel}</span>
                             <span className="font-normal text-[#737373] dark:text-[#9ca3af]">
-                              · {rev.sessionLabel} · {rev.modelName}
+                              · {isMapping ? `${rev.sessionLabel} · ` : ''}{rev.modelName}
                             </span>
                           </div>
                           <span className="text-[10.5px] font-mono-num text-[#737373] dark:text-[#9ca3af]">
                             {formatDateTimeId(rev.timestamp)}
                           </span>
                         </div>
-                        <div className="text-[11px] font-mono-num text-[#374151] dark:text-[#d1d5db]">
-                          Harga {formatPrice(rev.livePrice, item.decimals)} · Bias {rev.bias} · {rev.priceChangePct >= 0 ? '+' : ''}{rev.priceChangePct.toFixed(2)}% dari mapping awal
-                        </div>
+                        {isMapping && (
+                          <div className="text-[11px] font-mono-num text-[#374151] dark:text-[#d1d5db]">
+                            Harga {formatPrice(rev.livePrice, item.decimals)} · Bias {rev.bias} · {rev.priceChangePct >= 0 ? '+' : ''}{rev.priceChangePct.toFixed(2)}% dari mapping awal
+                          </div>
+                        )}
                         <p className="text-xs text-[#737373] dark:text-[#9ca3af] leading-relaxed">
                           {rev.summary}
                         </p>

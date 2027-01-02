@@ -79,8 +79,11 @@ export interface FeedRevisionEntry {
   modelName: string;
 }
 
+export type FeedContentMode = 'mapping' | 'drawing' | 'general';
+
 export interface FeedMappingItem {
   id: string;
+  contentMode?: FeedContentMode;
   title: string;
   symbolId: string;
   symbolCode: string;

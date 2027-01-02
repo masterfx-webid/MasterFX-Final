@@ -7,9 +7,12 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  Copy,
+  FileText,
   LineChart,
   Lock,
   Minus,
+  Palette,
   Plus,
   RefreshCw,
   Rocket,
@@ -29,7 +32,6 @@ import {
 } from '../services/aiConfigService';
 import {
   FEED_INTERVAL_OPTIONS,
-  FEED_PROMPT_PRESETS,
   FEED_TIMEFRAME_OPTIONS,
   clampCustomIntervalValue,
   formatHourMin,
@@ -41,9 +43,11 @@ import {
   generateFeedMappingItem,
   getActiveSessionLabel,
   isScheduleDue,
+  isTradingMappingPrompt,
   loadFeedItems,
   loadFeedSettings,
   normalizeGranularities,
+  resolveFeedItemMode,
   resolveFeedSymbolInfo,
   saveFeedItems,
   saveFeedSettings,
@@ -106,6 +110,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
   const [promptSeedInput, setPromptSeedInput] = useState<string>('');
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState<boolean>(false);
   const [modelSearchQuery, setModelSearchQuery] = useState<string>('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const modelDropdownRef = useRef<HTMLDivElement | null>(null);
   const autoRunningRef = useRef<boolean>(false);
 
@@ -236,19 +241,42 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
   const handleGenerateNow = useCallback(
     async (overrideSettings?: FeedMappingSettings, trigger: 'manual' | 'scheduled' = 'manual') => {
       const rawCfg = overrideSettings || settings;
-      const targetGranularities = normalizeGranularities(rawCfg.granularities, rawCfg.granularity);
-      const cfg: FeedMappingSettings = {
-        ...rawCfg,
-        granularity: targetGranularities[0],
-        granularities: targetGranularities,
-        selectedModelId: resolveValidModelId(rawCfg.selectedModelId),
-      };
+      const trimmedPrompt = (rawCfg.customPrompt || '').trim();
       setStatusError(null);
       setStatusInfo(null);
-      if (!aiState.zrouterConnected) {
-        setStatusError('Hubungkan API key zrouter.dev di Pengaturan AI terlebih dahulu untuk membuat mapping AI.');
+      if (!trimmedPrompt) {
+        setStatusError('Tuliskan perintah terlebih dahulu di Pengaturan sebelum menjalankan AI.');
+        if (trigger === 'manual') {
+          const normalizedTfs = normalizeGranularities(rawCfg.granularities, rawCfg.granularity);
+          setDraftSettings({
+            ...rawCfg,
+            granularity: normalizedTfs[0],
+            granularities: normalizedTfs,
+            selectedModelId: resolveValidModelId(rawCfg.selectedModelId),
+            sessions: {
+              asia: { ...rawCfg.sessions.asia },
+              london: { ...rawCfg.sessions.london },
+              newyork: { ...rawCfg.sessions.newyork },
+            },
+          });
+          setIsSettingsOpen(true);
+        }
         return;
       }
+      if (!aiState.zrouterConnected) {
+        setStatusError('Hubungkan API key zrouter.dev di Pengaturan AI terlebih dahulu.');
+        return;
+      }
+      const isTradingPrompt = isTradingMappingPrompt(trimmedPrompt);
+      const allGranularities = normalizeGranularities(rawCfg.granularities, rawCfg.granularity);
+      const targetGranularities = isTradingPrompt ? allGranularities : [allGranularities[0]];
+      const cfg: FeedMappingSettings = {
+        ...rawCfg,
+        customPrompt: trimmedPrompt,
+        granularity: targetGranularities[0],
+        granularities: allGranularities,
+        selectedModelId: resolveValidModelId(rawCfg.selectedModelId),
+      };
       setIsGenerating(true);
       setGeneratingProgress(targetGranularities.length > 1 ? `0/${targetGranularities.length}` : null);
       const createdLabels: string[] = [];
@@ -268,7 +296,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
             createdLabels.push(item.timeframeLabel);
             setItems((prev) => [item, ...prev].slice(0, 40));
           } catch (innerErr: any) {
-            lastError = innerErr?.message || 'Gagal membuat mapping AI.';
+            lastError = innerErr?.message || 'Gagal menjalankan perintah AI.';
           }
         }
 
@@ -279,9 +307,11 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
             lastAutoRunAt: Date.now(),
           }));
           setStatusInfo(
-            createdLabels.length === 1
-              ? `Mapping baru ${cfg.symbolCode} (${createdLabels[0]}) berhasil ditambahkan.`
-              : `${createdLabels.length} mapping baru ${cfg.symbolCode} (${createdLabels.join(', ')}) berhasil ditambahkan.`
+            !isTradingPrompt
+              ? 'Hasil AI baru berhasil ditambahkan.'
+              : createdLabels.length === 1
+                ? `Mapping baru ${cfg.symbolCode} (${createdLabels[0]}) berhasil ditambahkan.`
+                : `${createdLabels.length} mapping baru ${cfg.symbolCode} (${createdLabels.join(', ')}) berhasil ditambahkan.`
           );
           if (lastError) {
             setStatusError(`Sebagian timeframe gagal: ${lastError}`);
@@ -301,7 +331,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
     async (target: FeedMappingItem) => {
       setStatusError(null);
       if (!aiState.zrouterConnected) {
-        setStatusError('Hubungkan API key zrouter.dev di Pengaturan AI untuk memperbarui analisa.');
+        setStatusError('Hubungkan API key zrouter.dev di Pengaturan AI untuk memperbarui.');
         return;
       }
       setRefreshingId(target.id);
@@ -313,15 +343,32 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
         });
         setItems((prev) => prev.map((it) => (it.id === target.id ? updated : it)));
         setSelectedItem((prev) => (prev?.id === target.id ? updated : prev));
-        setStatusInfo(`Analisa ${updated.symbolCode} diperbarui (revisi ke-${updated.updateCount}).`);
+        const mode = resolveFeedItemMode(updated);
+        setStatusInfo(
+          mode === 'mapping'
+            ? `Analisa ${updated.symbolCode} diperbarui (revisi ke-${updated.updateCount}).`
+            : `Hasil AI diperbarui (revisi ke-${updated.updateCount}).`
+        );
       } catch (err: any) {
-        setStatusError(err?.message || 'Gagal memperbarui analisa.');
+        setStatusError(err?.message || 'Gagal memperbarui hasil AI.');
       } finally {
         setRefreshingId(null);
       }
     },
     [aiState.zrouterConnected, settings]
   );
+
+  const handleCopyText = useCallback(async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === id ? null : prev));
+      }, 1800);
+    } catch {
+      setStatusError('Gagal menyalin teks.');
+    }
+  }, []);
 
   // Real session & interval scheduler (checks every 30s while tab is active)
   useEffect(() => {
@@ -466,6 +513,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
   };
 
   const activeSession = getActiveSessionLabel(settings.sessions, new Date(nowTick));
+  const currentPromptIsTrading = isTradingMappingPrompt(settings.customPrompt);
 
   return (
     <div
@@ -519,8 +567,12 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                 {isGenerating
                   ? generatingProgress
                     ? `Proses ${generatingProgress}`
-                    : 'Memetakan...'
-                  : 'Mapping'}
+                    : currentPromptIsTrading
+                      ? 'Memetakan...'
+                      : 'Memproses...'
+                  : currentPromptIsTrading
+                    ? 'Mapping'
+                    : 'Jalankan'}
               </span>
             </button>
           </div>
@@ -538,10 +590,10 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
               </div>
               <div className="space-y-1.5 max-w-md mx-auto">
                 <h2 className="text-base font-extrabold text-[#131722] dark:text-[#e5e5e5]">
-                  Belum ada Feed Mapping AI
+                  Belum ada Feed AI
                 </h2>
                 <p className="text-xs text-[#737373] dark:text-[#8a8a8a] leading-relaxed">
-                  Konfigurasi model AI, instrumen, dan jadwal sesi untuk menghasilkan analisis mapping pasar secara otomatis.
+                  Tulis perintah bebas untuk AI — mulai dari analisa market, ilustrasi di chart, hingga pertanyaan umum — dan atur jadwalnya.
                 </p>
               </div>
               {!aiState.zrouterConnected && (
@@ -569,7 +621,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                   onClick={() => void handleGenerateNow(settings, 'manual')}
                   className="h-10 px-4 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
                 >
-                  Buat Mapping
+                  {currentPromptIsTrading ? 'Buat Mapping' : 'Jalankan AI'}
                 </button>
               </div>
             </div>
@@ -584,10 +636,15 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                 </div>
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5] leading-snug">
-                    Menganalisa {settings.symbolCode} ({formatTimeframesSummary(normalizeGranularities(settings.granularities, settings.granularity))})
+                    {currentPromptIsTrading
+                      ? `Menganalisa ${settings.symbolCode} (${formatTimeframesSummary(normalizeGranularities(settings.granularities, settings.granularity))})`
+                      : 'Menjalankan perintah AI...'}
                   </div>
                   <div className="text-[11px] text-[#737373] dark:text-[#8a8a8a] leading-snug">
-                    {generatingProgress ? `Progress ${generatingProgress} · ` : ''}Menyusun struktur dan gambar mapping terbaru...
+                    {generatingProgress ? `Progress ${generatingProgress} · ` : ''}
+                    {currentPromptIsTrading
+                      ? 'Menyusun struktur dan gambar mapping terbaru...'
+                      : settings.customPrompt.trim().slice(0, 90)}
                   </div>
                 </div>
               </div>
@@ -599,19 +656,24 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
               {items.map((item) => {
                 const isCardRefreshing = refreshingId === item.id;
+                const mode = resolveFeedItemMode(item);
+                const isMapping = mode === 'mapping';
+                const isDrawing = mode === 'drawing';
+                const isGeneral = mode === 'general';
                 const BiasIcon =
                   item.bias === 'bullish'
                     ? ArrowUpRight
                     : item.bias === 'bearish'
                       ? ArrowDownRight
                       : Minus;
+                const isCopied = copiedId === item.id;
 
                 return (
                   <article
                     key={item.id}
                     className="fintech-card rounded-2xl p-4 sm:p-5 flex flex-col gap-3 transition-colors"
                   >
-                    {/* Card Header: Model Avatar + Name + Bias Badge */}
+                    {/* Card Header: Model Avatar + Name + Adaptive Badge */}
                     <div className="flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-9 h-9 rounded-full bg-[#f5f5f5] dark:bg-[#2a2e39] border border-[#e5e5e5] dark:border-[#363c4e] flex items-center justify-center shrink-0">
@@ -626,76 +688,147 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                           </div>
                         </div>
                       </div>
-                      <span
-                        className={`px-2 py-1 rounded-md border text-[10.5px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap ${
-                          item.bias === 'bullish'
-                            ? 'bg-[#089981]/10 border-[#089981]/25 text-[#089981]'
-                            : item.bias === 'bearish'
-                              ? 'bg-[#f23645]/10 border-[#f23645]/25 text-[#f23645]'
-                              : 'bg-[#f5f5f5] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#363c4e] text-[#737373] dark:text-[#8a8a8a]'
-                        }`}
+                      {isMapping ? (
+                        <span
+                          className={`px-2 py-1 rounded-md border text-[10.5px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap ${
+                            item.bias === 'bullish'
+                              ? 'bg-[#089981]/10 border-[#089981]/25 text-[#089981]'
+                              : item.bias === 'bearish'
+                                ? 'bg-[#f23645]/10 border-[#f23645]/25 text-[#f23645]'
+                                : 'bg-[#f5f5f5] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#363c4e] text-[#737373] dark:text-[#8a8a8a]'
+                          }`}
+                        >
+                          <BiasIcon className="w-3.5 h-3.5" />
+                          <span>{item.bias === 'bullish' ? 'Bullish' : item.bias === 'bearish' ? 'Bearish' : 'Netral'}</span>
+                        </span>
+                      ) : isDrawing ? (
+                        <span className="px-2 py-1 rounded-md border text-[10.5px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap bg-[#fff7ed] dark:bg-[#ea580c]/15 border-[#fed7aa] dark:border-[#ea580c]/30 text-[#ea580c] dark:text-[#fb923c]">
+                          <Palette className="w-3.5 h-3.5" />
+                          <span>Ilustrasi</span>
+                        </span>
+                      ) : (
+                        <span className="px-2 py-1 rounded-md border text-[10.5px] font-bold inline-flex items-center gap-1 shrink-0 whitespace-nowrap bg-[#f5f5f5] dark:bg-[#2a2e39] border-[#e5e5e5] dark:border-[#363c4e] text-[#525252] dark:text-[#d1d5db]">
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Respon AI</span>
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Symmetric Adaptive Metadata Strip */}
+                    {isMapping ? (
+                      <div className="grid grid-cols-3 divide-x divide-[#e5e5e5] dark:divide-[#2a2e39] rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] text-center">
+                        <div className="px-2 py-1.5 min-w-0">
+                          <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                            Timeframe
+                          </span>
+                          <span className="block text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                            {formatShortTfCode(item.granularity)} · {item.timeframeLabel}
+                          </span>
+                        </div>
+                        <div className="px-2 py-1.5 min-w-0">
+                          <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                            Sesi
+                          </span>
+                          <span className="block text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                            {item.sessionLabel.replace(/^Sesi\s+/i, '')}
+                          </span>
+                        </div>
+                        <div className="px-2 py-1.5 min-w-0">
+                          <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                            Pembaruan
+                          </span>
+                          <span className="block text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                            {item.updateCount || 1}x Revisi
+                          </span>
+                        </div>
+                      </div>
+                    ) : isDrawing ? (
+                      <div className="grid grid-cols-3 divide-x divide-[#e5e5e5] dark:divide-[#2a2e39] rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] text-center">
+                        <div className="px-2 py-1.5 min-w-0">
+                          <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                            Jenis
+                          </span>
+                          <span className="block text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                            Ilustrasi
+                          </span>
+                        </div>
+                        <div className="px-2 py-1.5 min-w-0">
+                          <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                            Kanvas
+                          </span>
+                          <span className="block text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                            {item.symbolCode} {formatShortTfCode(item.granularity)}
+                          </span>
+                        </div>
+                        <div className="px-2 py-1.5 min-w-0">
+                          <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                            Pembaruan
+                          </span>
+                          <span className="block text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                            {item.updateCount || 1}x
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-3 divide-x divide-[#e5e5e5] dark:divide-[#2a2e39] rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] text-center">
+                        <div className="px-2 py-1.5 min-w-0">
+                          <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                            Jenis
+                          </span>
+                          <span className="block text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                            Teks AI
+                          </span>
+                        </div>
+                        <div className="px-2 py-1.5 min-w-0">
+                          <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                            Model
+                          </span>
+                          <span className="block text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5 truncate">
+                            {item.modelName}
+                          </span>
+                        </div>
+                        <div className="px-2 py-1.5 min-w-0">
+                          <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
+                            Pembaruan
+                          </span>
+                          <span className="block text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
+                            {item.updateCount || 1}x
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Chart preview only for mapping & drawing modes */}
+                    {!isGeneral && (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedItem(item)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedItem(item);
+                          }
+                        }}
+                        className="cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ea580c] rounded-xl"
                       >
-                        <BiasIcon className="w-3.5 h-3.5" />
-                        <span>{item.bias === 'bullish' ? 'Bullish' : item.bias === 'bearish' ? 'Bearish' : 'Netral'}</span>
-                      </span>
-                    </div>
-
-                    {/* Symmetric Metadata Strip: Pair, Timeframe, Sesi, Revisi */}
-                    <div className="grid grid-cols-3 divide-x divide-[#e5e5e5] dark:divide-[#2a2e39] rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] text-center">
-                      <div className="px-2 py-1.5 min-w-0">
-                        <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                          Timeframe
-                        </span>
-                        <span className="block text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                          {formatShortTfCode(item.granularity)} · {item.timeframeLabel}
-                        </span>
+                        <FeedMappingLiveChart
+                          symbolCode={item.symbolCode}
+                          decimals={item.decimals}
+                          granularity={item.granularity}
+                          bias={item.bias}
+                          showBiasBadge={isMapping}
+                          rawCommands={item.rawCommands}
+                          setup={isMapping ? item.setup : null}
+                          keyLevels={isMapping ? item.keyLevels : []}
+                          height={224}
+                          interactive={false}
+                          isDarkTheme={isDarkTheme}
+                        />
                       </div>
-                      <div className="px-2 py-1.5 min-w-0">
-                        <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                          Sesi
-                        </span>
-                        <span className="block text-[11px] font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                          {item.sessionLabel.replace(/^Sesi\s+/i, '')}
-                        </span>
-                      </div>
-                      <div className="px-2 py-1.5 min-w-0">
-                        <span className="block text-[9px] font-bold uppercase tracking-wider text-[#737373] dark:text-[#8a8a8a]">
-                          Pembaruan
-                        </span>
-                        <span className="block text-[11px] font-mono-num font-bold text-[#131722] dark:text-[#e5e5e5] mt-0.5">
-                          {item.updateCount || 1}x Revisi
-                        </span>
-                      </div>
-                    </div>
+                    )}
 
-                    {/* Isolated Bounded Live Chart Preview (Tap opens Detail Page) */}
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setSelectedItem(item)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setSelectedItem(item);
-                        }
-                      }}
-                      className="cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ea580c] rounded-xl"
-                    >
-                      <FeedMappingLiveChart
-                        symbolCode={item.symbolCode}
-                        decimals={item.decimals}
-                        granularity={item.granularity}
-                        bias={item.bias}
-                        rawCommands={item.rawCommands}
-                        setup={item.setup}
-                        keyLevels={item.keyLevels}
-                        height={224}
-                        interactive={false}
-                        isDarkTheme={isDarkTheme}
-                      />
-                    </div>
-
-                    {/* Card Title & Structured Setup Summary */}
+                    {/* Card Title & Mode-Aware Body */}
                     <button
                       type="button"
                       onClick={() => setSelectedItem(item)}
@@ -704,7 +837,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                       <h2 className="text-[15px] sm:text-base font-extrabold leading-snug text-[#131722] dark:text-[#e5e5e5] group-hover:text-[#ea580c] transition-colors">
                         {item.title}
                       </h2>
-                      {item.setup && (
+                      {isMapping && item.setup && (
                         <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] px-3 py-2 space-y-1 text-[11px] font-mono-num">
                           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
                             <span className={item.setup.side === 'BUY' ? 'font-bold text-[#089981]' : 'font-bold text-[#f23645]'}>
@@ -736,9 +869,19 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                           ) : null}
                         </div>
                       )}
+                      {isDrawing && item.summary && (
+                        <p className="text-xs leading-relaxed text-[#525252] dark:text-[#9ca3af] line-clamp-2">
+                          {item.summary}
+                        </p>
+                      )}
+                      {isGeneral && (
+                        <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#1a1f2c] border border-[#e5e5e5] dark:border-[#2a2e39] p-3.5 text-xs sm:text-[13px] leading-relaxed text-[#374151] dark:text-[#d1d5db] whitespace-pre-line line-clamp-6">
+                          {item.fullAnalysis.replace(/\*\*/g, '').trim()}
+                        </div>
+                      )}
                     </button>
 
-                    {/* Action Bar — balanced rounded-full matching MasterFX controls */}
+                    {/* Adaptive Action Bar — balanced rounded-full matching MasterFX controls */}
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e5e5e5] dark:border-[#2a2e39] mt-auto min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <button
@@ -749,7 +892,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                               ? 'bg-[#fff7ed] dark:bg-[#ea580c]/15 border-[#ea580c]/50 text-[#ea580c] dark:text-[#fb923c]'
                               : 'bg-[#ffffff] dark:bg-[#1e222d] border-[#e5e5e5] dark:border-[#2e3446] text-[#131722] dark:text-[#e5e5e5]'
                           }`}
-                          aria-label="Sukai mapping"
+                          aria-label="Sukai hasil AI"
                         >
                           <Rocket className="w-3.5 h-3.5 shrink-0" />
                           <span>{item.boostCount || 0}</span>
@@ -758,19 +901,21 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                           type="button"
                           onClick={() => setSelectedItem(item)}
                           className="h-9 w-9 min-[420px]:w-auto min-[420px]:px-3 rounded-full bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2e3446] text-xs font-bold text-[#131722] dark:text-[#e5e5e5] inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-colors shrink-0"
-                          title="Analisa Lengkap"
-                          aria-label="Buka analisa lengkap"
+                          title={isMapping ? 'Analisa Lengkap' : isDrawing ? 'Detail Ilustrasi' : 'Baca Lengkap'}
+                          aria-label={isMapping ? 'Buka analisa lengkap' : isDrawing ? 'Buka detail ilustrasi' : 'Baca respon lengkap'}
                         >
                           <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
-                          <span className="hidden min-[420px]:inline">Analisa</span>
+                          <span className="hidden min-[420px]:inline">
+                            {isMapping ? 'Analisa' : isDrawing ? 'Detail' : 'Baca'}
+                          </span>
                         </button>
                         <button
                           type="button"
                           disabled={isCardRefreshing}
                           onClick={() => void handleRefreshItem(item)}
                           className="h-9 w-9 rounded-full bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2e3446] text-[#525252] dark:text-[#9ca3af] inline-flex items-center justify-center cursor-pointer active:scale-95 transition-colors disabled:opacity-50 shrink-0"
-                          title="Perbarui Data Mapping"
-                          aria-label="Perbarui Data Mapping"
+                          title="Perbarui"
+                          aria-label="Perbarui"
                         >
                           <RefreshCw className={`w-3.5 h-3.5 ${isCardRefreshing ? 'animate-spin text-[#ea580c]' : ''}`} />
                         </button>
@@ -778,22 +923,37 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                           type="button"
                           onClick={() => handleDeleteItem(item.id)}
                           className="h-9 w-9 rounded-full bg-[#ffffff] dark:bg-[#1e222d] border border-[#e5e5e5] dark:border-[#2e3446] text-[#737373] hover:text-[#f23645] inline-flex items-center justify-center cursor-pointer active:scale-95 transition-colors shrink-0"
-                          title="Hapus Mapping"
-                          aria-label="Hapus Mapping"
+                          title="Hapus"
+                          aria-label="Hapus"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
-                      <button
-                        type="button"
-                        id={`btn_add_chart_${item.id}`}
-                        onClick={() => onAddToChart(item)}
-                        className="h-9 px-3.5 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <LineChart className="w-3.5 h-3.5 shrink-0" />
-                        <span>Add Chart</span>
-                      </button>
+                      {isGeneral ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText(item.id, item.fullAnalysis)}
+                          className="h-9 px-3.5 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          {isCopied ? (
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>{isCopied ? 'Tersalin' : 'Salin'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          id={`btn_add_chart_${item.id}`}
+                          onClick={() => onAddToChart(item)}
+                          className="h-9 px-3.5 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <LineChart className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isMapping ? 'Add Chart' : 'Pasang'}</span>
+                        </button>
+                      )}
                     </div>
                   </article>
                 );
@@ -1283,7 +1443,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-bold text-[#131722] dark:text-[#e5e5e5]">
-                      Isi Perintah Mapping AI
+                      Perintah AI
                     </label>
                     <button
                       type="button"
@@ -1300,27 +1460,11 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Quick Prompt Templates */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {FEED_PROMPT_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() =>
-                          setDraftSettings((prev) => ({ ...prev, customPrompt: preset.prompt }))
-                        }
-                        className="h-7 px-2.5 rounded-lg bg-[#f4f5f7] dark:bg-[#1e222d] hover:border-[#ea580c]/50 border border-[#e5e7eb] dark:border-[#2e3446] text-[10.5px] font-semibold text-[#374151] dark:text-[#d1d5db] cursor-pointer"
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-
                   <input
                     type="text"
                     value={promptSeedInput}
                     onChange={(e) => setPromptSeedInput(e.target.value)}
-                    placeholder="Ide singkat untuk AI Buat Perintah (misal: fokus scalping London sweep)"
+                    placeholder="Ide singkat untuk bantu susun perintah (opsional)"
                     className="w-full h-9 px-3 rounded-xl bg-[#f8f9fb] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] text-xs outline-none focus:border-[#ea580c]"
                   />
 
@@ -1331,7 +1475,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                       setDraftSettings((prev) => ({ ...prev, customPrompt: e.target.value }))
                     }
                     className="w-full p-3 rounded-xl bg-[#f8f9fb] dark:bg-[#1e222d] border border-[#e5e7eb] dark:border-[#2e3446] text-xs leading-relaxed outline-none focus:border-[#ea580c] resize-none"
-                    placeholder="Tuliskan perintah mapping yang akan dijalankan AI..."
+                    placeholder="Tulis perintah bebas untuk AI (misal: analisa mapping XAUUSD, gambar ilustrasi di chart, atau pertanyaan umum)..."
                   />
                 </div>
 
@@ -1566,7 +1710,7 @@ export const FeedMappingView: React.FC<FeedMappingViewProps> = ({
                     onClick={() => handleSaveSettings(true)}
                     className="h-12 rounded-full bg-[#ea580c] hover:bg-[#c2410c] border border-[#ea580c] text-white text-xs font-bold cursor-pointer active:scale-[0.98] transition-colors"
                   >
-                    Simpan &amp; Mapping
+                    Simpan &amp; Jalankan
                   </button>
                 </div>
               </footer>

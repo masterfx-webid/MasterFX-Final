@@ -33,6 +33,7 @@ interface FeedMappingLiveChartProps {
   height?: number;
   interactive?: boolean;
   isDarkTheme?: boolean;
+  showBiasBadge?: boolean;
   onLivePriceUpdate?: (price: number) => void;
   className?: string;
 }
@@ -158,6 +159,7 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
   height = 228,
   interactive = false,
   isDarkTheme = false,
+  showBiasBadge = true,
   onLivePriceUpdate,
   className = '',
 }) => {
@@ -1390,12 +1392,14 @@ export const FeedMappingLiveChart: React.FC<FeedMappingLiveChartProps> = React.m
             {symbolCode}
           </span>
         </div>
-        <div
-          className={`w-7 h-7 rounded-full ${biasConfig.bg} text-white inline-flex items-center justify-center shadow-sm`}
-          title={biasConfig.label}
-        >
-          <BiasIcon className="w-4 h-4" />
-        </div>
+        {showBiasBadge && (
+          <div
+            className={`w-7 h-7 rounded-full ${biasConfig.bg} text-white inline-flex items-center justify-center shadow-sm`}
+            title={biasConfig.label}
+          >
+            <BiasIcon className="w-4 h-4" />
+          </div>
+        )}
       </div>
 
       {/* Loading / Error overlay */}

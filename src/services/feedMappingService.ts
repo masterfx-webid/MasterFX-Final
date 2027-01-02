@@ -7,6 +7,7 @@ import {
 import {
   CorrelatedAssetConfig,
   CorrelatedAssetLiveQuote,
+  FeedContentMode,
   FeedExtractedSetup,
   FeedKeyLevel,
   FeedMappingItem,
@@ -26,35 +27,63 @@ import { RawAiChartDrawingCommand } from '../utils/aiChartDrawingEngine';
 const SETTINGS_STORAGE_KEY = 'masterfx_feed_mapping_settings_v1';
 const ITEMS_STORAGE_KEY = 'masterfx_feed_mapping_items_v1';
 
-export const DEFAULT_FEED_PROMPT =
-  'Lakukan mapping teknikal profesional menggunakan struktur market terbaru (SMC: BOS/CHoCH, Order Block, Fair Value Gap, Liquidity Sweep) serta level Support/Resistance dan Pivot utama pada area candle terbaru. Sertakan skenario setup trading lengkap jika valid (jenis order: BUY / SELL / BUY LIMIT / SELL LIMIT / BUY STOP / SELL STOP, Entry, SL, TP1, TP2, dan Risk:Reward).';
+const FEED_TRADING_PROMPT_REGEX =
+  /\b(mapping|analisa|analisis|setup|sinyal|signal|entry|buy\s*limit|sell\s*limit|buy\s*stop|sell\s*stop|buy|sell|long|short|sl|tp\d*|r\s*:\s*r|risk\s*reward|stop\s*loss|take\s*profit|bos|choch|mss|smc|ict|fvg|ifvg|order\s*block|ob|liquidity|likuiditas|bsl|ssl|eqh|eql|sweep|support|resistance|snr|supply|demand|fib\w*|gann|harmonic|elliott|wyckoff|bbma|vwap|pivot|killzone|session\s+sweep|sesi\s+(?:asia|london|ny|new\s*york)|breakout|retest|scalp\w*|swing\s+(?:high|low|trade|trading)|price\s*action|struktur\s+(?:market|pasar)|trend\s*line|premium|discount|imbalance|chart\s+pattern|head\s+(?:and\s+)?shoulders|posisi\s+trading|order\s+type|trading\s+plan|timeframe|mtf)\b/i;
 
-export const FEED_PROMPT_PRESETS: Array<{ id: string; label: string; prompt: string }> = [
-  {
-    id: 'smc',
-    label: 'SMC & Likuiditas',
-    prompt:
-      'Petakan struktur pasar SMC terbaru (BOS, CHoCH, Order Block, Fair Value Gap, EQH/EQL liquidity sweep) pada area swing aktif. Tandai zona entry high-probability, invalidasi SL, dan target TP1/TP2 dengan R:R minimal 1:2.',
-  },
-  {
-    id: 'wyckoff',
-    label: 'Wyckoff Range',
-    prompt:
-      'Identifikasi fase Wyckoff (Accumulation/Distribution), range trading, Spring/UTAD, dan Sign of Strength/Weakness pada area candle terbaru. Gambar kotak range serta skenario entry konfirmasi dengan SL dan TP.',
-  },
-  {
-    id: 'session',
-    label: 'Session Sweep',
-    prompt:
-      'Analisis likuiditas sesi Asia/London/New York, tandai High/Low sesi sebelumnya, potensi judas swing atau breakout retest, lalu susun setup pending/market order beserta level SL dan TP realistis.',
-  },
-  {
-    id: 'swing',
-    label: 'Pivot & Fibonacci',
-    prompt:
-      'Mapping level Pivot, Support/Resistance dinamis, dan retracement Fibonacci Golden Zone (0.5–0.618–0.786) di area swing utama. Sertakan arah bias, level invalidasi, dan target proyeksi.',
-  },
-];
+const FEED_FAKE_TRADING_TITLE_REGEX =
+  /\b(BUY|SELL|Demand|Supply|Order Block|FVG|IFVG|BOS|CHoCH|Liquidity|Sweep|Bullish|Bearish|Setup|SL|TP\d*)\b/i;
+
+export function isTradingMappingPrompt(prompt: string): boolean {
+  const clean = String(prompt || '').trim();
+  if (!clean) return false;
+  return FEED_TRADING_PROMPT_REGEX.test(clean);
+}
+
+export function detectFeedContentMode(
+  prompt: string,
+  commands: RawAiChartDrawingCommand[] = [],
+  setup: FeedExtractedSetup | null = null
+): FeedContentMode {
+  const cleanPrompt = String(prompt || '').trim();
+  const hasCommands = Array.isArray(commands) && commands.length > 0;
+  const hasPositionCommand =
+    hasCommands &&
+    commands.some((cmd) => {
+      const tool = String((cmd as any)?.tool || '').toLowerCase();
+      if (tool === 'long_position' || tool === 'short_position') return true;
+      if (tool === 'ai_sandbox' && Array.isArray((cmd as any)?.shapes)) {
+        return (cmd as any).shapes.some((s: any) => {
+          const sk = String(s?.kind || s?.tool || '').toLowerCase();
+          return sk === 'long_position' || sk === 'short_position';
+        });
+      }
+      return false;
+    });
+
+  if (cleanPrompt) {
+    if (isTradingMappingPrompt(cleanPrompt)) return 'mapping';
+    if (hasCommands) return 'drawing';
+    return 'general';
+  }
+
+  if (hasPositionCommand || setup) return 'mapping';
+  if (hasCommands) return 'drawing';
+  return 'general';
+}
+
+export function resolveFeedItemMode(item: FeedMappingItem): FeedContentMode {
+  if (item.contentMode === 'mapping' || item.contentMode === 'drawing' || item.contentMode === 'general') {
+    return item.contentMode;
+  }
+  return detectFeedContentMode(item.promptUsed || '', item.rawCommands || [], item.setup || null);
+}
+
+function formatPromptTitle(prompt: string, fallback: string): string {
+  const cleaned = String(prompt || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return fallback;
+  const capitalized = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  return capitalized.length > 76 ? `${capitalized.slice(0, 73)}...` : capitalized;
+}
 
 export const FEED_INTERVAL_OPTIONS: Array<{ value: FeedScheduleInterval; label: string; ms: number | null }> = [
   { value: 'manual', label: 'Manual saja', ms: null },
@@ -128,7 +157,7 @@ export function getDefaultFeedSettings(): FeedMappingSettings {
   const aiState = aiConfigService.getState();
   return {
     selectedModelId: aiState.zrouterModel || '',
-    customPrompt: DEFAULT_FEED_PROMPT,
+    customPrompt: '',
     symbolCode: 'XAUUSD',
     granularity: 3600,
     granularities: [3600],
@@ -255,6 +284,25 @@ export function loadFeedItems(): FeedMappingItem[] {
         0;
       const commands = Array.isArray(item.rawCommands) ? item.rawCommands : [];
       const text = typeof item.fullAnalysis === 'string' ? item.fullAnalysis : '';
+      const mode = detectFeedContentMode(item.promptUsed || '', commands, item.setup || null);
+
+      if (mode !== 'mapping') {
+        const currentTitle = typeof item.title === 'string' ? item.title : '';
+        const shouldCleanTitle =
+          !currentTitle ||
+          (item.promptUsed && FEED_FAKE_TRADING_TITLE_REGEX.test(currentTitle) && !isTradingMappingPrompt(item.promptUsed));
+        return {
+          ...item,
+          contentMode: mode,
+          title: shouldCleanTitle
+            ? formatPromptTitle(item.promptUsed, mode === 'drawing' ? 'Ilustrasi AI' : 'Respon AI')
+            : currentTitle,
+          bias: 'neutral' as const,
+          setup: null,
+          keyLevels: [],
+        };
+      }
+
       const recomputedSetup = extractSetupFromMapping(text, commands, refPrice, decimals);
       const nextSetup = recomputedSetup || item.setup || null;
       const recomputedLevels = extractKeyLevels(commands, nextSetup, decimals, text, refPrice);
@@ -264,6 +312,7 @@ export function loadFeedItems(): FeedMappingItem[] {
           : item.keyLevels;
       return {
         ...item,
+        contentMode: 'mapping' as const,
         setup: nextSetup,
         keyLevels: Array.isArray(nextLevels) ? nextLevels : [],
       };
@@ -1055,11 +1104,17 @@ export async function generateAiMappingPrompt(
     volume: b.volume,
   }));
 
-  const promptRequest = [
-    `Buatkan 1 template perintah (prompt) analisa & mapping chart trading profesional dalam bahasa Indonesia untuk pair ${symbolInfo.code} timeframe ${tfLabel}.`,
-    seedHint ? `Fokus khusus dari trader: "${seedHint}".` : 'Fokus: struktur market, likuiditas, zona kunci, dan setup entry/SL/TP.',
-    'Tulis HANYA isi prompt-nya saja dalam 2–4 kalimat padat dan siap pakai (tanpa sapaan, tanpa pembukaan, tanpa blok ```chart-draw).',
-  ].join(' ');
+  const seedWantsTrading = !seedHint.trim() || isTradingMappingPrompt(seedHint);
+  const promptRequest = seedWantsTrading
+    ? [
+        `Buatkan 1 perintah (prompt) analisa & mapping chart trading dalam bahasa Indonesia untuk pair ${symbolInfo.code} timeframe ${tfLabel}.`,
+        seedHint.trim() ? `Fokus pengguna: "${seedHint.trim()}".` : 'Fokus: struktur market, zona kunci, dan skenario setup yang jelas.',
+        'Tulis HANYA isi prompt-nya saja dalam 2–3 kalimat padat dan siap pakai (tanpa sapaan, tanpa pembukaan, tanpa blok ```chart-draw).',
+      ].join(' ')
+    : [
+        `Sempurnakan ide perintah berikut menjadi 1 prompt bahasa Indonesia yang jelas, ringkas, dan siap dipakai: "${seedHint.trim()}".`,
+        'Jangan menambahkan instruksi trading/mapping bila tidak diminta. Tulis HANYA isi prompt-nya saja dalam 1–2 kalimat (tanpa sapaan, tanpa blok ```chart-draw).',
+      ].join(' ');
 
   const res = await aiChatService.sendChatMessage(
     promptRequest,
@@ -1122,30 +1177,22 @@ export async function generateFeedMappingItem(params: {
     volume: b.volume,
   }));
 
-  const minWinPrice = Math.min(...windowBars.map((b) => b.low));
-  const maxWinPrice = Math.max(...windowBars.map((b) => b.high));
-  const fullPrompt = [
-    `[MODE FEED MAPPING AI — ${sessionInfo.label.toUpperCase()} — ${symbolInfo.code} ${tfLabel}]`,
-    settings.customPrompt.trim() || DEFAULT_FEED_PROMPT,
-    '',
-    `DATA RENTANG AREA MAPPING (${windowBars.length} candle):`,
-    `- time1/time2 valid: ${windowBars[0].time} s.d. ${latestBar.time} (bar relatif: ${-(windowBars.length - 1)} s.d. 0)`,
-    `- Rentang harga aktif: low ${minWinPrice.toFixed(symbolInfo.decimals)} — high ${maxWinPrice.toFixed(symbolInfo.decimals)} (live ${refPrice.toFixed(symbolInfo.decimals)})`,
-    '',
-    'WAJIB SERTAKAN:',
-    '1. Baris pertama adalah JUDUL singkat analisa yang tegas (contoh: "XAUUSD - Liquidity Sweep & Demand Zone H1").',
-    '2. Penjelasan analisa struktur, konteks sesi, dan level kunci yang akurat sesuai data candle live.',
-    '3. Jika ada setup trading valid, tuliskan format jelas: Order Type (BUY / SELL / BUY LIMIT / SELL LIMIT / BUY STOP / SELL STOP), Entry, SL, TP1, TP2.',
-    '4. WAJIB gambar strategi sesuai perintah di atas chart dalam 1 blok ```chart-draw [...]``` di akhir jawaban. Sertakan zona utama (`rectangle` / `ai_sandbox` `zone` / `rect` dengan `extendRight:false`), garis level struktur (`horizontal_line` / `level` untuk BOS/CHoCH/S&R/OB/FVG), jalur proyeksi harga (`polyline` / `trend_line` / `arrow`), dan bila ada setup valid sertakan `long_position` atau `short_position` (dengan `entry`, `sl`, `tp`). Gunakan harga dan `bar1`/`bar2` atau `time1`/`time2` di dalam rentang di atas.',
-    existingItem
-      ? `Catatan pembaruan: Ini adalah revisi terbaru dari mapping sebelumnya (harga awal ${existingItem.entryPriceRef.toFixed(symbolInfo.decimals)} → harga sekarang ${refPrice.toFixed(symbolInfo.decimals)}). Jelaskan apa yang berubah.`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const userPrompt = (
+    existingItem ? existingItem.promptUsed || settings.customPrompt : settings.customPrompt
+  ).trim();
+
+  if (!userPrompt) {
+    throw new Error('Tuliskan perintah terlebih dahulu di menu Pengaturan.');
+  }
+
+  const promptIsTrading = isTradingMappingPrompt(userPrompt);
+  const outgoingPrompt =
+    existingItem && promptIsTrading
+      ? `${userPrompt}\n\nCatatan pembaruan: bandingkan kondisi harga sekarang (${refPrice.toFixed(symbolInfo.decimals)}) dengan sebelumnya (${existingItem.entryPriceRef.toFixed(symbolInfo.decimals)}).`
+      : userPrompt;
 
   const aiRes = await aiChatService.sendChatMessage(
-    fullPrompt,
+    outgoingPrompt,
     {
       currentSymbol: symbolInfo,
       granularity,
@@ -1164,15 +1211,26 @@ export async function generateFeedMappingItem(params: {
     ? aiRes.chartDrawings
     : [];
 
-  const setup = extractSetupFromMapping(aiRes.response, commands, refPrice, symbolInfo.decimals);
-  const bias = inferBias(aiRes.response, setup);
-  const keyLevels = extractKeyLevels(commands, setup, symbolInfo.decimals, aiRes.response, refPrice);
-  const title = extractHeadline(aiRes.response, symbolInfo.code, tfLabel);
+  const rawSetup = extractSetupFromMapping(aiRes.response, commands, refPrice, symbolInfo.decimals);
+  const contentMode = detectFeedContentMode(userPrompt, commands, rawSetup);
+
+  const isMappingMode = contentMode === 'mapping';
+  const setup = isMappingMode ? rawSetup : null;
+  const bias = isMappingMode ? inferBias(aiRes.response, setup) : 'neutral';
+  const keyLevels = isMappingMode
+    ? extractKeyLevels(commands, setup, symbolInfo.decimals, aiRes.response, refPrice)
+    : [];
+
+  const title = isMappingMode
+    ? extractHeadline(aiRes.response, symbolInfo.code, tfLabel)
+    : contentMode === 'drawing'
+      ? formatPromptTitle(userPrompt, `Ilustrasi ${symbolInfo.code}`)
+      : formatPromptTitle(userPrompt, extractHeadline(aiRes.response, symbolInfo.code, tfLabel));
 
   const summaryClean = aiRes.response
     .split('\n')
     .map((l) => l.replace(/^[#*\-•\s]+/, '').replace(/\*\*/g, '').trim())
-    .filter((l) => l.length > 24 && l !== title)
+    .filter((l) => l.length > 16 && l !== title)
     .slice(0, 2)
     .join(' ')
     .slice(0, 220);
@@ -1182,6 +1240,12 @@ export async function generateFeedMappingItem(params: {
   const priceChangePct =
     basePriceRef > 0 ? ((refPrice - basePriceRef) / basePriceRef) * 100 : 0;
 
+  const fallbackRevSummary = isMappingMode
+    ? `Pembaruan mapping ${symbolInfo.code} (${tfLabel})`
+    : contentMode === 'drawing'
+      ? `Pembaruan ilustrasi: ${title}`
+      : `Pembaruan respon AI`;
+
   const newRevision = {
     id: `rev_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
     timestamp: nowMs,
@@ -1190,19 +1254,21 @@ export async function generateFeedMappingItem(params: {
     livePrice: refPrice,
     priceChangePct,
     bias,
-    summary: summaryClean || `Pembaruan mapping ${symbolInfo.code} (${tfLabel})`,
+    summary: summaryClean || fallbackRevSummary,
     modelName: aiRes.modelName || aiRes.model || 'AI Model',
   } as const;
 
   if (existingItem) {
     return {
       ...existingItem,
+      contentMode,
       title,
       updatedAt: nowMs,
       sessionKey: sessionInfo.key,
       sessionLabel: sessionInfo.label,
       modelId: aiRes.model || settings.selectedModelId,
       modelName: aiRes.modelName || aiRes.model || existingItem.modelName,
+      promptUsed: userPrompt,
       bias,
       summary: summaryClean || existingItem.summary,
       fullAnalysis: aiRes.response,
@@ -1211,8 +1277,12 @@ export async function generateFeedMappingItem(params: {
       priceRangeEndTime: latestBar.time,
       maxBarsWindow: windowBars.length,
       rawCommands: commands.length > 0 ? commands : existingItem.rawCommands,
-      setup: setup || existingItem.setup,
-      keyLevels: keyLevels.length > 0 ? keyLevels : existingItem.keyLevels,
+      setup: isMappingMode ? setup || existingItem.setup : null,
+      keyLevels: isMappingMode
+        ? keyLevels.length > 0
+          ? keyLevels
+          : existingItem.keyLevels
+        : [],
       revisions: [newRevision, ...existingItem.revisions].slice(0, 30),
       updateCount: (existingItem.updateCount || 1) + 1,
     };
@@ -1220,6 +1290,7 @@ export async function generateFeedMappingItem(params: {
 
   return {
     id: `feed_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+    contentMode,
     title,
     symbolId: symbolInfo.id,
     symbolCode: symbolInfo.code,
@@ -1233,9 +1304,9 @@ export async function generateFeedMappingItem(params: {
     sessionLabel: sessionInfo.label,
     modelId: aiRes.model || settings.selectedModelId,
     modelName: aiRes.modelName || aiRes.model || 'AI Model',
-    promptUsed: settings.customPrompt.trim() || DEFAULT_FEED_PROMPT,
+    promptUsed: userPrompt,
     bias,
-    summary: summaryClean || `Mapping live ${symbolInfo.code} (${tfLabel})`,
+    summary: summaryClean || fallbackRevSummary,
     fullAnalysis: aiRes.response,
     entryPriceRef: refPrice,
     latestPrice: refPrice,
