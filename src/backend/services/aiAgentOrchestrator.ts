@@ -1025,10 +1025,20 @@ export async function runAgenticAiChat(
         });
         const res = await searchOpenWeb(q, { locale: loc, maxResults: 6 });
         res.results.forEach(pushSource);
+        onProgress?.({
+          stage: 'TOOL',
+          level: res.results.length > 0 ? 'success' : 'warn',
+          message:
+            res.results.length > 0
+              ? `Web ditemukan: ${res.results.length} sumber (${res.domains.slice(0, 4).join(', ')})`
+              : `Tidak ada hasil web untuk "${q.slice(0, 48)}"`,
+          detail: `${res.elapsedMs} ms`,
+          meta: { toolName: 'web_search', sourceCount: res.results.length },
+        });
         const body =
           res.results.length > 0
             ? res.results
-                .map((r, i) => `${i + 1}. [${r.source}] ${r.title}\nURL: ${r.url}\nRingkasan: ${r.excerpt}`)
+                .map((r, i) => `${i + 1}. [${r.source}] ${r.title}\nURL: ${r.url}\nRingkasan: ${r.excerpt.slice(0, 650)}`)
                 .join('\n\n')
             : 'Tidak ditemukan hasil web yang relevan.';
         return wrapUntrusted('web_search', body);
@@ -1222,6 +1232,16 @@ export async function runAgenticAiChat(
 
     if (!step.ok) {
       const stepErr = step as { ok: false; status: number; error: string };
+      // If we already gathered web sources/context (e.g. round 2 dropped on role:tool), recover cleanly into synthesis instead of failing!
+      if ((collectedSources.length > 0 || preContextBlocks.length > 0) && !params.signal?.aborted) {
+        onProgress?.({
+          stage: 'FALLBACK',
+          level: 'warn',
+          message: 'Menyusun jawaban langsung dari hasil pencarian web yang sudah terkumpul...',
+          detail: stepErr.error,
+        });
+        break;
+      }
       return { ok: false, status: stepErr.status, error: stepErr.error };
     }
 
@@ -1269,29 +1289,44 @@ export async function runAgenticAiChat(
           role: 'tool',
           tool_call_id: tc.id,
           name: tc.function.name,
-          content: output.slice(0, 5000),
+          content: output.slice(0, 3400),
         });
       } else {
         messages.push({
           role: 'user',
-          content: `[HASIL TOOL ${tc.function.name}]\n${output.slice(0, 5000)}`,
+          content: `[HASIL TOOL ${tc.function.name}]\n${output.slice(0, 3400)}`,
         });
       }
     }
   }
 
-  // Final streamed synthesis if the loop exhausted tool rounds without a final message
+  // Final streamed synthesis if the loop exhausted tool rounds or recovered from a tool-round disconnect
   if (!finalText) {
     iterations++;
+    const cleanWebDigest =
+      collectedSources.length > 0
+        ? [
+            `<live_web_references>`,
+            ...collectedSources.slice(0, 7).map((s, i) =>
+              `${i + 1}. [${s.source}] ${s.title}\n   URL: ${s.url}\n   Ringkasan: ${s.excerpt.slice(0, 900)}`
+            ),
+            `</live_web_references>`,
+          ].join('\n')
+        : preContextBlocks.join('\n\n');
     const synthMessages: ZrouterAgentMessage[] = [
-      ...messages,
+      { role: 'system', content: agentSystemPrompt },
       {
         role: 'user',
-        content:
-          'Susun jawaban akhir lengkap, akurat, dan terstruktur berdasarkan semua hasil riset, pembacaan file, dan perhitungan di atas. Cantumkan sumber URL asli yang sudah ditemukan.',
+        content: [
+          params.prompt.trim(),
+          cleanWebDigest,
+          'Susun jawaban akhir lengkap, cerdas, akurat, dan terstruktur berdasarkan hasil pencarian web dan referensi di atas. Cantumkan sumber URL asli yang sudah ditemukan.',
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
       },
     ];
-    const synth = await callZrouterAgentStep({
+    let synth = await callZrouterAgentStep({
       ctx,
       messages: synthMessages,
       stream: true,
@@ -1299,6 +1334,16 @@ export async function runAgenticAiChat(
       preferredModelIndex,
       onProgress,
     });
+    if (!synth.ok && !params.signal?.aborted) {
+      synth = await callZrouterAgentStep({
+        ctx,
+        messages: synthMessages,
+        stream: false,
+        parentSignal: params.signal,
+        preferredModelIndex: 0,
+        onProgress,
+      });
+    }
     if (!synth.ok) {
       const synthErr = synth as { ok: false; status: number; error: string };
       return { ok: false, status: synthErr.status, error: synthErr.error };

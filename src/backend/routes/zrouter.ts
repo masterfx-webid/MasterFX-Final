@@ -3412,6 +3412,9 @@ export async function callZrouterAgentStep(params: {
 
     let toolsUnsupported = false;
     let usedTools = Boolean(tools && tools.length > 0);
+    const hasToolMessages = messages.some(
+      (m) => m.role === 'tool' || (m.role === 'assistant' && Boolean(m.tool_calls?.length))
+    );
     let out = await doFetch(usedTools, isReasoningModel && !usedTools, !isReasoningModel, useStream);
 
     if ('res' in out && (out.res.status === 400 || out.res.status === 422)) {
@@ -3421,10 +3424,10 @@ export async function callZrouterAgentStep(params: {
       const mentionsStream = /\bstream\b/i.test(firstErrMsg);
       const mentionsParam = /\b(temperature|system|role|unsupported|invalid\s+parameter|not\s+supported)\b/i.test(firstErrMsg);
 
-      if (mentionsTools && usedTools) {
+      if ((mentionsTools && usedTools) || (hasToolMessages && /\b(tool|role|messages|content|null)\b/i.test(firstErrMsg))) {
         toolsUnsupported = true;
         usedTools = false;
-        out = await doFetch(false, isReasoningModel, false, false);
+        out = await doFetch(false, hasToolMessages || isReasoningModel, false, false);
       } else if (mentionsStream || mentionsParam) {
         out = await doFetch(
           usedTools,
@@ -3436,6 +3439,23 @@ export async function callZrouterAgentStep(params: {
         recordZrouterModelFailure(candidate.id, 60_000);
         lastError = { status: out.res.status, error: firstErrMsg };
         continue;
+      }
+    }
+
+    // Retry once on transient connection reset/timeout or 5xx during a tool round (flatten tool history to plain text)
+    if (
+      !parentSignal?.aborted &&
+      (('err' in out) || ('res' in out && out.res.status >= 500 && hasToolMessages))
+    ) {
+      await new Promise((r) => setTimeout(r, 350));
+      if (!parentSignal?.aborted) {
+        if (hasToolMessages) {
+          toolsUnsupported = true;
+          usedTools = false;
+          out = await doFetch(false, true, false, false);
+        } else {
+          out = await doFetch(usedTools, isReasoningModel && !usedTools, false, false);
+        }
       }
     }
 

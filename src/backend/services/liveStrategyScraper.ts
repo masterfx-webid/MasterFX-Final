@@ -510,6 +510,75 @@ export function normalizeSymbolTerm(symbol?: string): string {
   return base.length <= 12 ? base : base.slice(0, 12);
 }
 
+const NON_DOMAIN_FILE_EXTS = new Set([
+  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'md', 'css', 'scss', 'html', 'htm',
+  'py', 'sql', 'sh', 'yml', 'yaml', 'toml', 'ini', 'env', 'log', 'csv', 'xml', 'txt',
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'pdf', 'zip', 'rar', 'gz', 'mp4',
+  'mp3', 'wav', 'exe', 'apk', 'dmg', 'mq4', 'mq5', 'ex4', 'ex5', 'pine', 'c', 'm', 'r',
+  'raw', 'ecn', 'std', 'micro', 'cent', 'mini',
+]);
+
+const KNOWN_PUBLIC_TLDS = new Set([
+  'com', 'net', 'org', 'io', 'ai', 'dev', 'pro', 'app', 'co', 'id', 'sg', 'uk', 'us',
+  'info', 'biz', 'me', 'xyz', 'cloud', 'tech', 'site', 'online', 'store', 'trade',
+  'trading', 'finance', 'markets', 'capital', 'exchange', 'news', 'edu', 'gov', 'tv',
+  'cc', 'gg', 'to', 'so', 'sh', 'fm', 'ly', 'gl', 'eu', 'de', 'jp', 'au', 'ca', 'fr',
+]);
+
+/**
+ * Extracts explicit https:// URLs and bare public domain mentions (e.g. "mrpc.pro")
+ * from a user message while ignoring source code filenames and broker symbol suffixes (e.g. "XAUUSD.c").
+ */
+function extractMentionedUrlsAndDomains(text: string): { urls: string[]; domains: string[] } {
+  const urls: string[] = [];
+  const domains: string[] = [];
+  const seenUrls = new Set<string>();
+  const seenDomains = new Set<string>();
+  const raw = String(text || '');
+
+  for (const m of raw.matchAll(/https?:\/\/[^\s)>"'`\]]+/gi)) {
+    const cleaned = m[0].replace(/[.,;:!?]+$/, '');
+    if (cleaned.startsWith('https://') && isScrapableArticleUrl(cleaned)) {
+      const norm = cleaned.split('#')[0];
+      if (!seenUrls.has(norm)) {
+        seenUrls.add(norm);
+        urls.push(norm);
+        const d = extractDomain(norm);
+        if (d && d !== 'web' && !seenDomains.has(d)) {
+          seenDomains.add(d);
+          domains.push(d);
+        }
+      }
+    }
+  }
+
+  // Match bare domain-like tokens not already inside a URL path
+  const scrubbed = raw.replace(/https?:\/\/[^\s)>"'`\]]+/gi, ' ');
+  for (const m of scrubbed.matchAll(/\b([a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?(?:\.[a-z0-9-]{1,24}){1,2})\b/gi)) {
+    const candidate = m[1].toLowerCase().replace(/^www\./, '');
+    const parts = candidate.split('.');
+    const tld = parts[parts.length - 1];
+    const head = parts[0];
+    if (NON_DOMAIN_FILE_EXTS.has(tld)) continue;
+    if (!KNOWN_PUBLIC_TLDS.has(tld) && parts.length < 3) continue;
+    if (KNOWN_BASE_SYMBOLS.has(head.toUpperCase())) continue;
+    if (/^\d+(\.\d+)+$/.test(candidate)) continue;
+    if (candidate.length < 4 || !isValidPublicHostname(candidate)) continue;
+    const url = `https://${candidate}`;
+    if (!isScrapableArticleUrl(url)) continue;
+    if (!seenDomains.has(candidate)) {
+      seenDomains.add(candidate);
+      domains.push(candidate);
+      if (!seenUrls.has(url)) {
+        seenUrls.add(url);
+        urls.push(url);
+      }
+    }
+  }
+
+  return { urls: urls.slice(0, 3), domains: domains.slice(0, 3) };
+}
+
 function buildNaturalSearchQuery(rawUserQuery: string): string {
   return String(rawUserQuery || '')
     .replace(/https?:\/\/[^\s]+/gi, ' ')
@@ -520,25 +589,49 @@ function buildNaturalSearchQuery(rawUserQuery: string): string {
     .slice(0, 120);
 }
 
-function buildDynamicQueryPlan(userMessage: string, symbol?: string): DynamicQueryPlan {
+function buildDynamicQueryPlan(userMessage: string, symbol?: string): DynamicQueryPlan & { targetUrls: string[]; mentionedDomains: string[] } {
   const rawUserQuery = String(userMessage || '').trim();
+  const { urls: targetUrls, domains: mentionedDomains } = extractMentionedUrlsAndDomains(rawUserQuery);
   const naturalQuery = buildNaturalSearchQuery(rawUserQuery) || rawUserQuery.slice(0, 120);
+
+  const rawSymTerm = normalizeSymbolTerm(symbol);
+  const rawSymNorm = rawSymTerm.toLowerCase();
+  const mentionsChartSym =
+    Boolean(rawSymNorm) &&
+    (naturalQuery.toLowerCase().includes(rawSymNorm) ||
+      (rawSymTerm === 'XAUUSD' && /\b(gold|emas|xau)\b/i.test(naturalQuery)) ||
+      (rawSymTerm === 'BTCUSD' && /\b(bitcoin|btc)\b/i.test(naturalQuery)));
+
   const isExplicitlyGeneralQuestion =
-    /\b(siapa|presiden|menteri|gubernur|film|cuaca|resep|wisata|olahraga|sepak\s*bola|liga|artis|penyanyi|sejarah|negara|kota|universitas|jadwal\s+bola|who\s+is|weather|recipe|movie|football|soccer)\b/i.test(
+    /\b(siapa|presiden|menteri|gubernur|film|cuaca|resep|wisata|olahraga|sepak\s*bola|liga|artis|penyanyi|sejarah|negara|kota|universitas|jadwal\s+bola|website|situs|domain|aplikasi|platform|review|legit|scam|who\s+is|weather|recipe|movie|football|soccer)\b/i.test(
       naturalQuery
-    ) && !TRADING_CONTEXT_RE.test(naturalQuery);
-  const symTerm = isExplicitlyGeneralQuestion ? '' : normalizeSymbolTerm(symbol);
+    ) && !mentionsChartSym && !/\b(chart|trading|smc|ict|fvg|bos|choch|order\s*block|wyckoff|elliott|harmonic|scalping|intraday|swing|entry|stop\s*loss|take\s*profit|analisa|analisis)\b/i.test(naturalQuery);
+
+  const isChartOrMarketQuery =
+    mentionsChartSym ||
+    /\b(chart|trading|trader|forex|gold|xau|eurusd|gbpusd|usdjpy|btcusd|crypto|price\s*action|smc|ict|fvg|ifvg|bos|choch|mss|order\s*block|liquidity|wyckoff|elliott|fibonacci|harmonic|support|resistance|scalping|intraday|swing|fed|fomc|cpi|nfp|inflasi|suku\s*bunga|dxy|harga\s+emas|analisa|analisis|mapping|setup|sinyal|signal|outlook|forecast|candle|timeframe)\b/i.test(
+      naturalQuery
+    );
+
+  // NEVER pollute domain lookups (e.g. "apa itu mrpc.pro") or unrelated general questions with the open chart symbol (e.g. XAUUSD)!
+  const shouldAttachChartSym =
+    Boolean(rawSymTerm) &&
+    !isExplicitlyGeneralQuestion &&
+    (mentionsChartSym || (mentionedDomains.length === 0 && isChartOrMarketQuery));
+
+  const symTerm = shouldAttachChartSym ? rawSymTerm : '';
   const symNorm = symTerm.toLowerCase();
 
+  // Keep dotted domains intact (e.g. "mrpc.pro") so ".pro" is never split into the generic word "pro"
   const cleaned = naturalQuery
     .toLowerCase()
-    .replace(/[^a-z0-9\s/&+-]+/gi, ' ')
+    .replace(/[^a-z0-9.\s/&+-]+/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
   const rawTokens = cleaned
     .split(/\s+/)
-    .map((t) => t.replace(/^[/&+-]+|[/&+-]+$/g, ''))
+    .map((t) => t.replace(/^[./&+-]+|[./&+-]+$/g, ''))
     .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
 
   const topicTokens = rawTokens.filter((t) => {
@@ -555,6 +648,7 @@ function buildDynamicQueryPlan(userMessage: string, symbol?: string): DynamicQue
 
   const isTradingQuery =
     !isExplicitlyGeneralQuestion &&
+    mentionedDomains.length === 0 &&
     (Boolean(symTerm) || TRADING_CONTEXT_RE.test(`${naturalQuery} ${uniqueEn.join(' ')}`));
   const isCurrentEventQuery = /\b(sekarang|terbaru|hari\s+ini|minggu\s+ini|bulan\s+ini|tahun\s+ini|2025|2026|2027|berita|news|update|live|current|latest|today|now|harga|price|kurs|rate)\b/i.test(
     naturalQuery
@@ -566,46 +660,58 @@ function buildDynamicQueryPlan(userMessage: string, symbol?: string): DynamicQue
   const enSet = new Set<string>();
   const idSet = new Set<string>();
 
-  // Always preserve the clean natural query first for real organic web search engines (DuckDuckGo/Bing/Google)
-  if (naturalQuery.length >= 3) {
+  if (mentionedDomains.length > 0) {
+    const primaryDomain = mentionedDomains[0];
+    enSet.add(`${primaryDomain} official review what is`);
+    enSet.add(primaryDomain);
     idSet.add(naturalQuery);
-    if (!isExplicitlyGeneralQuestion && symTerm && !naturalQuery.toUpperCase().includes(symTerm) && isTradingQuery) {
+    idSet.add(primaryDomain);
+  } else if (naturalQuery.length >= 3) {
+    idSet.add(naturalQuery);
+    if (symTerm && !naturalQuery.toUpperCase().includes(symTerm) && isTradingQuery) {
       enSet.add(`${naturalQuery} ${symTerm}`.trim().slice(0, 110));
     } else if (/^[a-z0-9\s.,?!:/&+-]+$/i.test(naturalQuery)) {
       enSet.add(naturalQuery);
     }
   }
 
-  if (uniqueEn.length > 0) {
-    const coreEn = uniqueEn.slice(0, 5).join(' ');
-    const shortEn = uniqueEn.slice(0, 3).join(' ');
-    if (symTerm && isTradingQuery) {
-      enSet.add(`${shortEn} ${symTerm}`.trim());
+  if (mentionedDomains.length === 0) {
+    if (uniqueEn.length > 0) {
+      const coreEn = uniqueEn.slice(0, 5).join(' ');
+      const shortEn = uniqueEn.slice(0, 3).join(' ');
+      if (symTerm && isTradingQuery) {
+        enSet.add(`${shortEn} ${symTerm}`.trim());
+      }
+      enSet.add(isTradingQuery && !/\b(trading|price|analysis|chart|strategy)\b/i.test(coreEn) ? `${coreEn} trading`.trim() : coreEn);
+    } else if (symTerm && isTradingQuery) {
+      enSet.add(`${symTerm} price analysis news`);
+      enSet.add(symTerm);
     }
-    enSet.add(isTradingQuery && !/\b(trading|price|analysis|chart|strategy)\b/i.test(coreEn) ? `${coreEn} trading`.trim() : coreEn);
-  } else if (symTerm && isTradingQuery) {
-    enSet.add(`${symTerm} price analysis news`);
-    enSet.add(symTerm);
-  }
 
-  if (uniqueRaw.length > 0) {
-    const coreId = uniqueRaw.slice(0, 5).join(' ');
-    idSet.add(symTerm && isTradingQuery ? `${coreId} ${symTerm}`.trim() : coreId);
-  } else if (symTerm && isTradingQuery) {
-    idSet.add(symTerm === 'XAUUSD' ? `harga emas ${symTerm}` : `${symTerm} berita harga`);
+    if (uniqueRaw.length > 0) {
+      const coreId = uniqueRaw.slice(0, 5).join(' ');
+      idSet.add(symTerm && isTradingQuery ? `${coreId} ${symTerm}`.trim() : coreId);
+    } else if (symTerm && isTradingQuery) {
+      idSet.add(symTerm === 'XAUUSD' ? `harga emas ${symTerm}` : `${symTerm} berita harga`);
+    }
   }
 
   const enSearchQueries = Array.from(enSet).filter((q) => q.length >= 2).slice(0, 3);
   const idSearchQueries = Array.from(idSet).filter((q) => q.length >= 2).slice(0, 2);
   const keywords = Array.from(new Set([
+    ...mentionedDomains,
+    ...mentionedDomains.map((d) => d.split('.')[0]).filter((s) => s.length >= 3),
     ...uniqueRaw,
     ...uniqueEn,
     ...(symTerm && isTradingQuery ? [symNorm] : []),
   ])).slice(0, 12);
 
   const primaryQuery =
-    (isExplicitlyGeneralQuestion ? naturalQuery : enSearchQueries[0] || idSearchQueries[0]) ||
-    naturalQuery.slice(0, 90);
+    (mentionedDomains.length > 0
+      ? mentionedDomains[0]
+      : isExplicitlyGeneralQuestion
+        ? naturalQuery
+        : enSearchQueries[0] || idSearchQueries[0]) || naturalQuery.slice(0, 90);
 
   return {
     rawUserQuery,
@@ -618,6 +724,8 @@ function buildDynamicQueryPlan(userMessage: string, symbol?: string): DynamicQue
     isTradingQuery,
     isCurrentEventQuery,
     isDefinitionQuery,
+    targetUrls,
+    mentionedDomains,
   };
 }
 
@@ -1202,7 +1310,10 @@ export async function fetchLiveStrategyReferences(
 
   onProgress?.({
     phase: 'discovering',
-    message: `Membuka pencarian web untuk "${plan.naturalQuery.slice(0, 60)}"...`,
+    message:
+      plan.mentionedDomains.length > 0
+        ? `Membuka ${plan.mentionedDomains[0]} & mencari referensi web...`
+        : `Membuka pencarian web untuk "${plan.naturalQuery.slice(0, 60)}"...`,
     detail: 'DuckDuckGo, Google News, Bing & Wikipedia secara paralel',
   });
 
@@ -1219,13 +1330,14 @@ export async function fetchLiveStrategyReferences(
   const fetchDdgAdaptive = async (): Promise<DiscoveredCandidate[]> => {
     const lite = await searchDuckDuckGoLite(ddgQueryEn, 3800);
     if (lite.length >= 3) return lite;
-    const htmlLocale: 'en' | 'id' = plan.isTradingQuery ? 'en' : 'id';
+    const htmlLocale: 'en' | 'id' = plan.isTradingQuery || plan.mentionedDomains.length > 0 ? 'en' : 'id';
     const html = await searchDuckDuckGoHtml(htmlLocale === 'id' ? ddgQueryId : ddgQueryEn, htmlLocale, 3800);
     return [...lite, ...html];
   };
 
-  // Phase 1: Multi-engine live open-web discovery
+  // Phase 1: Directly open any mentioned domain/URL (e.g. mrpc.pro -> https://mrpc.pro) in parallel with multi-engine search
   const [
+    directPages,
     suggestedTerms,
     ddgRes,
     bingEnResults,
@@ -1237,6 +1349,9 @@ export async function fetchLiveStrategyReferences(
     ddgInstantRes,
     yahooRes,
   ] = await Promise.all([
+    plan.targetUrls.length > 0
+      ? Promise.all(plan.targetUrls.map((u) => scrapePublicPage(u, 4500)))
+      : Promise.resolve([]),
     expandQueryViaSuggest(plan.primaryQuery, 1800),
     fetchDdgAdaptive(),
     Promise.all(plan.enSearchQueries.slice(0, 2).map((q) => searchBingNewsRss(q, 'en', 3000))),
@@ -1249,9 +1364,23 @@ export async function fetchLiveStrategyReferences(
     yahooQuery ? searchYahooFinance(yahooQuery, 2800) : Promise.resolve([] as DiscoveredCandidate[]),
   ]);
 
+  const directSources: LiveStrategySource[] = [];
+  for (const dp of directPages) {
+    if (dp.ok && dp.excerpt.length >= 60) {
+      directSources.push({
+        source: `Situs Resmi (${dp.domain})`,
+        domain: dp.domain,
+        title: dp.title || dp.domain,
+        url: dp.url,
+        excerpt: dp.excerpt,
+        scrapedFullPage: true,
+      });
+    }
+  }
+
   const mergedKeywords = Array.from(new Set([...plan.keywords, ...suggestedTerms])).slice(0, 14);
   const coreKwCount = plan.keywords.length;
-  const minMatchGeneral = coreKwCount >= 3 ? 2 : 1;
+  const minMatchGeneral = plan.mentionedDomains.length > 0 ? 1 : coreKwCount >= 3 ? 2 : 1;
 
   // Deduplicate & score all direct scrapable web URLs discovered from search engines
   const seenUrls = new Set<string>();
@@ -1348,6 +1477,16 @@ export async function fetchLiveStrategyReferences(
   const finalSeenUrls = new Set<string>();
   const domainCounts = new Map<string, number>();
 
+  // Place directly-requested official sites (e.g. https://mrpc.pro) first
+  for (const ds of directSources) {
+    const normUrl = ds.url.split('#')[0];
+    if (finalSeenUrls.has(normUrl)) continue;
+    finalSeenUrls.add(normUrl);
+    domainCounts.set(ds.domain, (domainCounts.get(ds.domain) || 0) + 1);
+    enginesHit.add('Direct Web');
+    sources.push(ds);
+  }
+
   for (const item of scrapedResults) {
     const normUrl = item.url.split('#')[0];
     if (finalSeenUrls.has(normUrl)) continue;
@@ -1357,6 +1496,27 @@ export async function fetchLiveStrategyReferences(
     domainCounts.set(item.domain, dCount + 1);
     sources.push(item);
     if (sources.length >= 6) break;
+  }
+
+  // Relaxed fallback: if multi-engine discovery returned zero direct pages, run a single clean DuckDuckGo query
+  if (sources.length === 0 && plan.naturalQuery.length >= 3) {
+    const fallbackCands = await searchDuckDuckGoLite(plan.mentionedDomains[0] || plan.naturalQuery, 3200);
+    if (fallbackCands.length > 0) {
+      enginesHit.add('DuckDuckGo');
+      for (const c of fallbackCands.slice(0, 4)) {
+        const normUrl = c.url.split('#')[0];
+        if (finalSeenUrls.has(normUrl)) continue;
+        finalSeenUrls.add(normUrl);
+        sources.push({
+          source: `${c.sourceName} (DuckDuckGo)`,
+          domain: c.domain,
+          title: c.title,
+          url: c.url,
+          excerpt: c.snippet || c.title,
+          scrapedFullPage: false,
+        });
+      }
+    }
   }
 
   // Include Google News headlines directly when we have room or current-event query needs fresh context
@@ -1624,27 +1784,40 @@ export async function searchOpenWeb(
     cleanQuery
   );
 
-  const rawKeywords = cleanQuery
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]+/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w))
-    .slice(0, 12);
-  const minKwOpen = rawKeywords.length >= 3 ? 2 : 1;
+  const { urls: directUrls, domains: mentionedDomains } = extractMentionedUrlsAndDomains(cleanQuery);
+  const rawKeywords = Array.from(
+    new Set([
+      ...mentionedDomains,
+      ...mentionedDomains.map((d) => d.split('.')[0]).filter((s) => s.length >= 3),
+      ...cleanQuery
+        .toLowerCase()
+        .replace(/[^a-z0-9.\s]+/g, ' ')
+        .split(/\s+/)
+        .map((w) => w.replace(/^\.+|\.+$/g, ''))
+        .filter((w) => w.length >= 2 && !STOP_WORDS.has(w)),
+    ])
+  ).slice(0, 12);
+  const minKwOpen = mentionedDomains.length > 0 ? 1 : rawKeywords.length >= 3 ? 2 : 1;
 
   const fetchDdgOpenAdaptive = async (): Promise<DiscoveredCandidate[]> => {
-    const lite = await searchDuckDuckGoLite(cleanQuery, perSourceMs);
+    const qPrimary = mentionedDomains.length > 0 ? `${mentionedDomains[0]} ${cleanQuery.replace(mentionedDomains[0], '').trim()}`.trim() : cleanQuery;
+    const lite = await searchDuckDuckGoLite(qPrimary, perSourceMs);
     if (lite.length >= 3) return lite;
     const htmlLoc: 'en' | 'id' = locale === 'id' ? 'id' : 'en';
-    const html = await searchDuckDuckGoHtml(cleanQuery, htmlLoc, perSourceMs);
+    const html = await searchDuckDuckGoHtml(qPrimary, htmlLoc, perSourceMs);
     return [...lite, ...html];
   };
 
+  const directPagePromise =
+    directUrls.length > 0
+      ? Promise.all(directUrls.slice(0, 2).map((u) => scrapePublicPage(u, 4200)))
+      : Promise.resolve([]);
+
   const tasks: Array<{ engine: string; minMatch?: number; promise: Promise<DiscoveredCandidate[]> }> = [
     { engine: 'DuckDuckGo', minMatch: minKwOpen, promise: fetchDdgOpenAdaptive() },
-    { engine: 'DuckDuckGo', minMatch: minKwOpen, promise: searchDuckDuckGoInstant(cleanQuery, perSourceMs) },
+    { engine: 'DuckDuckGo', minMatch: minKwOpen, promise: searchDuckDuckGoInstant(mentionedDomains[0] || cleanQuery, perSourceMs) },
   ];
-  if (isTrading) {
+  if (isTrading && mentionedDomains.length === 0) {
     tasks.push({ engine: 'Yahoo Finance', minMatch: 1, promise: searchYahooFinance(cleanQuery, perSourceMs) });
   }
   if (locale === 'en' || locale === 'both') {
@@ -1662,13 +1835,30 @@ export async function searchOpenWeb(
     );
   }
 
-  const settled = await Promise.all(
-    tasks.map(async (t) => ({
-      engine: t.engine,
-      minMatch: t.minMatch,
-      list: await t.promise.catch(() => [] as DiscoveredCandidate[]),
-    }))
-  );
+  const [directOpenPages, settled] = await Promise.all([
+    directPagePromise,
+    Promise.all(
+      tasks.map(async (t) => ({
+        engine: t.engine,
+        minMatch: t.minMatch,
+        list: await t.promise.catch(() => [] as DiscoveredCandidate[]),
+      }))
+    ),
+  ]);
+
+  const directOpenResults: LiveStrategySource[] = [];
+  for (const dp of directOpenPages) {
+    if (dp.ok && dp.excerpt.length >= 60) {
+      directOpenResults.push({
+        source: `Situs Resmi (${dp.domain})`,
+        domain: dp.domain,
+        title: dp.title || dp.domain,
+        url: dp.url,
+        excerpt: dp.excerpt,
+        scrapedFullPage: true,
+      });
+    }
+  }
 
   const seenUrls = new Set<string>();
   const seenTitles = new Set<string>();
@@ -1745,10 +1935,26 @@ export async function searchOpenWeb(
     }
   }
 
+  const finalResults: LiveStrategySource[] = [];
+  const finalSeen = new Set<string>();
+  for (const ds of directOpenResults) {
+    const norm = ds.url.split('#')[0];
+    if (finalSeen.has(norm)) continue;
+    finalSeen.add(norm);
+    finalResults.push(ds);
+  }
+  for (const r of results) {
+    if (finalResults.length >= maxResults) break;
+    const norm = r.url.split('#')[0];
+    if (finalSeen.has(norm)) continue;
+    finalSeen.add(norm);
+    finalResults.push(r);
+  }
+
   return {
     query: cleanQuery,
-    results,
-    domains: Array.from(new Set(results.map((r) => r.domain))),
+    results: finalResults,
+    domains: Array.from(new Set(finalResults.map((r) => r.domain))),
     elapsedMs: Date.now() - startedAt,
   };
 }
